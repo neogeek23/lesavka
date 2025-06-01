@@ -10,3 +10,7 @@ prost   = "0.12"
 
 [build-dependencies]
 tonic-build = "0.11"
+
+[lib]
+name = "navka_common"
+path = "src/lib.rs"

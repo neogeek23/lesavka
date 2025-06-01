@@ -1,8 +1,3 @@
 fn main() {
-    tonic_build::configure()
-        .build_client(true)
-        .build_server(true)
-        .out_dir("src/")
-        .compile(&["proto/navka.proto"], &["proto"])
-        .unwrap();
+    tonic_build::compile_protos("proto/navka.proto").unwrap();
 }
