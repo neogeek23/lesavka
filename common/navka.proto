@@ -1,8 +1,0 @@
-syntax = "proto3";
-package navka;
-
-message HidReport { bytes data = 1; }
-
-service Relay {
-  rpc Stream (stream HidReport) returns (stream HidReport);
-}
