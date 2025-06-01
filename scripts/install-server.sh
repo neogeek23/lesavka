@@ -2,10 +2,20 @@
 set -euo pipefail
 
 # 1) Install system dependencies (Arch Linux)
-sudo pacman -S --needed --noconfirm git rustup protobuf gcc ustreamer pulseaudio tailscale
+sudo pacman -S --needed --noconfirm git rustup protobuf gcc pulseaudio tailscale snapd
+# Enable and start snapd if not already:
+sudo systemctl enable --now snapd.socket
+# Create classic symlink for snap (one-time):
+sudo ln -sf /var/lib/snapd/snap /snap
+# Install µStreamer via Snap (if you actually need streaming)
+if ! snap list | grep -q ustreamer; then
+  sudo snap install ustreamer
+fi
 
 # 2) Ensure Rust toolchain is present
 rustup toolchain install stable
+sudo install -Dm755 target/release/navka-server    /usr/local/bin/navka-server
+sudo install -Dm755 gadget/navka-gadget.sh         /usr/local/bin/navka-gadget.sh
 
 # 3) Determine repo URL from the current directory
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"

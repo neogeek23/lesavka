@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tokio         = { version = "1", features = ["rt-multi-thread", "macros"] }
-navka-common  = { path = "../common" }
-tokio-stream  = "0.1"
+tokio = { version = "1.45", features = ["full", "fs"] }   # add "fs"
+tokio-stream = "0.1"
+tonic = { version = "0.11", features = ["transport"] }
+anyhow = "1.0"
+navka-common = { path = "../common" }

@@ -1,37 +1,47 @@
+//! navka-client – forward keyboard/mouse HID reports to navka-server
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
-use navka_common::navka::HidReport;
-use navka_common::navka::relay_client::RelayClient;
-use tokio::sync::mpsc;
+use navka_common::navka::{hid_report::*, relay_client::RelayClient, HidReport};
+use tokio::{sync::mpsc, time::sleep};
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::{Request, transport::Channel};
+use tonic::{transport::Channel, Request};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // 1) connect to the navka-server gRPC endpoint
-    let channel = Channel::from_static("http://127.0.0.1:50051").connect().await?;
-    let mut client = RelayClient::new(channel);
+    // Connect to navka-server (adjust the address if server not local)
+    let channel = Channel::from_static("http://127.0.0.1:50051")
+        .connect()
+        .await?;
 
-    // 2) create an mpsc channel that we can push HID reports into
-    let (tx_request, rx_request) = mpsc::channel::<HidReport>(32);
-    let outbound = ReceiverStream::new(rx_request);
+    //    mpsc channel  ->  ReceiverStream  ->  gRPC bidirectional stream
+    let (tx, rx) = mpsc::channel::<HidReport>(32);
+    let outbound = ReceiverStream::new(rx);
 
-    // 3) start the bi-directional stream (note the REQUIRED argument)
-    let response = client.stream(Request::new(outbound)).await?;
-    let mut inbound = response.into_inner();      // Streaming<HidReport>
+    // Kick off the RPC – note: in tonic 0.11 the request object is built
+    // by wrapping the outbound stream in `Request::new(...)`.
+    let mut inbound = RelayClient::new(channel)
+        .stream(Request::new(outbound))
+        .await?
+        .into_inner();
 
-    // 4) demo: send “press A”, wait 100 ms, send “release”
+    // Example task: press and release the 'a' key once.
     tokio::spawn(async move {
-        let press_a = HidReport { data: vec![0x00,0x00,0x04,0,0,0,0,0] };
-        let release = HidReport { data: vec![0x00; 8] };
+        // 8-byte boot-keyboard report: [mods, reserved, key1..6]
+        let press_a = HidReport {
+            data: vec![0x00, 0x00, 0x04, 0, 0, 0, 0, 0],
+        };
+        let release = HidReport { data: vec![0; 8] };
 
-        tx_request.send(press_a).await.ok();
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        tx_request.send(release).await.ok();
+        tx.send(press_a).await.ok();
+        sleep(std::time::Duration::from_millis(100)).await;
+        tx.send(release).await.ok();
     });
 
-    // 5) print anything the server echoes back
-    while let Some(msg) = inbound.message().await? {
-        println!("🔄 got report from server: {:?}", msg.data);
+    // Print whatever the server echoes back.
+    while let Some(report) = inbound.message().await? {
+        println!("🔄 received: {:?}", report.data);
     }
+
     Ok(())
 }
