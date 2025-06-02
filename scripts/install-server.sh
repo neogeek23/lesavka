@@ -32,7 +32,7 @@ sudo -u "$ORIG_USER" bash -c "cd '$SRC_DIR/server' && cargo build --release"
 
 # 5. install payload
 sudo install -Dm755 "$SRC_DIR/server/target/release/navka-server" /usr/local/bin/navka-server
-sudo install -Dm755 "$SRC_DIR/navka-core.sh"               /usr/local/bin/navka-core.sh
+sudo install -Dm755 "$SRC_DIR/scripts/navka-core.sh"               /usr/local/bin/navka-core.sh
 
 # 6. systemd units
 cat <<'UNIT' | sudo tee /etc/systemd/system/navka-core.service >/dev/null
