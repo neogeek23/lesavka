@@ -1,10 +1,10 @@
 [package]
 name = "navka-server"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
-tokio = { version = "1.45", features = ["full", "fs"] }   # add "fs"
+tokio = { version = "1.45", features = ["full"] }
 tokio-stream = "0.1"
 tonic = { version = "0.11", features = ["transport"] }
 anyhow = "1.0"
