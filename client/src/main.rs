@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::Result;
-use navka_common::navka::{hid_report::*, relay_client::RelayClient, HidReport};   // <- only items that exist
+use navka_common::navka::{relay_client::RelayClient, HidReport};   // <- only items that exist
 use tokio::{sync::mpsc, time::sleep};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{transport::Channel, Request};
