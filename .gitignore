@@ -1,7 +1,7 @@
-/target/
-/Cargo.lock
-/override.toml
-/.cache/sccache/
+target/
+Cargo.lock
+override.toml
+.cache/sccache/
 /unit-graph.json
 /**/*.rs.bk
 **/*.rs.orig

@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Proven Pi-5 configfs gadget: HID keyboard+mouse + stereo UAC2
 set -euo pipefail
-
+modprobe libcomposite
 mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
 G=/sys/kernel/config/usb_gadget/navka
 
-[[ -d $G ]] && echo "" >"$G/UDC" && rm -rf "$G"
+if [[ -d $G ]]; then
+  echo "" >"$G/UDC" || true
+  find "$G/configs" -type l -delete || true
+  rmdir "$G/functions/"* 2>/dev/null || true
+  rmdir "$G"            2>/dev/null || true
+fi
 
 mkdir -p "$G"
 echo 0x1d6b >"$G/idVendor"       # Linux Foundation

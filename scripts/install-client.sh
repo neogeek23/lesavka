@@ -24,10 +24,7 @@ sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo build --release"
 # 5. install binary
 install -Dm755 "$SRC/client/target/release/navka-client" "$HOME/.local/bin/navka-client"
 
-# 6) Install the client binary
-install -Dm755 client/target/release/navka-client  "$HOME/.local/bin/navka-client"
-
-# 7) Create the user service file
+# 6) Create the user service file
 mkdir -p "$HOME/.config/systemd/user"
 cat >"$HOME/.config/systemd/user/navka-client.service" <<'EOF'
 [Unit]
@@ -43,9 +40,9 @@ Restart=on-failure
 WantedBy=default.target
 EOF
 
-# 8) (Optional) keep running when no session is active
+# 7) (Optional) keep running when no session is active
 loginctl enable-linger "$ORIG_USER"
 
-# 9) Enable + start as *you*, not root
-sudo -u "$ORIG_USER" systemctl --user daemon-reload
-sudo -u "$ORIG_USER" systemctl --user enable --now navka-client.service
+# 8) Call the *user* instance inside the caller’s session
+sudo -iu "$ORIG_USER" systemctl --user daemon-reload
+sudo -iu "$ORIG_USER" systemctl --user enable --now navka-client.service

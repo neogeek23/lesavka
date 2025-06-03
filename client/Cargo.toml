@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-tokio = { version = "1.45", features = ["full"] }
+tokio = { version = "1.45", features = ["full", "fs"] }
 tonic = "0.11"
 tokio-stream = { version = "0.1", features = ["sync"] }
 anyhow = "1.0"

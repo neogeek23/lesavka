@@ -11,7 +11,7 @@ use navka_common::navka::{
     relay_server::{Relay, RelayServer},
     HidReport,
 };
-
+systemctl list services
 struct RelaySvc {
     // shared broadcast channel (unused for now, but kept for future fan-out)
     _hub_tx: mpsc::Sender<HidReport>,
@@ -24,7 +24,7 @@ impl Relay for RelaySvc {
     async fn stream(
         &self,
         request: Request<tonic::Streaming<HidReport>>,
-    ) -> Result<Response<Self::StreamStream>, Status> {
+    ) -> Result<Response<Pin<Box<dyn Stream<Item = Result<HidReport, Status>> + Send>>>, Status> {
         let mut inbound = request.into_inner();
 
         // each connected client gets its own outbound channel
