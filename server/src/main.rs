@@ -11,7 +11,7 @@ use navka_common::navka::{
     relay_server::{Relay, RelayServer},
     HidReport,
 };
-systemctl list services
+
 struct RelaySvc {
     // shared broadcast channel (unused for now, but kept for future fan-out)
     _hub_tx: mpsc::Sender<HidReport>,
