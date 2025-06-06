@@ -2,21 +2,19 @@
 #![forbid(unsafe_code)]
 
 use anyhow::Result;
-use navka_common::navka::{relay_client::RelayClient, HidReport};   // <- only items that exist
+use navka_common::navka::{relay_client::RelayClient, HidReport};
 use tokio::{sync::mpsc, time::sleep};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{transport::Channel, Request};
 
-tracing_subscriber::fmt::init();
-tracing::info!(bytes=?data, len=%data.len(), "HID report received");
-
 #[tokio::main]
 async fn main() -> Result<()> {
+    tracing_subscriber::fmt::init();
+
     // -- server address comes from CLI arg, env or falls back to localhost
     let addr = std::env::args()
         .nth(1)
-        .or_else(|| std::env::var("NAVKA_SERVER_ADDR")
-            .or_else(|_| std::env::var("LAUNCHER_NAVKA_SERVER_ADDR")).ok())
+        .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
         .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
 
     let channel: Channel = Channel::from_shared(addr)?
@@ -26,7 +24,6 @@ async fn main() -> Result<()> {
     // mpsc  -> ReceiverStream  -> bidirectional gRPC
     let (tx, rx) = mpsc::channel::<HidReport>(32);
     let outbound = ReceiverStream::new(rx);
-
     let mut inbound = RelayClient::new(channel)
         .stream(Request::new(outbound))
         .await?
@@ -42,7 +39,7 @@ async fn main() -> Result<()> {
     });
 
     while let Some(report) = inbound.message().await? {
-        println!("🔄 {:?}", report.data);
+        tracing::info!(bytes=?report.data, "echo from server");
     }
     Ok(())
 }

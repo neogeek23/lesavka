@@ -13,9 +13,6 @@ use navka_common::navka::{
     HidReport,
 };
 
-tracing_subscriber::fmt::init();
-tracing::info!(bytes=?data, len=%data.len(), "HID report received");
-
 struct Handler {
     /// shared async handle to /dev/hidg0
     hid: Arc<tokio::sync::Mutex<tokio::fs::File>>,
@@ -32,24 +29,22 @@ impl Relay for Handler {
     ) -> Result<Response<Self::StreamStream>, Status> {
         let mut in_stream = request.into_inner();
         let hid = self.hid.clone();
-
-        // echo everything back to caller & push down USB
         let (tx, rx) = tokio::sync::mpsc::channel(32);
 
         tokio::spawn(async move {
             while let Some(msg) = in_stream.next().await.transpose()? {
                 // 1) write to /dev/hidg0
-                let mut file = hid.lock().await;
-                let data = &msg.data[..8];
-                file.write_all(data).await
-                    .map_err(|e| Status::internal(e.to_string()))?;
-                file.flush().await.ok();
-
-                //  2) structured log (shows hex + length)
-                info!(bytes = ?msg.data, len = msg.data.len(), "HID report received");
-
-                // 3) echo back
-                tx.send(Ok(msg)).await.ok();
+                let data = msg.data.get(..8).ok_or_else(|| Status::invalid_argument("short"))?;
+                {
+                    let mut f = hid.lock().await;
+                    if let Err(e) = f.write_all(data).await {
+                        error!("USB write failed: {e}");
+                        return Err(Status::internal(e.to_string()));
+                    }
+                    f.flush().await.ok();
+                }
+                info!(bytes=?data, len=data.len(), "HID report received");
+                let _ = tx.send(Ok(msg)).await;
             }
             Ok::<_, Status>(())
         });
@@ -60,8 +55,7 @@ impl Relay for Handler {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let subscriber = FmtSubscriber::builder().with_target(false).finish();
-    tracing::subscriber::set_global_default(subscriber)?;
+    tracing_subscriber::fmt::init();
 
     let file = OpenOptions::new()
         .write(true)
