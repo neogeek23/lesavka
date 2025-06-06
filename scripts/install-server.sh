@@ -46,6 +46,7 @@ Type=oneshot
 ExecStart=/usr/local/bin/navka-core.sh
 RemainAfterExit=yes
 CapabilityBoundingSet=CAP_SYS_ADMIN
+MountFlags=slave
 [Install]
 WantedBy=multi-user.target
 UNIT
@@ -65,4 +66,4 @@ UNIT
 sudo systemctl daemon-reload
 sudo systemctl enable --now navka-core.service navka-server.service
 sudo systemctl restart navka-core.service navka-server.service
-echo "✅  navka-server installed and running."
+echo "✅  navka-server installed and restarted..."

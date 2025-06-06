@@ -6,7 +6,6 @@ use tokio::{fs::OpenOptions, io::AsyncWriteExt};
 use tokio_stream::{wrappers::ReceiverStream, Stream, StreamExt};
 use tonic::{transport::Server, Request, Response, Status};
 use tracing::{info, error};
-use tracing_subscriber::FmtSubscriber;
 
 use navka_common::navka::{
     relay_server::{Relay, RelayServer},
@@ -33,7 +32,6 @@ impl Relay for Handler {
 
         tokio::spawn(async move {
             while let Some(msg) = in_stream.next().await.transpose()? {
-                // 1) write to /dev/hidg0
                 let data = msg.data.get(..8).ok_or_else(|| Status::invalid_argument("short"))?;
                 {
                     let mut f = hid.lock().await;

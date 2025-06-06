@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Proven Pi-5 configfs gadget: HID keyboard+mouse + stereo UAC2
 set -euo pipefail
-modprobe libcomposite
-# mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+modprobe libcomposite || { echo "libcomposite not in kernel; abort" >&2; exit 1; }
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
 G=/sys/kernel/config/usb_gadget/navka
 
 if [[ -d $G ]]; then
