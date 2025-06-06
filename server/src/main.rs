@@ -13,6 +13,9 @@ use navka_common::navka::{
     HidReport,
 };
 
+tracing_subscriber::fmt::init();
+tracing::info!(bytes=?data, len=%data.len(), "HID report received");
+
 struct Handler {
     /// shared async handle to /dev/hidg0
     hid: Arc<tokio::sync::Mutex<tokio::fs::File>>,
@@ -37,7 +40,9 @@ impl Relay for Handler {
             while let Some(msg) = in_stream.next().await.transpose()? {
                 // 1) write to /dev/hidg0
                 let mut file = hid.lock().await;
-                file.write_all(&msg.data).await.map_err(|e| Status::internal(e.to_string()))?;
+                let data = &msg.data[..8];
+                file.write_all(data).await
+                    .map_err(|e| Status::internal(e.to_string()))?;
                 file.flush().await.ok();
 
                 //  2) structured log (shows hex + length)
@@ -60,6 +65,8 @@ async fn main() -> anyhow::Result<()> {
 
     let file = OpenOptions::new()
         .write(true)
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
         .open("/dev/hidg0")
         .await?;
     let hid = Arc::new(tokio::sync::Mutex::new(file));

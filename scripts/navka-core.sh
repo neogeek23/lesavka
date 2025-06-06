@@ -2,7 +2,7 @@
 # Proven Pi-5 configfs gadget: HID keyboard+mouse + stereo UAC2
 set -euo pipefail
 modprobe libcomposite
-mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+# mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
 G=/sys/kernel/config/usb_gadget/navka
 
 if [[ -d $G ]]; then

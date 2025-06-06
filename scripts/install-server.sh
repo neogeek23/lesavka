@@ -39,10 +39,13 @@ sudo install -Dm755 "$SRC_DIR/scripts/navka-core.sh"              /usr/local/bin
 cat <<'UNIT' | sudo tee /etc/systemd/system/navka-core.service >/dev/null
 [Unit]
 Description=Navka USB gadget bring-up
+After=sys-kernel-config.mount
+Requires=sys-kernel-config.mount
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/navka-core.sh
 RemainAfterExit=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN
 [Install]
 WantedBy=multi-user.target
 UNIT
@@ -61,4 +64,5 @@ UNIT
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now navka-core.service navka-server.service
+sudo systemctl restart navka-core.service navka-server.service
 echo "✅  navka-server installed and running."

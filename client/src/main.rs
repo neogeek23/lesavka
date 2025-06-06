@@ -7,12 +7,16 @@ use tokio::{sync::mpsc, time::sleep};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{transport::Channel, Request};
 
+tracing_subscriber::fmt::init();
+tracing::info!(bytes=?data, len=%data.len(), "HID report received");
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // -- server address comes from CLI arg, env or falls back to localhost
     let addr = std::env::args()
         .nth(1)
-        .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
+        .or_else(|| std::env::var("NAVKA_SERVER_ADDR")
+            .or_else(|_| std::env::var("LAUNCHER_NAVKA_SERVER_ADDR")).ok())
         .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
 
     let channel: Channel = Channel::from_shared(addr)?
