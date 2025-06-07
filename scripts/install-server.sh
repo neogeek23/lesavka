@@ -64,6 +64,10 @@ WantedBy=multi-user.target
 UNIT
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now navka-core.service navka-server.service
-sudo systemctl restart navka-core.service navka-server.service
+sudo systemctl enable --now navka-core
+sudo systemctl restart navka-core
+echo "✅  navka-core installed and restarted..."
+
+sudo systemctl enable --now navka-server
+sudo systemctl restart navka-server
 echo "✅  navka-server installed and restarted..."
