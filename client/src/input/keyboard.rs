@@ -11,8 +11,8 @@ use crate::input::keymap::{keycode_to_usage, is_modifier};
 /// Magic chord example: LeftCtrl + LeftAlt + LeftShift + Esc
 const MAGIC_CHORD: &[KeyCode] = &[
     KeyCode::KEY_LEFTCTRL,
-    KeyCode::KEY_LEFTSHIFT,
-    KeyCode::KEY_LEFTALT,
+    // KeyCode::KEY_LEFTSHIFT,
+    // KeyCode::KEY_LEFTALT,
     KeyCode::KEY_ESC,
 ];
 
