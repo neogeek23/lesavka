@@ -28,16 +28,18 @@ install -Dm755 "$SRC/client/target/release/navka-client" "$HOME/.local/bin/navka
 mkdir -p "$HOME/.config/systemd/user"
 cat >"$HOME/.config/systemd/user/navka-client.service" <<'EOF'
 [Unit]
-Description=Navka Client (keyboard/mouse → navka-server)
+Description=Navka Client (keyboard/mouse -> navka-server)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+Type=simple
+ExecStart=/usr/local/bin/navka-client
 Environment=RUST_LOG=debug
 Environment=NAVKA_DEV_MODE=1
 Environment=NAVKA_SERVER_ADDR=http://64.25.10.31:50051
 ExecStart=%h/.local/bin/navka-client
-Restart=on-failure
+Restart=no
 
 [Install]
 WantedBy=default.target
