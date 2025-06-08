@@ -47,10 +47,7 @@ Restart=no
 WantedBy=default.target
 EOF
 
-# 7) (Optional) keep running when no session is active
-loginctl enable-linger "$ORIG_USER"
-
 # 8) Call the *user* instance inside the caller’s session
-sudo -iu "$ORIG_USER" systemctl daemon-reload
-sudo -iu "$ORIG_USER" systemctl enable --now navka-client.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now navka-client.service
 sudo systemctl restart navka-server
