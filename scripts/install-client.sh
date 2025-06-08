@@ -28,12 +28,14 @@ install -Dm755 "$SRC/client/target/release/navka-client" "$HOME/.local/bin/navka
 mkdir -p "$HOME/.config/systemd/user"
 cat >"$HOME/.config/systemd/user/navka-client.service" <<'EOF'
 [Unit]
-Description=Navka Client (keyboard/mouse -> navka-server)
+Description=Navka Client
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
+User=root
+Group=root
 ExecStart=/usr/local/bin/navka-client
 Environment=RUST_LOG=debug
 Environment=NAVKA_DEV_MODE=1
@@ -49,5 +51,6 @@ EOF
 loginctl enable-linger "$ORIG_USER"
 
 # 8) Call the *user* instance inside the caller’s session
-sudo -iu "$ORIG_USER" systemctl --user daemon-reload
-sudo -iu "$ORIG_USER" systemctl --user enable --now navka-client.service
+sudo -iu "$ORIG_USER" systemctl daemon-reload
+sudo -iu "$ORIG_USER" systemctl enable --now navka-client.service
+sudo systemctl restart navka-server
