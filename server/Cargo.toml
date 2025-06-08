@@ -1,14 +1,14 @@
 [package]
-name = "navka-server"
-version = "0.1.0"
-edition = "2024"
+name                    = "navka_server"
+version                 = "0.1.0"
+edition                 = "2024"
 
 [dependencies]
 tokio                   = { version = "1.45", features = ["full", "fs"] }
 tokio-stream            = "0.1"
-tonic                   = { version = "0.11", features = ["transport"] }
+tonic                   = { version = "0.13", features = ["transport"] }
 anyhow                  = "1.0"
-navka-common            = { path = "../common" }
+navka_common            = { path = "../common" }
 tracing                 = { version = "0.1", features = ["std"] }
 tracing-subscriber      = "0.3"
 libc                    = "0.2" 
