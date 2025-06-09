@@ -1,3 +1,5 @@
+// client/tests/integration.rs
+
 #[cfg(test)]
 mod tests {
     use crate::input::keymap::{keycode_to_usage, is_modifier};

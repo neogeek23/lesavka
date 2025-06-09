@@ -1,4 +1,5 @@
-//! main.rs — entry point for navka-client
+// client/src/main.rs
+
 #![forbid(unsafe_code)]
 
 use anyhow::Result;

@@ -1,12 +1,15 @@
+// client/src/app.rs
+
 use anyhow::{Context, Result};
 use tokio::{sync::mpsc, time::Duration, task::JoinHandle};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Request;
 use tracing::{info, warn, error};
 use navka_common::navka::{relay_client::RelayClient, HidReport};
-use crate::input::keyboard::KeyboardAggregator;
+use crate::input::inputs::InputAggregator;
 
 pub struct NavkaClientApp {
+    aggregator: InputAggregator,
     server_addr: String,
     dev_mode: bool,
 }
@@ -18,21 +21,20 @@ impl NavkaClientApp {
             .nth(1)
             .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
+        let mut aggregator = InputAggregator::new();
+        aggregator.init()?;   // discover & grab
         
         Ok(Self {
+            aggregator,
             server_addr: addr,
             dev_mode,
         })
     }
 
     pub async fn run(&mut self) -> Result<()> {
-        // aggregator
-        let mut aggregator = KeyboardAggregator::new(self.make_channel()?);
-        aggregator.init_devices()?;   // discover & grab
-
         // spawn aggregator
         let aggregator_task: JoinHandle<Result<()>> = tokio::spawn(async move {
-            aggregator.run().await
+            self.aggregator.run().await
         });
 
         // dev-mode kill future
@@ -40,7 +42,7 @@ impl NavkaClientApp {
             if self.dev_mode {
                 info!("DEV-mode: will kill itself in 30 s");
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                Err::<(), _>(anyhow::anyhow!("dev-mode timer expired\ngoodbye cruel world..."))
+                Err::<(), _>(anyhow::anyhow!("dev-mode timer expired - goodbye cruel world..."))
             } else {
                 futures::future::pending().await
             }
