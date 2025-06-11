@@ -1,9 +1,9 @@
 // client/src/input/inputs.rs
 
 use anyhow::{bail, Context, Result};
-use evdev::{Device, EventType, KeyCode, RelativeAxisType};
+use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
 use tokio::time::{interval, Duration};
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::input::keyboard::KeyboardAggregator;
 use crate::input::mouse::MouseAggregator;
@@ -15,16 +15,17 @@ use crate::input::microphone::MicrophoneCapture;
 /// spawns specialized aggregator objects, and can also
 /// create stubs for camera/microphone logic if needed.
 pub struct InputAggregator {
-    keyboards: Vec<KeyboardAggregator>,
-    mice:      Vec<MouseAggregator>,
-    // Possibly store camera or mic aggregator as well:
-    camera: Option<CameraCapture>,
-    mic:    Option<MicrophoneCapture>,
+    pub dev_mode:   bool,
+    keyboards:      Vec<KeyboardAggregator>,
+    mice:           Vec<MouseAggregator>,
+    camera:         Option<CameraCapture>,
+    mic:            Option<MicrophoneCapture>,
 }
 
 impl InputAggregator {
-    pub fn new() -> Self {
+    pub fn new(dev_mode: bool) -> Self {
         Self {
+            dev_mode,
             keyboards: Vec::new(),
             mice: Vec::new(),
             camera: None,
@@ -45,9 +46,7 @@ impl InputAggregator {
             let path = entry.path();
 
             // skip anything that isn't "event*"
-            if !path.file_name()
-                .map_or(false, |f| f.to_string_lossy().starts_with("event"))
-            {
+            if !path.file_name().map_or(false, |f| f.to_string_lossy().starts_with("event")) {
                 continue;
             }
 
@@ -60,23 +59,32 @@ impl InputAggregator {
                 }
             };
 
+            // non‑blocking so fetch_events never stalls the whole loop
+            dev.set_nonblocking(true).with_context(|| format!("set_non_blocking {:?}", path))?;
+
             match classify_device(&dev) {
                 DeviceKind::Keyboard => {
-                    dev.grab().with_context(|| format!("grabbing keyboard {:?}", path))?;
+                    dev.grab().with_context(|| format!("grabbing keyboard {path:?}"))?;
                     info!("Grabbed keyboard {:?}", dev.name().unwrap_or("UNKNOWN"));
-                    let kbd_agg = KeyboardAggregator::new(dev);
+
+                    // pass dev_mode to aggregator
+                    let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode);
                     self.keyboards.push(kbd_agg);
                     found_any = true;
+                    continue;
                 }
                 DeviceKind::Mouse => {
-                    dev.grab().with_context(|| format!("grabbing mouse {:?}", path))?;
+                    dev.grab().with_context(|| format!("grabbing mouse {path:?}"))?;
                     info!("Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
+
                     let mouse_agg = MouseAggregator::new(dev);
                     self.mice.push(mouse_agg);
                     found_any = true;
+                    continue;
                 }
                 DeviceKind::Other => {
-                    tracing::debug!("Skipping non-kbd/mouse device: {:?}", dev.name().unwrap_or("UNKNOWN"));
+                    debug!("Skipping non-kbd/mouse device: {:?}", dev.name().unwrap_or("UNKNOWN"));
+                    continue;
                 }
             }
         }
@@ -110,11 +118,17 @@ impl InputAggregator {
     }
 }
 
+#[derive(Debug)]
+struct Classification {
+    keyboard: Option<()>,
+    mouse: Option<()>,
+}
+
 /// The classification function
 fn classify_device(dev: &Device) -> DeviceKind {
     let evbits = dev.supported_events();
 
-    // If it supports typed scancodes => Keyboard
+    // Keyboard logic
     if evbits.contains(EventType::KEY) {
         if let Some(keys) = dev.supported_keys() {
             if keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER) {
@@ -122,12 +136,17 @@ fn classify_device(dev: &Device) -> DeviceKind {
             }
         }
     }
-    // If it supports REL_X / REL_Y => Mouse
-    if evbits.contains(EventType::REL) {
-        if let Some(rel) = dev.supported_relative_axes() {
-            if rel.contains(RelativeAxisType::REL_X) &&
-               rel.contains(RelativeAxisType::REL_Y)
-            {
+
+    // Mouse logic
+    if evbits.contains(EventType::RELATIVE) {
+        if let (Some(rel), Some(keys)) =
+            (dev.supported_relative_axes(), dev.supported_keys())
+        {
+            let has_xy = rel.contains(RelativeAxisCode::REL_X)
+                      && rel.contains(RelativeAxisCode::REL_Y);
+            let has_btn = keys.contains(KeyCode::BTN_LEFT)
+                       || keys.contains(KeyCode::BTN_RIGHT);
+            if has_xy && has_btn {
                 return DeviceKind::Mouse;
             }
         }

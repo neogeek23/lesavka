@@ -1,6 +1,7 @@
 // client/src/input/mouse.rs
 
-use evdev::{Device, InputEvent, EventType, RelativeAxisType};
+use evdev::{Device, InputEvent, EventType, RelativeAxisCode};
+use tracing::error;
 
 /// Aggregator for a single mouse device
 pub struct MouseAggregator {
@@ -20,26 +21,29 @@ impl MouseAggregator {
     }
 
     pub fn process_events(&mut self) {
-        match self.dev.fetch_events() {
-            Ok(events) => {
-                for ev in events {
-                    self.handle_event(ev);
-                }
+        let events_vec: Vec<InputEvent> = match self.dev.fetch_events() {
+            Ok(it) => it.collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                return;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) => {
-                tracing::error!("Mouse device read error: {e}");
+                error!("Mouse device read error: {e}");
+                return;
             }
+        };
+
+        for ev in events_vec {
+            self.handle_event(ev);
         }
     }
 
     fn handle_event(&mut self, ev: InputEvent) {
-        if ev.event_type() == EventType::REL {
-            match ev.code() {
-                x if x == RelativeAxisType::REL_X.0 => {
+        if ev.event_type() == EventType::RELATIVE {
+            match RelativeAxisCode(ev.code()) {
+                RelativeAxisCode::REL_X => {
                     self.dx += ev.value();
                 }
-                y if y == RelativeAxisType::REL_Y.0 => {
+                RelativeAxisCode::REL_Y => {
                     self.dy += ev.value();
                 }
                 _ => {}

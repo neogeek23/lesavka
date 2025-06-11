@@ -2,60 +2,81 @@
 
 use std::collections::HashSet;
 use evdev::{Device, InputEvent, KeyCode, EventType};
-use tracing::warn;
+use tracing::{warn, error, info, debug};
 
-use navka_common::navka::HidReport;
 use crate::input::keymap::{keycode_to_usage, is_modifier};
 
 /// The aggregator logic for a single keyboard device.
 pub struct KeyboardAggregator {
     dev: Device,
+    dev_mode: bool,
     pressed_keys: HashSet<KeyCode>,
 }
 
 impl KeyboardAggregator {
-    pub fn new(dev: Device) -> Self {
+    pub fn new(mut dev: Device, dev_mode: bool) -> Self {
+        let _ = dev.set_nonblocking(true); 
         Self {
             dev,
+            dev_mode,
             pressed_keys: HashSet::new(),
         }
     }
 
     /// Called frequently (e.g. every ~10ms) to fetch + handle events
     pub fn process_events(&mut self) {
-        match self.dev.fetch_events() {
-            Ok(events) => {
-                for ev in events {
-                    self.handle_event(ev);
+        let events: Vec<InputEvent> = {
+            match self.dev.fetch_events() {
+                Ok(it) => it.collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+                Err(e) => {
+                    error!("Keyboard device read error: {e}");
+                    return;
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                // nothing
-            }
-            Err(e) => {
-                tracing::error!("Keyboard device read error: {e}");
-            }
+        };
+
+        if self.dev_mode && !events.is_empty() {
+            info!(
+                "Got {} events from dev: {}",
+                events.len(),
+                self.dev.name().unwrap_or("???")
+            );
         }
-    }
+    
+        for ev in events {
+            self.handle_event(ev);
+        }
+    }        
 
     fn handle_event(&mut self, ev: InputEvent) {
         if ev.event_type() == EventType::KEY {
             let code = KeyCode::new(ev.code());
-            match ev.value() {
-                1 => { self.pressed_keys.insert(code); }
-                0 => { self.pressed_keys.remove(&code); }
-                2 => { /* repeats, if needed */ }
+            let val = ev.value();  // 1 = press, 0 = release, 2 = repeat
+
+            if self.dev_mode {
+                info!(
+                    "Keyboard event: code={:?}, value={}, name={:?}",
+                    code, val, self.dev.name()
+                );
+            }
+
+            match val {
+                1 => {self.pressed_keys.insert(code);}
+                0 => {self.pressed_keys.remove(&code);}
+                2 => {/* repeat */}
                 _ => {}
             }
 
             let report = self.build_report();
             // TODO: send this somewhere (e.g. an mpsc::Sender)
             // For now, just log:
-            tracing::debug!(?report, "Keyboard HID report");
+            debug!(?report, "Keyboard HID report");
             // optional: magic chord
             if self.is_magic_chord() {
                 warn!("Magic chord pressed => exit aggregator??");
                 // Or do something else
+                std::process::exit(0);
             }
         }
     }
@@ -82,8 +103,7 @@ impl KeyboardAggregator {
     }
 
     fn is_magic_chord(&self) -> bool {
-        // example logic
-        self.pressed_keys.contains(&KeyCode::KEY_LEFTCTRL) &&
-        self.pressed_keys.contains(&KeyCode::KEY_ESC)
+        self.pressed_keys.contains(&KeyCode::KEY_LEFTCTRL)
+            && self.pressed_keys.contains(&KeyCode::KEY_ESC)
     }
 }

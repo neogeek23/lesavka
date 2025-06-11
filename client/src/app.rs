@@ -1,7 +1,8 @@
 // client/src/app.rs
 
-use anyhow::{Context, Result};
-use tokio::{sync::mpsc, time::Duration, task::JoinHandle};
+use anyhow::Result;
+use std::time::Duration;
+use tokio::{sync::mpsc, task::JoinHandle};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Request;
 use tracing::{info, warn, error};
@@ -9,7 +10,7 @@ use navka_common::navka::{relay_client::RelayClient, HidReport};
 use crate::input::inputs::InputAggregator;
 
 pub struct NavkaClientApp {
-    aggregator: InputAggregator,
+    aggregator: Option<InputAggregator>,
     server_addr: String,
     dev_mode: bool,
 }
@@ -21,11 +22,11 @@ impl NavkaClientApp {
             .nth(1)
             .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
-        let mut aggregator = InputAggregator::new();
+        let mut aggregator = InputAggregator::new(dev_mode);
         aggregator.init()?;   // discover & grab
-        
+
         Ok(Self {
-            aggregator,
+            aggregator: Some(aggregator),
             server_addr: addr,
             dev_mode,
         })
@@ -33,15 +34,16 @@ impl NavkaClientApp {
 
     pub async fn run(&mut self) -> Result<()> {
         // spawn aggregator
+        let mut aggregator = std::mem::take(&mut self.aggregator).expect("aggregator must exist");
         let aggregator_task: JoinHandle<Result<()>> = tokio::spawn(async move {
-            self.aggregator.run().await
+            aggregator.run().await
         });
 
         // dev-mode kill future
         let suicide_future = async {
             if self.dev_mode {
-                info!("DEV-mode: will kill itself in 30 s");
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                info!("DEV-mode: will kill itself in 30s");
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                 Err::<(), _>(anyhow::anyhow!("dev-mode timer expired - goodbye cruel world..."))
             } else {
                 futures::future::pending().await
@@ -50,16 +52,30 @@ impl NavkaClientApp {
 
         // Combine aggregator + dev + reconnect logic
         tokio::select! {
-            res = aggregator_task => {
-                error!("Aggregator ended: {res:?}");
-                std::process::exit(1);
+            // aggregator finishes
+            agg_res = aggregator_task => {
+                match agg_res {
+                    Ok(Ok(())) => {
+                        error!("Aggregator ended normally, exiting.");
+                        std::process::exit(0);
+                    }
+                    Ok(Err(e)) => {
+                        error!("Aggregator ended with error: {e}");
+                        std::process::exit(1);
+                    }
+                    Err(join_err) => {
+                        error!("Aggregator task panicked or was cancelled: {join_err}");
+                        std::process::exit(1);
+                    }
+                }
             },
+            // dev-mode
             res = suicide_future => {
                 warn!("Dev-mode: {res:?}");
                 std::process::exit(0);
             },
+            // reconnect loop
             _ = self.reconnect_loop() => {
-                // if that loop ends, e.g. user or server
                 warn!("Reconnect loop ended?? We exit");
                 std::process::exit(0);
             }
@@ -70,26 +86,27 @@ impl NavkaClientApp {
     /// and waits for inbound to end. Then tries again, unless aggregator ended.
     async fn reconnect_loop(&self) {
         loop {
-            // dial the server
+            // dial the servers
+            info!("Dialing server at: {}", self.server_addr);
             let mut client = match RelayClient::connect(self.server_addr.clone()).await {
                 Ok(c) => c,
                 Err(e) => {
-                    error!("connect error {e}, sleeping 5s");
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    error!("connect error {e}, sleeping 1s");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
             };
 
             // fresh channel for aggregator => we do this with new (tx, rx)
-            let (tx, rx) = mpsc::channel::<HidReport>(32);
+            let (_tx, rx) = mpsc::channel::<HidReport>(32);
             // aggregator can hold 'tx' by storing in some global or so?
 
             let outbound = ReceiverStream::new(rx);
             let response = match client.stream(Request::new(outbound)).await {
                 Ok(r) => r,
                 Err(e) => {
-                    error!("stream RPC error: {e}, sleeping 5s");
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    error!("stream RPC error: {e}, sleeping 1s");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
             };
@@ -107,15 +124,8 @@ impl NavkaClientApp {
                     }
                 }
             }
-            warn!("Inbound ended. Will try to reconnect in 5s");
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            warn!("Inbound ended. Will try to reconnect in 1s");
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
-    }
-
-    fn make_channel(&self) -> Result<mpsc::Sender<HidReport>> {
-        // aggregator's main channel
-        let (tx, _rx) = mpsc::channel(32);
-        // aggregator would store tx in self
-        Ok(tx)
     }
 }
