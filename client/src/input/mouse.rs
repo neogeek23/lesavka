@@ -6,9 +6,11 @@ use tracing::error;
 /// Aggregator for a single mouse device
 pub struct MouseAggregator {
     dev: Device,
-    dx: i32,
-    dy: i32,
-    // etc
+    tx: Sender<HidReport>,
+    buttons: u8,
+    dx: i8,
+    dy: i8,
+    wheel: i8,
 }
 
 impl MouseAggregator {
@@ -38,18 +40,27 @@ impl MouseAggregator {
     }
 
     fn handle_event(&mut self, ev: InputEvent) {
-        if ev.event_type() == EventType::RELATIVE {
-            match RelativeAxisCode(ev.code()) {
-                RelativeAxisCode::REL_X => {
-                    self.dx += ev.value();
+        match ev.event_type() {
+            EventType::RELATIVE => { /* fill dx/dy/wheel as i8 */ }
+            EventType::KEY => { // buttons are REPORTED as KEYS (BTN_LEFT…)
+                let pressed = ev.value() != 0;
+                match ev.code() {
+                    c if c == KeyCode::BTN_LEFT.0  => self.set_btn(0, pressed),
+                    c if c == KeyCode::BTN_RIGHT.0 => self.set_btn(1, pressed),
+                    c if c == KeyCode::BTN_MIDDLE.0=> self.set_btn(2, pressed),
+                    _ => {}
                 }
-                RelativeAxisCode::REL_Y => {
-                    self.dy += ev.value();
-                }
-                _ => {}
             }
-            tracing::debug!("mouse dx={} dy={}", self.dx, self.dy);
+            _ => {}
         }
-        // etc. Also handle buttons with KEY_B?
+
+        // whenever we changed something, emit:
+        let rep = [self.buttons, self.dx as u8, self.dy as u8, self.wheel as u8];
+        let _ = self.tx.try_send(HidReport {
+            kind: Some(navka_common::navka::hid_report::Kind::MouseReport(rep.to_vec())),
+        });
+        // reset deltas so we send *relative* movement
+        self.dx = 0; self.dy = 0; self.wheel = 0;
     }
+
 }

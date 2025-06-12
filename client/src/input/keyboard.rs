@@ -9,15 +9,17 @@ use crate::input::keymap::{keycode_to_usage, is_modifier};
 /// The aggregator logic for a single keyboard device.
 pub struct KeyboardAggregator {
     dev: Device,
+    tx: Sender<HidReport>,
     dev_mode: bool,
     pressed_keys: HashSet<KeyCode>,
 }
 
 impl KeyboardAggregator {
-    pub fn new(mut dev: Device, dev_mode: bool) -> Self {
+    pub fn new(dev: Device, dev_mode: bool, tx: Sender<HidReport>) -> Self {
         let _ = dev.set_nonblocking(true); 
         Self {
             dev,
+            tx: Sender<HidReport>,
             dev_mode,
             pressed_keys: HashSet::new(),
         }
@@ -101,6 +103,10 @@ impl KeyboardAggregator {
         }
         bytes
     }
+
+    let _ = self.tx.try_send(HidReport {
+        kind: Some(navka_common::navka::hid_report::Kind::KeyboardReport(report.to_vec())),
+    });
 
     fn is_magic_chord(&self) -> bool {
         self.pressed_keys.contains(&KeyCode::KEY_LEFTCTRL)

@@ -13,9 +13,19 @@ use navka_common::navka::{
 };
 
 struct Handler {
-    /// shared async handle to /dev/hidg0
-    hid: Arc<tokio::sync::Mutex<tokio::fs::File>>,
+    kb: Arc<Mutex<File>>,
+    ms: Arc<Mutex<File>>,
 }
+
+let kb = OpenOptions::new().write(true).read(true)
+    .custom_flags(libc::O_NONBLOCK)
+    .open("/dev/hidg0").await?;
+let ms = OpenOptions::new().write(true).read(true)
+    .custom_flags(libc::O_NONBLOCK)
+    .open("/dev/hidg1").await?;
+
+let handler = Handler { kb: Arc::new(Mutex::new(kb)),
+                        ms: Arc::new(Mutex::new(ms)) };
 
 #[tonic::async_trait]
 impl Relay for Handler {
@@ -32,16 +42,21 @@ impl Relay for Handler {
 
         tokio::spawn(async move {
             while let Some(msg) = in_stream.next().await.transpose()? {
-                let data = msg.data.get(..8).ok_or_else(|| Status::invalid_argument("short"))?;
-                {
-                    let mut f = hid.lock().await;
-                    if let Err(e) = f.write_all(data).await {
-                        error!("USB write failed: {e}");
-                        return Err(Status::internal(e.to_string()));
+                match msg.kind {
+                    Some(navka::hid_report::Kind::KeyboardReport(ref v)) if v.len() == 8 => {
+                        let mut f = kb.lock().await;
+                        f.write_all(v).await?;
                     }
-                    f.flush().await.ok();
+                    Some(navka::hid_report::Kind::MouseReport(ref v)) if v.len() == 4 => {
+                        let mut f = ms.lock().await;
+                        f.write_all(v).await?;
+                    }
+                    _ => {
+                        error!("bad packet len={}", msg.data.len());
+                        continue;
+                    }
                 }
-                info!(bytes=?data, len=data.len(), "HID report received");
+                info!("HID report forwarded");
                 let _ = tx.send(Ok(msg)).await;
             }
             Ok::<_, Status>(())

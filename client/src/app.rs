@@ -98,8 +98,8 @@ impl NavkaClientApp {
             };
 
             // fresh channel for aggregator => we do this with new (tx, rx)
-            let (_tx, rx) = mpsc::channel::<HidReport>(32);
-            // aggregator can hold 'tx' by storing in some global or so?
+            let (tx, rx) = mpsc::channel::<HidReport>(64);
+            let mut aggregator = InputAggregator::new(dev_mode, tx.clone());
 
             let outbound = ReceiverStream::new(rx);
             let response = match client.stream(Request::new(outbound)).await {
