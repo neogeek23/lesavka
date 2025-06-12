@@ -43,8 +43,8 @@ impl Relay for Handler {
                     }
                     _ => {
                         let bad_len = match &msg.kind {
-                            Some(navka::hid_report::Kind::KeyboardReport(v)) => v.len(),
-                            Some(navka::hid_report::Kind::MouseReport(v))    => v.len(),
+                            Some(hid_report::Kind::KeyboardReport(v)) => v.len(),
+                            Some(hid_report::Kind::MouseReport(v))    => v.len(),
                             _                                                => 0,
                         };
                         error!("bad {:?} packet len={}", msg.kind, bad_len); 
