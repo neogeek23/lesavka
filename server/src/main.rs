@@ -17,16 +17,6 @@ struct Handler {
     ms: Arc<Mutex<File>>,
 }
 
-let kb = OpenOptions::new().write(true).read(true)
-    .custom_flags(libc::O_NONBLOCK)
-    .open("/dev/hidg0").await?;
-let ms = OpenOptions::new().write(true).read(true)
-    .custom_flags(libc::O_NONBLOCK)
-    .open("/dev/hidg1").await?;
-
-let handler = Handler { kb: Arc::new(Mutex::new(kb)),
-                        ms: Arc::new(Mutex::new(ms)) };
-
 #[tonic::async_trait]
 impl Relay for Handler {
     type StreamStream =
