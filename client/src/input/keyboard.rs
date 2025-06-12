@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 use evdev::{Device, InputEvent, KeyCode, EventType};
+use tokio::sync::mpsc::Sender;
 use tracing::{warn, error, info, debug};
+use navka_common::navka::HidReport;
 
 use crate::input::keymap::{keycode_to_usage, is_modifier};
 
@@ -19,7 +21,7 @@ impl KeyboardAggregator {
         let _ = dev.set_nonblocking(true); 
         Self {
             dev,
-            tx: Sender<HidReport>,
+            tx,
             dev_mode,
             pressed_keys: HashSet::new(),
         }
@@ -74,6 +76,7 @@ impl KeyboardAggregator {
             // TODO: send this somewhere (e.g. an mpsc::Sender)
             // For now, just log:
             debug!(?report, "Keyboard HID report");
+            self.send_report(report);
             // optional: magic chord
             if self.is_magic_chord() {
                 warn!("Magic chord pressed => exit aggregator??");
@@ -104,9 +107,13 @@ impl KeyboardAggregator {
         bytes
     }
 
-    let _ = self.tx.try_send(HidReport {
-        kind: Some(navka_common::navka::hid_report::Kind::KeyboardReport(report.to_vec())),
-    });
+    fn send_report(&self, report: [u8; 8]) {
+        let _ = self.tx.try_send(HidReport {
+            kind: Some(navka_common::navka::hid_report::Kind::KeyboardReport(
+                report.to_vec(),
+            )),
+        });
+    }
 
     fn is_magic_chord(&self) -> bool {
         self.pressed_keys.contains(&KeyCode::KEY_LEFTCTRL)

@@ -1,7 +1,9 @@
 // client/src/input/mouse.rs
 
-use evdev::{Device, InputEvent, EventType, RelativeAxisCode};
-use tracing::error;
+use evdev::{Device, InputEvent, EventType, KeyCode, RelativeAxisCode};
+use tokio::sync::mpsc::Sender;
+use tracing::{error, debug};
+use navka_common::navka::HidReport;
 
 /// Aggregator for a single mouse device
 pub struct MouseAggregator {
@@ -14,11 +16,23 @@ pub struct MouseAggregator {
 }
 
 impl MouseAggregator {
-    pub fn new(dev: Device) -> Self {
+    pub fn new(dev: Device, tx: Sender<HidReport>) -> Self {
         Self {
             dev,
+            tx,
+            buttons: 0,
             dx: 0,
             dy: 0,
+            wheel: 0,
+        }
+    }
+
+    /// helper to set or clear a mouse button bit
+    fn set_btn(&mut self, idx: usize, pressed: bool) {
+        if pressed {
+            self.buttons |= 1 << idx;
+        } else {
+            self.buttons &= !(1 << idx);
         }
     }
 

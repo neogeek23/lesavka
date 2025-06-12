@@ -22,7 +22,8 @@ impl NavkaClientApp {
             .nth(1)
             .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
-        let mut aggregator = InputAggregator::new(dev_mode);
+        let (tx, _rx) = mpsc::channel::<HidReport>(64);
+        let mut aggregator = InputAggregator::new(dev_mode, tx);
         aggregator.init()?;   // discover & grab
 
         Ok(Self {
@@ -99,8 +100,8 @@ impl NavkaClientApp {
 
             // fresh channel for aggregator => we do this with new (tx, rx)
             let (tx, rx) = mpsc::channel::<HidReport>(64);
-            let mut aggregator = InputAggregator::new(dev_mode, tx.clone());
-
+            let _unused = InputAggregator::new(self.dev_mode, tx.clone()); // TODO: wire this up properly
+            
             let outbound = ReceiverStream::new(rx);
             let response = match client.stream(Request::new(outbound)).await {
                 Ok(r) => r,
@@ -116,7 +117,7 @@ impl NavkaClientApp {
             while let Some(res) = inbound.message().await.transpose() {
                 match res {
                     Ok(report) => {
-                        tracing::debug!(?report.data, "server inbound");
+                        tracing::debug!(?report.kind, "server inbound");
                     },
                     Err(e) => {
                         error!("Inbound error: {e}");
