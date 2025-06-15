@@ -1,4 +1,5 @@
 //! navka-server — receive HidReport and write to /dev/hidg0
+// main.rs
 #![forbid(unsafe_code)]
 
 use std::{pin::Pin, sync::Arc};

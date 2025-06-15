@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Proven Pi-5 configfs gadget: HID keyboard+mouse + stereo UAC2
-# Still need Web Cam Support
+# navka-core.sh - background stealth daemon to present gadget as usb hub of genuine devices
+# Proven Pi-5 configfs gadget: HID keyboard+mouse
+# Still need Web Cam Support + stereo UAC2
 
 # navka-core – one-shot gadget bring-up for Pi-5 / Arch-ARM
 set -euo pipefail
@@ -23,7 +24,7 @@ if [[ -d $G ]]; then
   sleep 0.2
   find "$G/configs" -type l -delete 2>/dev/null || true
   rm -rf "$G/functions"/* 2>/dev/null || true
-  rmdir "$G" || true
+  sudo rmdir "$G" || true
 fi
 
 # 5) Create gadget (boot-keyboard + UAC2 mic/spkr, 500 mA max)

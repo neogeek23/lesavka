@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# install-server.sh - install and setup all server related apps and environments
 set -euo pipefail
 ORIG_USER=${SUDO_USER:-$(id -un)}
 
