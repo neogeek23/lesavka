@@ -28,6 +28,7 @@ impl Relay for Handler {
         &self,
         request: Request<tonic::Streaming<HidReport>>,
     ) -> Result<Response<Self::StreamStream>, Status> {
+        info!("▶️  new client stream from {:?}", request.remote_addr());
         let mut in_stream = request.into_inner();
         let kb = self.kb.clone();
         let ms = self.ms.clone();
@@ -35,6 +36,7 @@ impl Relay for Handler {
 
         tokio::spawn(async move {
             while let Some(msg) = in_stream.next().await.transpose()? {
+                info!("📥 packet received");
                 match msg.kind {
                     Some(hid_report::Kind::KeyboardReport(ref v)) if v.len() == 8 => {
                         kb.lock().await.write_all(v).await?;

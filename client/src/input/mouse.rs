@@ -76,10 +76,8 @@ impl MouseAggregator {
         }
 
         // whenever we changed something, emit:
-        let rep = [self.buttons, self.dx as u8, self.dy as u8, self.wheel as u8];
-        let _ = self.tx.send(HidReport {
-            kind: Some(hid_report::Kind::MouseReport(rep.to_vec())),
-        });
+        let report = [self.buttons, self.dx as u8, self.dy as u8, self.wheel as u8];
+        self.send_report(report);
 
         // reset deltas so we send *relative* movement
         self.dx = 0;
@@ -87,4 +85,19 @@ impl MouseAggregator {
         self.wheel = 0;
     }
 
+    fn send_report(&self, report: [u8; 4]) {
+        let msg = HidReport {
+            kind: Some(hid_report::Kind::MouseReport(report.to_vec())),
+        };
+
+        match self.tx.try_send(msg.clone()) {
+            Ok(n) => {
+                tracing::trace!("queued → {} receiver(s)", n);
+            }
+            Err(e) => {
+                tracing::warn!("try_send dropped report ({e}); falling back to send()");
+                let _ = self.tx.send(msg);
+            }
+        }
+    }
 }
