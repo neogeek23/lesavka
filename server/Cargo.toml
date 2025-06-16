@@ -10,5 +10,5 @@ tonic                   = { version = "0.13", features = ["transport"] }
 anyhow                  = "1.0"
 navka_common            = { path = "../common" }
 tracing                 = { version = "0.1", features = ["std"] }
-tracing-subscriber      = "0.3"
+tracing-subscriber      = { version = "0.3", features = ["env-filter", "fmt"] }
 libc                    = "0.2" 

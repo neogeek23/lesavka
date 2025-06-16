@@ -49,7 +49,7 @@ impl Relay for Handler {
                     }
                     _ => {
                         error!(?msg.kind, "⚠️  malformed packet");
-                        let bad_len = match &msg.kind {
+                        let _bad_len = match &msg.kind {
                             Some(hid_report::Kind::KeyboardReport(v)) => v.len(),
                             Some(hid_report::Kind::MouseReport(v))    => v.len(),
                             _                                                => 0,
@@ -70,8 +70,7 @@ impl Relay for Handler {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-    .with_env_filter(
+    fmt().with_env_filter(
         // honour RUST_LOG but fall back to very chatty defaults
         EnvFilter::try_from_default_env().unwrap_or_else(|_| {
             EnvFilter::new(
