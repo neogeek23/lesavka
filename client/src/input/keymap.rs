@@ -5,7 +5,7 @@ use evdev::KeyCode;
 /// Return Some(usage) if we have a known mapping from evdev::KeyCode -> HID usage code
 pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
     match key {
-        // Letters
+        // --- Letters ------------------------------------------------------
         KeyCode::KEY_A => Some(0x04),
         KeyCode::KEY_B => Some(0x05),
         KeyCode::KEY_C => Some(0x06),
@@ -33,7 +33,7 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_Y => Some(0x1C),
         KeyCode::KEY_Z => Some(0x1D),
 
-        // Number row
+        // --- Number row ---------------------------------------------------
         KeyCode::KEY_1 => Some(0x1E),
         KeyCode::KEY_2 => Some(0x1F),
         KeyCode::KEY_3 => Some(0x20),
@@ -45,7 +45,7 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_9 => Some(0x26),
         KeyCode::KEY_0 => Some(0x27),
 
-        // Common punctuation
+        // --- Common punctuation -------------------------------------------
         KeyCode::KEY_ENTER => Some(0x28),
         KeyCode::KEY_ESC => Some(0x29),
         KeyCode::KEY_BACKSPACE => Some(0x2A),
@@ -63,7 +63,42 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_DOT => Some(0x37),
         KeyCode::KEY_SLASH => Some(0x38),
 
-        // Function keys
+        // --- Navigation / editing cluster ---------------------------------
+        KeyCode::KEY_SYSRQ        => Some(0x46),   // Print‑Screen
+        KeyCode::KEY_SCROLLLOCK   => Some(0x47),
+        KeyCode::KEY_PAUSE        => Some(0x48),
+        KeyCode::KEY_INSERT       => Some(0x49),
+        KeyCode::KEY_HOME         => Some(0x4A),
+        KeyCode::KEY_PAGEUP       => Some(0x4B),
+        KeyCode::KEY_DELETE       => Some(0x4C),
+        KeyCode::KEY_END          => Some(0x4D),
+        KeyCode::KEY_PAGEDOWN     => Some(0x4E),
+        KeyCode::KEY_RIGHT        => Some(0x4F),
+        KeyCode::KEY_LEFT         => Some(0x50),
+        KeyCode::KEY_DOWN         => Some(0x51),
+        KeyCode::KEY_UP           => Some(0x52),
+
+        // --- Keypad / Num‑lock block --------------------------------------
+        KeyCode::KEY_NUMLOCK      => Some(0x53),
+        KeyCode::KEY_KPSLASH      => Some(0x54),
+        KeyCode::KEY_KPASTERISK   => Some(0x55),
+        KeyCode::KEY_KPMINUS      => Some(0x56),
+        KeyCode::KEY_KPPLUS       => Some(0x57),
+        KeyCode::KEY_KPENTER      => Some(0x58),
+        KeyCode::KEY_KP1          => Some(0x59),
+        KeyCode::KEY_KP2          => Some(0x5A),
+        KeyCode::KEY_KP3          => Some(0x5B),
+        KeyCode::KEY_KP4          => Some(0x5C),
+        KeyCode::KEY_KP5          => Some(0x5D),
+        KeyCode::KEY_KP6          => Some(0x5E),
+        KeyCode::KEY_KP7          => Some(0x5F),
+        KeyCode::KEY_KP8          => Some(0x60),
+        KeyCode::KEY_KP9          => Some(0x61),
+        KeyCode::KEY_KP0          => Some(0x62),
+        KeyCode::KEY_KPDOT        => Some(0x63),
+        KeyCode::KEY_KPEQUAL      => Some(0x67),
+
+        // --- Function keys ------------------------------------------------
         KeyCode::KEY_CAPSLOCK => Some(0x39),
         KeyCode::KEY_F1 => Some(0x3A),
         KeyCode::KEY_F2 => Some(0x3B),
@@ -78,6 +113,10 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_F11 => Some(0x44),
         KeyCode::KEY_F12 => Some(0x45),
 
+        // --- Misc ---------------------------------------------------------
+        KeyCode::KEY_102ND        => Some(0x64),   // “<>” on ISO boards
+        KeyCode::KEY_MENU         => Some(0x65),   // Application / Compose
+        
         // We'll handle modifiers (ctrl, shift, alt, meta) in `is_modifier()`
         _ => None,
     }

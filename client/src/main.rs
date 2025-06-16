@@ -4,56 +4,65 @@
 
 use anyhow::Result;
 use navka_client::NavkaClientApp;
-use std::env;
-use std::fs::OpenOptions;
-use tracing_subscriber::fmt;
-use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt;
-use tracing_subscriber::{fmt, EnvFilter};
+use std::{env, fs::OpenOptions, path::Path};
+use tracing_appender::non_blocking;
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-    .with_env_filter(
-        // honour RUST_LOG but fall back to very chatty defaults
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-            EnvFilter::new(
-                "navka_client=trace,\
-                 navka_server=trace,\
-                 tonic=debug,\
-                 h2=debug,\
-                 tower=debug",
-            )
-        }),
-    )
-    .with_target(true)
-    .with_thread_ids(true)
-    .with_file(true)
-    .init();
+    /*------------- common filter & stderr layer ------------------------*/
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        EnvFilter::new(
+            "navka_client=trace,\
+             navka_server=trace,\
+             tonic=debug,\
+             h2=debug,\
+             tower=debug",
+        )
+    });
+
+    let stderr_layer = fmt::layer()
+        .with_target(true)
+        .with_thread_ids(true)
+        .with_file(true);
 
     let dev_mode = env::var("NAVKA_DEV_MODE").is_ok();
+    let mut _guard: Option<WorkerGuard> = None;          // keep guard alive
 
+    /*------------- subscriber setup -----------------------------------*/
     if dev_mode {
+        let log_path = Path::new("/tmp").join("navka-client.log");
+
+        // file → non‑blocking writer (+ guard)
         let file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open("/tmp/navka-client.log")?;
+            .open(&log_path)?;
+        let (file_writer, guard) = non_blocking(file);
+        _guard = Some(guard);
 
-        let subscriber = tracing_subscriber::registry()
-            .with(fmt::layer())
-            .with(
-                fmt::layer()
-                    .with_writer(file)
-                    .with_ansi(false)
-                    .with_target(true)
-                    .with_level(true),
-            );
+        let file_layer = fmt::layer()
+            .with_writer(file_writer)
+            .with_ansi(false)
+            .with_target(true)
+            .with_level(true);
 
-        tracing::subscriber::set_global_default(subscriber)?;
-        tracing::info!("navka-client starting in dev mode: logs -> /tmp/navka-client.log");
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(stderr_layer)
+            .with(file_layer)
+            .init();
+
+        tracing::info!("navka-client running in DEV mode → {}", log_path.display());
     } else {
-        tracing_subscriber::fmt::init();
+        tracing_subscriber::registry()
+            .with(env_filter)
+            .with(stderr_layer)
+            .init();
     }
 
+    /*------------- run the actual application -------------------------*/
     let mut app = NavkaClientApp::new()?;
     app.run().await
 }

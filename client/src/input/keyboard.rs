@@ -5,8 +5,7 @@ use evdev::{Device, InputEvent, KeyCode, EventType};
 use tokio::sync::broadcast::Sender;
 use tracing::{warn, error, info, debug};
 
-use navka_common::navka::HidReport;
-use navka_common::navka::hid_report::Kind;
+use navka_common::navka::{HidReport, hid_report};
 
 use crate::input::keymap::{keycode_to_usage, is_modifier};
 
@@ -29,31 +28,44 @@ impl KeyboardAggregator {
         }
     }
 
+    #[inline]
+    fn dev_log(&self, record: impl FnOnce()) {
+        if self.dev_mode {
+            record();
+        }
+    }
+
     /// Called frequently (e.g. every ~10ms) to fetch + handle events
     pub fn process_events(&mut self) {
-        let events: Vec<InputEvent> = {
-            match self.dev.fetch_events() {
-                Ok(it) => it.collect(),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-                Err(e) => {
+        // Fetch once.  Any borrow of `self.dev` ends right here.
+        let events: Vec<InputEvent> = match self.dev.fetch_events() {
+            Ok(iter) => iter.collect(),
+    
+            // Would-block → nothing new
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+    
+            // Any other error → log without touching `self.dev`
+            Err(e) => {
+                if self.dev_mode {
                     error!("Keyboard device read error: {e}");
-                    return;
                 }
+                return;
             }
         };
-
+    
+        // Safe: no mutable borrow is active now
         if self.dev_mode && !events.is_empty() {
-            info!(
+            self.dev_log(|| info!(
                 "Got {} events from dev: {}",
                 events.len(),
                 self.dev.name().unwrap_or("???")
-            );
+            ));
         }
     
         for ev in events {
             self.handle_event(ev);
         }
-    }        
+    }   
 
     fn handle_event(&mut self, ev: InputEvent) {
         if ev.event_type() == EventType::KEY {
@@ -61,10 +73,10 @@ impl KeyboardAggregator {
             let val = ev.value();  // 1 = press, 0 = release, 2 = repeat
 
             if self.dev_mode {
-                info!(
+                self.dev_log(|| info!(
                     "Keyboard event: code={:?}, value={}, name={:?}",
                     code, val, self.dev.name()
-                );
+                ));
             }
 
             match val {
@@ -77,12 +89,10 @@ impl KeyboardAggregator {
             let report = self.build_report();
             // TODO: send this somewhere (e.g. an mpsc::Sender)
             // For now, just log:
-            debug!(?report, "Keyboard HID report");
+            self.dev_log(|| debug!(?report, "Keyboard HID report"));
             self.send_report(report);
-            // optional: magic chord
             if self.is_magic_chord() {
-                warn!("Magic chord pressed => exit aggregator??");
-                // Or do something else
+                self.dev_log(|| warn!("Magic chord pressed => AVADA KEDAVA!!!"));
                 std::process::exit(0);
             }
         }
@@ -116,10 +126,10 @@ impl KeyboardAggregator {
 
         match self.tx.send(msg.clone()) {
             Ok(n) => {
-                info!("📤 sent HID report → {n} subscriber(s)");
+                self.dev_log(|| info!("📤 sent HID report → {n} subscriber(s)"));
             }
             Err(e) => {
-                tracing::warn!("❌ send failed: {e}");
+                self.dev_log(|| warn!("❌ send failed: {e}"));
                 let _ = self.tx.send(msg);
             }
         }

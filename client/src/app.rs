@@ -1,11 +1,9 @@
 // client/src/app.rs
 #![forbid(unsafe_code)]
 use anyhow::Result;
-use futures::{FutureExt, StreamExt};
 use std::time::Duration;
-use tokio::{sync::mpsc, sync::broadcast, task::JoinHandle};
-use tokio_stream::StreamExt as _;
-use tokio_stream::wrappers::{ReceiverStream, BroadcastStream};
+use tokio::{sync::broadcast, task::JoinHandle};
+use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::Request;
 use tracing::{info, warn, error, debug};
 
@@ -21,6 +19,7 @@ pub struct NavkaClientApp {
 
 impl NavkaClientApp {
     pub fn new() -> Result<Self> {
+        info!("Creating navka-client app!");
         let dev_mode = std::env::var("NAVKA_DEV_MODE").is_ok();
         let addr = std::env::args()
             .nth(1)
@@ -40,6 +39,7 @@ impl NavkaClientApp {
     }
 
     pub async fn run(&mut self) -> Result<()> {
+        info!("Running navka-client app!");
         // spawn aggregator
         let mut aggregator = std::mem::take(&mut self.aggregator).expect("aggregator must exist");
         let aggregator_task: JoinHandle<Result<()>> = tokio::spawn(async move {
@@ -105,8 +105,7 @@ impl NavkaClientApp {
             };
 
             // fresh reader over the *same* broadcast channel
-            let mut rx = self.tx.subscribe();
-            let outbound = BroadcastStream::new(rx.clone()).filter_map(|r| async { r.ok() });
+            let outbound = BroadcastStream::new(self.tx.subscribe()).filter_map(|r| r.ok());
 
             info!("🛫 spawning stream()");
             let response = match client.stream(Request::new(outbound)).await {

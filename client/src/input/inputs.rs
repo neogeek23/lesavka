@@ -84,7 +84,7 @@ impl InputAggregator {
                     info!("Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
 
                     // let mouse_agg = MouseAggregator::new(dev);np
-                    let mouse_agg = MouseAggregator::new(dev, self.tx.clone());
+                    let mouse_agg = MouseAggregator::new(dev, self.dev_mode, self.tx.clone());
                     self.mice.push(mouse_agg);
                     found_any = true;
                     continue;
