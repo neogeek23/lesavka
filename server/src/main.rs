@@ -99,7 +99,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fmt()
+fmt!()
     .with_env_filter(
         // honour RUST_LOG but fall back to very chatty defaults
         EnvFilter::try_from_default_env()
