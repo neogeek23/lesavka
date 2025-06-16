@@ -8,6 +8,7 @@ use std::env;
 use std::fs::OpenOptions;
 use tracing_subscriber::fmt;
 use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt;
+use tracing_subscriber::{fmt, EnvFilter};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -38,3 +39,20 @@ async fn main() -> Result<()> {
     let mut app = NavkaClientApp::new()?;
     app.run().await
 }
+
+fmt()
+    .with_env_filter(
+        // honour RUST_LOG but fall back to very chatty defaults
+        EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| EnvFilter::new(
+                // component‑level granularity
+                "navka_client=trace,\
+                 navka_server=trace,\
+                 tonic=debug,\
+                 h2=debug,\
+                 tower=debug"))
+    )
+    .with_target(true)           // show module path
+    .with_thread_ids(true)
+    .with_file(true)
+    .init();

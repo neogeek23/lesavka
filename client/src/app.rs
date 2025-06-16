@@ -7,7 +7,7 @@ use tokio::{sync::mpsc, sync::broadcast, task::JoinHandle};
 use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::{ReceiverStream, BroadcastStream};
 use tonic::Request;
-use tracing::{info, warn, error};
+use tracing::{info, warn, error, debug};
 
 use navka_common::navka::{relay_client::RelayClient, HidReport};
 use crate::input::inputs::InputAggregator;
@@ -94,7 +94,7 @@ impl NavkaClientApp {
     async fn reconnect_loop(&self) {
         loop {
             // dial the servers
-            info!("Dialing server at: {}", self.server_addr);
+            info!("📞 dialling {}", self.server_addr);
             let mut client = match RelayClient::connect(self.server_addr.clone()).await {
                 Ok(c) => c,
                 Err(e) => {
@@ -105,9 +105,12 @@ impl NavkaClientApp {
             };
 
             // fresh reader over the *same* broadcast channel
-            let outbound = BroadcastStream::new(self.tx.subscribe()).filter_map(|r| async { r.ok() });
+            let mut rx = self.tx.subscribe();
+            let outbound = BroadcastStream::new(rx.clone()).filter_map(|r| async { r.ok() });
+
+            info!("🛫 spawning stream()");
             let response = match client.stream(Request::new(outbound)).await {
-                Ok(r) => r,
+                Ok(r) => { info!("✅ stream established"); r },
                 Err(e) => {
                     error!("stream RPC error: {e}, sleeping 1s");
                     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -119,7 +122,7 @@ impl NavkaClientApp {
             while let Some(res) = inbound.message().await.transpose() {
                 match res {
                     Ok(report) => {
-                        tracing::debug!(?report.kind, "server inbound");
+                        debug!(?report.kind, "↩️  echo from server");
                     },
                     Err(e) => {
                         error!("Inbound error: {e}");
@@ -127,7 +130,7 @@ impl NavkaClientApp {
                     }
                 }
             }
-            warn!("Diconnected. Inbound ended. Will try to reconnect in 1s");
+            warn!("🔌 disconnected – retrying in 1 s");
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }

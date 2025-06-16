@@ -115,10 +115,10 @@ impl KeyboardAggregator {
 
         match self.tx.try_send(msg.clone()) {
             Ok(n) => {
-                tracing::trace!("queued → {} receiver(s)", n);
+                info!("📤 sent HID report → {n} subscriber(s)");
             }
             Err(e) => {
-                tracing::warn!("try_send dropped report ({e}); falling back to send()");
+                tracing::warn!("❌ try_send failed: {e}");
                 let _ = self.tx.send(msg);
             }
         }

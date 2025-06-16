@@ -7,6 +7,7 @@ use tokio::{fs::{File, OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream, Stream, StreamExt};
 use tonic::{transport::Server, Request, Response, Status};
 use tracing::{info, error};
+use tracing_subscriber::{fmt, EnvFilter};
 
 use navka_common::navka::{
     relay_server::{Relay, RelayServer},
@@ -40,23 +41,26 @@ impl Relay for Handler {
                 match msg.kind {
                     Some(hid_report::Kind::KeyboardReport(ref v)) if v.len() == 8 => {
                         kb.lock().await.write_all(v).await?;
+                        trace!("  └─ wrote 8 B to /dev/hidg0");
                     }
                     Some(hid_report::Kind::MouseReport(ref v)) if v.len() == 4 => {
                         ms.lock().await.write_all(v).await?;
+                        trace!("  └─ wrote 4 B to /dev/hidg1");
                     }
                     _ => {
+                        error!(?msg.kind, "⚠️  malformed packet");
                         let bad_len = match &msg.kind {
                             Some(hid_report::Kind::KeyboardReport(v)) => v.len(),
                             Some(hid_report::Kind::MouseReport(v))    => v.len(),
                             _                                                => 0,
                         };
-                        error!("bad {:?} packet len={}", msg.kind, bad_len); 
                         continue;
                     }
                 }
                 info!("HID report forwarded");
                 let _ = tx.send(Ok(msg)).await;
             }
+            info!("🔚 client stream closed");
             Ok::<_, Status>(())
         });
 
@@ -94,3 +98,20 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     Ok(())
 }
+
+fmt()
+    .with_env_filter(
+        // honour RUST_LOG but fall back to very chatty defaults
+        EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| EnvFilter::new(
+                // component‑level granularity
+                "navka_client=trace,\
+                 navka_server=trace,\
+                 tonic=debug,\
+                 h2=debug,\
+                 tower=debug"))
+    )
+    .with_target(true)           // show module path
+    .with_thread_ids(true)
+    .with_file(true)
+    .init();
