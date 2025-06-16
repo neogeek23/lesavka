@@ -6,6 +6,7 @@ use tokio::sync::broadcast::Sender;
 use tracing::{warn, error, info, debug};
 
 use navka_common::navka::HidReport;
+use navka_common::navka::hid_report::Kind;
 
 use crate::input::keymap::{keycode_to_usage, is_modifier};
 
@@ -113,12 +114,12 @@ impl KeyboardAggregator {
             kind: Some(hid_report::Kind::KeyboardReport(report.to_vec())),
         };
 
-        match self.tx.try_send(msg.clone()) {
+        match self.tx.send(msg.clone()) {
             Ok(n) => {
                 info!("📤 sent HID report → {n} subscriber(s)");
             }
             Err(e) => {
-                tracing::warn!("❌ try_send failed: {e}");
+                tracing::warn!("❌ send failed: {e}");
                 let _ = self.tx.send(msg);
             }
         }

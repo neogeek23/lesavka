@@ -40,7 +40,7 @@ async fn main() -> Result<()> {
     app.run().await
 }
 
-fmt()
+fmt!()
     .with_env_filter(
         // honour RUST_LOG but fall back to very chatty defaults
         EnvFilter::try_from_default_env()

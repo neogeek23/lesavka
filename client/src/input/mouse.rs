@@ -3,7 +3,9 @@
 use evdev::{Device, InputEvent, EventType, KeyCode, RelativeAxisCode};
 use tokio::sync::broadcast::Sender;
 use tracing::{error, debug};
+
 use navka_common::navka::HidReport;
+use navka_common::navka::hid_report::Kind;
 
 /// Aggregator for a single mouse device
 pub struct MouseAggregator {
@@ -90,12 +92,12 @@ impl MouseAggregator {
             kind: Some(hid_report::Kind::MouseReport(report.to_vec())),
         };
 
-        match self.tx.try_send(msg.clone()) {
+        match self.tx.send(msg.clone()) {
             Ok(n) => {
                 tracing::trace!("queued → {} receiver(s)", n);
             }
             Err(e) => {
-                tracing::warn!("try_send dropped report ({e}); falling back to send()");
+                tracing::warn!("send dropped report ({e}); falling back to send()");
                 let _ = self.tx.send(msg);
             }
         }
