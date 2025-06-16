@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 use evdev::{Device, InputEvent, KeyCode, EventType};
-use tokio::sync::mpsc::Sender;
+use tokio::sync::broadcast::Sender;
 use tracing::{warn, error, info, debug};
+
 use navka_common::navka::HidReport;
 
 use crate::input::keymap::{keycode_to_usage, is_modifier};
@@ -108,10 +109,8 @@ impl KeyboardAggregator {
     }
 
     fn send_report(&self, report: [u8; 8]) {
-        let _ = self.tx.try_send(HidReport {
-            kind: Some(navka_common::navka::hid_report::Kind::KeyboardReport(
-                report.to_vec(),
-            )),
+        let _ = self.tx.send(HidReport {
+            kind: Some(hid_report::Kind::KeyboardReport(report.to_vec())),
         });
     }
 

@@ -1,11 +1,14 @@
 // client/src/app.rs
-
+#![forbid(unsafe_code)]
 use anyhow::Result;
+use futures::{FutureExt, StreamExt};
 use std::time::Duration;
 use tokio::{sync::mpsc, sync::broadcast, task::JoinHandle};
+use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::{ReceiverStream, BroadcastStream};
 use tonic::Request;
 use tracing::{info, warn, error};
+
 use navka_common::navka::{relay_client::RelayClient, HidReport};
 use crate::input::inputs::InputAggregator;
 
@@ -13,6 +16,7 @@ pub struct NavkaClientApp {
     aggregator: Option<InputAggregator>,
     server_addr: String,
     dev_mode: bool,
+    tx: broadcast::Sender<HidReport>,
 }
 
 impl NavkaClientApp {
@@ -22,14 +26,16 @@ impl NavkaClientApp {
             .nth(1)
             .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
-        let (tx, _rx) = mpsc::channel::<HidReport>(64);
-        let mut aggregator = InputAggregator::new(dev_mode, tx);
+
+        let (tx, _) = broadcast::channel::<HidReport>(128);
+        let mut aggregator = InputAggregator::new(dev_mode, tx.clone());
         aggregator.init()?;   // discover & grab
 
         Ok(Self {
             aggregator: Some(aggregator),
             server_addr: addr,
             dev_mode,
+            tx,
         })
     }
 
@@ -44,7 +50,7 @@ impl NavkaClientApp {
         let suicide_future = async {
             if self.dev_mode {
                 info!("DEV-mode: will kill itself in 30s");
-                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
                 Err::<(), _>(anyhow::anyhow!("dev-mode timer expired - goodbye cruel world..."))
             } else {
                 futures::future::pending().await
@@ -77,7 +83,7 @@ impl NavkaClientApp {
             },
             // reconnect loop
             _ = self.reconnect_loop() => {
-                warn!("Reconnect loop ended?? We exit");
+                warn!("Reconnect loop ended??");
                 std::process::exit(0);
             }
         }
@@ -98,11 +104,8 @@ impl NavkaClientApp {
                 }
             };
 
-            // fresh channel for aggregator => we do this with new (tx, rx)
-            let (tx, rx) = mpsc::channel::<HidReport>(64);
-            let _unused = InputAggregator::new(self.dev_mode, tx.clone()); // TODO: wire this up properly
-            
-            let outbound = ReceiverStream::new(rx);
+            // fresh reader over the *same* broadcast channel
+            let outbound = BroadcastStream::new(self.tx.subscribe()).filter_map(|r| async { r.ok() });
             let response = match client.stream(Request::new(outbound)).await {
                 Ok(r) => r,
                 Err(e) => {
@@ -113,7 +116,6 @@ impl NavkaClientApp {
             };
 
             let mut inbound = response.into_inner();
-            // read inbound
             while let Some(res) = inbound.message().await.transpose() {
                 match res {
                     Ok(report) => {
@@ -125,7 +127,7 @@ impl NavkaClientApp {
                     }
                 }
             }
-            warn!("Inbound ended. Will try to reconnect in 1s");
+            warn!("Diconnected. Inbound ended. Will try to reconnect in 1s");
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }

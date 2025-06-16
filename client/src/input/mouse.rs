@@ -1,7 +1,7 @@
 // client/src/input/mouse.rs
 
 use evdev::{Device, InputEvent, EventType, KeyCode, RelativeAxisCode};
-use tokio::sync::mpsc::Sender;
+use tokio::sync::broadcast::Sender;
 use tracing::{error, debug};
 use navka_common::navka::HidReport;
 
@@ -55,13 +55,20 @@ impl MouseAggregator {
 
     fn handle_event(&mut self, ev: InputEvent) {
         match ev.event_type() {
-            EventType::RELATIVE => { /* fill dx/dy/wheel as i8 */ }
-            EventType::KEY => { // buttons are REPORTED as KEYS (BTN_LEFT…)
+            EventType::RELATIVE => {
+                match RelativeAxisCode::new(ev.code()) {
+                    RelativeAxisCode::REL_X     => self.dx    = ev.value() as i8,
+                    RelativeAxisCode::REL_Y     => self.dy    = ev.value() as i8,
+                    RelativeAxisCode::REL_WHEEL => self.wheel = ev.value() as i8,
+                    _ => {}
+                }
+            }
+            EventType::KEY => {
                 let pressed = ev.value() != 0;
                 match ev.code() {
-                    c if c == KeyCode::BTN_LEFT.0  => self.set_btn(0, pressed),
-                    c if c == KeyCode::BTN_RIGHT.0 => self.set_btn(1, pressed),
-                    c if c == KeyCode::BTN_MIDDLE.0=> self.set_btn(2, pressed),
+                    c if c == KeyCode::BTN_LEFT.0   => self.set_btn(0, pressed),
+                    c if c == KeyCode::BTN_RIGHT.0  => self.set_btn(1, pressed),
+                    c if c == KeyCode::BTN_MIDDLE.0 => self.set_btn(2, pressed),
                     _ => {}
                 }
             }
@@ -70,11 +77,14 @@ impl MouseAggregator {
 
         // whenever we changed something, emit:
         let rep = [self.buttons, self.dx as u8, self.dy as u8, self.wheel as u8];
-        let _ = self.tx.try_send(HidReport {
-            kind: Some(navka_common::navka::hid_report::Kind::MouseReport(rep.to_vec())),
+        let _ = self.tx.send(HidReport {
+            kind: Some(hid_report::Kind::MouseReport(rep.to_vec())),
         });
+
         // reset deltas so we send *relative* movement
-        self.dx = 0; self.dy = 0; self.wheel = 0;
+        self.dx = 0;
+        self.dy = 0;
+        self.wheel = 0;
     }
 
 }
