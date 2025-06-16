@@ -12,6 +12,24 @@ use tracing_subscriber::{fmt, EnvFilter};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+    .with_env_filter(
+        // honour RUST_LOG but fall back to very chatty defaults
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::new(
+                "navka_client=trace,\
+                 navka_server=trace,\
+                 tonic=debug,\
+                 h2=debug,\
+                 tower=debug",
+            )
+        }),
+    )
+    .with_target(true)
+    .with_thread_ids(true)
+    .with_file(true)
+    .init();
+
     let dev_mode = env::var("NAVKA_DEV_MODE").is_ok();
 
     if dev_mode {
@@ -39,20 +57,3 @@ async fn main() -> Result<()> {
     let mut app = NavkaClientApp::new()?;
     app.run().await
 }
-
-fmt!()
-    .with_env_filter(
-        // honour RUST_LOG but fall back to very chatty defaults
-        EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new(
-                // component‑level granularity
-                "navka_client=trace,\
-                 navka_server=trace,\
-                 tonic=debug,\
-                 h2=debug,\
-                 tower=debug"))
-    )
-    .with_target(true)           // show module path
-    .with_thread_ids(true)
-    .with_file(true)
-    .init();
