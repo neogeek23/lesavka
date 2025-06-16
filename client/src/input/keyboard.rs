@@ -92,7 +92,7 @@ impl KeyboardAggregator {
             self.dev_log(|| debug!(?report, "Keyboard HID report"));
             self.send_report(report);
             if self.is_magic_chord() {
-                self.dev_log(|| warn!("Magic chord pressed => AVADA KEDAVA!!!"));
+                self.dev_log(|| warn!("Magic chord pressed => 🧙‍♂️🪄💥 AVADA KEDAVRA!!! 💀"));
                 std::process::exit(0);
             }
         }
