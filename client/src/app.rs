@@ -26,7 +26,7 @@ impl NavkaClientApp {
             .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
 
-        let (tx, _) = broadcast::channel::<HidReport>(128);
+        let (tx, _) = broadcast::channel::<HidReport>(2048);   // 🖱️ + ⌨️ burst‑proof
         let mut aggregator = InputAggregator::new(dev_mode, tx.clone());
         aggregator.init()?;   // discover & grab
 
