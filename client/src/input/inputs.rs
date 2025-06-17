@@ -18,7 +18,8 @@ use crate::input::microphone::MicrophoneCapture;
 /// spawns specialized aggregator objects, and can also
 /// create stubs for camera/microphone logic if needed.
 pub struct InputAggregator {
-    tx:             Sender<HidReport>,
+    kbd_tx:         Sender<KeyboardReport>,
+    mou_tx:         Sender<MouseReport>,
     pub dev_mode:   bool,
     keyboards:      Vec<KeyboardAggregator>,
     mice:           Vec<MouseAggregator>,
@@ -27,15 +28,20 @@ pub struct InputAggregator {
 }
 
 impl InputAggregator {
-    pub fn new(dev_mode: bool, tx: Sender<HidReport>) -> Self {
-        Self {
-            tx,
-            dev_mode,
-            keyboards: Vec::new(),
-            mice: Vec::new(),
-            camera: None,
-            mic: None,
-        }
+    pub fn new(
+            dev_mode: bool,
+            kbd_tx: Sender<KeyboardReport>,
+            mou_tx: Sender<MouseReport>,
+        ) -> Self {
+            Self {
+                kbd_tx,
+                mou_tx,
+                dev_mode,
+                keyboards: Vec::new(),
+                mice: Vec::new(),
+                camera: None,
+                mic: None,
+            }
     }
 
     /// Called once at startup: enumerates input devices,
@@ -74,7 +80,7 @@ impl InputAggregator {
 
                     // pass dev_mode to aggregator
                     // let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode);
-                    let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode, self.tx.clone());
+                    let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode, self.kbd_tx.clone());
                     self.keyboards.push(kbd_agg);
                     found_any = true;
                     continue;
@@ -84,7 +90,7 @@ impl InputAggregator {
                     info!("Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
 
                     // let mouse_agg = MouseAggregator::new(dev);np
-                    let mouse_agg = MouseAggregator::new(dev, self.dev_mode, self.tx.clone());
+                    let mouse_agg = MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
                     self.mice.push(mouse_agg);
                     found_any = true;
                     continue;

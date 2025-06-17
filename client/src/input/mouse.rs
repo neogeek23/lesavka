@@ -5,12 +5,12 @@ use evdev::{Device, InputEvent, EventType, KeyCode, RelativeAxisCode};
 use tokio::sync::broadcast::{self, Sender};
 use tracing::{debug, error, warn};
 
-use navka_common::navka::{HidReport, hid_report};
+use navka_common::navka::MouseReport;
 
 /// Aggregator for a single mouse device
 pub struct MouseAggregator {
     dev: Device,
-    tx: Sender<HidReport>,
+    tx: Sender<MouseReport>,
     dev_mode: bool,
 
     buttons: u8,
@@ -21,18 +21,8 @@ pub struct MouseAggregator {
 }
 
 impl MouseAggregator {
-    pub fn new(dev: Device, dev_mode: bool, tx: Sender<HidReport>) -> Self {
-        Self {
-            dev,
-            tx,
-            dev_mode,
-
-            buttons: 0,
-            last_buttons: 0,
-            dx: 0,
-            dy: 0,
-            wheel: 0,
-        }
+    pub fn new(dev: Device, dev_mode: bool, tx: Sender<MouseReport>) -> Self {
+        Self { dev, tx, dev_mode, buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
     }
 
     #[inline]
@@ -93,7 +83,7 @@ impl MouseAggregator {
                 EventType::SYNCHRONIZATION => {
                     // Any sync event is fine – we only care about boundaries
                     self.flush_report();
-                }
+                },
 
                 _ => {}
             }
@@ -119,8 +109,8 @@ impl MouseAggregator {
         ];
 
         /* broadcast — this is non‑blocking just like `try_send` on mpsc */
-        if let Err(broadcast::error::SendError(_)) = self.tx.send(HidReport {
-            kind: Some(hid_report::Kind::MouseReport(report.to_vec())),
+        if let Err(broadcast::error::SendError(_)) = self.tx.send(MouseReport {
+            report.to_vec()
         }) {
             self.dev_log(|| warn!("❌ no HID receiver (mouse)"));
         } else {

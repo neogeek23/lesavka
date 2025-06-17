@@ -5,20 +5,20 @@ use evdev::{Device, InputEvent, KeyCode, EventType};
 use tokio::sync::broadcast::Sender;
 use tracing::{warn, error, info, debug};
 
-use navka_common::navka::{HidReport, hid_report};
+use navka_common::navka::KeyboardReport;
 
 use crate::input::keymap::{keycode_to_usage, is_modifier};
 
 /// The aggregator logic for a single keyboard device.
 pub struct KeyboardAggregator {
     dev: Device,
-    tx: Sender<HidReport>,
+    tx: Sender<KeyboardReport>,
     dev_mode: bool,
     pressed_keys: HashSet<KeyCode>,
 }
 
 impl KeyboardAggregator {
-    pub fn new(dev: Device, dev_mode: bool, tx: Sender<HidReport>) -> Self {
+    pub fn new(dev: Device, dev_mode: bool, tx: Sender<KeyboardReport>) -> Self {
         let _ = dev.set_nonblocking(true); 
         Self {
             dev,
@@ -37,92 +37,48 @@ impl KeyboardAggregator {
 
     /// Called frequently (e.g. every ~10ms) to fetch + handle events
     pub fn process_events(&mut self) {
-        // Fetch once.  Any borrow of `self.dev` ends right here.
         let events: Vec<InputEvent> = match self.dev.fetch_events() {
-            Ok(iter) => iter.collect(),
-    
-            // Would-block → nothing new
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-    
-            // Any other error → log without touching `self.dev`
-            Err(e) => {
-                if self.dev_mode {
-                    error!("Keyboard device read error: {e}");
-                }
-                return;
-            }
+            Ok(it) => it.collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(e) => { self.d(|| error!("read err: {e}")); return }
         };
-    
-        // Safe: no mutable borrow is active now
+
         if self.dev_mode && !events.is_empty() {
-            self.dev_log(|| info!(
-                "Got {} events from dev: {}",
-                events.len(),
-                self.dev.name().unwrap_or("???")
-            ));
+            self.d(|| info!("{} kbd evts from {}", events.len(),
+                            self.dev.name().unwrap_or("???")));
         }
-    
+
         for ev in events {
-            self.handle_event(ev);
-        }
-    }   
-
-    fn handle_event(&mut self, ev: InputEvent) {
-        if ev.event_type() == EventType::KEY {
+            if ev.event_type() != EventType::KEY { continue }
             let code = KeyCode::new(ev.code());
-            let val = ev.value();  // 1 = press, 0 = release, 2 = repeat
-
-            if self.dev_mode {
-                self.dev_log(|| info!(
-                    "Keyboard event: code={:?}, value={}, name={:?}",
-                    code, val, self.dev.name()
-                ));
-            }
-
-            match val {
-                1 => {self.pressed_keys.insert(code);}
-                0 => {self.pressed_keys.remove(&code);}
-                2 => {/* repeat */}
+            match ev.value() {
+                1 => { self.pressed.insert(code);  }   // press
+                0 => { self.pressed.remove(&code); }   // release
                 _ => {}
             }
-
             let report = self.build_report();
-            // TODO: send this somewhere (e.g. an mpsc::Sender)
-            // For now, just log:
-            self.dev_log(|| debug!(?report, "Keyboard HID report"));
+            self.d(|| debug!(?report, "kbd report"));
             self.send_report(report);
-            if self.is_magic_chord() {
-                self.dev_log(|| warn!("Magic chord pressed => 🧙‍♂️🪄 AVADA KEDAVRA!!! 💥💀"));
-                std::process::exit(0);
-            }
+            if self.magic() { warn!("🧙 magic chord, exiting 🪄 AVADA KEDAVRA!!! 💥💀"); std::process::exit(0) }
         }
-    }
+    } 
 
     fn build_report(&self) -> [u8; 8] {
-        let mut bytes = [0u8; 8];
+        let mut out = [0u8; 8];
+        let mut mods = 0u8;
+        let mut keys = Vec::new();
 
-        let mut normal_keys = Vec::new();
-        let mut modifiers = 0u8;
-
-        for &kc in &self.pressed_keys {
-            if let Some(m) = is_modifier(kc) {
-                modifiers |= m;
-            } else if let Some(usage) = keycode_to_usage(kc) {
-                normal_keys.push(usage);
-            }
+        for &kc in &self.pressed {
+            if let Some(m) = is_modifier(kc)         { mods |= m }
+            else if let Some(u) = keycode_to_usage(kc) { keys.push(u) }
         }
-
-        bytes[0] = modifiers;
-        for (i, keycode) in normal_keys.into_iter().take(6).enumerate() {
-            bytes[2 + i] = keycode;
-        }
-        bytes
+        out[0] = mods;
+        for (i, k) in keys.into_iter().take(6).enumerate() { out[2+i] = k }
+        out
     }
 
     fn send_report(&self, report: [u8; 8]) {
-        let msg = HidReport {
-            kind: Some(hid_report::Kind::KeyboardReport(report.to_vec())),
-        };
+        let msg = KeyboardReport { data: report.to_vec() }
 
         match self.tx.send(msg.clone()) {
             Ok(n) => {
@@ -135,8 +91,9 @@ impl KeyboardAggregator {
         }
     }
 
-    fn is_magic_chord(&self) -> bool {
-        self.pressed_keys.contains(&KeyCode::KEY_LEFTCTRL)
-            && self.pressed_keys.contains(&KeyCode::KEY_ESC)
+    #[inline]
+    fn magic(&self) -> bool {
+        self.pressed.contains(&KeyCode::KEY_LEFTCTRL)
+            && self.pressed.contains(&KeyCode::KEY_ESC)
     }
 }

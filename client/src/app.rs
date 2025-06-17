@@ -7,31 +7,36 @@ use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::Request;
 use tracing::{info, warn, error, debug};
 
-use navka_common::navka::{relay_client::RelayClient, HidReport};
-use crate::input::inputs::InputAggregator;
+use navka_common::navka::{relay_client::RelayClient, KeyboardReport, MouseReport,};
+
+use input::inputs::InputAggregator;
+
 
 pub struct NavkaClientApp {
     aggregator: Option<InputAggregator>,
     server_addr: String,
     dev_mode: bool,
-    tx: broadcast::Sender<HidReport>,
+    kbd_tx: broadcast::Sender<KeyboardReport>,
+    mou_tx: broadcast::Sender<MouseReport>,
 }
 
 impl NavkaClientApp {
     pub fn new() -> Result<Self> {
         info!("Creating navka-client app!");
-        let dev_mode = std::env::var("NAVKA_DEV_MODE").is_ok();
-        let addr = std::env::args()
+        let dev_mode    = std::env::var("NAVKA_DEV_MODE").is_ok();
+        let server      = std::env::args()
             .nth(1)
             .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".to_owned());
 
-        let (tx, _) = broadcast::channel::<HidReport>(2048);   // 🖱️ + ⌨️ burst‑proof
-        let mut aggregator = InputAggregator::new(dev_mode, tx.clone());
-        aggregator.init()?;   // discover & grab
+        let (kbd_tx, _) = broadcast::channel::<KeyboardReport>(1024);
+        let (mou_tx, _) = broadcast::channel::<MouseReport>(4096);
+        let mut agg = InputAggregator::new(dev_mode, kbd_tx.clone(), mou_tx.clone());
+        agg.init()?;
 
         Ok(Self {
-            aggregator: Some(aggregator),
+            keyboard: Some(kbd_aggregator),
+            mouse: Some(mou_aggregator),
             server_addr: addr,
             dev_mode,
             tx,
@@ -40,18 +45,20 @@ impl NavkaClientApp {
 
     pub async fn run(&mut self) -> Result<()> {
         info!("Running navka-client app!");
-        // spawn aggregator
-        let mut aggregator = std::mem::take(&mut self.aggregator).expect("aggregator must exist");
-        let aggregator_task: JoinHandle<Result<()>> = tokio::spawn(async move {
-            aggregator.run().await
-        });
+        /* ─ spawn the input thread ─ */
+        let agg_task: JoinHandle<Result<()>> =
+            tokio::spawn(async move { self.aggregator.take().unwrap().run().await });
 
-        // dev-mode kill future
+        /* ─ stream loops ─ */
+        let kbd_loop = self.stream_loop_keyboard();
+        let mou_loop = self.stream_loop_mouse();
+
+        /* ─ suicide timer for DEV mode ─ */
         let suicide_future = async {
             if self.dev_mode {
                 info!("DEV-mode: will kill itself in 30s");
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                Err::<(), _>(anyhow::anyhow!("dev-mode timer expired - goodbye cruel world..."))
+                Err::<(), _>(anyhow::anyhow!("dev-mode timer expired - 💀goodbye💀 cruel world..."))
             } else {
                 futures::future::pending().await
             }
@@ -89,48 +96,60 @@ impl NavkaClientApp {
         }
     }
 
-    /// The loop that dials the server, sets up gRPC streaming,
-    /// and waits for inbound to end. Then tries again, unless aggregator ended.
-    async fn reconnect_loop(&self) {
+    #[inline(always)]
+    async fn delay() { tokio::time::sleep(Duration::from_secs(1)).await; }
+
+    /*──────────────────────────────── keyboard stream ─────────────────────────*/
+    async fn stream_loop_keyboard(&self) {
         loop {
-            // dial the servers
-            info!("📞 dialling {}", self.server_addr);
-            let mut client = match RelayClient::connect(self.server_addr.clone()).await {
-                Ok(c) => c,
-                Err(e) => {
-                    error!("connect error {e}, sleeping 1s");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
+            info!("⌨️  dial {}", self.server_addr);
+            let mut cli = match RelayClient::connect(self.server_addr.clone()).await {
+                Ok(c) => c, Err(e) => { error!("connect: {e}"); delay().await; continue }
+            };
+            let outbound = BroadcastStream::new(self.kbd_tx.subscribe())
+                .filter_map(|r| r.ok());
+
+            info!("⌨️  start stream_keyboard()");
+            let resp = match cli.stream_keyboard(Request::new(outbound)).await {
+                Ok(r) => r, Err(e) => { error!("stream_keyboard: {e}"); delay().await; continue }
             };
 
-            // fresh reader over the *same* broadcast channel
-            let outbound = BroadcastStream::new(self.tx.subscribe()).filter_map(|r| r.ok());
-
-            info!("🛫 spawning stream()");
-            let response = match client.stream(Request::new(outbound)).await {
-                Ok(r) => { info!("✅ stream established"); r },
-                Err(e) => {
-                    error!("stream RPC error: {e}, sleeping 1s");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            };
-
-            let mut inbound = response.into_inner();
-            while let Some(res) = inbound.message().await.transpose() {
-                match res {
-                    Ok(report) => {
-                        debug!(?report.kind, "↩️  echo from server");
-                    },
-                    Err(e) => {
-                        error!("Inbound error: {e}");
-                        break;
-                    }
+            let mut inbound = resp.into_inner();
+            while let Some(m) = inbound.message().await.transpose() {
+                match m {
+                    Ok(r) => debug!("↩️  kbd echo {} B", r.data.len()),
+                    Err(e) => { error!("kbd inbound: {e}"); break }
                 }
             }
-            warn!("🔌 disconnected – retrying in 1 s");
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            warn!("⌨️  disconnected, retry");
+            delay().await;
+        }
+    }
+
+    /*──────────────────────────────── mouse stream ────────────────────────────*/
+    async fn stream_loop_mouse(&self) {
+        loop {
+            info!("🖱️  dial {}", self.server_addr);
+            let mut cli = match RelayClient::connect(self.server_addr.clone()).await {
+                Ok(c) => c, Err(e) => { error!("connect: {e}"); delay().await; continue }
+            };
+            let outbound = BroadcastStream::new(self.mou_tx.subscribe())
+                .filter_map(|r| r.ok());
+
+            info!("🖱️  start stream_mouse()");
+            let resp = match cli.stream_mouse(Request::new(outbound)).await {
+                Ok(r) => r, Err(e) => { error!("stream_mouse: {e}"); delay().await; continue }
+            };
+
+            let mut inbound = resp.into_inner();
+            while let Some(m) = inbound.message().await.transpose() {
+                match m {
+                    Ok(r) => debug!("↩️  mouse echo {} B", r.data.len()),
+                    Err(e) => { error!("mouse inbound: {e}"); break }
+                }
+            }
+            warn!("🖱️  disconnected, retry");
+            delay().await;
         }
     }
 }

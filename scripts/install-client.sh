@@ -20,7 +20,7 @@ else
 fi
 
 # 4. build
-sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo build --release"
+sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo clean && cargo build --release"
 
 # 5. install binary
 sudo install -Dm755 "$SRC/client/target/release/navka-client" /usr/local/bin/navka-client

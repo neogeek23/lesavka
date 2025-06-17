@@ -63,6 +63,21 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_DOT => Some(0x37),
         KeyCode::KEY_SLASH => Some(0x38),
 
+        // --- Function keys ------------------------------------------------
+        KeyCode::KEY_CAPSLOCK => Some(0x39),
+        KeyCode::KEY_F1 => Some(0x3A),
+        KeyCode::KEY_F2 => Some(0x3B),
+        KeyCode::KEY_F3 => Some(0x3C),
+        KeyCode::KEY_F4 => Some(0x3D),
+        KeyCode::KEY_F5 => Some(0x3E),
+        KeyCode::KEY_F6 => Some(0x3F),
+        KeyCode::KEY_F7 => Some(0x40),
+        KeyCode::KEY_F8 => Some(0x41),
+        KeyCode::KEY_F9 => Some(0x42),
+        KeyCode::KEY_F10 => Some(0x43),
+        KeyCode::KEY_F11 => Some(0x44),
+        KeyCode::KEY_F12 => Some(0x45),
+      
         // --- Navigation / editing cluster ---------------------------------
         KeyCode::KEY_SYSRQ        => Some(0x46),   // Print‑Screen
         KeyCode::KEY_SCROLLLOCK   => Some(0x47),
@@ -97,21 +112,6 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_KP0          => Some(0x62),
         KeyCode::KEY_KPDOT        => Some(0x63),
         KeyCode::KEY_KPEQUAL      => Some(0x67),
-
-        // --- Function keys ------------------------------------------------
-        KeyCode::KEY_CAPSLOCK => Some(0x39),
-        KeyCode::KEY_F1 => Some(0x3A),
-        KeyCode::KEY_F2 => Some(0x3B),
-        KeyCode::KEY_F3 => Some(0x3C),
-        KeyCode::KEY_F4 => Some(0x3D),
-        KeyCode::KEY_F5 => Some(0x3E),
-        KeyCode::KEY_F6 => Some(0x3F),
-        KeyCode::KEY_F7 => Some(0x40),
-        KeyCode::KEY_F8 => Some(0x41),
-        KeyCode::KEY_F9 => Some(0x42),
-        KeyCode::KEY_F10 => Some(0x43),
-        KeyCode::KEY_F11 => Some(0x44),
-        KeyCode::KEY_F12 => Some(0x45),
 
         // --- Misc ---------------------------------------------------------
         KeyCode::KEY_102ND        => Some(0x64),   // “<>” on ISO boards

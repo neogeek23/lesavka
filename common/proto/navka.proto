@@ -1,14 +1,11 @@
 syntax = "proto3";
 package navka;
 
-message HidReport {
-  oneof kind {
-    bytes keyboard_report = 1; // exactly 8 bytes
-    bytes mouse_report    = 2; // exactly 4 bytes (btn, dx, dy, wheel)
-  }
-}
-
+// smaller, fixed-size payloads ⇒ less allocation and simpler decoding
+message KeyboardReport { bytes data = 1; } // exactly 8 bytes
+message MouseReport    { bytes data = 1; } // exactly 4 bytes
 
 service Relay {
-  rpc Stream (stream HidReport) returns (stream HidReport);
+  rpc StreamKeyboard (stream KeyboardReport) returns (stream KeyboardReport);
+  rpc StreamMouse    (stream MouseReport)    returns (stream MouseReport);
 }
