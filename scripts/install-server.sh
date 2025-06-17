@@ -30,7 +30,7 @@ else
 fi
 
 # 4. build (as the normal user – avoids root-owned Cargo.lock)
-sudo -u "$ORIG_USER" bash -c "cd '$SRC_DIR/server' && cargo build --release"
+sudo -u "$ORIG_USER" bash -c "cd '$SRC_DIR/server' && cargo clean && cargo build --release"
 
 # 5. install payload
 sudo install -Dm755 "$SRC_DIR/server/target/release/navka-server" /usr/local/bin/navka-server

@@ -1,5 +1,5 @@
 //! navka-server — receive HidReport and write to /dev/hidg0
-// main.rs
+// sever/src/main.rs
 #![forbid(unsafe_code)]
 
 use std::{pin::Pin, sync::Arc, panic::AssertUnwindSafe};
@@ -104,9 +104,12 @@ impl Relay for Handler {
                     error!("‼️  stream task panicked with unknown payload");
                 }
             }
+            info!("🔚 client closed the upstream");
         });
 
-        Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
+        /* This is a **write‑only** stream – we keep it open forever. */
+        use futures_util::stream::pending;
+        Ok(Response::new(Box::pin(pending::<Result<HidReport, Status>>())))
     }
 }
 
