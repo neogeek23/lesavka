@@ -6,7 +6,7 @@ use std::{pin::Pin, sync::Arc};
 use tokio::{fs::{File, OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream, Stream, StreamExt};
 use tonic::{transport::Server, Request, Response, Status};
-use tracing::{error, info, trace};
+use tracing::{error, info, trace, warn, debug};
 use tracing_subscriber::{fmt, EnvFilter};
 
 use navka_common::navka::{
