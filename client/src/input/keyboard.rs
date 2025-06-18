@@ -45,7 +45,7 @@ impl KeyboardAggregator {
             }
 
             let report = self.build_report();
-            if self.dev_mode { debug!(?rep, "kbd"); }
+            if self.dev_mode { debug!(?report, "kbd"); }
             let _ = self.tx.send(KeyboardReport { data: report.to_vec() });
 
             if self.is_magic() {
