@@ -2,46 +2,31 @@
 
 use anyhow::{bail, Context, Result};
 use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
-use tokio::time::{interval, Duration};
-use tokio::sync::broadcast::Sender;
+use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
 use tracing::{debug, info};
 
-use navka_common::navka::HidReport;
+use navka_common::navka::{KeyboardReport, MouseReport};
 
-use crate::input::keyboard::KeyboardAggregator;
-use crate::input::mouse::MouseAggregator;
-use crate::input::camera::CameraCapture;
-use crate::input::microphone::MicrophoneCapture;
+use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator,
+            camera::CameraCapture,  microphone::MicrophoneCapture};
 
-/// A top-level aggregator that enumerates /dev/input/event*,
-/// classifies them as keyboard vs. mouse vs. other,
-/// spawns specialized aggregator objects, and can also
-/// create stubs for camera/microphone logic if needed.
 pub struct InputAggregator {
-    kbd_tx:         Sender<KeyboardReport>,
-    mou_tx:         Sender<MouseReport>,
-    pub dev_mode:   bool,
-    keyboards:      Vec<KeyboardAggregator>,
-    mice:           Vec<MouseAggregator>,
-    camera:         Option<CameraCapture>,
-    mic:            Option<MicrophoneCapture>,
+    kbd_tx: Sender<KeyboardReport>,
+    mou_tx: Sender<MouseReport>,
+    dev_mode: bool,
+    keyboards: Vec<KeyboardAggregator>,
+    mice: Vec<MouseAggregator>,
+    camera: Option<CameraCapture>,
+    mic:    Option<MicrophoneCapture>,
 }
 
 impl InputAggregator {
-    pub fn new(
-            dev_mode: bool,
-            kbd_tx: Sender<KeyboardReport>,
-            mou_tx: Sender<MouseReport>,
-        ) -> Self {
-            Self {
-                kbd_tx,
-                mou_tx,
-                dev_mode,
-                keyboards: Vec::new(),
-                mice: Vec::new(),
-                camera: None,
-                mic: None,
-            }
+    pub fn new(dev_mode: bool,
+               kbd_tx: Sender<KeyboardReport>,
+               mou_tx: Sender<MouseReport>) -> Self {
+        Self { kbd_tx, mou_tx, dev_mode,
+               keyboards: Vec::new(), mice: Vec::new(),
+               camera: None, mic: None }
     }
 
     /// Called once at startup: enumerates input devices,
@@ -89,7 +74,7 @@ impl InputAggregator {
                     dev.grab().with_context(|| format!("grabbing mouse {path:?}"))?;
                     info!("Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
 
-                    // let mouse_agg = MouseAggregator::new(dev);np
+                    // let mouse_agg = MouseAggregator::new(dev);
                     let mouse_agg = MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
                     self.mice.push(mouse_agg);
                     found_any = true;

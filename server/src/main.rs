@@ -12,13 +12,12 @@ use futures_util::FutureExt;
 
 use navka_common::navka::{
     relay_server::{Relay, RelayServer},
-    hid_report,
-    HidReport,
+    KeyboardReport, MouseReport,
 };
 
 struct Handler {
-    kb: Arc<Mutex<File>>,
-    ms: Arc<Mutex<File>>,
+    kb: Arc<Mutex<tokio::fs::File>>,
+    ms: Arc<Mutex<tokio::fs::File>>,
 }
 
 #[tonic::async_trait]
@@ -35,9 +34,9 @@ impl Relay for Handler {
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
-            while let Some(r) = s.message().await.transpose()? {
-                kb.lock().await.write_all(&r.data).await?;
-                tx.send(Ok(r)).await.ok();       // best-effort echo
+            while let Some(pkt) = s.next().await.transpose()? {
+                kb.lock().await.write_all(&pkt.data).await?;
+                tx.send(Ok(pkt)).await;//.ok();       // best-effort echo
             }
             Ok::<(), Status>(())
         });
@@ -54,9 +53,9 @@ impl Relay for Handler {
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
-            while let Some(r) = s.message().await.transpose()? {
-                ms.lock().await.write_all(&r.data).await?;
-                tx.send(Ok(r)).await.ok();
+            while let Some(pkt) = s.next().await.transpose()? {
+                ms.lock().await.write_all(&pkt.data).await?;
+                tx.send(Ok(pkt)).await;//.ok();
             }
             Ok::<(), Status>(())
         });
@@ -69,31 +68,33 @@ impl Relay for Handler {
 async fn main() -> anyhow::Result<()> {
     fmt().with_env_filter(
         // honour RUST_LOG but fall back to very chatty defaults
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| //{
             EnvFilter::new(
-                "navka_client=trace,\
-                 navka_server=trace,\
-                 tonic=debug,\
-                 h2=debug,\
-                 tower=debug",
+                // "navka_client=trace,\
+                //  navka_server=trace,\
+                //  tonic=debug,\
+                //  h2=debug,\
+                //  tower=debug",
+                "navka_server=info"
             )
-        }),
+        //}
+        ),
     )
-    .with_target(true)
-    .with_thread_ids(true)
-    .with_file(true)
+    // .with_target(true)
+    // .with_thread_ids(true)
+    // .with_file(true)
     .init();
 
     let kb = OpenOptions::new()
         .write(true)
-        .read(true)
+        // .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open("/dev/hidg0")
         .await?;
 
     let ms = OpenOptions::new()
         .write(true)
-        .read(true)
+        // .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open("/dev/hidg1")
         .await?;

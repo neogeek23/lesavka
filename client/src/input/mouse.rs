@@ -1,22 +1,20 @@
 // client/src/input/mouse.rs
 
-use anyhow::Result;
-use evdev::{Device, InputEvent, EventType, KeyCode, RelativeAxisCode};
+use evdev::{Device, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use tokio::sync::broadcast::{self, Sender};
 use tracing::{debug, error, warn};
 
 use navka_common::navka::MouseReport;
 
-/// Aggregator for a single mouse device
 pub struct MouseAggregator {
     dev: Device,
-    tx: Sender<MouseReport>,
+    tx:  Sender<MouseReport>,
     dev_mode: bool,
 
     buttons: u8,
     last_buttons: u8,
-    dx: i8,
-    dy: i8,
+    dx:  i8,
+    dy:  i8,
     wheel: i8,
 }
 
@@ -25,102 +23,65 @@ impl MouseAggregator {
         Self { dev, tx, dev_mode, buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
     }
 
-    #[inline]
-    fn dev_log(&self, record: impl FnOnce()) {
-        if self.dev_mode {
-            record();
-        }
-    }
-
-    #[inline]
-    fn set_btn(&mut self, bit: u8, val: i32) {
-        if val != 0 {
-            self.buttons |= 1 << bit;
-        } else {
-            self.buttons &= !(1 << bit);
-        }
-    }
+    #[inline] fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
 
     pub fn process_events(&mut self) {
-        /* 1 ─ read a non‑blocking batch */
-        let events: Vec<InputEvent> = match self.dev.fetch_events() {
+        let result = self.dev.fetch_events();
+        let evts: Vec<InputEvent> = match result {
             Ok(it) => it.collect(),
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-            Err(e) => { if self.dev_mode { error!("🖱️  read error: {e}"); } return; }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(e) => { if self.dev_mode { error!("mouse read err: {e}"); } return }
         };
 
-        if self.dev_mode && !events.is_empty() {
-            self.dev_log(|| debug!("🖱️  {} events from {}", events.len(),
-                                   self.dev.name().unwrap_or("UNKNOWN")));
+        if self.dev_mode && !evts.is_empty() {
+            debug!("🖱️  {} evts from {}", evts.len(), self.dev.name().unwrap_or("?"));
         }
 
-        /* 2 ─ aggregate */
-        for ev in events {
-            match ev.event_type() {
-                /* ---------- buttons ---------- */
-                EventType::KEY => match ev.code() {
-                    c if c == KeyCode::BTN_LEFT.0   => self.set_btn(0, ev.value()),
-                    c if c == KeyCode::BTN_RIGHT.0  => self.set_btn(1, ev.value()),
-                    c if c == KeyCode::BTN_MIDDLE.0 => self.set_btn(2, ev.value()),
+        for e in evts {
+            match e.event_type() {
+                EventType::KEY => match e.code() {
+                    c if c == KeyCode::BTN_LEFT.0   => self.set_btn(0, e.value()),
+                    c if c == KeyCode::BTN_RIGHT.0  => self.set_btn(1, e.value()),
+                    c if c == KeyCode::BTN_MIDDLE.0 => self.set_btn(2, e.value()),
                     _ => {}
                 },
-
-                /* ----------- axes ------------ */
-                EventType::RELATIVE => match ev.code() {
-                    c if c == RelativeAxisCode::REL_X.0 => {
-                        self.dx = self.dx.saturating_add(ev.value().clamp(-127, 127) as i8);
-                    }
-                    c if c == RelativeAxisCode::REL_Y.0 => {
-                        self.dy = self.dy.saturating_add(ev.value().clamp(-127, 127) as i8);
-                    }
-                    c if c == RelativeAxisCode::REL_WHEEL.0 => {
-                        self.wheel = self.wheel.saturating_add(ev.value().clamp(-1, 1) as i8);
-                    }
+                EventType::RELATIVE => match e.code() {
+                    c if c == RelativeAxisCode::REL_X.0 =>
+                        self.dx = self.dx.saturating_add(e.value().clamp(-127,127) as i8),
+                    c if c == RelativeAxisCode::REL_Y.0 =>
+                        self.dy = self.dy.saturating_add(e.value().clamp(-127,127) as i8),
+                    c if c == RelativeAxisCode::REL_WHEEL.0 =>
+                        self.wheel = self.wheel.saturating_add(e.value().clamp(-1,1) as i8),
                     _ => {}
                 },
-
-                /* ---- batch delimiter -------- */
-                EventType::SYNCHRONIZATION => {
-                    // Any sync event is fine – we only care about boundaries
-                    self.flush_report();
-                },
-
+                EventType::SYNCHRONIZATION => self.flush(),
                 _ => {}
             }
         }
     }
 
-    /// Build & send HID packet, then clear deltas
-    fn flush_report(&mut self) {
-        /* Nothing changed ⇒ nothing to send */
-        if self.dx == 0
-            && self.dy == 0
-            && self.wheel == 0
-            && self.buttons == self.last_buttons
-        {
+    fn flush(&mut self) {
+        if self.dx==0 && self.dy==0 && self.wheel==0 && self.buttons==self.last_buttons {
             return;
         }
 
-        let report = [
+        let pkt = [
             self.buttons,
-            self.dx.clamp(-127, 127) as u8,
-            self.dy.clamp(-127, 127) as u8,
+            self.dx.clamp(-127,127) as u8,
+            self.dy.clamp(-127,127) as u8,
             self.wheel as u8,
         ];
 
-        /* broadcast — this is non‑blocking just like `try_send` on mpsc */
-        if let Err(broadcast::error::SendError(_)) = self.tx.send(MouseReport {
-            report.to_vec()
-        }) {
-            self.dev_log(|| warn!("❌ no HID receiver (mouse)"));
-        } else {
-            self.dev_log(|| debug!("📤 HID mouse {:?}", report));
-        }
+        if let Err(broadcast::error::SendError(_)) =
+            self.tx.send(MouseReport { data: pkt.to_vec() })
+        { if self.dev_mode { warn!("❌ no HID receiver (mouse)"); } }
+        else if self.dev_mode { debug!("📤 mouse {:?}", pkt) }
 
-        /* reset deltas for next frame */
-        self.dx = 0;
-        self.dy = 0;
-        self.wheel = 0;
-        self.last_buttons = self.buttons;
+        self.dx=0; self.dy=0; self.wheel=0; self.last_buttons=self.buttons;
+    }
+
+    #[inline] fn set_btn(&mut self, bit: u8, val: i32) {
+        if val!=0 { self.buttons |= 1<<bit } else { self.buttons &= !(1<<bit) }
     }
 }
+
