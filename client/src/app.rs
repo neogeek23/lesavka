@@ -43,7 +43,10 @@ impl NavkaClientApp {
     pub async fn run(&mut self) -> Result<()> {
         /* detach the aggregator before spawn so `self` is not moved */
         let aggregator = self.aggregator.take().expect("InputAggregator present");
-        let agg_task = tokio::spawn(async move { aggregator.run().await });
+        let agg_task = tokio::spawn(async move {
+            let mut agg = aggregator;
+            agg.run().await
+        });
 
         /* two networking tasks */
         let kbd_loop = self.stream_loop_keyboard();

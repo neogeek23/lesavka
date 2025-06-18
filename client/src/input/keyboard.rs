@@ -24,8 +24,7 @@ impl KeyboardAggregator {
 
     pub fn process_events(&mut self) {
         // --- first fetch, then log (avoids aliasing borrow) ---
-        let result = self.dev.fetch_events();
-        let events: Vec<InputEvent> = match result {
+        let events: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
             Err(e) => { if self.dev_mode { error!("read error: {e}"); } return }

@@ -26,8 +26,7 @@ impl MouseAggregator {
     #[inline] fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
 
     pub fn process_events(&mut self) {
-        let result = self.dev.fetch_events();
-        let evts: Vec<InputEvent> = match result {
+        let evts: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
             Err(e) => { if self.dev_mode { error!("mouse read err: {e}"); } return }
