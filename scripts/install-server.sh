@@ -59,6 +59,7 @@ After=network.target navka-core.service
 [Service]
 ExecStart=/usr/local/bin/navka-server
 Restart=always
+Environment="RUST_LOG=navka_server=trace"
 User=root
 [Install]
 WantedBy=multi-user.target
