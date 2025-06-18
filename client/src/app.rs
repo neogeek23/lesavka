@@ -57,6 +57,8 @@ impl NavkaClientApp {
             if self.dev_mode {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 warn!("dev‑mode timeout");
+                self.aggregator.keyboards.dev.ungrab();
+                self.aggregator.mice.dev.ungrab();
                 std::process::exit(0);
             } else { futures::future::pending::<()>().await }
         };
