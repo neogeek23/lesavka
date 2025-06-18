@@ -48,7 +48,7 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<MouseReport>>,
     ) -> Result<Response<Self::StreamMouseStream>, Status> {
-        let (tx, rx) = tokio::sync::mpsc::channel(512);   // higher burst
+        let (tx, rx) = tokio::sync::mpsc::channel(4096);   // higher burst
         let ms = self.ms.clone();
 
         tokio::spawn(async move {
