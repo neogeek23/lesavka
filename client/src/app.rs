@@ -9,9 +9,10 @@ use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::Request;
 use tracing::{debug, error, info, warn};
 
-use navka_common::navka::{relay_client::RelayClient, KeyboardReport, MouseReport};
+use navka_common::navka::{relay_client::RelayClient, KeyboardReport, MouseReport, MonitorRequest, VideoPacket};
 
-use crate::input::inputs::InputAggregator;
+use navka_client::input::inputs::InputAggregator;
+use navka_client::output::video::MonitorWindow;
 
 pub struct NavkaClientApp {
     aggregator: Option<InputAggregator>,
@@ -63,9 +64,33 @@ impl NavkaClientApp {
             } else { futures::future::pending::<()>().await }
         };
 
+        /* video windows use a dedicated event‑loop thread */
+        let (video_tx, mut video_rx) = tokio::sync::mpsc::unbounded_channel::<VideoPacket>();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+
+        std::thread::spawn(move || {
+            let el = EventLoop::with_user_event();
+            let win0 = MonitorWindow::new(0, &el).expect("win0");
+            let win1 = MonitorWindow::new(1, &el).expect("win1");
+    
+            el.run(move |_, _, _| {
+                while let Ok(pkt) = video_rx.try_recv() {
+                    match pkt.id {
+                        0 => win0.push_packet(pkt),
+                        1 => win1.push_packet(pkt),
+                        _ => {}
+                    }
+                }
+            });
+            // never returns
+        });
+
+        let vid_loop = Self::video_loop(self.server_addr.clone(), video_tx);
+
         tokio::select! {
             _ = kbd_loop => unreachable!(),
             _ = mou_loop => unreachable!(),
+            _ = vid_loop => unreachable!(),
             _ = suicide  => unreachable!(),
             // _ = suicide  => { warn!("dev‑mode timeout"); std::process::exit(0) },
             r = agg_task => {
@@ -126,6 +151,32 @@ impl NavkaClientApp {
             Self::delay().await;
         }
     }
+
+    /*──────────────── monitor stream ────────────────*/
+    async fn video_loop(addr: String, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
+        loop {
+            match RelayClient::connect(addr.clone()).await {
+                Ok(mut cli) => {
+                    for monitor_id in 0..=1 {
+                        let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
+                        match cli.capture_video(Request::new(req)).await {
+                            Ok(mut stream) => {
+                                while let Some(pkt) = stream.get_mut().message().await.transpose() {
+                                    match pkt {
+                                        Ok(p) => let _ = tx.send(p),
+                                        Err(e) => { error!("video {monitor_id}: {e}"); break }
+                                    }
+                                }
+                            }
+                            Err(e) => error!("video {monitor_id}: {e}"),
+                        }
+                    }
+                }
+                Err(e) => error!("video connect: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }    
 
     #[inline(always)]
     async fn delay() { tokio::time::sleep(Duration::from_secs(1)).await; }

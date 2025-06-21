@@ -2,20 +2,61 @@
 // sever/src/main.rs
 #![forbid(unsafe_code)]
 
-use std::{io::ErrorKind, pin::Pin, sync::Arc, panic::AssertUnwindSafe};
-use std::time::Duration;
+use anyhow::Context;
+use futures_util::Stream;
+use std::{pin::Pin, sync::Arc, time::Duration};
 use tokio::{fs::{File, OpenOptions}, io::AsyncWriteExt, sync::Mutex};
-use tokio_stream::{wrappers::ReceiverStream, Stream, StreamExt};
+use tokio_stream::{wrappers::ReceiverStream};
 use tonic::{transport::Server, Request, Response, Status};
-use tracing::{error, info, trace, warn, debug};
+use tracing::{error, info, trace, warn};
 use tracing_subscriber::{fmt, EnvFilter};
-use futures_util::FutureExt;
+use udev::{Enumerator, MonitorBuilder};
+
+use navka_server::{video, usb_reset};
 
 use navka_common::navka::{
     relay_server::{Relay, RelayServer},
     KeyboardReport, MouseReport,
+    MonitorRequest, VideoPacket,
 };
 
+/*─────────────────── GC311 discovery ───────────────────*/
+fn list_gc311_devices() -> anyhow::Result<Vec<String>> {
+    let mut v = Vec::new();
+    for entry in std::fs::read_dir("/sys/class/video4linux")? {
+        let path = entry?.path();
+        let name = std::fs::read_to_string(path.join("name"))?;
+        if name.to_lowercase().contains("gc311") {
+            v.push(
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace("video", "/dev/video"),
+            );
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+
+/// background task: whenever GC311 disappears, cycle USB port
+async fn monitor_gc311_disconnect() -> anyhow::Result<()> {
+    let mut mon = MonitorBuilder::new()?
+        .match_subsystem("usb")?
+        .match_property("PRODUCT", "7ca/3311/*")? // vendor: 0x07ca, device 0x3311
+        .listen()?;
+
+    while let Some(ev) = mon.next() {
+        if ev.event_type() == udev::EventType::Remove {
+            if let (Some(bus), Some(dev)) = (ev.attribute_value("busnum"), ev.attribute_value("devnum")) {
+                usb_reset::cycle_port(bus.to_str().unwrap(), dev.to_str().unwrap());
+            }
+        }
+    }
+    Ok(())
+}
+
+/*─────────────────── tonic service ─────────────────────*/
 struct Handler {
     kb: Arc<Mutex<tokio::fs::File>>,
     ms: Arc<Mutex<tokio::fs::File>>,
@@ -25,6 +66,7 @@ struct Handler {
 impl Relay for Handler {
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
     type StreamMouseStream    = ReceiverStream<Result<MouseReport, Status>>;
+    type CaptureVideoStream   = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send + Sync + 'static>>;
 
     async fn stream_keyboard(
         &self,
@@ -76,39 +118,51 @@ impl Relay for Handler {
 
         Ok(Response::new(ReceiverStream::new(rx)))
     }
+
+    async fn capture_video(
+        &self,
+        req: Request<MonitorRequest>,
+    ) -> Result<Response<Self::CaptureVideoStream>, Status> {
+        let r = req.into_inner();
+
+        let devs = list_gc311_devices()
+            .map_err(|e| Status::internal(format!("enum v4l2: {e}")))?;
+
+        let dev = devs
+            .get(r.id as usize)
+            .ok_or_else(|| Status::invalid_argument(format!("monitor id {} absent", r.id)))?
+            .to_owned();
+
+        info!("🎥 streaming {dev} at ≤{} kb/s", r.max_bitrate);
+
+        let s = video::spawn_camera(&dev, r.id, r.max_bitrate)
+            .await
+            .map_err(|e| Status::internal(format!("{e:#?}")))?;
+
+        Ok(Response::new(Box::pin(s) as _))
+    }
 }
 
-#[tokio::main]
+/*─────────────────── main ──────────────────────────────*/
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
+    /* logging */
     fmt().with_env_filter(
-        // honour RUST_LOG but fall back to very chatty defaults
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| //{
-            EnvFilter::new(
-                // "navka_client=trace,\
-                //  navka_server=trace,\
-                //  tonic=debug,\
-                //  h2=debug,\
-                //  tower=debug",
-                "navka_server=info"
-            )
-        //}
-        ),
+        EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| EnvFilter::new("navka_server=info")),
     )
-    // .with_target(true)
-    // .with_thread_ids(true)
-    // .with_file(true)
     .init();
+
+    /* auto‑cycle task */
+    tokio::spawn(async { monitor_gc311_disconnect().await.ok(); });
 
     let kb = OpenOptions::new()
         .write(true)
-        // .read(true)
-        // .custom_flags(libc::O_NONBLOCK)
         .open("/dev/hidg0")
         .await?;
 
     let ms = OpenOptions::new()
         .write(true)
-        // .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open("/dev/hidg1")
         .await?;

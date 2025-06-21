@@ -1,3 +1,9 @@
+
+
 fn main() {
-    tonic_build::compile_protos("proto/navka.proto").unwrap();
+    tonic_build::configure()
+        .build_server(true)
+        .build_client(true)
+        .compile_protos(&["proto/navka.proto"], &["proto"])
+        .expect("prost build failed");
 }

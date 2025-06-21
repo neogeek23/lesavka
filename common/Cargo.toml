@@ -1,19 +1,15 @@
-[[bin]]
-name                    = "navka-common"
-path                    = "build.rs"
-
 [package]
-name                    = "navka_common"
-version                 = "0.1.0"
+name                    = "navka-common"
+version                 = "0.2.0"
 edition                 = "2024"
 build                   = "build.rs"
 
 [dependencies]
-tonic                   = "0.13"
+tonic                   = { version = "0.13", features = ["transport"] }
 prost                   = "0.13"
 
 [build-dependencies]
-tonic-build             = "0.13"
+tonic-build             = { version = "0.13", features = ["prost"] }
 
 [lib]
 name                    = "navka_common"

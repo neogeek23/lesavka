@@ -3,11 +3,12 @@
 #![forbid(unsafe_code)]
 
 use anyhow::Result;
-use navka_client::NavkaClientApp;
 use std::{env, fs::OpenOptions, path::Path};
 use tracing_appender::non_blocking;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
+
+use navka_client::NavkaClientApp;
 
 #[tokio::main]
 async fn main() -> Result<()> {
