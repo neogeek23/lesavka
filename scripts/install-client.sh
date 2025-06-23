@@ -12,7 +12,7 @@ sudo rustup default stable
 sudo -u "$ORIG_USER" rustup default stable
 
 # 3. clone / update into a user-writable dir
-SRC="$HOME/.local/src/navka"
+SRC="$HOME/.local/src/lesavka"
 if [[ -d $SRC/.git ]]; then
   sudo -u "$ORIG_USER" git -C "$SRC" pull --ff-only
 else
@@ -23,10 +23,10 @@ fi
 sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo clean && cargo build --release"
 
 # 5. install binary
-sudo install -Dm755 "$SRC/client/target/release/navka-client" /usr/local/bin/navka-client
+sudo install -Dm755 "$SRC/client/target/release/lesavka-client" /usr/local/bin/lesavka-client
 
-# 6. systemd service for system scope: /etc/systemd/system/navka-client.service
-sudo tee /etc/systemd/system/navka-client.service >/dev/null <<'EOF'
+# 6. systemd service for system scope: /etc/systemd/system/lesavka-client.service
+sudo tee /etc/systemd/system/lesavka-client.service >/dev/null <<'EOF'
 [Unit]
 Description=Navka Client
 After=network-online.target
@@ -41,7 +41,7 @@ Environment=RUST_LOG=debug
 Environment=NAVKA_DEV_MODE=1
 Environment=NAVKA_SERVER_ADDR=http://64.25.10.31:50051
 
-ExecStart=/usr/local/bin/navka-client
+ExecStart=/usr/local/bin/lesavka-client
 Restart=no
 
 [Install]
@@ -50,5 +50,5 @@ EOF
 
 # 7. Call the *user* instance inside the caller’s session
 sudo systemctl daemon-reload
-sudo systemctl enable --now navka-client.service
-sudo systemctl restart navka-client || true
+sudo systemctl enable --now lesavka-client.service
+sudo systemctl restart lesavka-client || true

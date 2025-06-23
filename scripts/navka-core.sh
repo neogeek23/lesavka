@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# navka-core.sh - background stealth daemon to present gadget as usb hub of genuine devices
+# lesavka-core.sh - background stealth daemon to present gadget as usb hub of genuine devices
 # Proven Pi-5 configfs gadget: HID keyboard+mouse
 # Still need Web Cam Support + stereo UAC2
 
-# navka-core – one-shot gadget bring-up for Pi-5 / Arch-ARM
+# lesavka-core – one-shot gadget bring-up for Pi-5 / Arch-ARM
 set -euo pipefail
 
 # 1) Ensure the dwc2 peripheral overlay is active exactly once
@@ -16,7 +16,7 @@ modprobe libcomposite || { echo "libcomposite not in kernel; abort" >&2; exit 1;
 
 # 3) Mount configfs once
 mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
-G=/sys/kernel/config/usb_gadget/navka
+G=/sys/kernel/config/usb_gadget/lesavka
 
 # 4) Tear down any previous half-built gadget
 if [[ -d $G ]]; then
@@ -77,4 +77,4 @@ ln -s $G/functions/hid.usb1  $G/configs/c.1/
 
 # 7) Finally bind to first available UDC
 echo $(ls /sys/class/udc | head -n1) > $G/UDC
-echo "[navka-core] gadget ready (keyboard on hidg0, mouse on hidg1)"
+echo "[lesavka-core] gadget ready (keyboard on hidg0, mouse on hidg1)"
