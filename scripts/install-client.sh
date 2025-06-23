@@ -28,7 +28,7 @@ sudo install -Dm755 "$SRC/client/target/release/lesavka-client" /usr/local/bin/l
 # 6. systemd service for system scope: /etc/systemd/system/lesavka-client.service
 sudo tee /etc/systemd/system/lesavka-client.service >/dev/null <<'EOF'
 [Unit]
-Description=Navka Client
+Description=Lesavka Client
 After=network-online.target
 Wants=network-online.target
 

@@ -34,8 +34,8 @@ echo 0x0200 >"$G/bcdUSB"
 
 mkdir -p "$G/strings/0x409"
 echo "$(cat /proc/sys/kernel/random/uuid)" >"$G/strings/0x409/serialnumber"
-echo "Navka"                               >"$G/strings/0x409/manufacturer"
-echo "Navka Composite"                     >"$G/strings/0x409/product"
+echo "Lesavka"                               >"$G/strings/0x409/manufacturer"
+echo "Lesavka Composite"                     >"$G/strings/0x409/product"
 
 # ----------------------- HID keyboard (usb0) -----------------------
 mkdir -p "$G/functions/hid.usb0"

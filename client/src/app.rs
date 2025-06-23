@@ -9,12 +9,12 @@ use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::Request;
 use tracing::{debug, error, info, warn};
 
-use navka_common::navka::{relay_client::RelayClient, KeyboardReport, MouseReport, MonitorRequest, VideoPacket};
+use lesavka_common::lesavka::{relay_client::RelayClient, KeyboardReport, MouseReport, MonitorRequest, VideoPacket};
 
-use navka_client::input::inputs::InputAggregator;
-use navka_client::output::video::MonitorWindow;
+use lesavka_client::input::inputs::InputAggregator;
+use lesavka_client::output::video::MonitorWindow;
 
-pub struct NavkaClientApp {
+pub struct LesavkaClientApp {
     aggregator: Option<InputAggregator>,
     server_addr: String,
     dev_mode: bool,
@@ -22,7 +22,7 @@ pub struct NavkaClientApp {
     mou_tx: broadcast::Sender<MouseReport>,
 }
 
-impl NavkaClientApp {
+impl LesavkaClientApp {
     pub fn new() -> Result<Self> {
         let dev_mode = std::env::var("NAVKA_DEV_MODE").is_ok();
         let server_addr = std::env::args()

@@ -1,5 +1,5 @@
 [package]
-name                    = "navka-common"
+name                    = "lesavka-common"
 version                 = "0.2.0"
 edition                 = "2024"
 build                   = "build.rs"
@@ -12,5 +12,5 @@ prost                   = "0.13"
 tonic-build             = { version = "0.13", features = ["prost"] }
 
 [lib]
-name                    = "navka_common"
+name                    = "lesavka_common"
 path                    = "src/lib.rs"

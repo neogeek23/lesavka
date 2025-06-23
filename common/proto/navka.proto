@@ -1,5 +1,5 @@
 syntax = "proto3";
-package navka;
+package lesavka;
 
 // smaller, fixed-size payloads -> less allocation and simpler decoding
 message KeyboardReport { bytes data = 1; } // exactly 8 bytes

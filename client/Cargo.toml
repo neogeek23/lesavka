@@ -1,9 +1,9 @@
 [[bin]]
-name                    = "navka-client"
+name                    = "lesavka-client"
 path                    = "src/main.rs"
 
 [package]
-name                    = "navka_client"
+name                    = "lesavka_client"
 version                 = "0.3.0"
 edition                 = "2024"
 
@@ -12,7 +12,7 @@ tokio                   = { version = "1.45", features = ["full", "fs", "rt-mult
 tonic                   = { version = "0.13", features = ["transport"] }
 tokio-stream            = { version = "0.1", features = ["sync"] }
 anyhow                  = "1.0"
-navka_common            = { path = "../common" }
+lesavka_common            = { path = "../common" }
 tracing                 = { version = "0.1", features = ["std"] }
 tracing-subscriber      = { version = "0.3", features = ["fmt", "env-filter"] }
 tracing-appender        = "0.2"
@@ -29,5 +29,5 @@ raw-window-handle       = "0.6"
 prost-build             = "0.13"
 
 [lib]
-name                    = "navka_client"
+name                    = "lesavka_client"
 path                    = "src/lib.rs"

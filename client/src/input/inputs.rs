@@ -5,7 +5,7 @@ use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
 use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
 use tracing::{debug, info};
 
-use navka_common::navka::{KeyboardReport, MouseReport};
+use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
 use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator,
             camera::CameraCapture,  microphone::MicrophoneCapture};

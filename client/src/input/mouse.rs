@@ -4,7 +4,7 @@ use evdev::{Device, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use tokio::sync::broadcast::{self, Sender};
 use tracing::{debug, error, warn};
 
-use navka_common::navka::MouseReport;
+use lesavka_common::lesavka::MouseReport;
 
 pub struct MouseAggregator {
     dev: Device,

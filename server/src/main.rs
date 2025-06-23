@@ -1,4 +1,4 @@
-//! navka-server — receive HidReport and write to /dev/hidg0
+//! lesavka-server — receive HidReport and write to /dev/hidg0
 // sever/src/main.rs
 #![forbid(unsafe_code)]
 
@@ -12,9 +12,9 @@ use tracing::{error, info, trace, warn};
 use tracing_subscriber::{fmt, EnvFilter};
 use udev::{Enumerator, MonitorBuilder};
 
-use navka_server::{video, usb_reset};
+use lesavka_server::{video, usb_reset};
 
-use navka_common::navka::{
+use lesavka_common::lesavka::{
     relay_server::{Relay, RelayServer},
     KeyboardReport, MouseReport,
     MonitorRequest, VideoPacket,
@@ -149,7 +149,7 @@ async fn main() -> anyhow::Result<()> {
     /* logging */
     fmt().with_env_filter(
         EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new("navka_server=info")),
+            .unwrap_or_else(|_| EnvFilter::new("lesavka_server=info")),
     )
     .init();
 
@@ -172,7 +172,7 @@ async fn main() -> anyhow::Result<()> {
         ms: Arc::new(Mutex::new(ms)),
     };
 
-    println!("🌐 navka-server listening on 0.0.0.0:50051");
+    println!("🌐 lesavka-server listening on 0.0.0.0:50051");
     Server::builder()
         .add_service(RelayServer::new(handler))
         .serve(([0, 0, 0, 0], 50051).into())

@@ -8,15 +8,15 @@ use tracing_appender::non_blocking;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 
-use navka_client::NavkaClientApp;
+use lesavka_client::LesavkaClientApp;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     /*------------- common filter & stderr layer ------------------------*/
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "navka_client=trace,\
-             navka_server=trace,\
+            "lesavka_client=trace,\
+             lesavka_server=trace,\
              tonic=debug,\
              h2=debug,\
              tower=debug",
@@ -33,7 +33,7 @@ async fn main() -> Result<()> {
 
     /*------------- subscriber setup -----------------------------------*/
     if dev_mode {
-        let log_path = Path::new("/tmp").join("navka-client.log");
+        let log_path = Path::new("/tmp").join("lesavka-client.log");
 
         // file → non‑blocking writer (+ guard)
         let file = OpenOptions::new()
@@ -56,7 +56,7 @@ async fn main() -> Result<()> {
             .with(file_layer)
             .init();
 
-        tracing::info!("navka-client running in DEV mode → {}", log_path.display());
+        tracing::info!("lesavka-client running in DEV mode → {}", log_path.display());
     } else {
         tracing_subscriber::registry()
             .with(env_filter)
@@ -65,6 +65,6 @@ async fn main() -> Result<()> {
     }
 
     /*------------- run the actual application -------------------------*/
-    let mut app = NavkaClientApp::new()?;
+    let mut app = LesavkaClientApp::new()?;
     app.run().await
 }

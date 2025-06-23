@@ -1,7 +1,7 @@
 #[tokio::test]
 async fn hid_roundtrip() {
-    use navka_common::navka::*;
-    use navka_server::RelaySvc;           // export the struct in lib.rs
+    use lesavka_common::lesavka::*;
+    use lesavka_server::RelaySvc;           // export the struct in lib.rs
     let svc = RelaySvc::default();
     let (mut cli, srv) = tonic::transport::Channel::balance_channel(1);
     tokio::spawn(tonic::transport::server::Server::builder()

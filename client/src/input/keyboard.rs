@@ -5,7 +5,7 @@ use evdev::{Device, EventType, InputEvent, KeyCode};
 use tokio::sync::broadcast::Sender;
 use tracing::{debug, error, info, warn};
 
-use navka_common::navka::KeyboardReport;
+use lesavka_common::lesavka::KeyboardReport;
 
 use super::keymap::{is_modifier, keycode_to_usage};
 

@@ -6,4 +6,4 @@ pub mod app;
 pub mod input;
 pub mod output;
 
-pub use app::NavkaClientApp;
+pub use app::LesavkaClientApp;

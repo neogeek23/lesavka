@@ -1,9 +1,9 @@
 [[bin]]
-name                    = "navka-server"
+name                    = "lesavka-server"
 path                    = "src/main.rs"
 
 [package]
-name                    = "navka_server"
+name                    = "lesavka_server"
 version                 = "0.2.0"
 edition                 = "2024"
 
@@ -12,7 +12,7 @@ tokio                   = { version = "1.45", features = ["full", "fs"] }
 tokio-stream            = "0.1"
 tonic                   = { version = "0.13", features = ["transport"] }
 anyhow                  = "1.0"
-navka_common            = { path = "../common" }
+lesavka_common            = { path = "../common" }
 tracing                 = { version = "0.1", features = ["std"] }
 tracing-subscriber      = { version = "0.3", features = ["env-filter", "fmt"] }
 libc                    = "0.2"
