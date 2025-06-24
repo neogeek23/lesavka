@@ -12,7 +12,7 @@ tokio                   = { version = "1.45", features = ["full", "fs", "rt-mult
 tonic                   = { version = "0.13", features = ["transport"] }
 tokio-stream            = { version = "0.1", features = ["sync"] }
 anyhow                  = "1.0"
-lesavka_common            = { path = "../common" }
+lesavka_common          = { path = "../common" }
 tracing                 = { version = "0.1", features = ["std"] }
 tracing-subscriber      = { version = "0.3", features = ["fmt", "env-filter"] }
 tracing-appender        = "0.2"
