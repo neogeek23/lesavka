@@ -22,13 +22,11 @@ sudo tee /etc/udev/rules.d/85-gc311.rules >/dev/null <<'RULES'
 # RIGHT eye  (video index 0)
 SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
   ATTRS{serial}=="5313550401897", ATTR{index}=="0", \
-  ATTRS{bInterfaceNumber}=="00", \
   SYMLINK+="lesavka_r_eye"
 
 # LEFT eye  (video index 0)
 SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
   ATTRS{serial}=="1200655409098", ATTR{index}=="0", \
-  ATTRS{bInterfaceNumber}=="00", \
   SYMLINK+="lesavka_l_eye"
 RULES
 
