@@ -13,6 +13,11 @@ grep -q 'dtoverlay=dwc2,dr_mode=peripheral' "$CFG" || echo 'dtoverlay=dwc2,dr_mo
 # 2) Load kernel modules (idempotent)
 modprobe dwc2 || { echo "dwc2 not in kernel; abort" >&2; exit 1; }
 modprobe libcomposite || { echo "libcomposite not in kernel; abort" >&2; exit 1; }
+modprobe -r uvcvideo || true
+modprobe uvcvideo || { echo "uvcvideo not in kernel; abort" >&2; exit 1; }
+udevadm control --reload
+udevadm trigger --subsystem-match=video4linux
+udevadm settle
 
 # 3) Mount configfs once
 mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config

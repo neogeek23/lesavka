@@ -17,18 +17,15 @@ cat <<'EOF' | sudo tee /etc/modprobe.d/gc311-stream.conf >/dev/null
 options uvcvideo quirks=0x200 timeout=10000
 EOF
 
-sudo /usr/bin/modprobe -r uvcvideo || true
-sudo /usr/bin/modprobe uvcvideo
-
 echo "==> 2b. Predictable /dev names for each capture card"
 sudo tee /etc/udev/rules.d/85-gc311.rules >/dev/null <<'RULES'
-# Serial 5313… – RIGHT eye  (video index 0)
+# RIGHT eye  (video index 0)
 SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
   ATTRS{serial}=="5313550401897", ATTR{index}=="0", \
   ATTRS{bInterfaceNumber}=="00", \
   SYMLINK+="lesavka_r_eye"
 
-# Serial 1200… – LEFT eye  (video index 0)
+# LEFT eye  (video index 0)
 SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
   ATTRS{serial}=="1200655409098", ATTR{index}=="0", \
   ATTRS{bInterfaceNumber}=="00", \
