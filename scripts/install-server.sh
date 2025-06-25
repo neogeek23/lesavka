@@ -37,6 +37,8 @@ mapfile -t TAGS < <(
             # extract the stable port token (ID_PATH_TAG=…)
             udevadm info -q property -n "$v" |
                 awk -F= '/^ID_PATH_TAG=/{print $2}'
+        else
+          echo "GC311 not on $v"
         fi
     done | sort
 )
