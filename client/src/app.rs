@@ -10,6 +10,7 @@ use tonic::Request;
 use tracing::{debug, error, info, warn};
 use winit::{
     event_loop::EventLoopBuilder,
+    platform::x11::EventLoopBuilderExtX11,
     platform::unix::EventLoopBuilderExtUnix,
     event::Event,
 };
@@ -79,14 +80,14 @@ impl LesavkaClientApp {
             .unwrap();
 
         std::thread::spawn(move || {
-            let el = EventLoopBuilder::default()
+            let el = EventLoopBuilder::<()>::new()
                 .with_any_thread(true)
                 .build()
                 .unwrap();
             let win0 = MonitorWindow::new(0, &el).expect("win0");
             let win1 = MonitorWindow::new(1, &el).expect("win1");
         
-            el.run(move |_: Event<()>, _el| {
+            el.run(move |_: Event<'_, ()>, _| {
                 while let Ok(pkt) = video_rx.try_recv() {
                     match pkt.id {
                         0 => win0.push_packet(pkt),

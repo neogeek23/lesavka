@@ -11,7 +11,7 @@ use tracing::{info, trace};
 use tracing_subscriber::{fmt, EnvFilter};
 use udev::{MonitorBuilder};
 
-use usb_gadget::UsbGadgetManager;
+use usb_gadget::UsbGadget;
 use lesavka_server::{video, usb_reset};
 
 use lesavka_common::lesavka::{
@@ -77,11 +77,11 @@ fn list_gc311_devices() -> anyhow::Result<Vec<String>> {
 struct Handler {
     kb: Arc<Mutex<tokio::fs::File>>,
     ms: Arc<Mutex<tokio::fs::File>>,
-    gadget: UsbGadgetManager,
+    gadget: UsbGadget,
 }
 
 impl Handler {
-    fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
+    async fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
         let kb = OpenOptions::new().write(true).open("/dev/hidg0").await?;
         let ms = OpenOptions::new().write(true)
                                    .custom_flags(libc::O_NONBLOCK)
@@ -191,10 +191,10 @@ async fn main() -> anyhow::Result<()> {
     /* auto‑cycle task */
     // tokio::spawn(async { monitor_gc311_disconnect().await.ok(); });
 
-    let gadget = UsbGadgetManager::new("lesavka");
+    let gadget = UsbGadget::new("lesavka");
     gadget.cycle().ok();
 
-    let handler = Handler::make(gadget.clone())?;
+    let handler = Handler::make(gadget.clone()).await?;
 
     tokio::spawn({
         let gadget = gadget.clone();
