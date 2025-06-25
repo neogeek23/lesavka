@@ -11,7 +11,7 @@ use tonic::Status;
 pub async fn spawn_camera(
     dev: &str,
     id: u32,
-    max_bitrate_kbit: u32,
+    _max_bitrate_kbit: u32,
 ) -> anyhow::Result<ReceiverStream<Result<VideoPacket, Status>>> {
     gst::init().context("gst init")?;
 
