@@ -24,10 +24,16 @@ impl MonitorWindow {
                 .with_decorations(false)
         )?;
 
-        // appsrc -> decode -> convert -> waylandsink
-        let desc = "appsrc name=src is-live=true format=time do-timestamp=true ! \
-            queue ! h264parse ! decodebin ! videoconvert ! \
-            waylandsink name=sink sync=false";
+        // appsrc -> decode -> convert -> autovideosink
+        let desc = if std::env::var_os("XDG_RUNTIME_DIR").is_some() {
+            // graphical
+            "appsrc name=src is-live=true format=time do-timestamp=true ! \
+             queue ! h264parse ! decodebin ! videoconvert ! autovideosink sync=false"
+        } else {
+            // headless / debugging over ssh
+            "appsrc name=src is-live=true format=time do-timestamp=true ! \
+             fakesink sync=false"
+        };
 
         let pipeline = gst::parse::launch(desc)?
             .downcast::<gst::Pipeline>()

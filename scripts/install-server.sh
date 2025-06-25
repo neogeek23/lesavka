@@ -4,7 +4,7 @@ set -euo pipefail
 ORIG_USER=${SUDO_USER:-$(id -un)}
 
 echo "==> 1a. Base packages"
-sudo pacman -Syq --needed --noconfirm git rustup protobuf gcc pipewire pipewire-pulse tailscale base-devel
+sudo pacman -Syq --needed --noconfirm git rustup protobuf gcc pipewire pipewire-pulse tailscale base-devel gst-plugin-libav
 if ! command -v yay >/dev/null 2>&1; then
   echo "==> 1b. installing yay from AUR ..."
   sudo -u "$ORIG_USER" bash -c '
@@ -12,7 +12,7 @@ if ! command -v yay >/dev/null 2>&1; then
     cd yay && makepkg -si --noconfirm'
 fi
 
-echo "==> 2a. GC311 kernel‑driver tweaks"
+echo "==> 2a. Kernel‑driver tweaks"
 cat <<'EOF' | sudo tee /etc/modprobe.d/gc311-stream.conf >/dev/null
 options uvcvideo quirks=0x200 timeout=10000
 EOF
@@ -104,7 +104,7 @@ After=network.target lesavka-core.service
 [Service]
 ExecStart=/usr/local/bin/lesavka-server
 Restart=always
-Environment="RUST_LOG=lesavka_server=trace"
+Environment=RUST_LOG=lesavka_server=debug,lesavka_server::usb_gadget=trace
 User=root
 
 [Install]

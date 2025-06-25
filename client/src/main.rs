@@ -10,8 +10,21 @@ use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 
 use lesavka_client::LesavkaClientApp;
 
+fn ensure_runtime_dir() {
+    if env::var_os("XDG_RUNTIME_DIR").is_none() {
+        eprintln!(
+            "Error: $XDG_RUNTIME_DIR is not set. \
+             Launch the client from a regular desktop session or export it manually, \
+             e.g. `export XDG_RUNTIME_DIR=/run/user/$(id -u)`."
+        );
+        std::process::exit(1);
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    ensure_runtime_dir();
+
     /*------------- common filter & stderr layer ------------------------*/
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(

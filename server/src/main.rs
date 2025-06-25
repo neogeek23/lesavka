@@ -2,14 +2,15 @@
 // sever/src/main.rs
 #![forbid(unsafe_code)]
 
-use futures_util::{Stream, StreamExt};
-use std::{pin::Pin, sync::Arc, time::Duration};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::{pin::Pin, sync::Arc, time::Duration};
+use futures_util::{Stream, StreamExt};
 use tokio::{fs::{OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream};
 use tonic::{transport::Server, Request, Response, Status};
 use tracing::{info, trace, warn};
-use tracing_subscriber::{fmt, EnvFilter};
+use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
+use tracing_appender::non_blocking;
 use udev::{MonitorBuilder};
 
 use lesavka_server::{usb_gadget::UsbGadget, video};
@@ -19,6 +20,32 @@ use lesavka_common::lesavka::{
     KeyboardReport, MouseReport,
     MonitorRequest, VideoPacket,
 };
+
+// ───────────────── helper ─────────────────────
+fn ensure_log_file() -> anyhow::Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .create(true).write(true).truncate(true)
+        .open("/tmp/lesavka-server.log")?;
+    let (file_writer, _guard) = non_blocking(file);
+
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("lesavka_server=trace"));
+
+    let console_layer = fmt::layer()
+        .with_target(true)
+        .with_thread_ids(true);
+    let file_layer    = fmt::layer()
+        .with_writer(file_writer)
+        .with_ansi(false);
+
+    tracing_subscriber::registry()
+        .with(env_filter)
+        .with(console_layer)
+        .with(file_layer)
+        .init();
+
+    Ok(())
+}
 
 /*─────────────────── tonic service ─────────────────────*/
 struct Handler {
@@ -30,14 +57,20 @@ struct Handler {
 
 impl Handler {
     async fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
-        let kb = OpenOptions::new().write(true).open("/dev/hidg0").await?;
-        let ms = OpenOptions::new().write(true)
-                                   .custom_flags(libc::O_NONBLOCK)
-                                   .open("/dev/hidg1").await?;
+        gadget.cycle()?;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        let kb = OpenOptions::new()
+            .write(true).custom_flags(libc::O_NONBLOCK)
+            .open("/dev/hidg0").await?;
+        let ms = OpenOptions::new()
+            .write(true).custom_flags(libc::O_NONBLOCK)
+            .open("/dev/hidg1").await?;
+
         Ok(Self { kb: Arc::new(Mutex::new(kb)),
                   ms: Arc::new(Mutex::new(ms)),
                   gadget,
-                  did_cycle: AtomicBool::new(false),
+                  did_cycle: AtomicBool::new(true),
         })
     }
 }
@@ -66,20 +99,18 @@ impl Relay for Handler {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 // kb.lock().await.write_all(&pkt.data).await?;
-                for attempt in 0..50 {
+                loop {
                     match kb.lock().await.write_all(&pkt.data).await {
                         Ok(()) => {
                             trace!("⌨️  wrote {}", pkt.data.iter()
                                    .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
                             break;
                         },
-                        Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
-                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY) | Some(libc::EAGAIN)) => {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                            continue;
                         }
                         Err(e) => return Err(Status::internal(e.to_string())),
-                    }
-                    if attempt == 49 {
-                        return Err(Status::internal("hidg0 stayed BUSY"));
                     }
                 }
                 tx.send(Ok(pkt)).await;//.ok();       // best-effort echo
@@ -108,10 +139,11 @@ impl Relay for Handler {
                                    .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
                             break;
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            tokio::time::sleep(Duration::from_micros(500)).await;
+                        Err(e) if matches!(e.raw_os_error(), Some(libc::EBUSY) | Some(libc::EAGAIN)) => {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                            continue;
                         }
-                        Err(e) => return Err(Status::internal(format!("hidg1: {e}"))),
+                        Err(e) => return Err(Status::internal(e.to_string())),
                     }
                 }
                 let _ = tx.send(Ok(pkt)).await;
@@ -161,6 +193,7 @@ impl Relay for Handler {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
     /* logging */
+    ensure_log_file()?;
     fmt().with_env_filter(
         EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new("lesavka_server=info")),
