@@ -11,6 +11,7 @@ use tracing::{info, trace};
 use tracing_subscriber::{fmt, EnvFilter};
 use udev::{MonitorBuilder};
 
+use usb_gadget::UsbGadgetManager;
 use lesavka_server::{video, usb_reset};
 
 use lesavka_common::lesavka::{
@@ -76,6 +77,19 @@ fn list_gc311_devices() -> anyhow::Result<Vec<String>> {
 struct Handler {
     kb: Arc<Mutex<tokio::fs::File>>,
     ms: Arc<Mutex<tokio::fs::File>>,
+    gadget: UsbGadgetManager,
+}
+
+impl Handler {
+    fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
+        let kb = OpenOptions::new().write(true).open("/dev/hidg0").await?;
+        let ms = OpenOptions::new().write(true)
+                                   .custom_flags(libc::O_NONBLOCK)
+                                   .open("/dev/hidg1").await?;
+        Ok(Self { kb: Arc::new(Mutex::new(kb)),
+                  ms: Arc::new(Mutex::new(ms)),
+                  gadget })
+    }
 }
 
 #[tonic::async_trait]
@@ -88,6 +102,7 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<KeyboardReport>>,
     ) -> Result<Response<Self::StreamKeyboardStream>, Status> {
+        self.gadget.cycle().map_err(|e| Status::internal(e.to_string()))?;
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let kb = self.kb.clone();
 
@@ -141,8 +156,12 @@ impl Relay for Handler {
     ) -> Result<Response<Self::CaptureVideoStream>, Status> {
         let r = req.into_inner();
 
-        let devs = list_gc311_devices()
-            .map_err(|e| Status::internal(format!("enum v4l2: {e}")))?;
+        let devs = loop {
+            let list = list_gc311_devices()
+                .map_err(|e| Status::internal(format!("enum v4l2: {e}")))?;
+            if !list.is_empty() { break list; }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
 
         let dev = devs
             .get(r.id as usize)
@@ -172,21 +191,23 @@ async fn main() -> anyhow::Result<()> {
     /* auto‑cycle task */
     // tokio::spawn(async { monitor_gc311_disconnect().await.ok(); });
 
-    let kb = OpenOptions::new()
-        .write(true)
-        .open("/dev/hidg0")
-        .await?;
+    let gadget = UsbGadgetManager::new("lesavka");
+    gadget.cycle().ok();
 
-    let ms = OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open("/dev/hidg1")
-        .await?;
+    let handler = Handler::make(gadget.clone())?;
 
-    let handler = Handler {
-        kb: Arc::new(Mutex::new(kb)),
-        ms: Arc::new(Mutex::new(ms)),
-    };
+    tokio::spawn({
+        let gadget = gadget.clone();
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                if LAST_HID_WRITE.elapsed().as_secs() > 3 {
+                    warn!("no HID traffic in 3 s – cycling UDC");
+                    let _ = gadget.cycle();
+                }
+            }
+        }
+    });
 
     println!("🌐 lesavka-server listening on 0.0.0.0:50051");
     Server::builder()

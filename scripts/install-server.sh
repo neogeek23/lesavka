@@ -18,16 +18,27 @@ options uvcvideo quirks=0x200 timeout=10000
 EOF
 
 echo "==> 2b. Predictable /dev names for each capture card"
-sudo tee /etc/udev/rules.d/85-gc311.rules >/dev/null <<'RULES'
-# RIGHT eye  (video index 0)
-SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
-  ATTRS{serial}=="5313550401897", ATTR{index}=="0", \
-  SYMLINK+="lesavka_r_eye"
+# sudo tee /etc/udev/rules.d/85-gc311.rules >/dev/null <<'RULES'
+# # RIGHT eye  (video index 0)
+# SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
+#   ATTRS{serial}=="5313550401897", ATTR{index}=="0", \
+#   SYMLINK+="lesavka_r_eye"
 
-# LEFT eye  (video index 0)
+# # LEFT eye  (video index 0)
+# SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
+#   ATTRS{serial}=="1200655409098", ATTR{index}=="0", \
+#   SYMLINK+="lesavka_l_eye"
+# RULES
+sudo tee /etc/udev/rules.d/85-gc311.rules >/dev/null <<'RULES'
+# LEFT eye  – GC311 on hub‑port 1‑3
 SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
-  ATTRS{serial}=="1200655409098", ATTR{index}=="0", \
+  ATTRS{index}=="0", ENV{ID_PATH_TAG}=="usb-platform-1a400000.xhci-usb-0_1_3_1_0", \
   SYMLINK+="lesavka_l_eye"
+
+# RIGHT eye – GC311 on hub‑port 1‑4
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="3311", \
+  ATTRS{index}=="0", ENV{ID_PATH_TAG}=="usb-platform-1a400000.xhci-usb-0_1_4_1_0", \
+  SYMLINK+="lesavka_r_eye"
 RULES
 
 sudo udevadm control --reload

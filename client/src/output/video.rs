@@ -3,11 +3,10 @@
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
+use gst_app::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
-use winit::{
-    event_loop::EventLoop,
-    window::{Window, WindowBuilder},
-};
+use winit::window::{Window, WindowAttributes};
+use winit::event_loop::EventLoop;
 
 pub struct MonitorWindow {
     id: u32,
@@ -19,31 +18,35 @@ impl MonitorWindow {
     pub fn new(id: u32, el: &EventLoop<()>) -> anyhow::Result<Self> {
         gst::init()?;
 
-        let window = WindowBuilder::new()
-            .with_title(format!("Lesavka‑monitor‑{id}"))
-            .with_decorations(false)
-            .build(el)?;
+        let window = el.create_window(
+            WindowAttributes::default()
+                .with_title(format!("Lesavka‑monitor‑{id}"))
+                .with_decorations(false)
+        )?;
 
         // appsrc -> decode -> convert -> waylandsink
-        let pipeline = gst::parse_launch(
-            "appsrc name=src is-live=true format=time do-timestamp=true ! \
-             queue ! h264parse ! avdec_h264 ! videoconvert ! \
-             waylandsink name=sink sync=false",
-        )?
-        .downcast::<gst::Pipeline>()?;
+        let desc = "appsrc name=src is-live=true format=time do-timestamp=true ! \
+                    queue ! h264parse ! avdec_h264 ! videoconvert ! \
+                    waylandsink name=sink sync=false";
 
-        let src = pipeline.by_name("src").unwrap().downcast::<gst_app::AppSrc>()?;
-        src.set_latency(gst::ClockTime::NONE);
-        src.set_property_format(gst::Format::Time);
+        let pipeline = gst::parse::launch(desc)?
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        
+        let src = pipeline
+            .by_name("src").unwrap()
+            .downcast::<gst_app::AppSrc>().unwrap();
 
+        src.set_latency(gst::ClockTime::NONE, gst::ClockTime::NONE);
         pipeline.set_state(gst::State::Playing)?;
+
         Ok(Self { id, _window: window, src })
     }
 
     pub fn push_packet(&self, pkt: VideoPacket) {
-        if let Ok(mut buf) = gst::Buffer::from_mut_slice(pkt.data) {
-            buf.set_pts(gst::ClockTime::from_microseconds(pkt.pts));
-            let _ = self.src.push_buffer(buf);
-        }
+        let mut buf = gst::Buffer::from_slice(pkt.data);
+        buf.get_mut().unwrap()
+            .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        let _ = self.src.push_buffer(buf);
     }
 }

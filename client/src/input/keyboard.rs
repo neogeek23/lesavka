@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use evdev::{Device, EventType, InputEvent, KeyCode};
 use tokio::sync::broadcast::Sender;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, warn};
 
 use lesavka_common::lesavka::KeyboardReport;
 

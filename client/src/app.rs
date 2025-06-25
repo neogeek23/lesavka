@@ -4,15 +4,20 @@
 
 use anyhow::Result;
 use std::time::Duration;
-use tokio::{sync::broadcast, task::JoinHandle};
+use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::Request;
 use tracing::{debug, error, info, warn};
+use winit::{
+    event_loop::EventLoopBuilder,
+    platform::unix::EventLoopBuilderExtUnix,
+    event::Event,
+};
 
 use lesavka_common::lesavka::{relay_client::RelayClient, KeyboardReport, MouseReport, MonitorRequest, VideoPacket};
 
-use lesavka_client::input::inputs::InputAggregator;
-use lesavka_client::output::video::MonitorWindow;
+use crate::input::inputs::InputAggregator;
+use crate::output::video::MonitorWindow;
 
 pub struct LesavkaClientApp {
     aggregator: Option<InputAggregator>,
@@ -58,22 +63,30 @@ impl LesavkaClientApp {
             if self.dev_mode {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 warn!("dev‑mode timeout");
-                self.aggregator.keyboards.dev.ungrab();
-                self.aggregator.mice.dev.ungrab();
+                // self.aggregator.keyboards.dev.ungrab();
+                // self.aggregator.mice.dev.ungrab();
                 std::process::exit(0);
             } else { futures::future::pending::<()>().await }
         };
 
         /* video windows use a dedicated event‑loop thread */
         let (video_tx, mut video_rx) = tokio::sync::mpsc::unbounded_channel::<VideoPacket>();
-        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        // let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let (_event_tx, _event_rx) = std::sync::mpsc::channel::<()>();
+        let el = EventLoopBuilder::with_user_event()
+            .with_any_thread(true)
+            .build()
+            .unwrap();
 
         std::thread::spawn(move || {
-            let el = EventLoop::with_user_event();
+            let el = EventLoopBuilder::default()
+                .with_any_thread(true)
+                .build()
+                .unwrap();
             let win0 = MonitorWindow::new(0, &el).expect("win0");
             let win1 = MonitorWindow::new(1, &el).expect("win1");
-    
-            el.run(move |_, _, _| {
+        
+            el.run(move |_: Event<()>, _el| {
                 while let Ok(pkt) = video_rx.try_recv() {
                     match pkt.id {
                         0 => win0.push_packet(pkt),
@@ -82,7 +95,6 @@ impl LesavkaClientApp {
                     }
                 }
             });
-            // never returns
         });
 
         let vid_loop = Self::video_loop(self.server_addr.clone(), video_tx);
@@ -163,7 +175,7 @@ impl LesavkaClientApp {
                             Ok(mut stream) => {
                                 while let Some(pkt) = stream.get_mut().message().await.transpose() {
                                     match pkt {
-                                        Ok(p) => let _ = tx.send(p),
+                                        Ok(p) => { let _ = tx.send(p); },
                                         Err(e) => { error!("video {monitor_id}: {e}"); break }
                                     }
                                 }
