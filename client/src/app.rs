@@ -11,7 +11,7 @@ use tracing::{debug, error, info, warn};
 use winit::{
     event_loop::EventLoopBuilder,
     platform::x11::EventLoopBuilderExtX11,
-    platform::unix::EventLoopBuilderExtUnix,
+    platform::wayland::EventLoopBuilderExtWayland,
     event::Event,
 };
 
@@ -74,10 +74,6 @@ impl LesavkaClientApp {
         let (video_tx, mut video_rx) = tokio::sync::mpsc::unbounded_channel::<VideoPacket>();
         // let (event_tx, event_rx) = std::sync::mpsc::channel();
         let (_event_tx, _event_rx) = std::sync::mpsc::channel::<()>();
-        let el = EventLoopBuilder::with_user_event()
-            .with_any_thread(true)
-            .build()
-            .unwrap();
 
         std::thread::spawn(move || {
             let el = EventLoopBuilder::<()>::new()
@@ -87,7 +83,7 @@ impl LesavkaClientApp {
             let win0 = MonitorWindow::new(0, &el).expect("win0");
             let win1 = MonitorWindow::new(1, &el).expect("win1");
         
-            el.run(move |_: Event<'_, ()>, _| {
+            el.run(move |_: Event<()>, _| {
                 while let Ok(pkt) = video_rx.try_recv() {
                     match pkt.id {
                         0 => win0.push_packet(pkt),

@@ -7,12 +7,11 @@ use std::{pin::Pin, sync::Arc, time::Duration};
 use tokio::{fs::{OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream};
 use tonic::{transport::Server, Request, Response, Status};
-use tracing::{info, trace};
+use tracing::{info, trace, warn};
 use tracing_subscriber::{fmt, EnvFilter};
 use udev::{MonitorBuilder};
 
-use usb_gadget::UsbGadget;
-use lesavka_server::{video, usb_reset};
+use lesavka_server::{usb_gadget::UsbGadget, video, usb_reset};
 
 use lesavka_common::lesavka::{
     relay_server::{Relay, RelayServer},
@@ -196,18 +195,18 @@ async fn main() -> anyhow::Result<()> {
 
     let handler = Handler::make(gadget.clone()).await?;
 
-    tokio::spawn({
-        let gadget = gadget.clone();
-        async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(4)).await;
-                if LAST_HID_WRITE.elapsed().as_secs() > 3 {
-                    warn!("no HID traffic in 3 s – cycling UDC");
-                    let _ = gadget.cycle();
-                }
-            }
-        }
-    });
+    // tokio::spawn({
+    //     let gadget = gadget.clone();
+    //     async move {
+    //         loop {
+    //             tokio::time::sleep(Duration::from_secs(4)).await;
+    //             if LAST_HID_WRITE.elapsed().as_secs() > 3 {
+    //                 warn!("no HID traffic in 3 s – cycling UDC");
+    //                 let _ = gadget.cycle();
+    //             }
+    //         }
+    //     }
+    // });
 
     println!("🌐 lesavka-server listening on 0.0.0.0:50051");
     Server::builder()
