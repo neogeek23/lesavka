@@ -26,8 +26,8 @@ impl MonitorWindow {
 
         // appsrc -> decode -> convert -> waylandsink
         let desc = "appsrc name=src is-live=true format=time do-timestamp=true ! \
-                    queue ! h264parse ! avdec_h264 ! videoconvert ! \
-                    waylandsink name=sink sync=false";
+            queue ! h264parse ! decodebin ! videoconvert ! \
+            waylandsink name=sink sync=false";
 
         let pipeline = gst::parse::launch(desc)?
             .downcast::<gst::Pipeline>()

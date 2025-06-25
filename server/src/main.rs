@@ -81,6 +81,7 @@ struct Handler {
 
 impl Handler {
     async fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
+        gadget.cycle().ok();
         let kb = OpenOptions::new().write(true).open("/dev/hidg0").await?;
         let ms = OpenOptions::new().write(true)
                                    .custom_flags(libc::O_NONBLOCK)
@@ -101,7 +102,7 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<KeyboardReport>>,
     ) -> Result<Response<Self::StreamKeyboardStream>, Status> {
-        self.gadget.cycle().map_err(|e| Status::internal(e.to_string()))?;
+        // self.gadget.cycle().map_err(|e| Status::internal(e.to_string()))?;
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let kb = self.kb.clone();
 
@@ -155,17 +156,24 @@ impl Relay for Handler {
     ) -> Result<Response<Self::CaptureVideoStream>, Status> {
         let r = req.into_inner();
 
-        let devs = loop {
-            let list = list_gc311_devices()
-                .map_err(|e| Status::internal(format!("enum v4l2: {e}")))?;
-            if !list.is_empty() { break list; }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        };
+        // let devs = loop {
+        //     let list = list_gc311_devices()
+        //         .map_err(|e| Status::internal(format!("enum v4l2: {e}")))?;
+        //     if !list.is_empty() { break list; }
+        //     tokio::time::sleep(Duration::from_secs(1)).await;
+        // };
 
-        let dev = devs
-            .get(r.id as usize)
-            .ok_or_else(|| Status::invalid_argument(format!("monitor id {} absent", r.id)))?
-            .to_owned();
+        // let dev = devs
+        //     .get(r.id as usize)
+        //     .ok_or_else(|| Status::invalid_argument(format!("monitor id {} absent", r.id)))?
+        //     .to_owned();
+    
+        let dev = match r.id {
+            0 => "/dev/lesavka_l_eye",
+            1 => "/dev/lesavka_r_eye",
+            _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
+        }
+        .to_string();
 
         info!("🎥 streaming {dev} at ≤{} kb/s", r.max_bitrate);
 
@@ -191,8 +199,6 @@ async fn main() -> anyhow::Result<()> {
     // tokio::spawn(async { monitor_gc311_disconnect().await.ok(); });
 
     let gadget = UsbGadget::new("lesavka");
-    gadget.cycle().ok();
-
     let handler = Handler::make(gadget.clone()).await?;
 
     // tokio::spawn({
