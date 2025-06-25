@@ -26,6 +26,7 @@ impl UsbGadget {
             .transpose()?
             .context("no UDC present")?
             .file_name();
+        info!("UDC‑cycle: re‑attaching to {}", udc_name.to_string_lossy());
         OpenOptions::new().write(true).open(self.udc_file)?
             .write_all(udc_name.to_str().unwrap().as_bytes())?;
         info!("USB‑gadget cycled");

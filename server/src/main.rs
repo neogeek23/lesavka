@@ -4,6 +4,7 @@
 
 use futures_util::{Stream, StreamExt};
 use std::{pin::Pin, sync::Arc, time::Duration};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::{fs::{OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream};
 use tonic::{transport::Server, Request, Response, Status};
@@ -11,7 +12,7 @@ use tracing::{info, trace, warn};
 use tracing_subscriber::{fmt, EnvFilter};
 use udev::{MonitorBuilder};
 
-use lesavka_server::{usb_gadget::UsbGadget, video, usb_reset};
+use lesavka_server::{usb_gadget::UsbGadget, video};
 
 use lesavka_common::lesavka::{
     relay_server::{Relay, RelayServer},
@@ -19,76 +20,25 @@ use lesavka_common::lesavka::{
     MonitorRequest, VideoPacket,
 };
 
-/*─────────────────── GC311 discovery ───────────────────*/
-fn list_gc311_devices() -> anyhow::Result<Vec<String>> {
-    let mut v = Vec::new();
-    for entry in std::fs::read_dir("/sys/class/video4linux")? {
-        let path = entry?.path();
-        let name = std::fs::read_to_string(path.join("name"))?;
-        if name.to_lowercase().contains("gc311") {
-            v.push(
-                path.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace("video", "/dev/video"),
-            );
-        }
-    }
-    v.sort();
-    Ok(v)
-}
-
-// /// background task: whenever GC311 disappears, cycle USB port
-// async fn monitor_gc311_disconnect() -> anyhow::Result<()> {
-//     let mut mon = MonitorBuilder::new()?
-//         .match_subsystem("usb")?
-//         // .match_tag("PRODUCT", "7ca/3311/*")? // vendor: 0x07ca, device 0x3311
-//         .listen()?;
-
-//     // Blocking I/O -> move into a dedicated thread
-//     tokio::task::spawn_blocking(move || {
-//         for ev in mon {                          // `Socket` implements `Iterator`
-//             if ev.event_type() == udev::EventType::Remove {
-//                 if let (Some(prod), Some(bus), Some(dev)) =
-//                     (ev.attribute_value("PRODUCT"),
-//                      ev.attribute_value("busnum"),
-//                      ev.attribute_value("devnum"))
-//                 {
-//                     // 0x07ca / 0x3311  == AVerMedia GC311
-//                     if prod.to_str().map_or(false, |p| p.starts_with("7ca/3311/")) {
-//                         usb_reset::cycle_port(bus.to_str().unwrap(),
-//                                               dev.to_str().unwrap());
-//                     }
-//                 }
-//             }
-//         }
-//     });
-//     //     if ev.event_type() == udev::EventType::Remove {
-//     //         if let (Some(bus), Some(dev)) = (ev.attribute_value("busnum"), ev.attribute_value("devnum")) {
-//     //             usb_reset::cycle_port(bus.to_str().unwrap(), dev.to_str().unwrap());
-//     //         }
-//     //     }
-//     // }
-//     Ok(())
-// }
-
 /*─────────────────── tonic service ─────────────────────*/
 struct Handler {
     kb: Arc<Mutex<tokio::fs::File>>,
     ms: Arc<Mutex<tokio::fs::File>>,
     gadget: UsbGadget,
+    did_cycle: AtomicBool,
 }
 
 impl Handler {
     async fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
-        gadget.cycle().ok();
         let kb = OpenOptions::new().write(true).open("/dev/hidg0").await?;
         let ms = OpenOptions::new().write(true)
                                    .custom_flags(libc::O_NONBLOCK)
                                    .open("/dev/hidg1").await?;
         Ok(Self { kb: Arc::new(Mutex::new(kb)),
                   ms: Arc::new(Mutex::new(ms)),
-                  gadget })
+                  gadget,
+                  did_cycle: AtomicBool::new(false),
+        })
     }
 }
 
@@ -103,13 +53,35 @@ impl Relay for Handler {
         req: Request<tonic::Streaming<KeyboardReport>>,
     ) -> Result<Response<Self::StreamKeyboardStream>, Status> {
         // self.gadget.cycle().map_err(|e| Status::internal(e.to_string()))?;
+        if !self.did_cycle.swap(true, Ordering::SeqCst) {
+            self.gadget
+                .cycle()
+                .map_err(|e| Status::internal(e.to_string()))?;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let kb = self.kb.clone();
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
-                kb.lock().await.write_all(&pkt.data).await?;
+                // kb.lock().await.write_all(&pkt.data).await?;
+                for attempt in 0..50 {
+                    match kb.lock().await.write_all(&pkt.data).await {
+                        Ok(()) => {
+                            trace!("⌨️  wrote {}", pkt.data.iter()
+                                   .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+                            break;
+                        },
+                        Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
+                        Err(e) => return Err(Status::internal(e.to_string())),
+                    }
+                    if attempt == 49 {
+                        return Err(Status::internal("hidg0 stayed BUSY"));
+                    }
+                }
                 tx.send(Ok(pkt)).await;//.ok();       // best-effort echo
             }
             Ok::<(), Status>(())

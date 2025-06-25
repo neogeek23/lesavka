@@ -17,9 +17,8 @@ pub async fn spawn_camera(
 
     // v4l2src → H.264 already, we only parse & relay
     let desc = format!(
-        "v4l2src device={dev} io-mode=dmabuf ! queue ! h264parse config-interval=-1 ! \
-         video/x-h264,stream-format=byte-stream,profile=baseline,level=4,\
-         bitrate={max_bitrate_kbit}000 ! appsink name=sink emit-signals=true sync=false"
+        "v4l2src device={dev} io-mode=auto ! queue ! h264parse config-interval=-1 ! \
+         appsink name=sink emit-signals=true sync=false"
     );
 
     let pipeline = gst::parse::launch(&desc)?
