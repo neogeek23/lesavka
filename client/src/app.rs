@@ -132,20 +132,26 @@ impl LesavkaClientApp {
             let mut cli = RelayClient::new(ep.clone());
 
             let outbound = BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(|r| r.ok());
-            let resp = match cli.stream_keyboard(Request::new(outbound)).await {
-                Ok(r) => r, Err(e) => { error!("stream_keyboard: {e}"); Self::delay().await; continue }
-            };
+            match cli.stream_keyboard(Request::new(outbound)).await {
+                Ok(mut resp) => {
+                    // spawn a task just to drain echoes (keeps h2 window happy)
+                    tokio::spawn(async move {
+                        while let Some(_)= resp.get_mut().message().await.transpose() {}
+                        warn!("⌨️  server closed stream");
+                    });
+                }
+                Err(e) => {
+                    error!("stream_keyboard: {e}");
+                    Self::delay().await;
+                    continue;
+                }
+            }
+            // from now on we just park – connection persists until it errors
+            futures::future::pending::<()>().await;
 
-            // let mut inbound = resp.into_inner();
-            // while let Some(m) = inbound.message().await.transpose() {
-            //     match m {
-            //         Ok(r) => trace!("kbd echo {} B", r.data.len()),
-            //         Err(e) => { error!("kbd inbound: {e}"); break }
-            //     }
-            // }
-            drop(resp);
-            warn!("⌨️  disconnected");
-            Self::delay().await;
+            // drop(resp);
+            // warn!("⌨️  disconnected");
+            // Self::delay().await;
         }
     }
 
@@ -160,20 +166,25 @@ impl LesavkaClientApp {
             let mut cli = RelayClient::new(ep.clone());
 
             let outbound = BroadcastStream::new(self.mou_tx.subscribe()).filter_map(|r| r.ok());
-            let resp = match cli.stream_mouse(Request::new(outbound)).await {
-                Ok(r) => r, Err(e) => { error!("stream_mouse: {e}"); Self::delay().await; continue }
-            };
-
-            // let mut inbound = resp.into_inner();
-            // while let Some(m) = inbound.message().await.transpose() {
-            //     match m {
-            //         Ok(r) => trace!("mouse echo {} B", r.data.len()),
-            //         Err(e) => { error!("mouse inbound: {e}"); break }
-            //     }
-            // }
-            drop(resp);
-            warn!("🖱️  disconnected");
-            Self::delay().await;
+            match cli.stream_mouse(Request::new(outbound)).await {
+                Ok(mut resp) => {
+                    // spawn a task just to drain echoes (keeps h2 window happy)
+                    tokio::spawn(async move {
+                        while let Some(_)= resp.get_mut().message().await.transpose() {}
+                        warn!("⌨️  server closed stream");
+                    });
+                }
+                Err(e) => {
+                    error!("stream_mouse: {e}");
+                    Self::delay().await;
+                    continue;
+                }
+            }
+            // from now on we just park – connection persists until it errors
+            futures::future::pending::<()>().await;
+            // drop(resp);
+            // warn!("🖱️  disconnected");
+            // Self::delay().await;
         }
     }
 

@@ -143,7 +143,7 @@ impl Relay for Handler {
                 .map_err(|e| Status::internal(e.to_string()))?;
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        let (tx, _rx) =
+        let (tx, rx) =
             tokio::sync::mpsc::channel::<Result<KeyboardReport, Status>>(32);
         let kb = self.kb.clone();
 
@@ -193,16 +193,14 @@ impl Relay for Handler {
             Ok::<(), Status>(())
         });
 
-        let (_noop_tx, empty_rx) =
-            tokio::sync::mpsc::channel::<Result<KeyboardReport, Status>>(1);
-        Ok(Response::new(ReceiverStream::new(empty_rx)))
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn stream_mouse(
         &self,
         req: Request<tonic::Streaming<MouseReport>>,
     ) -> Result<Response<Self::StreamMouseStream>, Status> {
-        let (tx, _rx) =
+        let (tx, rx) =
             tokio::sync::mpsc::channel::<Result<MouseReport, Status>>(4096);
         let ms = self.ms.clone();
 
@@ -251,9 +249,7 @@ impl Relay for Handler {
             Ok::<(), Status>(())
         });
 
-        let (_noop_tx, empty_rx) =
-            tokio::sync::mpsc::channel::<Result<MouseReport, Status>>(1);
-        Ok(Response::new(ReceiverStream::new(empty_rx)))
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn capture_video(
