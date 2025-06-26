@@ -104,7 +104,7 @@ After=network.target lesavka-core.service
 [Service]
 ExecStart=/usr/local/bin/lesavka-server
 Restart=always
-Environment=RUST_LOG=lesavka_server=debug,lesavka_server::usb_gadget=trace
+Environment=RUST_LOG=lesavka_server=debug,lesavka_server::usb_gadget=info
 Environment=RUST_BACKTRACE=1
 Restart=always
 RestartSec=5
