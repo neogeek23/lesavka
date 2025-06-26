@@ -15,10 +15,13 @@ pub async fn spawn_camera(
 ) -> anyhow::Result<ReceiverStream<Result<VideoPacket, Status>>> {
     gst::init().context("gst init")?;
 
-    // v4l2src → H.264 already, we only parse & relay
+    // IMPORTANT: keep one AU per buffer, include regular SPS/PPS
     let desc = format!(
-        "v4l2src device={dev} io-mode=auto ! queue ! h264parse config-interval=-1 ! \
-         appsink name=sink emit-signals=true sync=false"
+        "v4l2src device={dev} io-mode=dmabuf ! \
+         video/x-h264,alignment=au,stream-format=byte-stream ! \
+         queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! \
+         h264parse config-interval=1 ! \
+         appsink name=sink emit-signals=true sync=false drop=true"
     );
 
     let pipeline = gst::parse::launch(&desc)?

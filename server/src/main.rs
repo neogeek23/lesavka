@@ -327,6 +327,7 @@ async fn main() -> anyhow::Result<()> {
 
     if let Err(e) = Server::builder()
             .tcp_nodelay(true)
+            .max_frame_size(Some(256 * 1024))
             .add_service(RelayServer::new(handler))
             .serve(([0, 0, 0, 0], 50051).into())
             .await

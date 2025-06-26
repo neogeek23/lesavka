@@ -75,7 +75,7 @@ impl LesavkaClientApp {
         let suicide = async {
             if self.dev_mode {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                warn!("dev‑mode timeout");
+                warn!("💀 dev‑mode timeout 💀");
                 // self.aggregator.keyboards.dev.ungrab();
                 // self.aggregator.mice.dev.ungrab();
                 std::process::exit(0);
@@ -189,23 +189,34 @@ impl LesavkaClientApp {
     }
 
     /*──────────────── monitor stream ────────────────*/
-    async fn video_loop(ep: Channel, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
-        loop {
-            let mut cli = RelayClient::new(ep.clone());
-                for monitor_id in 0..=1 {
+    async fn video_loop(
+        ep: Channel,
+        tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>,
+    ) {
+        for monitor_id in 0..=1 {
+            let tx   = tx.clone();
+            let ep   = ep.clone();
+            tokio::spawn(async move {
+                loop {
+                    let mut cli = RelayClient::new(ep.clone());
                     let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
-                    if let Ok(mut stream) = cli.capture_video(Request::new(req)).await {
-                        while let Some(pkt) = stream.get_mut().message().await.transpose() {
-                            match pkt {
-                                Ok(p) => { let _ = tx.send(p); }
-                                Err(e) => { error!("video {monitor_id}: {e}"); break }
+                    match cli.capture_video(Request::new(req)).await {
+                        Ok(mut stream) => {
+                            while let Some(pkt) = stream.get_mut().message().await.transpose() {
+                                match pkt {
+                                    Ok(p) => { let _ = tx.send(p); }
+                                    Err(e) => { error!("video {monitor_id}: {e}"); break }
+                                }
                             }
                         }
+                        Err(e) => error!("video {monitor_id}: {e}"),
                     }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            });
         }
     }
+    
 
     #[inline(always)]
     async fn delay() { tokio::time::sleep(Duration::from_secs(1)).await; }
