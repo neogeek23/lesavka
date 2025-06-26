@@ -33,7 +33,7 @@ fn init_tracing() -> anyhow::Result<WorkerGuard> {
 
     // 2. build subscriber once
     let env = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| {EnvFilter::new("lesavka_server=trace")});
+        .unwrap_or_else(|_| {EnvFilter::new("lesavka_server=info")});
     let console_layer = fmt::layer()
         .with_target(true)
         .with_thread_ids(true);
