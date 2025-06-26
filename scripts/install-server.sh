@@ -107,7 +107,7 @@ Restart=always
 Environment=RUST_LOG=lesavka_server=debug,lesavka_server::usb_gadget=trace
 Environment=RUST_BACKTRACE=1
 Restart=always
-RestartSec=3
+RestartSec=5
 StandardError=append:/tmp/lesavka-server.log
 StartLimitIntervalSec=30
 StartLimitBurst=10

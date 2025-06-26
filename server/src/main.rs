@@ -63,7 +63,7 @@ async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
                 info!("✅ {path} opened on attempt #{attempt}");
                 return Ok(f);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::Other /* EBUSY */ => {
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
                 trace!("⏳ {path} busy, retry #{attempt}");
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
