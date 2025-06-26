@@ -45,7 +45,12 @@ impl KeyboardAggregator {
 
             let report = self.build_report();
             if self.dev_mode { debug!(?report, "kbd"); }
-            let _ = self.tx.send(KeyboardReport { data: report.to_vec() });
+            static COUNTER: AtomicU32 = AtomicU32::new(0);
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let _ = self.tx.send(KeyboardReport {
+                seq: id,
+                data: report.to_vec()
+            });
 
             if self.is_magic() {
                 warn!("🧙  magic chord – exiting 🪄 AVADA KEDAVRA!!! 💥💀");

@@ -10,7 +10,6 @@ use tonic::Request;
 use tracing::{debug, error, info, warn};
 use winit::{
     event_loop::EventLoopBuilder,
-    // platform::x11::EventLoopBuilderExtX11,
     platform::wayland::EventLoopBuilderExtWayland,
     event::Event,
 };

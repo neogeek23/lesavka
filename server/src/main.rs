@@ -33,7 +33,7 @@ fn init_tracing() -> anyhow::Result<WorkerGuard> {
 
     // 2. build subscriber once
     let env = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("lesavka_server=info"));
+        .unwrap_or_else(|_| {EnvFilter::new("lesavka_server=trace")});
     let console_layer = fmt::layer()
         .with_target(true)
         .with_thread_ids(true);
@@ -163,6 +163,7 @@ impl Relay for Handler {
                                         Some(libc::EBUSY)  |  // still opening
                                         Some(libc::ENODEV) |  // gadget not‑yet configured
                                         Some(libc::EPIPE)  |  // host vanished
+                                        Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
                                         Some(libc::EAGAIN))   // non‑blocking
                         => {
                             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -202,6 +203,7 @@ impl Relay for Handler {
                                         Some(libc::EBUSY)  |  // still opening
                                         Some(libc::ENODEV) |  // gadget not‑yet configured
                                         Some(libc::EPIPE)  |  // host vanished
+                                        Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
                                         Some(libc::EAGAIN))   // non‑blocking 
                         => {
                             tokio::time::sleep(Duration::from_millis(10)).await;
