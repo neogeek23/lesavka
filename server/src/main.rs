@@ -51,7 +51,7 @@ fn init_tracing() -> anyhow::Result<WorkerGuard> {
 }
 
 async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
-    const MAX_ATTEMPTS: usize = 40;      // ≈ 2 s (@50 ms)
+    const MAX_ATTEMPTS: usize = 200;      // ≈ 10 s (@50 ms)
     for attempt in 1..=MAX_ATTEMPTS {
         match OpenOptions::new()
             .write(true)
