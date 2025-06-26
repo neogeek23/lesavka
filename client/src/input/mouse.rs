@@ -33,7 +33,7 @@ impl MouseAggregator {
         };
 
         if self.dev_mode && !evts.is_empty() {
-            debug!("🖱️  {} evts from {}", evts.len(), self.dev.name().unwrap_or("?"));
+            trace!("🖱️  {} evts from {}", evts.len(), self.dev.name().unwrap_or("?"));
         }
 
         for e in evts {

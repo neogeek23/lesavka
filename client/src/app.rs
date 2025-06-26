@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::Request;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, warn, trace};
 use winit::{
     event_loop::EventLoopBuilder,
     platform::wayland::EventLoopBuilderExtWayland,
@@ -125,7 +125,7 @@ impl LesavkaClientApp {
             let mut inbound = resp.into_inner();
             while let Some(m) = inbound.message().await.transpose() {
                 match m {
-                    Ok(r) => debug!("kbd echo {} B", r.data.len()),
+                    Ok(r) => trace!("kbd echo {} B", r.data.len()),
                     Err(e) => { error!("kbd inbound: {e}"); break }
                 }
             }
@@ -151,7 +151,7 @@ impl LesavkaClientApp {
             let mut inbound = resp.into_inner();
             while let Some(m) = inbound.message().await.transpose() {
                 match m {
-                    Ok(r) => debug!("mouse echo {} B", r.data.len()),
+                    Ok(r) => trace!("mouse echo {} B", r.data.len()),
                     Err(e) => { error!("mouse inbound: {e}"); break }
                 }
             }

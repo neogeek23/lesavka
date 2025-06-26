@@ -35,7 +35,7 @@ impl KeyboardAggregator {
         };
 
         if self.dev_mode && !events.is_empty() {
-            debug!("{} kbd evts from {}", events.len(), self.dev.name().unwrap_or("?"));
+            trace!("{} kbd evts from {}", events.len(), self.dev.name().unwrap_or("?"));
         }
 
         for ev in events {
