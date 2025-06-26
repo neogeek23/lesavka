@@ -38,8 +38,8 @@ User=root
 Group=root
 
 Environment=RUST_LOG=debug
-Environment=NAVKA_DEV_MODE=1
-Environment=NAVKA_SERVER_ADDR=http://64.25.10.31:50051
+Environment=LESAVKA_DEV_MODE=1
+Environment=LESAVKA_SERVER_ADDR=http://64.25.10.31:50051
 
 ExecStart=/usr/local/bin/lesavka-client
 Restart=no

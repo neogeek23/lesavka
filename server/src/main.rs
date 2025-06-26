@@ -9,11 +9,10 @@ use tokio::{fs::{OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream};
 use tonic::{transport::Server, Request, Response, Status}; 
 use anyhow::Context as _;
-use tracing::{info, trace, warn, error};
+use tracing::{info, trace, error};
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 use tracing_appender::non_blocking;
 use tracing_appender::non_blocking::WorkerGuard;
-use udev::{MonitorBuilder};
 
 use lesavka_server::{usb_gadget::UsbGadget, video};
 
@@ -144,31 +143,48 @@ impl Relay for Handler {
                 .map_err(|e| Status::internal(e.to_string()))?;
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        let (tx, _rx) =
+            tokio::sync::mpsc::channel::<Result<KeyboardReport, Status>>(32);
         let kb = self.kb.clone();
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 // kb.lock().await.write_all(&pkt.data).await?;
-                loop {
-                    match kb.lock().await.write_all(&pkt.data).await {
-                        Ok(()) => {
-                            trace!("⌨️  wrote {}", pkt.data.iter()
-                                   .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+                const SPINS: usize = 20;
+                for _ in 0..SPINS {
+                    match kb.lock().await.write(&pkt.data).await {
+                        // Ok(n) if n == pkt.data.len() => {
+                        //     trace!("⌨️  wrote {}", pkt.data.iter()
+                        //            .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+                        //     break;
+                        // },
+                        // Ok(_) | Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        //     std::hint::spin_loop();
+                        //     continue;                                    // try again
+                        // }
+                        // Err(e) 
+                        //     if matches!(e.raw_os_error(), 
+                        //                 Some(libc::EBUSY)  |  // still opening
+                        //                 Some(libc::ENODEV) |  // gadget not‑yet configured
+                        //                 Some(libc::EPIPE)  |  // host vanished
+                        //                 Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
+                        //                 Some(libc::EAGAIN))   // non‑blocking
+                        // => {
+                        //     tokio::time::sleep(Duration::from_millis(10)).await;
+                        //     continue;
+                        // }
+                        // Err(e) => return Err(Status::internal(e.to_string())),
+                        Ok(n) if n == pkt.data.len() => {      // success
+                            trace!("⌨️  wrote {}", pkt.data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
                             break;
-                        },
-                        Err(e) 
-                            if matches!(e.raw_os_error(), 
-                                        Some(libc::EBUSY)  |  // still opening
-                                        Some(libc::ENODEV) |  // gadget not‑yet configured
-                                        Some(libc::EPIPE)  |  // host vanished
-                                        Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
-                                        Some(libc::EAGAIN))   // non‑blocking
-                        => {
-                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        Ok(_) => continue,
+                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::hint::spin_loop();
                             continue;
                         }
+                        Err(ref e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
                         Err(e) => return Err(Status::internal(e.to_string())),
                     }
                 }
@@ -177,14 +193,17 @@ impl Relay for Handler {
             Ok::<(), Status>(())
         });
 
-        Ok(Response::new(ReceiverStream::new(rx)))
+        let (_noop_tx, empty_rx) =
+            tokio::sync::mpsc::channel::<Result<KeyboardReport, Status>>(1);
+        Ok(Response::new(ReceiverStream::new(empty_rx)))
     }
 
     async fn stream_mouse(
         &self,
         req: Request<tonic::Streaming<MouseReport>>,
     ) -> Result<Response<Self::StreamMouseStream>, Status> {
-        let (tx, rx) = tokio::sync::mpsc::channel(4096);   // higher burst
+        let (tx, _rx) =
+            tokio::sync::mpsc::channel::<Result<MouseReport, Status>>(4096);
         let ms = self.ms.clone();
 
         tokio::spawn(async move {
@@ -192,23 +211,38 @@ impl Relay for Handler {
             let mut boot_mode = true;
             while let Some(pkt) = s.next().await.transpose()? {
                 loop {
-                    match ms.lock().await.write_all(&pkt.data).await {
-                        Ok(()) => {
-                            trace!("🖱️  wrote {}", pkt.data.iter()
-                                   .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+                    match ms.lock().await.write(&pkt.data).await {
+                        // Ok(n) if n == pkt.data.len() => {
+                        //     trace!("🖱️  wrote {}", pkt.data.iter()
+                        //            .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
+                        //     break;
+                        // }
+                        // Ok(_) | Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        //     std::hint::spin_loop();
+                        //     continue;                                    // try again
+                        // }
+                        // Err(e) 
+                        //     if matches!(e.raw_os_error(), 
+                        //                 Some(libc::EBUSY)  |  // still opening
+                        //                 Some(libc::ENODEV) |  // gadget not‑yet configured
+                        //                 Some(libc::EPIPE)  |  // host vanished
+                        //                 Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
+                        //                 Some(libc::EAGAIN))   // non‑blocking 
+                        // => {
+                        //     tokio::time::sleep(Duration::from_millis(10)).await;
+                        //     continue;
+                        // }
+                        // Err(e) => return Err(Status::internal(e.to_string())),
+                        Ok(n) if n == pkt.data.len() => {      // success
+                            trace!("⌨️  wrote {}", pkt.data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
                             break;
                         }
-                        Err(e) 
-                            if matches!(e.raw_os_error(), 
-                                        Some(libc::EBUSY)  |  // still opening
-                                        Some(libc::ENODEV) |  // gadget not‑yet configured
-                                        Some(libc::EPIPE)  |  // host vanished
-                                        Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
-                                        Some(libc::EAGAIN))   // non‑blocking 
-                        => {
-                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        Ok(_) => continue,
+                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::hint::spin_loop();
                             continue;
                         }
+                        Err(ref e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
                         Err(e) => return Err(Status::internal(e.to_string())),
                     }
                 }
@@ -217,7 +251,9 @@ impl Relay for Handler {
             Ok::<(), Status>(())
         });
 
-        Ok(Response::new(ReceiverStream::new(rx)))
+        let (_noop_tx, empty_rx) =
+            tokio::sync::mpsc::channel::<Result<MouseReport, Status>>(1);
+        Ok(Response::new(ReceiverStream::new(empty_rx)))
     }
 
     async fn capture_video(
@@ -294,6 +330,7 @@ async fn main() -> anyhow::Result<()> {
     info!("🌐 lesavka‑server listening on 0.0.0.0:50051");
 
     if let Err(e) = Server::builder()
+            .tcp_nodelay(true)
             .add_service(RelayServer::new(handler))
             .serve(([0, 0, 0, 0], 50051).into())
             .await

@@ -25,14 +25,14 @@ impl MonitorWindow {
         )?;
 
         // appsrc -> decode -> convert -> autovideosink
-        let desc = if std::env::var_os("XDG_RUNTIME_DIR").is_some() {
-            // graphical
+        let desc = if std::env::var_os("LESAVKA_HW_DEC").is_some() {
+            "appsrc name=src is-live=true format=time do-timestamp=true ! queue ! \
+             h264parse ! vaapih264dec low-latency=true ! videoconvert ! \
+             autovideosink sync=false"
+        } else {
+            // fallback
             "appsrc name=src is-live=true format=time do-timestamp=true ! \
              queue ! h264parse ! decodebin ! videoconvert ! autovideosink sync=false"
-        } else {
-            // headless / debugging over ssh
-            "appsrc name=src is-live=true format=time do-timestamp=true ! \
-             fakesink sync=false"
         };
 
         let pipeline = gst::parse::launch(desc)?

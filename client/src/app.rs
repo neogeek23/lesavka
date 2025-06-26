@@ -6,7 +6,7 @@ use anyhow::Result;
 use std::time::Duration;
 use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
-use tonic::Request;
+use tonic::{Request, transport::Channel};
 use tracing::{debug, error, info, warn, trace};
 use winit::{
     event_loop::EventLoopBuilder,
@@ -29,10 +29,10 @@ pub struct LesavkaClientApp {
 
 impl LesavkaClientApp {
     pub fn new() -> Result<Self> {
-        let dev_mode = std::env::var("NAVKA_DEV_MODE").is_ok();
+        let dev_mode = std::env::var("LESAVKA_DEV_MODE").is_ok();
         let server_addr = std::env::args()
             .nth(1)
-            .or_else(|| std::env::var("NAVKA_SERVER_ADDR").ok())
+            .or_else(|| std::env::var("LESAVKA_SERVER_ADDR").ok())
             .unwrap_or_else(|| "http://127.0.0.1:50051".into());
 
         let (kbd_tx, _) = broadcast::channel::<KeyboardReport>(1024);
@@ -47,6 +47,19 @@ impl LesavkaClientApp {
     }
 
     pub async fn run(&mut self) -> Result<()> {
+        // ---- build two channels ------------------------------------------------
+        let hid_ep: Channel = Channel::from_shared(self.server_addr.clone())
+            .unwrap()
+            .tcp_nodelay(true)
+            .concurrency_limit(1)
+            .http2_keep_alive_interval(Duration::from_secs(15))
+            .connect_lazy();
+
+        let vid_ep: Channel = Channel::from_shared(self.server_addr.clone())
+            .unwrap()
+            .tcp_nodelay(true)
+            .connect_lazy();
+
         /* detach the aggregator before spawn so `self` is not moved */
         let aggregator = self.aggregator.take().expect("InputAggregator present");
         let agg_task = tokio::spawn(async move {
@@ -55,8 +68,8 @@ impl LesavkaClientApp {
         });
 
         /* two networking tasks */
-        let kbd_loop = self.stream_loop_keyboard();
-        let mou_loop = self.stream_loop_mouse();
+        let kbd_loop = self.stream_loop_keyboard(hid_ep.clone());
+        let mou_loop = self.stream_loop_mouse(hid_ep.clone());
 
         /* optional suicide timer */
         let suicide = async {
@@ -93,7 +106,7 @@ impl LesavkaClientApp {
             });
         });
 
-        let vid_loop = Self::video_loop(self.server_addr.clone(), video_tx);
+        let vid_loop = Self::video_loop(vid_ep.clone(), video_tx);
 
         tokio::select! {
             _ = kbd_loop => unreachable!(),
@@ -109,82 +122,79 @@ impl LesavkaClientApp {
     }
 
     /*──────────────── keyboard stream ───────────────*/
-    async fn stream_loop_keyboard(&self) {
+    async fn stream_loop_keyboard(&self, ep: Channel) {
         loop {
             info!("⌨️  connect {}", self.server_addr);
-            let mut cli = match RelayClient::connect(self.server_addr.clone()).await {
-                Ok(c) => c,
-                Err(e) => { error!("connect: {e}"); Self::delay().await; continue }
-            };
+            // let mut cli = match RelayClient::connect(self.server_addr.clone()).await {
+            //     Ok(c) => c,
+            //     Err(e) => { error!("connect: {e}"); Self::delay().await; continue }
+            // };
+            let mut cli = RelayClient::new(ep.clone());
 
             let outbound = BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(|r| r.ok());
             let resp = match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(r) => r, Err(e) => { error!("stream_keyboard: {e}"); Self::delay().await; continue }
             };
 
-            let mut inbound = resp.into_inner();
-            while let Some(m) = inbound.message().await.transpose() {
-                match m {
-                    Ok(r) => trace!("kbd echo {} B", r.data.len()),
-                    Err(e) => { error!("kbd inbound: {e}"); break }
-                }
-            }
+            // let mut inbound = resp.into_inner();
+            // while let Some(m) = inbound.message().await.transpose() {
+            //     match m {
+            //         Ok(r) => trace!("kbd echo {} B", r.data.len()),
+            //         Err(e) => { error!("kbd inbound: {e}"); break }
+            //     }
+            // }
+            drop(resp);
             warn!("⌨️  disconnected");
             Self::delay().await;
         }
     }
 
     /*──────────────── mouse stream ──────────────────*/
-    async fn stream_loop_mouse(&self) {
+    async fn stream_loop_mouse(&self, ep: Channel) {
         loop {
             info!("🖱️  connect {}", self.server_addr);
-            let mut cli = match RelayClient::connect(self.server_addr.clone()).await {
-                Ok(c) => c,
-                Err(e) => { error!("connect: {e}"); Self::delay().await; continue }
-            };
+            // let mut cli = match RelayClient::connect(self.server_addr.clone()).await {
+            //     Ok(c) => c,
+            //     Err(e) => { error!("connect: {e}"); Self::delay().await; continue }
+            // };
+            let mut cli = RelayClient::new(ep.clone());
 
             let outbound = BroadcastStream::new(self.mou_tx.subscribe()).filter_map(|r| r.ok());
             let resp = match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(r) => r, Err(e) => { error!("stream_mouse: {e}"); Self::delay().await; continue }
             };
 
-            let mut inbound = resp.into_inner();
-            while let Some(m) = inbound.message().await.transpose() {
-                match m {
-                    Ok(r) => trace!("mouse echo {} B", r.data.len()),
-                    Err(e) => { error!("mouse inbound: {e}"); break }
-                }
-            }
+            // let mut inbound = resp.into_inner();
+            // while let Some(m) = inbound.message().await.transpose() {
+            //     match m {
+            //         Ok(r) => trace!("mouse echo {} B", r.data.len()),
+            //         Err(e) => { error!("mouse inbound: {e}"); break }
+            //     }
+            // }
+            drop(resp);
             warn!("🖱️  disconnected");
             Self::delay().await;
         }
     }
 
     /*──────────────── monitor stream ────────────────*/
-    async fn video_loop(addr: String, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
+    async fn video_loop(ep: Channel, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
         loop {
-            match RelayClient::connect(addr.clone()).await {
-                Ok(mut cli) => {
-                    for monitor_id in 0..=1 {
-                        let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
-                        match cli.capture_video(Request::new(req)).await {
-                            Ok(mut stream) => {
-                                while let Some(pkt) = stream.get_mut().message().await.transpose() {
-                                    match pkt {
-                                        Ok(p) => { let _ = tx.send(p); },
-                                        Err(e) => { error!("video {monitor_id}: {e}"); break }
-                                    }
-                                }
+            let mut cli = RelayClient::new(ep.clone());
+                for monitor_id in 0..=1 {
+                    let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
+                    if let Ok(mut stream) = cli.capture_video(Request::new(req)).await {
+                        while let Some(pkt) = stream.get_mut().message().await.transpose() {
+                            match pkt {
+                                Ok(p) => { let _ = tx.send(p); }
+                                Err(e) => { error!("video {monitor_id}: {e}"); break }
                             }
-                            Err(e) => error!("video {monitor_id}: {e}"),
                         }
                     }
                 }
-                Err(e) => error!("video connect: {e}"),
-            }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
-    }    
+    }
 
     #[inline(always)]
     async fn delay() { tokio::time::sleep(Duration::from_secs(1)).await; }

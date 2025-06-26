@@ -2,14 +2,18 @@
 
 use evdev::{Device, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use tokio::sync::broadcast::{self, Sender};
-use tracing::{debug, error, warn};
+use std::time::{Duration, Instant};
+use tracing::{debug, error, warn, trace};
 
 use lesavka_common::lesavka::MouseReport;
+
+const SEND_INTERVAL: Duration = Duration::from_micros(2000);
 
 pub struct MouseAggregator {
     dev: Device,
     tx:  Sender<MouseReport>,
     dev_mode: bool,
+    next_send: Instant,
 
     buttons: u8,
     last_buttons: u8,
@@ -20,7 +24,7 @@ pub struct MouseAggregator {
 
 impl MouseAggregator {
     pub fn new(dev: Device, dev_mode: bool, tx: Sender<MouseReport>) -> Self {
-        Self { dev, tx, dev_mode, buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
+        Self { dev, tx, dev_mode, next_send: Instant::now(), buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
     }
 
     #[inline] fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
@@ -60,9 +64,8 @@ impl MouseAggregator {
     }
 
     fn flush(&mut self) {
-        if self.dx==0 && self.dy==0 && self.wheel==0 && self.buttons==self.last_buttons {
-            return;
-        }
+        if Instant::now() < self.next_send { return; }
+        self.next_send += SEND_INTERVAL;
 
         let pkt = [
             self.buttons,

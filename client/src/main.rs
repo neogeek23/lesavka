@@ -21,7 +21,7 @@ fn ensure_runtime_dir() {
     }
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     ensure_runtime_dir();
 
@@ -41,7 +41,7 @@ async fn main() -> Result<()> {
         .with_thread_ids(true)
         .with_file(true);
 
-    let dev_mode = env::var("NAVKA_DEV_MODE").is_ok();
+    let dev_mode = env::var("LESAVKA_DEV_MODE").is_ok();
     let mut _guard: Option<WorkerGuard> = None;          // keep guard alive
 
     /*------------- subscriber setup -----------------------------------*/

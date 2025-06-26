@@ -3,7 +3,7 @@
 use std::{collections::HashSet, sync::atomic::{AtomicU32, Ordering}};
 use evdev::{Device, EventType, InputEvent, KeyCode};
 use tokio::sync::broadcast::Sender;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, warn, trace};
 
 use lesavka_common::lesavka::KeyboardReport;
 
