@@ -123,49 +123,43 @@ impl LesavkaClientApp {
     /*──────────────── keyboard stream ───────────────*/
     async fn stream_loop_keyboard(&self, ep: Channel) {
         loop {
-            info!("⌨️  connect {}", self.server_addr);
+            info!("⌨️  dial {}", self.server_addr);            // LESAVKA-client
             let mut cli = RelayClient::new(ep.clone());
-
-            let outbound = BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(|r| r.ok());
+    
+            //  ✅ use kbd_tx here – fixes E0271
+            let outbound = BroadcastStream::new(self.kbd_tx.subscribe())
+                .filter_map(|r| r.ok());
+    
             match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(mut resp) => {
-                    // Drain echoes so the h2 window never fills up.
-                    tokio::spawn(async move {
-                        while let Some(_) = resp.get_mut().message().await.transpose() {}
-                        warn!("⌨️  server closed keyboard stream");
-                    });
+                    while let Some(msg) = resp.get_mut().message().await.transpose() {
+                        if let Err(e) = msg { warn!("⌨️  server err: {e}"); break; }
+                    }
                 }
-                Err(e) => {
-                    error!("stream_keyboard: {e}");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
+                Err(e) => warn!("⌨️  connect failed: {e}"),
             }
-            std::future::pending::<()>().await;
+            tokio::time::sleep(Duration::from_secs(1)).await;  // retry
         }
     }
 
     /*──────────────── mouse stream ──────────────────*/
     async fn stream_loop_mouse(&self, ep: Channel) {
         loop {
-            info!("🖱️  connect {}", self.server_addr);
+            info!("🖱️  dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
-
-            let outbound = BroadcastStream::new(self.mou_tx.subscribe()).filter_map(|r| r.ok());
+    
+            let outbound = BroadcastStream::new(self.mou_tx.subscribe())
+                .filter_map(|r| r.ok());
+    
             match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(mut resp) => {
-                    tokio::spawn(async move {
-                        while let Some(_) = resp.get_mut().message().await.transpose() {}
-                        warn!("🖱️  server closed mouse stream");
-                    });
+                    while let Some(msg) = resp.get_mut().message().await.transpose() {
+                        if let Err(e) = msg { warn!("🖱️  server err: {e}"); break; }
+                    }
                 }
-                Err(e) => {
-                    error!("stream_mouse: {e}");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
+                Err(e) => warn!("🖱️  connect failed: {e}"),
             }
-            std::future::pending::<()>().await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 

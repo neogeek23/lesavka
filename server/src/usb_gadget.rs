@@ -20,7 +20,7 @@ impl UsbGadget {
     /*–––– helpers ––––*/
 
     /// Find the first controller in /sys/class/udc (e.g. `1000480000.usb`)
-    fn find_controller() -> Result<String> {
+    pub fn find_controller() -> Result<String> {
         Ok(fs::read_dir("/sys/class/udc")?
             .next()
             .transpose()?
@@ -43,6 +43,20 @@ impl UsbGadget {
         }
         Err(anyhow::anyhow!("UDC never reached '{wanted}' (last = {:?})",
                             fs::read_to_string(&path).unwrap_or_default()))
+    }
+
+    pub fn wait_state_any(ctrl: &str, limit_ms: u64) -> anyhow::Result<String> {
+        let path = format!("/sys/class/udc/{ctrl}/state");
+        for _ in 0..=limit_ms / 50 {
+            if let Ok(s) = std::fs::read_to_string(&path) {
+                let s = s.trim();
+                if matches!(s, "configured" | "not attached") {
+                    return Ok(s.to_owned());
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Err(anyhow::anyhow!("UDC state did not settle within {limit_ms} ms"))
     }
 
     /// Write `value` (plus “\n”) into a sysfs attribute

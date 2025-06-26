@@ -9,7 +9,7 @@ use tokio::{fs::{OpenOptions}, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::{wrappers::ReceiverStream};
 use tonic::{transport::Server, Request, Response, Status}; 
 use anyhow::Context as _;
-use tracing::{info, trace, error};
+use tracing::{info, trace, warn, error};
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 use tracing_appender::non_blocking;
 use tracing_appender::non_blocking::WorkerGuard;
@@ -110,6 +110,15 @@ impl Handler {
     async fn make(gadget: UsbGadget) -> anyhow::Result<Self> {
         info!("🛠️  Handler::make - cycling gadget ...");
         gadget.cycle()?;
+
+        let ctrl  = UsbGadget::find_controller()?;
+        let state = UsbGadget::wait_state_any(&ctrl, 5_000)?;
+        match state.as_str() {
+            "configured"   => info!("✅ host enumerated (configured)"),
+            "not attached" => warn!("⚠️ host absent – HID writes will be queued"),
+            _              => warn!("⚠️ unexpected UDC state: {state}"),
+        }
+
         tokio::time::sleep(Duration::from_millis(1000)).await;
 
         info!("🛠️  opening HID endpoints ...");
@@ -154,38 +163,15 @@ impl Relay for Handler {
                 const SPINS: usize = 20;
                 for _ in 0..SPINS {
                     match kb.lock().await.write(&pkt.data).await {
-                        // Ok(n) if n == pkt.data.len() => {
-                        //     trace!("⌨️  wrote {}", pkt.data.iter()
-                        //            .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-                        //     break;
-                        // },
-                        // Ok(_) | Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        //     std::hint::spin_loop();
-                        //     continue;                                    // try again
-                        // }
-                        // Err(e) 
-                        //     if matches!(e.raw_os_error(), 
-                        //                 Some(libc::EBUSY)  |  // still opening
-                        //                 Some(libc::ENODEV) |  // gadget not‑yet configured
-                        //                 Some(libc::EPIPE)  |  // host vanished
-                        //                 Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
-                        //                 Some(libc::EAGAIN))   // non‑blocking
-                        // => {
-                        //     tokio::time::sleep(Duration::from_millis(10)).await;
-                        //     continue;
-                        // }
-                        // Err(e) => return Err(Status::internal(e.to_string())),
-                        Ok(n) if n == pkt.data.len() => {      // success
-                            trace!("⌨️  wrote {}", pkt.data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-                            break;
-                        }
-                        Ok(_) => continue,
+                        Ok(n) if n == pkt.data.len() => break,                 // success
+                        Ok(_)                       => continue,               // short write
+                        Err(ref e) if matches!(e.raw_os_error(),
+                            Some(libc::EPIPE)|Some(libc::ENODEV)) => break,    // host gone
                         Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             std::hint::spin_loop();
                             continue;
                         }
-                        Err(ref e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
-                        Err(e) => return Err(Status::internal(e.to_string())),
+                        Err(e) => { tracing::error!("hid write: {e}"); break; }
                     }
                 }
                 tx.send(Ok(pkt)).await;//.ok();       // best-effort echo
@@ -210,40 +196,18 @@ impl Relay for Handler {
             while let Some(pkt) = s.next().await.transpose()? {
                 loop {
                     match ms.lock().await.write(&pkt.data).await {
-                        // Ok(n) if n == pkt.data.len() => {
-                        //     trace!("🖱️  wrote {}", pkt.data.iter()
-                        //            .map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-                        //     break;
-                        // }
-                        // Ok(_) | Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        //     std::hint::spin_loop();
-                        //     continue;                                    // try again
-                        // }
-                        // Err(e) 
-                        //     if matches!(e.raw_os_error(), 
-                        //                 Some(libc::EBUSY)  |  // still opening
-                        //                 Some(libc::ENODEV) |  // gadget not‑yet configured
-                        //                 Some(libc::EPIPE)  |  // host vanished
-                        //                 Some(libc::EINVAL) |  // host hasn’t accepted EP config yet
-                        //                 Some(libc::EAGAIN))   // non‑blocking 
-                        // => {
-                        //     tokio::time::sleep(Duration::from_millis(10)).await;
-                        //     continue;
-                        // }
-                        // Err(e) => return Err(Status::internal(e.to_string())),
-                        Ok(n) if n == pkt.data.len() => {      // success
-                            trace!("⌨️  wrote {}", pkt.data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "));
-                            break;
-                        }
-                        Ok(_) => continue,
-                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::hint::spin_loop();
-                            continue;
-                        }
-                        Err(ref e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
-                        Err(e) => return Err(Status::internal(e.to_string())),
+                            Ok(n) if n == pkt.data.len() => break,                 // success
+                            Ok(_)                       => continue,               // short write
+                            Err(ref e) if matches!(e.raw_os_error(),
+                                Some(libc::EPIPE)|Some(libc::ENODEV)) => break,    // host gone
+                            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                std::hint::spin_loop();
+                                continue;
+                            }
+                            Err(e) => { tracing::error!("hid write: {e}"); break; }
                     }
-                }
+                }   // <-- closes `loop {`
+
                 let _ = tx.send(Ok(pkt)).await;
             }
             Ok::<(), Status>(())
