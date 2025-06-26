@@ -17,7 +17,7 @@ impl UsbGadget {
 
     /// Force the host to re‑enumerate our HID gadget.
     pub fn cycle(&self) -> Result<()> {
-        info!("UDC‑cycle: detaching gadget");
+        info!("🔌 UDC‑cycle: detaching gadget");
         OpenOptions::new().write(true).open(self.udc_file)?.write_all(b"")?;
         thread::sleep(Duration::from_millis(200));
 
@@ -26,10 +26,10 @@ impl UsbGadget {
             .transpose()?
             .context("no UDC present")?
             .file_name();
-        info!("UDC‑cycle: re‑attaching to {}", udc_name.to_string_lossy());
+        info!("🔌 UDC‑cycle: re‑attaching to {}", udc_name.to_string_lossy());
         OpenOptions::new().write(true).open(self.udc_file)?
             .write_all(udc_name.to_str().unwrap().as_bytes())?;
-        info!("USB‑gadget cycled");
+        info!("🔌 USB‑gadget cycled");
         Ok(())
     }
 }

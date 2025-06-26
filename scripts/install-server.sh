@@ -117,6 +117,7 @@ WantedBy=multi-user.target
 UNIT
 
 echo "==> 6c. Systemd units - initialization"
+sudo truncate -s 0 /tmp/lesavka-server.log
 sudo systemctl daemon-reload
 sudo systemctl enable --now lesavka-core
 sudo systemctl restart lesavka-core
