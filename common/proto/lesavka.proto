@@ -1,26 +1,18 @@
 syntax = "proto3";
 package lesavka;
 
-// smaller, fixed-size payloads -> less allocation and simpler decoding
-message KeyboardReport { bytes data = 1; } // exactly 8 bytes
-message MouseReport    { bytes data = 1; } // exactly 4 bytes
+message KeyboardReport { bytes data = 1; }
+message MouseReport    { bytes data = 1; }
 
-// ------------ video ------------
-message MonitorRequest {
-  uint32 id          = 1;  // 0/1 for now
-  uint32 max_bitrate = 2;  // kb/s – client hints, server may ignore
-}
+message MonitorRequest { uint32 id = 1; uint32 max_bitrate = 2; }
+message VideoPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 
-message VideoPacket {
-  uint32 id   = 1;         // monitor id
-  uint64 pts  = 2;         // monotonically increasing micro‑seconds
-  bytes  data = 3;         // full H.264 access‑unit (length‑prefixed)
-}
+message ResetUsbRequest  {}               // empty body
+message ResetUsbReply    { bool ok = 1; } // true = success
 
 service Relay {
-  rpc StreamKeyboard (stream KeyboardReport) returns (stream KeyboardReport);
-  rpc StreamMouse    (stream MouseReport)    returns (stream MouseReport);
-
-  // client requests one monitor, server pushes raw H.264
-  rpc CaptureVideo (MonitorRequest) returns (stream VideoPacket);
+  rpc StreamKeyboard  (stream KeyboardReport)   returns (stream KeyboardReport);
+  rpc StreamMouse     (stream MouseReport)      returns (stream MouseReport);
+  rpc CaptureVideo    (MonitorRequest)          returns (stream VideoPacket);
+  rpc ResetUsb        (ResetUsbRequest)         returns (ResetUsbReply);
 }

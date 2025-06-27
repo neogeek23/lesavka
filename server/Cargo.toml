@@ -22,3 +22,7 @@ gstreamer               = { version = "0.23", features = ["v1_22"] }
 gstreamer-app           = { version = "0.23", features = ["v1_22"] }
 gstreamer-video         = "0.23"
 udev                    = "0.8"
+prost-types             = "0.13"
+
+[build-dependencies]
+prost-build             = "0.13"

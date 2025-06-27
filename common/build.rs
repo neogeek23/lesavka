@@ -1,4 +1,4 @@
-
+// common/build.rs
 
 fn main() {
     tonic_build::configure()
