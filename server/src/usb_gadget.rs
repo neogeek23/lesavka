@@ -17,6 +17,11 @@ impl UsbGadget {
         }
     }
 
+    pub fn state(ctrl: &str) -> anyhow::Result<String> {
+        let p = format!("/sys/class/udc/{ctrl}/state");
+        Ok(std::fs::read_to_string(p)?.trim().to_owned())
+    }
+
     /*–––– helpers ––––*/
 
     /// Find the first controller in /sys/class/udc (e.g. `1000480000.usb`)
