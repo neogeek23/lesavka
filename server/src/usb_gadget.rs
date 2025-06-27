@@ -98,7 +98,7 @@ impl UsbGadget {
     /// Hard‑reset the gadget → identical to a physical cable re‑plug
     pub fn cycle(&self) -> Result<()> {
         /* 0 – ensure we *know* the controller even after a previous crash */
-        let mut ctrl = Self::find_controller()
+        let ctrl = Self::find_controller()
             .or_else(|_| Self::probe_platform_udc()?
                 .ok_or_else(|| anyhow::anyhow!("no UDC present")))?;
 

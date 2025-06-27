@@ -7,7 +7,7 @@ use tracing::{debug, error, warn, trace};
 
 use lesavka_common::lesavka::MouseReport;
 
-const SEND_INTERVAL: Duration = Duration::from_micros(50);
+const SEND_INTERVAL: Duration = Duration::from_micros(25);
 
 pub struct MouseAggregator {
     dev: Device,

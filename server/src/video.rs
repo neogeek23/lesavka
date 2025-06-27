@@ -4,10 +4,13 @@ use anyhow::Context;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
+use gst::log;
 use lesavka_common::lesavka::VideoPacket;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 use tracing::{debug, enabled, Level};
+
+static START: std::sync::OnceLock<gst::ClockTime> = std::sync::OnceLock::new();
 
 pub async fn spawn_camera(
     dev: &str,
@@ -18,12 +21,11 @@ pub async fn spawn_camera(
 
     // IMPORTANT: keep one AU per buffer, include regular SPS/PPS
     let desc = format!(
-        "v4l2src device={dev} io-mode=dmabuf ! \
-         video/x-h264,alignment=au,stream-format=byte-stream ! \
-         queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! \
+        "v4l2src device={dev} io-mode=mmap ! \
+         video/x-h264,stream-format=byte-stream,alignment=au ! \
          h264parse config-interval=1 ! \
-         appsink name=sink emit-signals=true sync=false drop=true"
-    );
+         appsink name=sink emit-signals=true drop=true sync=false"
+    );    
 
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
@@ -57,11 +59,13 @@ pub async fn spawn_camera(
             .new_sample(move |sink| {
                 let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                 let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                let origin = *START.get_or_init(|| buffer.pts().unwrap_or(gst::ClockTime::ZERO));
 
                 let pts_us = buffer
                     .pts()
-                    .map(|t| t.nseconds() / 1_000)   // ns → µs
-                    .unwrap_or(0);
+                    .unwrap_or(gst::ClockTime::ZERO)
+                    .saturating_sub(origin)
+                    .nseconds() / 1_000;
 
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
 
@@ -91,6 +95,12 @@ pub async fn spawn_camera(
             })
             .build(),
     );
+
+    // gst::debug_remove_default_log_function();
+    // gst::debug_add_default_log_function(|lvl, cat, msg| {
+    //     println!("[GST] {lvl:?} {cat}: {msg}");
+    // });
+    // std::env::set_var("GST_DEBUG", "v4l2src:4,h264parse:3");
 
     pipeline.set_state(gst::State::Playing)?;
 

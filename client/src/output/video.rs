@@ -37,7 +37,7 @@ impl MonitorWindow {
                 "capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! ",
                 "queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 leaky=downstream ! ",
                 "h264parse ! vaapih264dec low-latency=true ! videoconvert ! ",
-                "autovideosink sync=false",
+                "direct-render-synchronised-videosink ! autovideosink sync=false",
             )
         } else {
             concat!(
@@ -59,7 +59,7 @@ impl MonitorWindow {
             .expect("appsink down‑cast");
 
         src.set_caps(Some(&caps));
-        src.set_format(gst::Format::Time);      // running‑time PTS
+        src.set_format(gst::Format::Undefined); // running‑time PTS
         src.set_property("blocksize", &0u32);   // whole AU per buffer
         src.set_latency(gst::ClockTime::NONE, gst::ClockTime::NONE);
 
@@ -70,10 +70,8 @@ impl MonitorWindow {
 
     /// Push one encoded access‑unit into the local pipeline.
     pub fn push_packet(&self, pkt: VideoPacket) {
-        let mut buf = gst::Buffer::from_slice(pkt.data);
-        if let Some(mut b) = buf.get_mut() {
-            b.set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
-        }
-        let _ = self.src.push_buffer(buf);      // ignore Eos / Flushing
+        let buf = gst::Buffer::from_slice(pkt.data);   // no PTS manipulation
+        let _ = self.src.push_buffer(buf);
     }
+    
 }
