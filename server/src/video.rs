@@ -10,6 +10,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 use tracing::{debug, enabled, trace, Level};
 
+const EYE_ID: [&str; 2] = ["l", "r"];
 static START: std::sync::OnceLock<gst::ClockTime> = std::sync::OnceLock::new();
 
 pub async fn eye_ball(
@@ -17,6 +18,7 @@ pub async fn eye_ball(
     id: u32,
     _max_bitrate_kbit: u32,
 ) -> anyhow::Result<ReceiverStream<Result<VideoPacket, Status>>> {
+    let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
 
     let desc = format!(
@@ -53,10 +55,10 @@ pub async fn eye_ball(
                     std::sync::atomic::AtomicU64::new(0);
                 let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n % 120 == 0 {
-                    // trace!("eye{id}: delivered {n} frames");
-                    trace!(target: "lesavka_server::video", "eye{id}: delivered {n} frames");
+                    // trace!("eye{eye}: delivered {n} frames");
+                    trace!(target: "lesavka_server::video", "eye-{eye}: delivered {n} frames");
                     if enabled!(Level::TRACE) {
-                        let path = format!("/tmp/eye{id}-srv-{:05}.h264", n);
+                        let path = format!("/tmp/eye-{eye}-srv-{:05}.h264", n);
                         std::fs::write(&path, map.as_slice()).ok();
                     }
                 }
@@ -64,14 +66,14 @@ pub async fn eye_ball(
                 // write first IDR to disk (quick sanity check)
                 if n == 0 {
                     // let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                    std::fs::write(format!("/tmp/eye{id}-idr.h264"), map.as_slice()).ok();
+                    std::fs::write(format!("/tmp/eye-{eye}-idr.h264"), map.as_slice()).ok();
                 }
 
                 /* -------- detect SPS / IDR ---- */
                 if enabled!(Level::DEBUG) {
                     if let Some(&nal) = map.as_slice().get(4) {
                         if (nal & 0x1F) == 0x05 /* IDR */ {
-                            debug!("eye{id}: IDR");
+                            debug!("eye-{eye}: IDR");
                         }
                     }
                 }
@@ -91,6 +93,7 @@ pub async fn eye_ball(
                     pts: pts_us,
                     data: map.as_slice().to_vec(),
                 };
+                tracing::trace!("srv→grpc eye-{eye} {} bytes pts={}", pkt.data.len(), pkt.pts);
                 let _ = tx.try_send(Ok(pkt));
 
                 Ok(gst::FlowSuccess::Ok)

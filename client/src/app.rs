@@ -8,7 +8,7 @@ use tonic::{transport::Channel, Request};
 use tracing::{error, info, warn};
 use winit::{
     event::Event,
-    event_loop::EventLoopBuilder,
+    event_loop::{EventLoopBuilder, ControlFlow},
     platform::wayland::EventLoopBuilderExtWayland,
 };
 
@@ -83,16 +83,28 @@ impl LesavkaClientApp {
         let (video_tx, mut video_rx) = tokio::sync::mpsc::unbounded_channel::<VideoPacket>();
 
         std::thread::spawn(move || {
+            tracing::info!("🎥 spawn move");
             let el   = EventLoopBuilder::<()>::new().with_any_thread(true).build().unwrap();
             let win0 = MonitorWindow::new(0, &el).expect("win0");
             let win1 = MonitorWindow::new(1, &el).expect("win1");
 
-            let _ = el.run(move |_: Event<()>, _| {
+            let _ = el.run(move |_: Event<()>, _elwt| {
+                _elwt.set_control_flow(ControlFlow::WaitUntil(
+                    std::time::Instant::now() + std::time::Duration::from_millis(16)));
+                tracing::info!("🎥 el run move");
                 static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                static DUMP_CNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 while let Ok(pkt) = video_rx.try_recv() {
+                    tracing::info!("🎥 pkt recieved?");
                     CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
                         tracing::debug!("🎥 received {} video packets", CNT.load(std::sync::atomic::Ordering::Relaxed));
+                    }
+                    let n = DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n % 120 == 0 {
+                        let eye = if pkt.id == 0 { "l" } else { "r" };
+                        let path = format!("/tmp/eye{eye}-cli-{n:05}.h264");
+                        std::fs::write(&path, &pkt.data).ok();
                     }
                     match pkt.id {
                         0 => win0.push_packet(pkt),
@@ -184,12 +196,23 @@ impl LesavkaClientApp {
                     let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
-                            while let Some(pkt) = stream.get_mut().message().await.transpose() {
-                                match pkt {
-                                    Ok(p)  => { let _ = tx.send(p); }
-                                    Err(e) => { error!("video {monitor_id}: {e}"); break; }
+                            tracing::info!("cli video{monitor_id}: stream opened");
+                            while let Some(res) = stream.get_mut().message().await.transpose() {
+                                match res {
+                                    Ok(pkt) => {
+                                        tracing::debug!("cli video{monitor_id}: got {} bytes", pkt.data.len());
+                                        if tx.send(pkt).is_err() {
+                                            tracing::warn!("cli video{monitor_id}: GUI thread gone");
+                                            break;
+                                        }
+                                    }
+                                    Err(e) => {
+                                        tracing::error!("cli video{monitor_id}: gRPC error: {e}");
+                                        break;
+                                    }
                                 }
                             }
+                            tracing::warn!("cli video{monitor_id}: stream ended");
                         }
                         Err(e) => error!("video {monitor_id}: {e}"),
                     }
