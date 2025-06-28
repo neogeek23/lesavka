@@ -26,8 +26,9 @@ impl KeyboardAggregator {
         Self { dev, tx, dev_mode, pressed_keys: HashSet::new()}
     }
 
-    pub fn grab(&mut self)   { let _ = self.dev.grab();   }
-    pub fn ungrab(&mut self) { let _ = self.dev.ungrab(); }
+    pub fn set_grab(&mut self, grab: bool) {
+        let _ = if grab { self.dev.grab() } else { self.dev.ungrab() };
+    }
 
     pub fn process_events(&mut self) {
         // --- first fetch, then log (avoids aliasing borrow) ---

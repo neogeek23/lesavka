@@ -28,12 +28,19 @@ pub async fn eye_ball(
     //      appsink name=sink emit-signals=true drop=true sync=false"
     // );
     let desc = format!(
-        "v4l2src device={dev} io-mode=mmap ! videorate skip-to-first=true ! \
-        queue2 max-size-buffers=0 max-size-bytes=0 min-threshold-time=10000000 ! \
+        "v4l2src device={dev} io-mode=mmap ! \
+        queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! \
         video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
         h264parse config-interval=1 ! \
         appsink name=sink emit-signals=true drop=false sync=false"
     );
+    // let desc = format!(
+    //     "v4l2src device={dev} io-mode=mmap ! videorate skip-to-first=true ! \
+    //     queue2 max-size-buffers=0 max-size-bytes=0 min-threshold-time=10000000 ! \
+    //     video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
+    //     h264parse config-interval=1 ! \
+    //     appsink name=sink emit-signals=true drop=false sync=false"
+    // );
 
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()

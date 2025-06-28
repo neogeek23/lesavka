@@ -15,6 +15,7 @@ pub struct InputAggregator {
     mou_tx: Sender<MouseReport>,
     dev_mode: bool,
     released: bool,
+    magic_active: bool,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
     camera: Option<CameraCapture>,
@@ -25,7 +26,7 @@ impl InputAggregator {
     pub fn new(dev_mode: bool,
                kbd_tx: Sender<KeyboardReport>,
                mou_tx: Sender<MouseReport>) -> Self {
-        Self { kbd_tx, mou_tx, dev_mode, released: false,
+        Self { kbd_tx, mou_tx, dev_mode, released: false, magic_active: false,
                keyboards: Vec::new(), mice: Vec::new(),
                camera: None, mic: None }
     }
@@ -105,15 +106,14 @@ impl InputAggregator {
         // Example approach: poll each aggregator in a simple loop
         let mut tick = interval(Duration::from_millis(10));
         loop {
-            let mut want_toggle = false;
+            let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
             let mut want_kill   = false;
             for kbd in &mut self.keyboards {
                 kbd.process_events();
-                want_toggle |= kbd.magic_grab();
                 want_kill   |= kbd.magic_kill();
             }
 
-            if want_toggle { self.toggle_grab(); }
+            if magic_now && !self.magic_active { self.toggle_grab(); }
             if want_kill   { 
                 warn!("🧙  magic chord - killing 🪄 AVADA KEDAVRA!!! 💥💀⚰️");
                 std::process::exit(0); 
@@ -122,21 +122,22 @@ impl InputAggregator {
             for mouse in &mut self.mice {
                 mouse.process_events();
             }
-            // camera / mic stubs could go here
+
+            // camera / mic stubs go here
+
+            self.magic_active = magic_now;
             tick.tick().await;
         }
     }
 
     fn toggle_grab(&mut self) {
         if self.released {
-            for k in &mut self.keyboards { k.grab(); }
-            for m in &mut self.mice     { m.grab(); }
             tracing::info!("🧙  magic chord - restricting devices 🪄 IMPERIUS!!! 🎮🔒");
         } else {
-            for k in &mut self.keyboards { k.ungrab(); }
-            for m in &mut self.mice     { m.ungrab(); }
             tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
         }
+        for k in &mut self.keyboards { k.set_grab(self.released); }
+        for m in &mut self.mice      { m.set_grab(self.released); }
         self.released = !self.released;
     }
 }
