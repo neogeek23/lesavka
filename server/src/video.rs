@@ -50,7 +50,8 @@ pub async fn eye_ball(
                     std::sync::atomic::AtomicU64::new(0);
                 let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n % 120 == 0 {
-                    trace!("eye{id}: delivered {n} frames");
+                    // trace!("eye{id}: delivered {n} frames");
+                    trace!(target: "lesavka_server::video", "eye{id}: delivered {n} frames");
                 }
 
                 /* -------- map once, reuse ----- */
@@ -58,6 +59,7 @@ pub async fn eye_ball(
 
                 // write first IDR to disk (quick sanity check)
                 if n == 0 {
+                    // let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                     std::fs::write(format!("/tmp/eye{id}-idr.h264"), map.as_slice()).ok();
                 }
 

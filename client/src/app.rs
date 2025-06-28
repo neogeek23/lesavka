@@ -88,7 +88,12 @@ impl LesavkaClientApp {
             let win1 = MonitorWindow::new(1, &el).expect("win1");
 
             let _ = el.run(move |_: Event<()>, _| {
+                static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 while let Ok(pkt) = video_rx.try_recv() {
+                    CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
+                        tracing::debug!("🎥 received {} video packets", CNT.load(std::sync::atomic::Ordering::Relaxed));
+                    }
                     match pkt.id {
                         0 => win0.push_packet(pkt),
                         1 => win1.push_packet(pkt),
