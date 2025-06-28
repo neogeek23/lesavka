@@ -7,7 +7,7 @@ use tracing::{debug, error, warn, trace};
 
 use lesavka_common::lesavka::MouseReport;
 
-const SEND_INTERVAL: Duration = Duration::from_micros(10);
+const SEND_INTERVAL: Duration = Duration::from_millis(1);
 
 pub struct MouseAggregator {
     dev: Device,
@@ -28,6 +28,8 @@ impl MouseAggregator {
     }
 
     #[inline] fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
+    pub fn grab(&mut self)   { let _ = self.dev.grab();   }
+    pub fn ungrab(&mut self) { let _ = self.dev.ungrab(); }
 
     pub fn process_events(&mut self) {
         let evts: Vec<InputEvent> = match self.dev.fetch_events() {

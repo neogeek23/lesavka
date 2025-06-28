@@ -3,7 +3,7 @@
 use std::{collections::HashSet, sync::atomic::{AtomicU32, Ordering}};
 use evdev::{Device, EventType, InputEvent, KeyCode};
 use tokio::sync::broadcast::Sender;
-use tracing::{debug, error, warn, trace};
+use tracing::{debug, error, trace};
 
 use lesavka_common::lesavka::KeyboardReport;
 
@@ -23,8 +23,11 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 impl KeyboardAggregator {
     pub fn new(dev: Device, dev_mode: bool, tx: Sender<KeyboardReport>) -> Self {
         let _ = dev.set_nonblocking(true);
-        Self { dev, tx, dev_mode, pressed_keys: HashSet::new(), released: false}
+        Self { dev, tx, dev_mode, pressed_keys: HashSet::new()}
     }
+
+    pub fn grab(&mut self)   { let _ = self.dev.grab();   }
+    pub fn ungrab(&mut self) { let _ = self.dev.ungrab(); }
 
     pub fn process_events(&mut self) {
         // --- first fetch, then log (avoids aliasing borrow) ---

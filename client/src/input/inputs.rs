@@ -129,12 +129,12 @@ impl InputAggregator {
 
     fn toggle_grab(&mut self) {
         if self.released {
-            for k in &mut self.keyboards { k.dev.grab().ok(); }
-            for m in &mut self.mice     { m.dev.grab().ok(); }
+            for k in &mut self.keyboards { k.grab(); }
+            for m in &mut self.mice     { m.grab(); }
             tracing::info!("🧙  magic chord - restricting devices 🪄 IMPERIUS!!! 🎮🔒");
         } else {
-            for k in &mut self.keyboards { k.dev.ungrab().ok(); }
-            for m in &mut self.mice     { m.dev.ungrab().ok(); }
+            for k in &mut self.keyboards { k.ungrab(); }
+            for m in &mut self.mice     { m.ungrab(); }
             tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
         }
         self.released = !self.released;
