@@ -7,6 +7,14 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
+const DESC: &str = concat!(
+    "appsrc name=src is-live=true format=time do-timestamp=true block=false ! ",
+    "queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 leaky=downstream ! ",
+    "capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! ",
+    "h264parse disable-passthrough=true ! decodebin ! ",
+    "queue ! videoconvert ! autovideosink sync=false"
+);
+
 pub struct MonitorWindow {
     id:     u32,
     _window: Window,
@@ -30,25 +38,7 @@ impl MonitorWindow {
             .field("alignment",     &"au")
             .build();
 
-        // Optional HW decode with VA‑API if LESAVKA_HW_DEC is set.
-        let desc = if std::env::var_os("LESAVKA_HW_DEC").is_some() {
-            concat!(
-                "appsrc name=src is-live=true format=time do-timestamp=true block=false ! ",
-                "capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! ",
-                "queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 leaky=downstream ! ",
-                "h264parse ! vaapih264dec low-latency=true ! videoconvert ! ",
-                "direct-render-synchronised-videosink ! autovideosink sync=false",
-            )
-        } else {
-            concat!(
-                "appsrc name=src is-live=true format=time do-timestamp=true block=false ! ",
-                "capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! ",
-                "queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 leaky=downstream ! ",
-                "h264parse ! decodebin ! videoconvert ! autovideosink sync=false",
-            )
-        };
-
-        let pipeline = gst::parse::launch(desc)?
+        let pipeline = gst::parse::launch(DESC)?
             .downcast::<gst::Pipeline>()
             .expect("pipeline down‑cast");
 
@@ -59,7 +49,7 @@ impl MonitorWindow {
             .expect("appsink down‑cast");
 
         src.set_caps(Some(&caps));
-        src.set_format(gst::Format::Undefined); // running‑time PTS
+        src.set_format(gst::Format::Time); // running‑time PTS
         src.set_property("blocksize", &0u32);   // whole AU per buffer
         src.set_latency(gst::ClockTime::NONE, gst::ClockTime::NONE);
 
@@ -71,6 +61,9 @@ impl MonitorWindow {
     /// Push one encoded access‑unit into the local pipeline.
     pub fn push_packet(&self, pkt: VideoPacket) {
         let buf = gst::Buffer::from_slice(pkt.data);   // no PTS manipulation
+        if let Some(mut b) = buf.get_mut() {
+            b.set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        }
         let _ = self.src.push_buffer(buf);
     }
     

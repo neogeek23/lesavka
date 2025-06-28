@@ -14,6 +14,7 @@ use tokio::{
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 use tonic::transport::Server;
+use tonic_reflection::server::{Builder as ReflBuilder};
 use tracing::{info, warn, error, trace};
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -198,6 +199,7 @@ async fn main() -> anyhow::Result<()> {
         .tcp_nodelay(true)
         .max_frame_size(Some(256*1024))
         .add_service(RelayServer::new(handler))
+        .add_service(ReflBuilder::configure().build_v1().unwrap())
         .serve(([0,0,0,0], 50051).into())
         .await?;
     Ok(())

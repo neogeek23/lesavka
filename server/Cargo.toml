@@ -11,6 +11,7 @@ edition                 = "2024"
 tokio                   = { version = "1.45", features = ["full", "fs"] }
 tokio-stream            = "0.1"
 tonic                   = { version = "0.13", features = ["transport"] }
+tonic-reflection        = "0.13"
 anyhow                  = "1.0"
 lesavka_common          = { path = "../common" }
 tracing                 = { version = "0.1", features = ["std"] }
