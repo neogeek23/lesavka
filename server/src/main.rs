@@ -1,4 +1,4 @@
-//! lesavka‑server – **auto‑cycle disabled**
+//! lesavka-server - **auto-cycle disabled**
 // server/src/main.rs
 #![forbid(unsafe_code)]
 
@@ -79,9 +79,9 @@ impl Handler {
     async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
         if AUTO_CYCLE {
             info!("🛠️  Initial USB reset…");
-            let _ = gadget.cycle();        // ignore failure – may boot without host
+            let _ = gadget.cycle();        // ignore failure - may boot without host
         } else {
-            info!("🛠️  AUTO_CYCLE disabled – no initial reset");
+            info!("🛠️  AUTO_CYCLE disabled - no initial reset");
         }
 
         info!("🛠️  opening HID endpoints …");
@@ -101,7 +101,7 @@ impl Handler {
 /*──────────────── gRPC service ─────────────*/
 #[tonic::async_trait]
 impl Relay for Handler {
-    /* existing streams ─ unchanged, except: no more auto‑reset */
+    /* existing streams ─ unchanged, except: no more auto-reset */
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
     type StreamMouseStream    = ReceiverStream<Result<MouseReport, Status>>;
     type CaptureVideoStream   = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send + Sync>>;
@@ -131,7 +131,7 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<MouseReport>>,
     ) -> Result<Response<Self::StreamMouseStream>, Status> {
-        let (tx, rx) = tokio::sync::mpsc::channel(4096);
+        let (tx, rx) = tokio::sync::mpsc::channel(1024);
         let ms = self.ms.clone();
 
         tokio::spawn(async move {
@@ -165,7 +165,7 @@ impl Relay for Handler {
         Ok(Response::new(Box::pin(s)))
     }
 
-    /*────────────── USB‑reset RPC ───────────*/
+    /*────────────── USB-reset RPC ───────────*/
     async fn reset_usb(
         &self,
         _req: Request<ResetUsbRequest>,
@@ -194,7 +194,7 @@ async fn main() -> anyhow::Result<()> {
     let gadget  = UsbGadget::new("lesavka");
     let handler = Handler::new(gadget.clone()).await?;
 
-    info!("🌐 lesavka‑server listening on 0.0.0.0:50051");
+    info!("🌐 lesavka-server listening on 0.0.0.0:50051");
     Server::builder()
         .tcp_nodelay(true)
         .max_frame_size(Some(2*1024*1024))

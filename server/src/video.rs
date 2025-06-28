@@ -4,7 +4,7 @@ use anyhow::Context;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
-use gst::log;
+use gst::{log, MessageView};
 use lesavka_common::lesavka::VideoPacket;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
@@ -21,24 +21,31 @@ pub async fn eye_ball(
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
 
+    // let desc = format!(
+    //     "v4l2src device={dev} io-mode=mmap ! \
+    //      video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
+    //      h264parse config-interval=-1 ! \
+    //      appsink name=sink emit-signals=true drop=true sync=false"
+    // );
     let desc = format!(
-        "v4l2src device={dev} io-mode=mmap ! \
-         video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
-         h264parse config-interval=-1 ! \
-         appsink name=sink emit-signals=true drop=true sync=false"
+        "v4l2src device={dev} io-mode=mmap ! videorate skip-to-first=true ! \
+        queue2 max-size-buffers=0 max-size-bytes=0 min-threshold-time=10000000 ! \
+        video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
+        h264parse config-interval=1 ! \
+        appsink name=sink emit-signals=true drop=false sync=false"
     );
 
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
-        .expect("pipeline down‑cast");
+        .expect("pipeline down-cast");
 
     let sink = pipeline
         .by_name("sink")
         .expect("appsink")
         .dynamic_cast::<gst_app::AppSink>()
-        .expect("appsink down‑cast");
+        .expect("appsink down-cast");
 
-    let (tx, rx) = tokio::sync::mpsc::channel(256);
+    let (tx, rx) = tokio::sync::mpsc::channel(8192);
 
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
@@ -102,5 +109,14 @@ pub async fn eye_ball(
     );
 
     pipeline.set_state(gst::State::Playing)?;
+    let bus = pipeline.bus().unwrap();
+    loop {
+        match bus.timed_pop(gst::ClockTime::NONE) {
+            Some(msg) if matches!(msg.view(), MessageView::StateChanged(s)
+                        if s.current() == gst::State::Playing) => break,
+            Some(_) => continue,
+            None => continue,
+        }
+    }
     Ok(ReceiverStream::new(rx))
 }

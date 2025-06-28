@@ -22,7 +22,7 @@ impl UsbGadget {
         Ok(std::fs::read_to_string(p)?.trim().to_owned())
     }
 
-    /*–––– helpers ––––*/
+    /*---- helpers ----*/
 
     /// Find the first controller in /sys/class/udc (e.g. `1000480000.usb`)
     pub fn find_controller() -> Result<String> {
@@ -35,7 +35,7 @@ impl UsbGadget {
             .into_owned())
     }
 
-    /// Busy‑loop (≤ `limit_ms`) until `state` matches `wanted`
+    /// Busy-loop (≤ `limit_ms`) until `state` matches `wanted`
     fn wait_state(ctrl: &str, wanted: &str, limit_ms: u64) -> Result<()> {
         let path = format!("/sys/class/udc/{ctrl}/state");
         for _ in 0..=limit_ms / 50 {
@@ -81,7 +81,7 @@ impl UsbGadget {
             }
             thread::sleep(Duration::from_millis(50));
         }
-        Err(anyhow::anyhow!("⚠️ UDC {ctrl} did not re‑appear within {limit_ms} ms"))
+        Err(anyhow::anyhow!("⚠️ UDC {ctrl} did not re-appear within {limit_ms} ms"))
     }
 
     /// Scan platform devices when /sys/class/udc is empty
@@ -93,20 +93,20 @@ impl UsbGadget {
         Ok(None)
     }
 
-    /*–––– public API ––––*/
+    /*---- public API ----*/
 
-    /// Hard‑reset the gadget → identical to a physical cable re‑plug
+    /// Hard-reset the gadget → identical to a physical cable re-plug
     pub fn cycle(&self) -> Result<()> {
-        /* 0 – ensure we *know* the controller even after a previous crash */
+        /* 0 - ensure we *know* the controller even after a previous crash */
         let ctrl = Self::find_controller()
             .or_else(|_| Self::probe_platform_udc()?
                 .ok_or_else(|| anyhow::anyhow!("no UDC present")))?;
 
-        /* 1 – detach gadget */
+        /* 1 - detach gadget */
         info!("🔌 detaching gadget from {ctrl}");
-        // a) drop pull‑ups (if the controller offers the switch)
+        // a) drop pull-ups (if the controller offers the switch)
         let sc = format!("/sys/class/udc/{ctrl}/soft_connect");
-        let _ = Self::write_attr(&sc, "0");          // ignore errors – not all HW has it
+        let _ = Self::write_attr(&sc, "0");          // ignore errors - not all HW has it
 
         // b) clear the UDC attribute; the kernel may transiently answer EBUSY
         for attempt in 1..=10 {
@@ -118,7 +118,7 @@ impl UsbGadget {
                        .and_then(|io| io.raw_os_error())
                        == Some(libc::EBUSY) && attempt < 10
                 } => {
-                    trace!("⏳ UDC busy (attempt {attempt}/10) – retrying…");
+                    trace!("⏳ UDC busy (attempt {attempt}/10) - retrying…");
                     thread::sleep(Duration::from_millis(100));
                 }
                 Err(err) => return Err(err),
@@ -126,14 +126,14 @@ impl UsbGadget {
         }
         Self::wait_state(&ctrl, "not attached", 3_000)?;
 
-        /* 2 – reset driver */
+        /* 2 - reset driver */
         Self::rebind_driver(&ctrl)?;
 
-        /* 3 – wait UDC node to re‑appear */
+        /* 3 - wait UDC node to re-appear */
         Self::wait_udc_present(&ctrl, 3_000)?;
 
-        /* 4 – re‑attach + pull‑up */
-        info!("🔌 re‑attaching gadget to {ctrl}");
+        /* 4 - re-attach + pull-up */
+        info!("🔌 re-attaching gadget to {ctrl}");
         Self::write_attr(self.udc_file, &ctrl)?;
         if Path::new(&sc).exists() {
             // try to set the pull-up; ignore if the kernel rejects it
@@ -156,24 +156,24 @@ impl UsbGadget {
             }
         }
 
-        /* 5 – wait for host (but tolerate sleep) */
+        /* 5 - wait for host (but tolerate sleep) */
         Self::wait_state(&ctrl, "configured", 6_000)
             .or_else(|e| {
                 // If the host is physically absent (sleep / KVM paused)
-                // we allow 'not attached' and continue – we can still
+                // we allow 'not attached' and continue - we can still
                 // accept keyboard/mouse data and the host will enumerate
                 // later without another reset.
                 let last = fs::read_to_string(format!("/sys/class/udc/{ctrl}/state"))
                     .unwrap_or_default();
                 if last.trim() == "not attached" {
-                    warn!("⚠️ host did not enumerate within 6 s – continuing (state = {last:?})");
+                    warn!("⚠️ host did not enumerate within 6 s - continuing (state = {last:?})");
                     Ok(())
                 } else {
                     Err(e)
                 }
             })?;
 
-        info!("✅ USB‑gadget cycle complete");
+        info!("✅ USB-gadget cycle complete");
         Ok(())
     }
 
@@ -190,7 +190,7 @@ impl UsbGadget {
                 match Self::write_attr(format!("{root}/unbind"), ctrl) {
                     Ok(_) => break,
                     Err(err) if attempt < 20 && Self::is_still_detaching(&err) => {
-                        trace!("unbind in‑progress (#{attempt}) – waiting…");
+                        trace!("unbind in-progress (#{attempt}) - waiting…");
                         thread::sleep(Duration::from_millis(100));
                     }
                     Err(err) => return Err(err)
@@ -205,7 +205,7 @@ impl UsbGadget {
                 match Self::write_attr(format!("{root}/bind"), ctrl) {
                     Ok(_) => return Ok(()),               // success 🎉
                     Err(err) if attempt < 20 && Self::is_still_detaching(&err) => {
-                        trace!("bind busy (#{attempt}) – retrying…");
+                        trace!("bind busy (#{attempt}) - retrying…");
                         thread::sleep(Duration::from_millis(100));
                     }
                     Err(err) => return Err(err)
