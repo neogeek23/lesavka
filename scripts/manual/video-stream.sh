@@ -1,3 +1,6 @@
+#!/usr/bin/env bash
+# scripts/manual/video-stream.sh
+
 grpcurl -plaintext \
   -d '{"id":0,"max_bitrate":6000}' \
   -import-path ./../../common/proto -proto lesavka.proto \

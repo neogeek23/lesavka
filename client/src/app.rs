@@ -68,11 +68,11 @@ impl LesavkaClientApp {
         let kbd_loop = self.stream_loop_keyboard(hid_ep.clone());
         let mou_loop = self.stream_loop_mouse(hid_ep.clone());
 
-        /*────────── optional 30 s auto‑exit in dev mode */
+        /*────────── optional 30 s auto-exit in dev mode */
         let suicide = async {
             if self.dev_mode {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                warn!("💀 dev‑mode timeout");
+                warn!("💀 dev-mode timeout");
                 std::process::exit(0);
             } else {
                 std::future::pending::<()>().await
@@ -142,7 +142,7 @@ impl LesavkaClientApp {
             info!("⌨️  dial {}", self.server_addr);            // LESAVKA-client
             let mut cli = RelayClient::new(ep.clone());
     
-            //  ✅ use kbd_tx here – fixes E0271
+            //  ✅ use kbd_tx here - fixes E0271
             let outbound = BroadcastStream::new(self.kbd_tx.subscribe())
                 .filter_map(|r| r.ok());
     

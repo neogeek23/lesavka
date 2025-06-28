@@ -17,13 +17,13 @@ pub struct KeyboardAggregator {
 }
 
 /*───────── helpers ───────────────────────────────────────────────────*/
-/// Monotonically‑increasing ID that can be logged on server & client.
+/// Monotonically-increasing ID that can be logged on server & client.
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
 impl KeyboardAggregator {
     pub fn new(dev: Device, dev_mode: bool, tx: Sender<KeyboardReport>) -> Self {
         let _ = dev.set_nonblocking(true);
-        Self { dev, tx, dev_mode, pressed_keys: HashSet::new() }
+        Self { dev, tx, dev_mode, pressed_keys: HashSet::new(), released: false}
     }
 
     pub fn process_events(&mut self) {
@@ -48,17 +48,12 @@ impl KeyboardAggregator {
             }
 
             let report = self.build_report();
-            // Generate a local sequence number for debugging/log‑merge only.
+            // Generate a local sequence number for debugging/log-merge only.
             let id = SEQ.fetch_add(1, Ordering::Relaxed);
             if self.dev_mode { debug!(seq = id, ?report, "kbd"); }
             let _ = self.tx.send(KeyboardReport {
                 data: report.to_vec()
             });
-
-            if self.is_magic() {
-                warn!("🧙  magic chord – exiting 🪄 AVADA KEDAVRA!!! 💥💀");
-                std::process::exit(0);
-            }
         }
     }
 
@@ -77,9 +72,16 @@ impl KeyboardAggregator {
         out
     }
 
-    #[inline]
-    fn is_magic(&self) -> bool {
-        self.pressed_keys.contains(&KeyCode::KEY_LEFTCTRL)
-            && self.pressed_keys.contains(&KeyCode::KEY_ESC)
+    pub fn has_key(&self, kc: KeyCode) -> bool { self.pressed_keys.contains(&kc) }
+
+    pub fn magic_grab(&self) -> bool {
+        self.has_key(KeyCode::KEY_LEFTCTRL)
+            && self.has_key(KeyCode::KEY_LEFTSHIFT)
+            && self.has_key(KeyCode::KEY_G)
+    }
+
+    pub fn magic_kill(&self) -> bool {
+        self.has_key(KeyCode::KEY_LEFTCTRL)
+            && self.has_key(KeyCode::KEY_ESC)
     }
 }

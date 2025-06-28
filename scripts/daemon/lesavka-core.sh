@@ -3,7 +3,7 @@
 # Proven Pi-5 configfs gadget: HID keyboard+mouse
 # Still need Web Cam Support + stereo UAC2
 
-# lesavka-core – one-shot gadget bring-up for Pi-5 / Arch-ARM
+# lesavka-core - one-shot gadget bring-up for Pi-5 / Arch-ARM
 set -euo pipefail
 
 # 1) Ensure the dwc2 peripheral overlay is active exactly once
@@ -29,7 +29,7 @@ for _ in {1..100}; do                       # 100 × 100ms = 10s
 done
 
 if [[ -z $UDC ]]; then
-    echo "[lesavka-core] ⚠️  UDC still absent – trying manual bind"
+    echo "[lesavka-core] ⚠️  UDC still absent - trying manual bind"
     for drv in dwc2 dwc3; do
         drv_root="/sys/bus/platform/drivers/$drv"
         [[ -d $drv_root ]] || continue
@@ -38,7 +38,7 @@ if [[ -z $UDC ]]; then
             echo "$node" >"$drv_root/bind" 2>/dev/null || continue
         done
     done
-    # re‑check for another 5 s
+    # re-check for another 5 s
     for i in {1..50}; do
         UDC=$(ls /sys/class/udc 2>/dev/null | head -n1) && [[ -n $UDC ]] && break
         sleep 0.1

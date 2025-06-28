@@ -79,7 +79,7 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_F12 => Some(0x45),
       
         // --- Navigation / editing cluster ---------------------------------
-        KeyCode::KEY_SYSRQ        => Some(0x46),   // Print‑Screen
+        KeyCode::KEY_SYSRQ        => Some(0x46),   // Print-Screen
         KeyCode::KEY_SCROLLLOCK   => Some(0x47),
         KeyCode::KEY_PAUSE        => Some(0x48),
         KeyCode::KEY_INSERT       => Some(0x49),
@@ -93,7 +93,7 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_DOWN         => Some(0x51),
         KeyCode::KEY_UP           => Some(0x52),
 
-        // --- Keypad / Num‑lock block --------------------------------------
+        // --- Keypad / Num-lock block --------------------------------------
         KeyCode::KEY_NUMLOCK      => Some(0x53),
         KeyCode::KEY_KPSLASH      => Some(0x54),
         KeyCode::KEY_KPASTERISK   => Some(0x55),

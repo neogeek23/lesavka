@@ -41,7 +41,7 @@ impl MonitorWindow {
 
         // let pipeline = gst::parse::launch(DESC)?
         //     .downcast::<gst::Pipeline>()
-        //     .expect("pipeline down‑cast");
+        //     .expect("pipeline down-cast");
         let pipeline: gst::Pipeline = gst::parse::launch(DESC)?
             .downcast()
             .expect("pipeline");
@@ -50,7 +50,7 @@ impl MonitorWindow {
         //     .by_name("src")
         //     .expect("appsrc element not found")
         //     .downcast::<gst_app::AppSrc>()
-        //     .expect("appsrc down‑cast");
+        //     .expect("appsrc down-cast");
         let src: gst_app::AppSrc = pipeline.by_name("src")
             .expect("appsrc")
             .downcast()
@@ -68,7 +68,7 @@ impl MonitorWindow {
         Ok(Self { id, _window: window, src })
     }
 
-    /// Feed one H.264 access‑unit into the pipeline.
+    /// Feed one H.264 access-unit into the pipeline.
     pub fn push_packet(&self, pkt: VideoPacket) {
         // Mutable so we can set the PTS:
         let mut buf = gst::Buffer::from_slice(pkt.data);

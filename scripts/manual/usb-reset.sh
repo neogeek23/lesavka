@@ -1,3 +1,6 @@
+#!/usr/bin/env bash
+# scripts/manual/usb-reset.sh
+
 grpcurl \
     -plaintext \
     -import-path ./../../common/proto \

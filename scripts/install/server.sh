@@ -13,7 +13,7 @@ if ! command -v yay >/dev/null 2>&1; then
 fi
 # yay -S --noconfirm grpcurl-bin
 
-echo "==> 2a. Kernel‑driver tweaks"
+echo "==> 2a. Kernel-driver tweaks"
 cat <<'EOF' | sudo tee /etc/modprobe.d/gc311-stream.conf >/dev/null
 options uvcvideo quirks=0x200 timeout=10000
 EOF

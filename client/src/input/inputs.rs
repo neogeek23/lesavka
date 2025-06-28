@@ -3,7 +3,7 @@
 use anyhow::{bail, Context, Result};
 use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
 use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
@@ -14,6 +14,7 @@ pub struct InputAggregator {
     kbd_tx: Sender<KeyboardReport>,
     mou_tx: Sender<MouseReport>,
     dev_mode: bool,
+    released: bool,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
     camera: Option<CameraCapture>,
@@ -24,7 +25,7 @@ impl InputAggregator {
     pub fn new(dev_mode: bool,
                kbd_tx: Sender<KeyboardReport>,
                mou_tx: Sender<MouseReport>) -> Self {
-        Self { kbd_tx, mou_tx, dev_mode,
+        Self { kbd_tx, mou_tx, dev_mode, released: false,
                keyboards: Vec::new(), mice: Vec::new(),
                camera: None, mic: None }
     }
@@ -55,7 +56,7 @@ impl InputAggregator {
                 }
             };
 
-            // non‑blocking so fetch_events never stalls the whole loop
+            // non-blocking so fetch_events never stalls the whole loop
             dev.set_nonblocking(true).with_context(|| format!("set_non_blocking {:?}", path))?;
 
             match classify_device(&dev) {
@@ -104,15 +105,39 @@ impl InputAggregator {
         // Example approach: poll each aggregator in a simple loop
         let mut tick = interval(Duration::from_millis(10));
         loop {
+            let mut want_toggle = false;
+            let mut want_kill   = false;
             for kbd in &mut self.keyboards {
                 kbd.process_events();
+                want_toggle |= kbd.magic_grab();
+                want_kill   |= kbd.magic_kill();
             }
+
+            if want_toggle { self.toggle_grab(); }
+            if want_kill   { 
+                warn!("🧙  magic chord - killing 🪄 AVADA KEDAVRA!!! 💥💀⚰️");
+                std::process::exit(0); 
+            }
+
             for mouse in &mut self.mice {
                 mouse.process_events();
             }
             // camera / mic stubs could go here
             tick.tick().await;
         }
+    }
+
+    fn toggle_grab(&mut self) {
+        if self.released {
+            for k in &mut self.keyboards { k.dev.grab().ok(); }
+            for m in &mut self.mice     { m.dev.grab().ok(); }
+            tracing::info!("🧙  magic chord - restricting devices 🪄 IMPERIUS!!! 🎮🔒");
+        } else {
+            for k in &mut self.keyboards { k.dev.ungrab().ok(); }
+            for m in &mut self.mice     { m.dev.ungrab().ok(); }
+            tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
+        }
+        self.released = !self.released;
     }
 }
 

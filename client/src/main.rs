@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
     if dev_mode {
         let log_path = Path::new("/tmp").join("lesavka-client.log");
 
-        // file → non‑blocking writer (+ guard)
+        // file → non-blocking writer (+ guard)
         let file = OpenOptions::new()
             .create(true)
             .write(true)
