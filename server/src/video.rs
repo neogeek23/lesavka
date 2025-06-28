@@ -62,18 +62,11 @@ pub async fn eye_ball(
                     std::sync::atomic::AtomicU64::new(0);
                 let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n % 120 == 0 {
-                    // trace!("eye{eye}: delivered {n} frames");
                     trace!(target: "lesavka_server::video", "eye-{eye}: delivered {n} frames");
                     if enabled!(Level::TRACE) {
                         let path = format!("/tmp/eye-{eye}-srv-{:05}.h264", n);
                         std::fs::write(&path, map.as_slice()).ok();
                     }
-                }
-
-                // write first IDR to disk (quick sanity check)
-                if n == 0 {
-                    // let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
-                    std::fs::write(format!("/tmp/eye-{eye}-idr.h264"), map.as_slice()).ok();
                 }
 
                 /* -------- detect SPS / IDR ---- */
