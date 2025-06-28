@@ -159,7 +159,7 @@ impl Relay for Handler {
             _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
         };
         info!("🎥 streaming {dev}");
-        let s = video::spawn_camera(dev, id, 6_000)
+        let s = video::eye_ball(dev, id, 6_000)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
         Ok(Response::new(Box::pin(s)))
@@ -197,7 +197,7 @@ async fn main() -> anyhow::Result<()> {
     info!("🌐 lesavka‑server listening on 0.0.0.0:50051");
     Server::builder()
         .tcp_nodelay(true)
-        .max_frame_size(Some(256*1024))
+        .max_frame_size(Some(2*1024*1024))
         .add_service(RelayServer::new(handler))
         .add_service(ReflBuilder::configure().build_v1().unwrap())
         .serve(([0,0,0,0], 50051).into())

@@ -52,8 +52,8 @@ impl LesavkaClientApp {
             .connect_lazy();
 
         let vid_ep = Channel::from_shared(self.server_addr.clone())?
-            .initial_connection_window_size(2<<20)
-            .initial_stream_window_size(2<<20)
+            .initial_connection_window_size(4<<20)
+            .initial_stream_window_size(4<<20)
             .tcp_nodelay(true)
             .connect_lazy();
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install-client.sh - install and setup all client related apps and environments
+# scripts/install/client.sh - install and setup all client related apps and environments
 set -euo pipefail
 
 ORIG_USER=${SUDO_USER:-$(id -un)}

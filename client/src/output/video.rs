@@ -23,19 +23,20 @@ pub struct MonitorWindow {
 
 impl MonitorWindow {
     pub fn new(id: u32, el: &EventLoop<()>) -> anyhow::Result<Self> {
-        gst::init()?;   // idempotent
+        gst::init()?;                                        // idempotent
 
-        /*────────────────────── window ──────────────────────*/
-        let window = el.create_window(
-            WindowAttributes::default()
-                .with_title(format!("Lesavka‑monitor‑{id}"))
-                .with_decorations(false),
-        )?;
+        /* ---------- Wayland / X11 window ------------- */
+        let window = el
+            .create_window(
+                WindowAttributes::default()
+                    .with_title(format!("Lesavka‑monitor‑{id}"))
+                    .with_decorations(true),
+            )?;
 
-        /*────────────────────── pipeline ────────────────────*/
+        /* ---------- GStreamer pipeline --------------- */
         let caps = gst::Caps::builder("video/x-h264")
             .field("stream-format", &"byte-stream")
-            .field("alignment",     &"au")
+            .field("alignment", &"au")
             .build();
 
         let pipeline = gst::parse::launch(DESC)?
@@ -44,27 +45,29 @@ impl MonitorWindow {
 
         let src = pipeline
             .by_name("src")
-            .expect("appsink")
+            .expect("appsrc element not found")
             .downcast::<gst_app::AppSrc>()
-            .expect("appsink down‑cast");
+            .expect("appsrc down‑cast");
 
         src.set_caps(Some(&caps));
-        src.set_format(gst::Format::Time); // running‑time PTS
-        src.set_property("blocksize", &0u32);   // whole AU per buffer
-        src.set_latency(gst::ClockTime::NONE, gst::ClockTime::NONE);
+        src.set_format(gst::Format::Time);        // downstream clock
+        src.set_property("blocksize", &0u32);     // one AU per buffer
+        // NOTE: set_property() and friends return (), so no `?`
+        src.set_property("do-timestamp", &true);
 
+        src.set_latency(gst::ClockTime::NONE, gst::ClockTime::NONE);
         pipeline.set_state(gst::State::Playing)?;
 
         Ok(Self { id, _window: window, src })
     }
 
-    /// Push one encoded access‑unit into the local pipeline.
+    /// Feed one H.264 access‑unit into the pipeline.
     pub fn push_packet(&self, pkt: VideoPacket) {
-        let buf = gst::Buffer::from_slice(pkt.data);   // no PTS manipulation
-        if let Some(mut b) = buf.get_mut() {
+        // Mutable so we can set the PTS:
+        let mut buf = gst::Buffer::from_slice(pkt.data);
+        if let Some(ref mut b) = buf.get_mut() {
             b.set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
         }
-        let _ = self.src.push_buffer(buf);
+        let _ = self.src.push_buffer(buf); // ignore Eos / flushing
     }
-    
 }
