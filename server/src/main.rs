@@ -38,12 +38,27 @@ fn init_tracing() -> anyhow::Result<WorkerGuard> {
         .open("/tmp/lesavka-server.log")?;
     let (file_writer, guard) = tracing_appender::non_blocking(file);
 
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        EnvFilter::new("lesavka_server=info,lesavka_server::video=warn")
+    });
+    let filter_str = env_filter.to_string();
+
     tracing_subscriber::registry()
-        .with(EnvFilter::try_from_default_env()
-               .unwrap_or_else(|_| EnvFilter::new("lesavka_server=info")))
-        .with(fmt::layer().with_target(true).with_thread_ids(true))
-        .with(fmt::layer().with_writer(file_writer).with_ansi(false))
+        .with(env_filter)
+        .with(
+            fmt::layer()
+                .with_target(true)
+                .with_thread_ids(true),
+        )
+        .with(
+            fmt::layer()
+                .with_writer(file_writer)
+                .with_ansi(false)
+                .with_target(true)
+                .with_level(true),
+        )
         .init();
+    tracing::info!("📜 effective RUST_LOG = \"{}\"", filter_str);
     Ok(guard)
 }
 

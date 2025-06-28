@@ -13,6 +13,7 @@ pub struct KeyboardAggregator {
     dev: Device,
     tx:  Sender<KeyboardReport>,
     dev_mode: bool,
+    sending_disabled: bool,
     pressed_keys: HashSet<KeyCode>,
 }
 
@@ -23,11 +24,15 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 impl KeyboardAggregator {
     pub fn new(dev: Device, dev_mode: bool, tx: Sender<KeyboardReport>) -> Self {
         let _ = dev.set_nonblocking(true);
-        Self { dev, tx, dev_mode, pressed_keys: HashSet::new()}
+        Self { dev, tx, dev_mode, sending_disabled: false, pressed_keys: HashSet::new()}
     }
 
     pub fn set_grab(&mut self, grab: bool) {
         let _ = if grab { self.dev.grab() } else { self.dev.ungrab() };
+    }
+
+    pub fn set_send(&mut self, send: bool) {
+        self.sending_disabled = !send;
     }
 
     pub fn process_events(&mut self) {
@@ -55,9 +60,9 @@ impl KeyboardAggregator {
             // Generate a local sequence number for debugging/log-merge only.
             let id = SEQ.fetch_add(1, Ordering::Relaxed);
             if self.dev_mode { debug!(seq = id, ?report, "kbd"); }
-            let _ = self.tx.send(KeyboardReport {
-                data: report.to_vec()
-            });
+            if !self.sending_disabled {
+                let _ = self.tx.send(KeyboardReport { data: report.to_vec() });
+            }
         }
     }
 

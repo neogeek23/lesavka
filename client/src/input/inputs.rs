@@ -136,8 +136,8 @@ impl InputAggregator {
         } else {
             tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
         }
-        for k in &mut self.keyboards { k.set_grab(self.released); }
-        for m in &mut self.mice      { m.set_grab(self.released); }
+        for k in &mut self.keyboards { k.set_grab(self.released); k.set_send(self.released); }
+        for m in &mut self.mice      { m.set_grab(self.released); m.set_send(self.released); }
         self.released = !self.released;
     }
 }

@@ -13,6 +13,7 @@ pub struct MouseAggregator {
     dev: Device,
     tx:  Sender<MouseReport>,
     dev_mode: bool,
+    sending_disabled: bool,
     next_send: Instant,
 
     buttons: u8,
@@ -24,7 +25,7 @@ pub struct MouseAggregator {
 
 impl MouseAggregator {
     pub fn new(dev: Device, dev_mode: bool, tx: Sender<MouseReport>) -> Self {
-        Self { dev, tx, dev_mode, next_send: Instant::now(), buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
+        Self { dev, tx, dev_mode, sending_disabled: false, next_send: Instant::now(), buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
     }
 
     #[inline] fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
@@ -32,6 +33,10 @@ impl MouseAggregator {
         let _ = if grab { self.dev.grab() } else { self.dev.ungrab() };
     }
 
+    pub fn set_send(&mut self, send: bool) {
+        self.sending_disabled = !send;
+    }
+    
     pub fn process_events(&mut self) {
         let evts: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
@@ -77,10 +82,15 @@ impl MouseAggregator {
             self.wheel as u8,
         ];
 
-        if let Err(broadcast::error::SendError(_)) =
-            self.tx.send(MouseReport { data: pkt.to_vec() })
-        { if self.dev_mode { warn!("❌ no HID receiver (mouse)"); } }
-        else if self.dev_mode { debug!("📤 mouse {:?}", pkt) }
+        if !self.sending_disabled {
+            if let Err(broadcast::error::SendError(_)) =
+                self.tx.send(MouseReport { data: pkt.to_vec() })
+            {
+                if self.dev_mode { warn!("❌ no HID receiver (mouse)"); }
+            } else if self.dev_mode {
+                debug!("📤 mouse {:?}", pkt);
+            }
+        }
 
         self.dx=0; self.dy=0; self.wheel=0; self.last_buttons=self.buttons;
     }
