@@ -35,12 +35,15 @@ impl MonitorWindow {
             .expect("not a pipeline");
 
         // Optional: turn the sink full‑screen when LESAVKA_FULLSCREEN=1
-        if std::env::var("LESAVKA_FULLSCREEN").is_ok() {
-            if let Some(sink) = pipeline.by_name("sink") {
-                sink.set_property_from_str("fullscreen", "true");
-                sink.set_property("force-aspect-ratio", &true);          
-                // Wayland & GL sinks accept it :contentReference[oaicite:1]{index=1}
+        let fullscreen = std::env::var("LESAVKA_FULLSCREEN").is_ok();
+        if let Some(sink) = pipeline.by_name("sink") {
+            // glimagesink: title / fullscreen / force‑aspect‑ratio
+            let title = format!("Lesavka‑eye‑{_id}");
+            let _ = sink.set_property("title", &title);           // only if supported
+            if fullscreen {
+                let _ = sink.set_property("fullscreen", &true);   // ditto
             }
+            let _ = sink.set_property("force-aspect-ratio", &true);
         }
 
         /* ---------- AppSrc ------------------------------------------------- */
