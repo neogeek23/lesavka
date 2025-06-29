@@ -186,14 +186,15 @@ impl Relay for Handler {
         &self,
         req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureAudioStream>, Status> {
-        let id  = req.into_inner().id;
-        let dev = match id { 0 => "/dev/lesavka_l_eye",
-                             1 => "/dev/lesavka_r_eye",
-                             _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")) };
-        let s = audio::eye_ear(dev, id)
-            .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
-        Ok(Response::new(Box::pin(s)))
+        // let id  = req.into_inner().id;
+        // let dev = match id { 0 => "/dev/lesavka_l_eye",
+        //                      1 => "/dev/lesavka_r_eye",
+        //                      _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")) };
+        // let s = audio::eye_ear(dev, id)
+        //     .await
+        //     .map_err(|e| Status::internal(format!("{e:#}")))?;
+        // Ok(Response::new(Box::pin(s)))
+        Err(Status::unimplemented("GC311 has no embedded audio"))
     }
 
     /*────────────── USB-reset RPC ───────────*/

@@ -6,6 +6,7 @@ use gstreamer_app as gst_app;
 use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
 use tracing::{error, info, warn, debug};
+use gstreamer_video::glib::Type;
 
 /* ---------- pipeline ----------------------------------------------------
 * ┌────────────┐  H.264/AU  ┌─────────┐   Decoded  ┌─────────────┐
@@ -39,9 +40,14 @@ impl MonitorWindow {
         if let Some(sink) = pipeline.by_name("sink") {
             // glimagesink: title / fullscreen / force‑aspect‑ratio
             let title = format!("Lesavka‑eye‑{_id}");
-            let _ = sink.set_property("title", &title);           // only if supported
-            if fullscreen {
-                let _ = sink.set_property("fullscreen", &true);   // ditto
+            if sink.has_property("title", None::<Type>) {
+                sink.set_property("title", &title);
+            }
+            if sink.has_property("window-title", None::<Type>) {
+                sink.set_property("window-title", &title);
+            }                        
+            if sink.has_property("fullscreen", None::<Type>) && fullscreen {
+                let _ = sink.set_property("fullscreen", &true);
             }
             let _ = sink.set_property("force-aspect-ratio", &true);
         }
@@ -61,7 +67,6 @@ impl MonitorWindow {
         pipeline.set_state(gst::State::Playing)?;
         if let Some(sink) = pipeline.by_name("sink") {
             let title = format!("Lesavka‑eye‑{_id}");
-            sink.set_property_from_str("window-title", &title);
             sink.set_property("force-aspect-ratio", &true);
         }
 

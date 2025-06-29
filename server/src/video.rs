@@ -45,8 +45,10 @@ pub async fn eye_ball(
     gst::init().context("gst init")?;
 
     let desc = format!(
-        "v4l2src device=\"{dev}\" io-mode=mmap do-timestamp=true ! queue ! \
-         tsdemux name=d  d.video_0 ! queue ! \
+        // Elementary H‑264 stream coming straight from the UVC device –‑
+        // no MPEG‑TS container, so no tsdemux.
+        "v4l2src device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
+         queue ! \
          h264parse disable-passthrough=true config-interval=-1 ! \
          video/x-h264,stream-format=byte-stream,alignment=au ! \
          appsink name=sink emit-signals=true max-buffers=32 drop=true"
@@ -78,31 +80,47 @@ pub async fn eye_ball(
 
     /* ----- BUS WATCH: show errors & warnings immediately --------------- */
     let bus = pipeline.bus().expect("bus");
+    let src_pad = pipeline
+    .by_name("v4l2src1")   // adapt: eye‑specific element name
+    .unwrap()
+    .static_pad("src")
+    .unwrap();
+
+    src_pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |pad, info| {
+        if let Some(gst::PadProbeData::Event(ref ev)) = info.data {
+            if let gst::EventView::Caps(c) = ev.view() {
+                trace!(target:"lesavka_server::video",
+                    ?c, "🔍 new caps on {}", pad.name());
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+
     let eye_clone = eye.to_owned();
     std::thread::spawn(move || {
         for msg in bus.iter_timed(gst::ClockTime::NONE) {
             use gst::MessageView::*;
             match msg.view() {
                 Error(err) => {
-                    tracing::error!(target:"lesavka_server::video",
+                    error!(target:"lesavka_server::video",
                                     eye = %eye_clone,
                                     "💥 pipeline error: {} ({})",
                                     err.error(), err.debug().unwrap_or_default());
                 }
                 Warning(w) => {
-                    tracing::warn!(target:"lesavka_server::video",
+                    warn!(target:"lesavka_server::video",
                                    eye = %eye_clone,
                                    "⚠️  pipeline warning: {} ({})",
                                    w.error(), w.debug().unwrap_or_default());
                 }
                 Info(i) => {
-                    tracing::info!(target:"lesavka_server::video",
+                    info!(target:"lesavka_server::video",
                                    eye = %eye_clone,
                                    "📌  pipeline info: {} ({})",
                                    i.error(), i.debug().unwrap_or_default());
                 }
                 StateChanged(s) if s.current() == gst::State::Playing => {
-                    tracing::info!(target:"lesavka_server::video",
+                    info!(target:"lesavka_server::video",
                                    eye = %eye_clone,
                                    "🎬 pipeline PLAYING");
                 }
