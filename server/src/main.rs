@@ -26,7 +26,7 @@ use lesavka_common::lesavka::{
     MonitorRequest, VideoPacket, AudioPacket
 };
 
-use lesavka_server::{usb_gadget::UsbGadget, video, audio};
+use lesavka_server::{gadget::UsbGadget, video, audio};
 
 /*──────────────── constants ────────────────*/
 /// **false** = never reset automatically.  
