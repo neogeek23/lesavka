@@ -89,6 +89,18 @@ impl KeyboardAggregator {
             && self.has_key(KeyCode::KEY_G)
     }
 
+    pub fn magic_left(&self) -> bool {
+        self.has_key(KeyCode::KEY_LEFTCTRL)
+            && self.has_key(KeyCode::KEY_LEFTSHIFT)
+            && self.has_key(KeyCode::KEY_LEFT)
+    }
+
+    pub fn magic_right(&self) -> bool {
+        self.has_key(KeyCode::KEY_LEFTCTRL)
+            && self.has_key(KeyCode::KEY_LEFTSHIFT)
+            && self.has_key(KeyCode::KEY_RIGHT)
+    }
+
     pub fn magic_kill(&self) -> bool {
         self.has_key(KeyCode::KEY_LEFTCTRL)
             && self.has_key(KeyCode::KEY_ESC)

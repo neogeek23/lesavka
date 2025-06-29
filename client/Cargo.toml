@@ -24,6 +24,8 @@ gstreamer-video         = "0.23"
 gstreamer-gl-wayland    = "0.23"
 winit                   = "0.30"
 raw-window-handle       = "0.6"
+serde                   = { version = "1.0", features = ["derive"] }
+serde_json              = "1.0"
 
 [build-dependencies]
 prost-build             = "0.13"

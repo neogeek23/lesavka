@@ -1,7 +1,7 @@
 // client/src/input/inputs.rs
 
 use anyhow::{bail, Context, Result};
-use evdev::{Device, EventType, KeyCode, RelativeAxisCode, ReadFlag, WriteFlag};
+use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
 use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
 use tracing::{debug, info, warn};
 
@@ -9,6 +9,7 @@ use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
 use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator,
             camera::CameraCapture,  microphone::MicrophoneCapture};
+use crate::layout::{Layout, apply as apply_layout};
 
 pub struct InputAggregator {
     kbd_tx: Sender<KeyboardReport>,
@@ -48,15 +49,11 @@ impl InputAggregator {
                 continue;
             }
 
-            // attempt open
-            let mut dev = match Device::open_with_options(
-                &path,
-                ReadFlag::NORMAL | ReadFlag::BLOCKING,
-                WriteFlag::NORMAL,                 // <-- write access needed for EVIOCGRAB
-            ) {
+            // ─── open the event node read‑write *without* unsafe ──────────
+            let mut dev = match Device::open(&path) {
                 Ok(d) => d,
                 Err(e) => {
-                    warn!("❌ open {path}: {e}");
+                    warn!("❌ open {}: {e}", path.display());
                     continue;
                 }
             };
@@ -109,8 +106,11 @@ impl InputAggregator {
     pub async fn run(&mut self) -> Result<()> {
         // Example approach: poll each aggregator in a simple loop
         let mut tick = interval(Duration::from_millis(10));
+        let mut current = Layout::SideBySide;
         loop {
             let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
+            let magic_left = self.keyboards.iter().any(|k| k.magic_left());
+            let magic_right = self.keyboards.iter().any(|k| k.magic_right());
             let mut want_kill   = false;
             for kbd in &mut self.keyboards {
                 kbd.process_events();
@@ -118,6 +118,14 @@ impl InputAggregator {
             }
 
             if magic_now && !self.magic_active { self.toggle_grab(); }
+            if (magic_left || magic_right) && self.magic_active {
+                current = match current {
+                    Layout::SideBySide => Layout::FullLeft,
+                    Layout::FullLeft   => Layout::FullRight,
+                    Layout::FullRight  => Layout::SideBySide,
+                };
+                apply_layout(current);
+            }
             if want_kill   { 
                 warn!("🧙  magic chord - killing 🪄 AVADA KEDAVRA!!! 💥💀⚰️");
                 std::process::exit(0); 
