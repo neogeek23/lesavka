@@ -22,10 +22,11 @@ use tracing_appender::non_blocking::WorkerGuard;
 use lesavka_common::lesavka::{
     ResetUsbRequest, ResetUsbReply,
     relay_server::{Relay, RelayServer},
-    KeyboardReport, MouseReport, MonitorRequest, VideoPacket,
+    KeyboardReport, MouseReport, 
+    MonitorRequest, VideoPacket, AudioPacket
 };
 
-use lesavka_server::{usb_gadget::UsbGadget, video};
+use lesavka_server::{usb_gadget::UsbGadget, video, audio};
 
 /*──────────────── constants ────────────────*/
 /// **false** = never reset automatically.  
@@ -120,6 +121,7 @@ impl Relay for Handler {
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
     type StreamMouseStream    = ReceiverStream<Result<MouseReport, Status>>;
     type CaptureVideoStream   = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send>>;
+    type CaptureAudioStream   = Pin<Box<dyn Stream<Item=Result<AudioPacket,Status>> + Send>>;
 
     async fn stream_keyboard(
         &self,
@@ -175,6 +177,20 @@ impl Relay for Handler {
         };
         info!("🎥 streaming {dev}");
         let s = video::eye_ball(dev, id, 6_000)
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+        Ok(Response::new(Box::pin(s)))
+    }
+
+    async fn capture_audio(
+        &self,
+        req: Request<MonitorRequest>,
+    ) -> Result<Response<Self::CaptureAudioStream>, Status> {
+        let id  = req.into_inner().id;
+        let dev = match id { 0 => "/dev/lesavka_l_eye",
+                             1 => "/dev/lesavka_r_eye",
+                             _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")) };
+        let s = audio::eye_ear(dev, id)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
         Ok(Response::new(Box::pin(s)))

@@ -46,24 +46,18 @@ pub async fn eye_ball(
 
     // let desc = format!(
     //     "v4l2src device={dev} io-mode=mmap ! \
-    //      video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
-    //      h264parse config-interval=-1 ! \
-    //      appsink name=sink emit-signals=true drop=true sync=false"
+    //      queue max-size-time=0 ! tsdemux name=d ! \
+    //      d. ! h264parse    config-interval=1 ! queue ! appsink name=vsink  emit-signals=true \
+    //      d. ! aacparse ! queue ! appsink name=asink emit-signals=true"
     // );
     let desc = format!(
         "v4l2src device={dev} io-mode=mmap ! \
-        queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! \
-        video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
-        h264parse config-interval=1 ! \
-        appsink name=sink emit-signals=true drop=false sync=false"
+        queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! tsdemux name=d ! \
+        video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! tsdemux name=d ! \
+        d. ! h264parse    config-interval=1 ! queue ! appsink name=vsink  emit-signals=true \
+        d. ! aacparse ! queue ! h264parse config-interval=1 ! appsink name=sink \
+        emit-signals=true drop=false sync=false"
     );
-    // let desc = format!(
-    //     "v4l2src device={dev} io-mode=mmap ! videorate skip-to-first=true ! \
-    //     queue2 max-size-buffers=0 max-size-bytes=0 min-threshold-time=10000000 ! \
-    //     video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! \
-    //     h264parse config-interval=1 ! \
-    //     appsink name=sink emit-signals=true drop=false sync=false"
-    // );
 
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()

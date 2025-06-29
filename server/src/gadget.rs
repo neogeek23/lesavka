@@ -1,4 +1,4 @@
-// server/src/usb_gadget.rs
+// server/src/gadget.rs
 use std::{fs::{self, OpenOptions}, io::Write, path::Path, thread, time::Duration};
 use anyhow::{Context, Result};
 use tracing::{info, warn, trace};

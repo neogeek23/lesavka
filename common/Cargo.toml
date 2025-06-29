@@ -1,11 +1,12 @@
-[[bin]]
-name                    = "lesavka-common"
-path                    = "build.rs"
-
 [package]
 name                    = "lesavka_common"
-version                 = "0.3.0"
+version                 = "0.4.0"
 edition                 = "2024"
+build                   = "build.rs"
+
+[lib]
+name                    = "lesavka_common"
+path                    = "src/lib.rs"
 
 [dependencies]
 tonic                   = { version = "0.13", features = ["transport"] }
@@ -14,6 +15,6 @@ prost                   = "0.13"
 [build-dependencies]
 tonic-build             = { version = "0.13", features = ["prost"] }
 
-[lib]
-name                    = "lesavka_common"
-path                    = "src/lib.rs"
+[[bin]]
+name                    = "lesavka-common"
+path                    = "src/bin/cli.rs"

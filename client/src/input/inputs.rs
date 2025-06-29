@@ -1,7 +1,7 @@
 // client/src/input/inputs.rs
 
 use anyhow::{bail, Context, Result};
-use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
+use evdev::{Device, EventType, KeyCode, RelativeAxisCode, ReadFlag, WriteFlag};
 use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
 use tracing::{debug, info, warn};
 
@@ -49,12 +49,13 @@ impl InputAggregator {
             }
 
             // attempt open
-            let mut dev = match Device::open(&path) {
+            let mut dev = match Device::open_with_options(
+                &path,
+                ReadFlag::NORMAL | ReadFlag::BLOCKING,
+                WriteFlag::NORMAL,                 // <-- write access needed for EVIOCGRAB
+            ) {
                 Ok(d) => d,
-                Err(e) => {
-                    tracing::debug!("Skipping {:?}, open error {e}", path);
-                    continue;
-                }
+                Err(e) => { … }
             };
 
             // non-blocking so fetch_events never stalls the whole loop

@@ -1,4 +1,5 @@
 // server/src/lib.rs
 
+pub mod audio;
 pub mod video;
-pub mod usb_gadget;
+pub mod gadget;

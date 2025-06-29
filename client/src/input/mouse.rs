@@ -72,8 +72,8 @@ impl MouseAggregator {
     }
 
     fn flush(&mut self) {
-        if Instant::now() < self.next_send { return; }
-        self.next_send += SEND_INTERVAL;
+        if self.buttons == self.last_buttons && Instant::now() < self.next_send { return; }
+        self.next_send = Instant::now() + SEND_INTERVAL;
 
         let pkt = [
             self.buttons,
@@ -97,6 +97,15 @@ impl MouseAggregator {
 
     #[inline] fn set_btn(&mut self, bit: u8, val: i32) {
         if val!=0 { self.buttons |= 1<<bit } else { self.buttons &= !(1<<bit) }
+    }
+}
+
+impl Drop for MouseAggregator {
+    fn drop(&mut self) {
+        let _ = self.dev.ungrab();
+        let _ = self.tx.send(MouseReport {
+            data: [0; 8].into(),
+        });
     }
 }
 

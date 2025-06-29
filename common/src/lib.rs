@@ -4,3 +4,7 @@
 pub mod lesavka {
     include!(concat!(env!("OUT_DIR"), "/lesavka.rs"));
 }
+
+pub fn run_cli() {
+    println!("lesavka-common CLI (v{})", env!("CARGO_PKG_VERSION"));
+}

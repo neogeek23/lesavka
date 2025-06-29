@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lesavka-core.sh - background stealth daemon to present gadget as usb hub of genuine devices
+# scripts/daemon/lesavka-core.sh - background stealth daemon to present gadget as usb hub of genuine devices
 # Proven Pi-5 configfs gadget: HID keyboard+mouse
 # Still need Web Cam Support + stereo UAC2
 

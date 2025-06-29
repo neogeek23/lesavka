@@ -94,3 +94,12 @@ impl KeyboardAggregator {
             && self.has_key(KeyCode::KEY_ESC)
     }
 }
+
+impl Drop for KeyboardAggregator {
+    fn drop(&mut self) {
+        let _ = self.dev.ungrab();
+        let _ = self.tx.send(KeyboardReport {
+            data: [0; 8].into(),
+        });
+    }
+}

@@ -16,7 +16,9 @@ use lesavka_common::lesavka::{
     relay_client::RelayClient, KeyboardReport, MonitorRequest, MouseReport, VideoPacket,
 };
 
-use crate::{input::inputs::InputAggregator, output::video::MonitorWindow};
+use crate::{input::inputs::InputAggregator,
+            output::video::MonitorWindow,
+            output::audio::AudioOut};
 
 pub struct LesavkaClientApp {
     aggregator: Option<InputAggregator>,
@@ -84,8 +86,8 @@ impl LesavkaClientApp {
 
         std::thread::spawn(move || {
             let el   = EventLoopBuilder::<()>::new().with_any_thread(true).build().unwrap();
-            let win0 = MonitorWindow::new(0, &el).expect("win0");
-            let win1 = MonitorWindow::new(1, &el).expect("win1");
+            let win0 = MonitorWindow::new(0).expect("win0");
+            let win1 = MonitorWindow::new(1).expect("win1");
 
             let _ = el.run(move |_: Event<()>, _elwt| {
                 _elwt.set_control_flow(ControlFlow::WaitUntil(
@@ -113,7 +115,14 @@ impl LesavkaClientApp {
         });
 
         /*────────── start video gRPC pullers ──────────*/
-        tokio::spawn(Self::video_loop(vid_ep.clone(), video_tx));
+        let ep_video = vid_ep.clone();
+        tokio::spawn(Self::video_loop(ep_video, video_tx));
+
+        /*────────── audio renderer & puller ───────────*/
+        let audio_out = AudioOut::new()?;
+        let ep_audio  = vid_ep.clone();
+
+        tokio::spawn(Self::audio_loop(ep_audio, audio_out));
 
         /*────────── central reactor ───────────────────*/
         tokio::select! {
@@ -216,6 +225,23 @@ impl LesavkaClientApp {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             });
+        }
+    }
+
+    /*──────────────── audio stream ───────────────*/
+    async fn audio_loop(ep: Channel, out: AudioOut) {
+        loop {
+            let mut cli = RelayClient::new(ep.clone());
+            let req = MonitorRequest { id: 0, max_bitrate: 0 };
+            match cli.capture_audio(Request::new(req)).await {
+                Ok(mut stream) => {
+                    while let Some(res) = stream.get_mut().message().await.transpose() {
+                        if let Ok(pkt) = res { out.push(pkt); }
+                    }
+                }
+                Err(e) => tracing::warn!("audio stream err: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 }
