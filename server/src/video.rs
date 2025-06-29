@@ -44,24 +44,25 @@ pub async fn eye_ball(
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
 
+    let desc = format!(
+        "v4l2src device=\"{dev}\" io-mode=mmap ! \
+         queue ! tsdemux name=d ! \
+         d. ! h264parse disable-passthrough=true config-interval=-1 ! \
+         video/x-h264,stream-format=byte-stream,alignment=au ! \
+         appsink name=vsink emit-signals=true max-buffers=32 drop=true"
+    );
     // let desc = format!(
     //     "v4l2src device={dev} io-mode=mmap ! \
-    //      queue max-size-time=0 ! tsdemux name=d ! \
-    //      d. ! h264parse    config-interval=1 ! queue ! appsink name=vsink  emit-signals=true \
-    //      d. ! aacparse ! queue ! appsink name=asink emit-signals=true"
+    //     queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! tsdemux name=d ! \
+    //     video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! tsdemux name=d ! \
+    //     d. ! h264parse    config-interval=1 ! queue ! appsink name=vsink  emit-signals=true \
+    //     d. ! aacparse ! queue ! h264parse config-interval=1 ! appsink name=sink \
+    //     emit-signals=true drop=false sync=false"
     // );
-    let desc = format!(
-        "v4l2src device={dev} io-mode=mmap ! \
-        queue max-size-buffers=0 max-size-bytes=0 max-size-time=0 ! tsdemux name=d ! \
-        video/x-h264,stream-format=byte-stream,alignment=au,profile=high ! tsdemux name=d ! \
-        d. ! h264parse    config-interval=1 ! queue ! appsink name=vsink  emit-signals=true \
-        d. ! aacparse ! queue ! h264parse config-interval=1 ! appsink name=sink \
-        emit-signals=true drop=false sync=false"
-    );
 
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
-        .expect("pipeline down-cast");
+        .expect("not a pipeline");
 
     let sink = pipeline
         .by_name("sink")

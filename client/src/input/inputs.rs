@@ -55,7 +55,10 @@ impl InputAggregator {
                 WriteFlag::NORMAL,                 // <-- write access needed for EVIOCGRAB
             ) {
                 Ok(d) => d,
-                Err(e) => { … }
+                Err(e) => {
+                    warn!("❌ open {path}: {e}");
+                    continue;
+                }
             };
 
             // non-blocking so fetch_events never stalls the whole loop

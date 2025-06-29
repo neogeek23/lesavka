@@ -15,7 +15,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 use tonic::transport::Server;
 use tonic_reflection::server::{Builder as ReflBuilder};
-use tracing::{info, warn, error, trace};
+use tracing::{info, warn, error, trace, debug};
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 use tracing_appender::non_blocking::WorkerGuard;
 
@@ -175,7 +175,7 @@ impl Relay for Handler {
             1 => "/dev/lesavka_r_eye",
             _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
         };
-        info!("🎥 streaming {dev}");
+        debug!("🎥 streaming {dev}");
         let s = video::eye_ball(dev, id, 6_000)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
