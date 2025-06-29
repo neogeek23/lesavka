@@ -45,9 +45,8 @@ pub async fn eye_ball(
     gst::init().context("gst init")?;
 
     let desc = format!(
-        "v4l2src device=\"{dev}\" io-mode=mmap ! \
-         queue ! tsdemux name=demux \
-         demux.video_0 ! queue ! \
+        "v4l2src device=\"{dev}\" io-mode=mmap do-timestamp=true ! queue ! \
+         tsdemux name=d  d.video_0 ! queue ! \
          h264parse disable-passthrough=true config-interval=-1 ! \
          video/x-h264,stream-format=byte-stream,alignment=au ! \
          appsink name=sink emit-signals=true max-buffers=32 drop=true"
@@ -97,6 +96,10 @@ pub async fn eye_ball(
                         let path = format!("/tmp/eye-{eye}-srv-{:05}.h264", n);
                         std::fs::write(&path, map.as_slice()).ok();
                     }
+                } else if n < 10 {
+                    debug!(target: "lesavka_server::video",
+                           eye = eye, frame = n, bytes = map.len(),
+                           pts = ?buffer.pts(), "⬆️  pushed video sample eye-{eye}");
                 }
 
                 /* -------- detect SPS / IDR ---- */
@@ -131,7 +134,7 @@ pub async fn eye_ball(
             .build(),
     );
 
-    pipeline.set_state(gst::State::Playing)?;
+    pipeline.set_state(gst::State::Playing).context("🎥 starting video pipeline eye-{eye}")?;
     let bus = pipeline.bus().unwrap();
     loop {
         match bus.timed_pop(gst::ClockTime::NONE) {

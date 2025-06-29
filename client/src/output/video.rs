@@ -5,6 +5,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
+use tracing::{error, info, warn, debug};
 
 /* ---------- pipeline ----------------------------------------------------
 * ┌────────────┐  H.264/AU  ┌─────────┐   Decoded  ┌─────────────┐
@@ -55,12 +56,23 @@ impl MonitorWindow {
             .build()));
         src.set_format(gst::Format::Time);
         pipeline.set_state(gst::State::Playing)?;
+        if let Some(sink) = pipeline.by_name("sink") {
+            let title = format!("Lesavka‑eye‑{_id}");
+            sink.set_property_from_str("window-title", &title);
+            sink.set_property("force-aspect-ratio", &true);
+        }
 
         Ok(Self { _pipeline: pipeline, src })
     }
 
     /// Feed one access-unit to the decoder.
     pub fn push_packet(&self, pkt: VideoPacket) {
+        static CNT : std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n % 150 == 0 || n < 10 {
+            debug!(eye = pkt.id, bytes = pkt.data.len(), pts = pkt.pts, "⬇️  received video AU");
+        }
         let mut buf = gst::Buffer::from_slice(pkt.data);
         buf.get_mut()
             .unwrap()

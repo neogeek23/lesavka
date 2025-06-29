@@ -4,6 +4,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::AudioPacket;
 use gst::prelude::*;
+use tracing::{error, info, warn, debug};
 
 pub struct AudioOut {
     src: gst_app::AppSrc,
@@ -37,6 +38,12 @@ impl AudioOut {
     }
 
     pub fn push(&self, pkt: AudioPacket) {
+        static CNT : std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n % 300 == 0 || n < 10 {
+            debug!(bytes = pkt.data.len(), pts = pkt.pts, "⬇️  received audio AU");
+        }
         let mut buf = gst::Buffer::from_slice(pkt.data);
         buf.get_mut()
             .unwrap()

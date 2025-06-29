@@ -8,6 +8,7 @@ use tonic::Status;
 use tracing::{debug, trace};
 use gst::prelude::*;
 
+const EAR_ID: [&str; 2] = ["l", "r"];
 const PIPE: &str = "appsrc name=audsrc is-live=true do-timestamp=true ! aacparse ! queue ! appsink name=asink emit-signals=true";
 
 pub struct AudioStream {
@@ -29,12 +30,13 @@ pub async fn eye_ear(
     dev: &str,
     id:  u32,
 ) -> anyhow::Result<AudioStream> {
+    let ear = EAR_ID[id as usize];
     gst::init().context("gst init")?;
     let desc = format!(
-        "v4l2src device=\"{dev}\" io-mode=mmap ! \
-         queue ! tsdemux name=demux \
-         demux.audio_0 ! queue ! \
-         aacparse ! appsink name=asink emit-signals=true"
+        "v4l2src device=\"{dev}\" io-mode=mmap do-timestamp=true ! queue ! \
+         tsdemux name=d  d.audio_0 ! queue ! \
+         aacparse ! queue ! \
+         appsink name=asink emit-signals=true max-buffers=64 drop=true"
     );
     let pipe: gst::Pipeline = gst::parse::launch(&desc)?
         .downcast()
@@ -51,7 +53,9 @@ pub async fn eye_ear(
                 let map  = buf.map_readable().map_err(|_| gst::FlowError::Error)?;
                 let pts  = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds()/1_000;
                 let pkt  = AudioPacket { id, pts, data: map.as_slice().to_vec() };
-                trace!("srv→grpc audio-{id} {}", pkt.data.len());
+                debug!(target:"lesavka_server::audio",
+                       eye = id, bytes = pkt.data.len(), pts = pkt.pts,
+                       "⬆️  pushed audio sample ear-{ear}");
                 let _ = tx.try_send(Ok(pkt));
                 Ok(gst::FlowSuccess::Ok)
             }).build()
