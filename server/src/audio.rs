@@ -30,9 +30,12 @@ pub async fn eye_ear(
     id:  u32,
 ) -> anyhow::Result<AudioStream> {
     gst::init().context("gst init")?;
-    let desc = format!("v4l2src device={dev} io-mode=mmap !
-                        queue ! tsdemux ! aacparse !
-                        queue ! appsink name=asink emit-signals=true");
+    let desc = format!(
+        "v4l2src device=\"{dev}\" io-mode=mmap ! \
+         queue ! tsdemux name=demux \
+         demux.audio_0 ! queue ! \
+         aacparse ! appsink name=asink emit-signals=true"
+    );
     let pipe: gst::Pipeline = gst::parse::launch(&desc)?
         .downcast()
         .expect("pipeline");
