@@ -116,9 +116,9 @@ echo 500 > "$G/configs/c.1/MaxPower"
 # echo "Config 1" > "$G/configs/c.1/strings/0x409/configuration"
 echo "Config 1: HID + UAC2" >"$G/configs/c.1/strings/0x409/configuration"
 
-ln -s $G/functions/hid.usb0  $G/configs/c.1/
-ln -s $G/functions/hid.usb1  $G/configs/c.1/
-ln -sf "$cfg" "$G/configs/c.1/"
+ln -s  $G/functions/hid.usb0  $G/configs/c.1/
+ln -s  $G/functions/hid.usb1  $G/configs/c.1/
+ln -s "$U"                   "$G/configs/c.1/"
 
 #──────────────────────────────────────────────────
 # 4.  Bind gadget
