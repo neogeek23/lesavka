@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::{transport::Channel, Request};
-use tracing::{error, info, warn};
+use tracing::{error, trace, debug, info, warn};
 use winit::{
     event::Event,
     event_loop::{EventLoopBuilder, ControlFlow},
@@ -203,23 +203,23 @@ impl LesavkaClientApp {
                     let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
-                            tracing::info!("🎥 cli video{monitor_id}: stream opened");
+                            info!("🎥 cli video{monitor_id}: stream opened");
                             while let Some(res) = stream.get_mut().message().await.transpose() {
                                 match res {
                                     Ok(pkt) => {
-                                        tracing::debug!("🎥 cli video{monitor_id}: got {} bytes", pkt.data.len());
+                                        trace!("🎥 cli video{monitor_id}: got {} bytes", pkt.data.len());
                                         if tx.send(pkt).is_err() {
-                                            tracing::warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
+                                            warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
                                             break;
                                         }
                                     }
                                     Err(e) => {
-                                        tracing::error!("❌🎥 cli video{monitor_id}: gRPC error: {e}");
+                                        error!("❌🎥 cli video{monitor_id}: gRPC error: {e}");
                                         break;
                                     }
                                 }
                             }
-                            tracing::warn!("⚠️🎥 li video{monitor_id}: stream ended");
+                            warn!("⚠️🎥 cli video{monitor_id}: stream ended");
                         }
                         Err(e) => error!("❌🎥 video {monitor_id}: {e}"),
                     }

@@ -1,7 +1,7 @@
 //  server/src/audio.rs
 #![forbid(unsafe_code)]
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use futures_util::Stream;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
@@ -128,19 +128,21 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     })
 }
 
+// ─── server/src/audio.rs: build_pipeline_desc()  (replace entire fn) ─────────
 fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
-    // choose the first encoder that exists on the system
-    let enc = ["voaacenc", "avenc_aac", "fdkaacenc"]
+    let reg = gst::Registry::get();
+    let enc = ["fdkaacenc", "voaacenc", "avenc_aac"]
         .into_iter()
-        .find(|e| ElementFactory::find(e).is_some())      // cheap run‑time probe
-        .ok_or_else(|| anyhow::anyhow!("no AAC encoder plugin available"))?;
+        .find(|&e| {
+            reg.find_plugin(e).is_some()
+                || reg.find_feature(e, ElementFactory::static_type()).is_some()
+        })
+        .ok_or_else(|| anyhow!("no AAC encoder plugin available"))?;
 
     Ok(format!(
-        // 48 kHz stereo, floats, gadget is master → provide‑clock=false
-        "alsasrc device=\"{dev}\" provide-clock=false do-timestamp=true ! \
-         audioconvert ! audioresample ! \
-         audio/x-raw,format=F32LE,channels=2,rate=48000 ! \
-         {enc} bitrate=192000 ! aacparse ! queue ! \
-         appsink name=asink emit-signals=true max-buffers=64 drop=true"
+        "alsasrc device=\"{dev}\" do-timestamp=true ! \
+        audio/x-raw,channels=2,rate=48000 ! {enc} bitrate=192000 ! \
+        aacparse add-adts=true ! \
+        queue ! appsink name=asink emit-signals=true"
     ))
 }
