@@ -30,8 +30,26 @@ impl AudioOut {
             .expect("no src element")
             .downcast::<gst_app::AppSrc>()
             .expect("src not an AppSrc");
-
+        
+        src.set_caps(Some(&gst::Caps::builder("audio/mpeg")        // mpeg‑4 AAC
+            .field("mpegversion", &4i32)
+            .field("stream-format", &"adts")
+            .build()));
         src.set_format(gst::Format::Time);
+
+        {
+            let bus = pipeline.bus().expect("bus");
+            std::thread::spawn(move || {
+                use gst::MessageView::*;
+                for msg in bus.iter_timed(gst::ClockTime::NONE) {
+                    if let Error(e) = msg.view() {
+                        error!("💥 client‑audio: {} ({})",
+                               e.error(), e.debug().unwrap_or_default());
+                    }
+                }
+            });
+        }
+
         pipeline.set_state(gst::State::Playing)?;
 
         Ok(Self { src })

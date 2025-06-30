@@ -192,7 +192,7 @@ impl Relay for Handler {
         let dev = std::env::var("LESAVKA_ALSA_DEV")
             .unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
 
-        let s = audio::eye_ear(&dev, 0)
+        let s = audio::ear(&dev, 0)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
 
