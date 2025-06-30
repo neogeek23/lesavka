@@ -70,10 +70,10 @@ impl LesavkaClientApp {
         let kbd_loop = self.stream_loop_keyboard(hid_ep.clone());
         let mou_loop = self.stream_loop_mouse(hid_ep.clone());
 
-        /*────────── optional 30 s auto-exit in dev mode */
+        /*───────── optional 300 s auto-exit in dev mode */
         let suicide = async {
             if self.dev_mode {
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                tokio::time::sleep(Duration::from_secs(300)).await;
                 warn!("💀 dev-mode timeout");
                 std::process::exit(0);
             } else {
@@ -85,6 +85,7 @@ impl LesavkaClientApp {
         let (video_tx, mut video_rx) = tokio::sync::mpsc::unbounded_channel::<VideoPacket>();
 
         std::thread::spawn(move || {
+            gtk::init().expect("GTK initialisation failed");
             let el   = EventLoopBuilder::<()>::new().with_any_thread(true).build().unwrap();
             let win0 = MonitorWindow::new(0).expect("win0");
             let win1 = MonitorWindow::new(1).expect("win1");

@@ -49,7 +49,7 @@ impl InputAggregator {
                 continue;
             }
 
-            // ─── open the event node read‑write *without* unsafe ──────────
+            // ─── open the event node read-write *without* unsafe ──────────
             let mut dev = match Device::open(&path) {
                 Ok(d) => d,
                 Err(e) => {

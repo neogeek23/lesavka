@@ -1,12 +1,19 @@
 // client/src/output/video.rs
 
+use std::process::Command;
+use std::time::Duration;
+use std::thread;
 use anyhow::Context;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
+use gstreamer_video::{prelude::*, VideoOverlay};
 use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
 use tracing::{error, info, warn, debug};
+use gstreamer_video as gst_video;
 use gstreamer_video::glib::Type;
+
+use crate::output::{display, layout};
 
 /* ---------- pipeline ----------------------------------------------------
 * ┌────────────┐  H.264/AU  ┌─────────┐   Decoded  ┌─────────────┐
@@ -27,32 +34,20 @@ pub struct MonitorWindow {
 }
 
 impl MonitorWindow {
-    pub fn new(_id: u32) -> anyhow::Result<Self> {
+    pub fn new(id: u32) -> anyhow::Result<Self> {
         gst::init().context("initialising GStreamer")?;
 
-        // --- Build pipeline ------------------------------------------------
+        // --- Build pipeline ---------------------------------------------------
         let pipeline: gst::Pipeline = gst::parse::launch(PIPELINE_DESC)?
             .downcast::<gst::Pipeline>()
             .expect("not a pipeline");
 
-        // Optional: turn the sink full‑screen when LESAVKA_FULLSCREEN=1
-        let fullscreen = std::env::var("LESAVKA_FULLSCREEN").is_ok();
-        if let Some(sink) = pipeline.by_name("sink") {
-            // glimagesink: title / fullscreen / force‑aspect‑ratio
-            let title = format!("Lesavka‑eye‑{_id}");
-            if sink.has_property("title", None::<Type>) {
-                sink.set_property("title", &title);
-            }
-            if sink.has_property("window-title", None::<Type>) {
-                sink.set_property("window-title", &title);
-            }                        
-            if sink.has_property("fullscreen", None::<Type>) && fullscreen {
-                let _ = sink.set_property("fullscreen", &true);
-            }
-            let _ = sink.set_property("force-aspect-ratio", &true);
-        }
+        /* -------- placement maths -------------------------------------- */
+        let monitors    = display::enumerate_monitors();
+        let stream_defs = &[("eye-0", 1920, 1080), ("eye-1", 1920, 1080)];
+        let rects       = layout::assign_rectangles(&monitors, stream_defs);
 
-        /* ---------- AppSrc ------------------------------------------------- */
+        // --- AppSrc------------------------------------------------------------
         let src: gst_app::AppSrc = pipeline
             .by_name("src")
             .unwrap()
@@ -64,11 +59,98 @@ impl MonitorWindow {
             .field("alignment",      &"au")
             .build()));
         src.set_format(gst::Format::Time);
-        pipeline.set_state(gst::State::Playing)?;
-        if let Some(sink) = pipeline.by_name("sink") {
-            let title = format!("Lesavka‑eye‑{_id}");
-            sink.set_property("force-aspect-ratio", &true);
+
+        /* -------- move/resize overlay ---------------------------------- */
+        if let Some(sink_elem) = pipeline.by_name("sink") {
+            if let Ok(overlay) = sink_elem.dynamic_cast::<VideoOverlay>() {
+                if let Some(r) = rects.get(id as usize) {
+                    // 1. Tell glimagesink how to crop the texture in its own window
+                    overlay.set_render_rectangle(r.x, r.y, r.w, r.h);
+                    debug!(
+                        "🔲 eye-{id} → render_rectangle({}, {}, {}, {})",
+                        r.x, r.y, r.w, r.h
+                    );
+        
+                    // 2. **Compositor-level** placement (Wayland only)
+                    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                        use std::process::{Command, ExitStatus};
+                        use std::sync::Arc;
+                        use std::thread;
+                        use std::time::Duration;
+        
+                        // A small helper struct so the two branches return the same type
+                        struct Placer {
+                            name: &'static str,
+                            run:  Arc<dyn Fn(&str) -> std::io::Result<ExitStatus> + Send + Sync>,
+                        }
+        
+                        let placer = if Command::new("swaymsg").arg("-t").arg("get_tree")
+                            .output().is_ok()
+                        {
+                            Placer {
+                                name: "swaymsg",
+                                run: Arc::new(|cmd| Command::new("swaymsg").arg(cmd).status()),
+                            }
+                        } else if Command::new("hyprctl").arg("version").output().is_ok() {
+                            Placer {
+                                name: "hyprctl",
+                                run: Arc::new(|cmd| {
+                                    Command::new("hyprctl")
+                                        .args(["dispatch", "exec", cmd])
+                                        .status()
+                                }),
+                            }
+                        } else {
+                            Placer {
+                                name: "noop",
+                                run: Arc::new(|_| {
+                                    Err(std::io::Error::new(
+                                        std::io::ErrorKind::Other,
+                                        "no swaymsg/hyprctl found",
+                                    ))
+                                }),
+                            }
+                        };
+        
+                        if placer.name != "noop" {
+                            // Criteria string that works for i3-/sway-compatible IPC
+                            let criteria = format!(
+                                r#"[title="^Lesavka-eye-{id}$"] \
+                                   resize set {w} {h}; \
+                                   move absolute position {x} {y}"#,
+                                w = r.w,
+                                h = r.h,
+                                x = r.x,
+                                y = r.y,
+                            );
+        
+                            // Retry in a detached thread – avoids blocking GStreamer
+                            let placename = placer.name;
+                            let runner    = placer.run.clone();
+                            thread::spawn(move || {
+                                for attempt in 1..=10 {
+                                    thread::sleep(Duration::from_millis(300));
+                                    match runner(&criteria) {
+                                        Ok(st) if st.success() => {
+                                            tracing::info!(
+                                                "✅ {placename}: placed eye-{id} (attempt {attempt})"
+                                            );
+                                            break;
+                                        }
+                                        _ => tracing::debug!(
+                                            "⌛ {placename}: eye-{id} not mapped yet (attempt {attempt})"
+                                        ),
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
         }
+        
+
+        pipeline.set_state(gst::State::Playing)?;
 
         Ok(Self { _pipeline: pipeline, src })
     }

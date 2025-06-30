@@ -14,12 +14,12 @@ impl AudioOut {
     pub fn new() -> anyhow::Result<Self> {
         gst::init()?;
 
-        // Auto‑audiosink picks PipeWire / Pulse etc.
+        // Auto-audiosink picks PipeWire / Pulse etc.
         const PIPE: &str =
             "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
              queue leaky=downstream ! aacparse ! avdec_aac ! audioresample ! autoaudiosink";
 
-        // `parse_launch()` returns `gst::Element`; down‑cast manually and
+        // `parse_launch()` returns `gst::Element`; down-cast manually and
         // map the error into anyhow ourselves (no `?` on the downcast).
         let pipeline: gst::Pipeline = gst::parse::launch(PIPE)?
             .downcast::<gst::Pipeline>()

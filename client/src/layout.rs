@@ -1,4 +1,4 @@
-// client/src/layout.rs  – Wayland‑only window placement utilities
+// client/src/layout.rs  – Wayland-only window placement utilities
 #![forbid(unsafe_code)]
 
 use std::process::Command;
@@ -9,13 +9,13 @@ use serde_json::Value;
 #[derive(Clone, Copy)]
 pub enum Layout {
     SideBySide,   // two halves on the current monitor
-    FullLeft,     // left eye full‑screen, right hidden
-    FullRight,    // right eye full‑screen, left hidden
+    FullLeft,     // left eye full-screen, right hidden
+    FullRight,    // right eye full-screen, left hidden
 }
 
-/// Move/resize a window titled “Lesavka‑eye‑{eye}” using `swaymsg`.
+/// Move/resize a window titled “Lesavka-eye-{eye}” using `swaymsg`.
 fn place_window(eye: u32, x: i32, y: i32, w: i32, h: i32) {
-    let title = format!("Lesavka‑eye‑{eye}");
+    let title = format!("Lesavka-eye-{eye}");
     let cmd   = format!(
         r#"[title="^{title}$"] resize set {w} {h}; move position {x} {y}"#
     );
@@ -27,7 +27,7 @@ fn place_window(eye: u32, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-/// Apply a layout on the **currently‑focused** output.
+/// Apply a layout on the **currently-focused** output.
 /// No `?` operators → the function can stay `-> ()`.
 pub fn apply(layout: Layout) {
     let out = match Command::new("swaymsg")
@@ -57,7 +57,7 @@ pub fn apply(layout: Layout) {
         }
         Layout::FullLeft => {
             place_window(0, x, y, w, h);
-            place_window(1, x + w * 2, y + h * 2, 1, 1); // off‑screen
+            place_window(1, x + w * 2, y + h * 2, 1, 1); // off-screen
         }
         Layout::FullRight => {
             place_window(1, x, y, w, h);
