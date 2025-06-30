@@ -14,8 +14,10 @@ sudo pacman -Syq --needed --noconfirm git \
                                       base-devel \
                                       gstreamer \
                                       gst-plugins-base \
+                                      gst-plugins-base-libs \
                                       gst-plugins-good \
                                       gst-plugins-bad \
+                                      gst-plugins-bad-libs \
                                       gst-plugins-ugly \
                                       gst-libav 
 if ! command -v yay >/dev/null 2>&1; then
@@ -118,7 +120,7 @@ After=network.target lesavka-core.service
 [Service]
 ExecStart=/usr/local/bin/lesavka-server
 Restart=always
-Environment=RUST_LOG=lesavka_server=trace,lesavka_server::audio=trace,lesavka_server::video=info,lesavka_server::usb_gadget=info
+Environment=RUST_LOG=lesavka_server=trace,lesavka_server::audio=trace,lesavka_server::video=info,lesavka_server::gadget=info
 Environment=RUST_BACKTRACE=1
 Environment=GST_DEBUG=3,v4l2src:6,tsdemux:6,parsebin:5
 Environment=GST_DEBUG_DUMP_DOT_DIR=/tmp
