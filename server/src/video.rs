@@ -119,7 +119,7 @@ pub async fn eye_ball(
                                    i.error(), i.debug().unwrap_or_default());
                 }
                 StateChanged(s) if s.current() == gst::State::Playing => {
-                    info!(target:"lesavka_server::video",
+                    debug!(target:"lesavka_server::video",
                                    eye = %eye_clone,
                                    "🎬 pipeline PLAYING");
                 }
