@@ -24,6 +24,7 @@ gstreamer-app           = { version = "0.23", features = ["v1_22"] }
 gstreamer-video         = "0.23"
 udev                    = "0.8"
 prost-types             = "0.13"
+chrono                  = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 
 [build-dependencies]
 prost-build             = "0.13"

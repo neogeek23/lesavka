@@ -149,26 +149,41 @@ fn pick_sink_element() -> Result<String> {
 /// Minimal PipeWire sink enumerator (no extra crate required).
 fn list_pw_sinks() -> Vec<(String, String)> {
     let mut out = Vec::new();
-    if let Ok(lines) = std::process::Command::new("pw-cli")
-        .args(["ls", "Node"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-    {
-        for l in lines.lines() {
-            // Example: " 36  │  node.alive = true  │   alsa_output.pci-0000_2f_00.4.iec958-stereo  │ state: SUSPENDED ..."
-            if let Some(pos) = l.find("│") {
-                let parts: Vec<_> = l[pos..].split('│').map(|s| s.trim()).collect();
-                if parts.len() >= 3 && parts[2].starts_with("alsa_output.") {
-                    let name = parts[2].to_string();
-                    // try to parse state, else UNKNOWN
-                    let state = parts.get(3)
-                        .and_then(|s| s.split_whitespace().nth(1))
-                        .unwrap_or("UNKNOWN")
-                        .to_string();
-                    out.push((name, state));
-                }
+    // if let Ok(lines) = std::process::Command::new("pw-cli")
+    //     .args(["ls", "Node"])
+    //     .output()
+    //     .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    // {
+    //     for l in lines.lines() {
+    //         // Example: " 36  │  node.alive = true  │   alsa_output.pci-0000_2f_00.4.iec958-stereo  │ state: SUSPENDED ..."
+    //         if let Some(pos) = l.find("│") {
+    //             let parts: Vec<_> = l[pos..].split('│').map(|s| s.trim()).collect();
+    //             if parts.len() >= 3 && parts[2].starts_with("alsa_output.") {
+    //                 let name = parts[2].to_string();
+    //                 // try to parse state, else UNKNOWN
+    //                 let state = parts.get(3)
+    //                     .and_then(|s| s.split_whitespace().nth(1))
+    //                     .unwrap_or("UNKNOWN")
+    //                     .to_string();
+    //                 out.push((name, state));
+    //             }
+    //         }
+    //     }
+    // }
+
+    if out.is_empty() {
+        // ── PulseAudio / pactl fallback ────────────────────────────────
+        if let Ok(info) = std::process::Command::new("pactl")
+            .args(["info"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        {
+            if let Some(line) = info.lines().find(|l| l.starts_with("Default Sink:")) {
+                let def = line["Default Sink:".len()..].trim();
+                return vec![(def.to_string(), "UNKNOWN".to_string())];
             }
         }
     }
+
     out
 }

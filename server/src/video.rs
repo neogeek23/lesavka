@@ -5,6 +5,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
 use gst::{log, MessageView};
+use gst::MessageView::*;
 use lesavka_common::lesavka::VideoPacket;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
@@ -98,7 +99,6 @@ pub async fn eye_ball(
     let eye_clone = eye.to_owned();
     std::thread::spawn(move || {
         for msg in bus.iter_timed(gst::ClockTime::NONE) {
-            use gst::MessageView::*;
             match msg.view() {
                 Error(err) => {
                     error!(target:"lesavka_server::video",
