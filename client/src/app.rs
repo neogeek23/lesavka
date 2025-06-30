@@ -149,7 +149,7 @@ impl LesavkaClientApp {
     /*──────────────── keyboard stream ───────────────*/
     async fn stream_loop_keyboard(&self, ep: Channel) {
         loop {
-            info!("⌨️  dial {}", self.server_addr);            // LESAVKA-client
+            info!("⌨️🤙  dial {}", self.server_addr);            // LESAVKA-client
             let mut cli = RelayClient::new(ep.clone());
     
             //  ✅ use kbd_tx here - fixes E0271
@@ -171,7 +171,7 @@ impl LesavkaClientApp {
     /*──────────────── mouse stream ──────────────────*/
     async fn stream_loop_mouse(&self, ep: Channel) {
         loop {
-            info!("🖱️  dial {}", self.server_addr);
+            info!("🖱️🤙  dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
     
             let outbound = BroadcastStream::new(self.mou_tx.subscribe())

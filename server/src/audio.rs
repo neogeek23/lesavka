@@ -39,7 +39,7 @@ impl Drop for AudioStream {
 }
 
 /*───────────────────────────────────────────────────────────────────────────*/
-/*  ear() – capture from ALSA (“speaker”) and push AAC AUs via gRPC          */
+/*  ear() - capture from ALSA (“speaker”) and push AAC AUs via gRPC          */
 /*───────────────────────────────────────────────────────────────────────────*/
 
 pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
@@ -151,7 +151,6 @@ fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
         })
         .ok_or_else(|| anyhow!("no AAC encoder plugin available"))?;
 
-    // one long literal assembled with `concat!` so Rust sees *one* string
     Ok(format!(
         concat!(
             "alsasrc device=\"{dev}\" do-timestamp=true ! ",

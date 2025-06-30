@@ -1,4 +1,4 @@
-// client/src/layout.rs  – Wayland-only window placement utilities
+// client/src/layout.rs  - Wayland-only window placement utilities
 #![forbid(unsafe_code)]
 
 use std::process::Command;

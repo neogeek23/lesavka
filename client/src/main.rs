@@ -69,7 +69,7 @@ async fn main() -> Result<()> {
             .with(file_layer)
             .init();
 
-        tracing::info!("lesavka-client running in DEV mode → {}", log_path.display());
+        tracing::info!("📜 lesavka-client running in DEV mode → {}", log_path.display());
     } else {
         tracing_subscriber::registry()
             .with(env_filter)

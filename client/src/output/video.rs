@@ -124,7 +124,7 @@ impl MonitorWindow {
                                 y = r.y,
                             );
         
-                            // Retry in a detached thread – avoids blocking GStreamer
+                            // Retry in a detached thread - avoids blocking GStreamer
                             let placename = placer.name;
                             let runner    = placer.run.clone();
                             thread::spawn(move || {

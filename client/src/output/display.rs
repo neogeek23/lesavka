@@ -15,7 +15,7 @@ pub struct MonitorInfo {
 /// Enumerate monitors sorted by our desired priority.
 pub fn enumerate_monitors() -> Vec<MonitorInfo> {
     let Some(display) = gdk::Display::default() else {
-        tracing::warn!("⚠️  no GDK display – falling back to single-monitor 0,0");
+        tracing::warn!("⚠️  no GDK display - falling back to single-monitor 0,0");
         return vec![MonitorInfo {
             geometry: gdk::Rectangle::new(0, 0, 1920, 1080),
             scale_factor: 1,

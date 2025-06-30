@@ -64,7 +64,7 @@ impl InputAggregator {
             match classify_device(&dev) {
                 DeviceKind::Keyboard => {
                     dev.grab().with_context(|| format!("grabbing keyboard {path:?}"))?;
-                    info!("Grabbed keyboard {:?}", dev.name().unwrap_or("UNKNOWN"));
+                    info!("🤏🖱️ Grabbed keyboard {:?}", dev.name().unwrap_or("UNKNOWN"));
 
                     // pass dev_mode to aggregator
                     // let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode);
@@ -75,7 +75,7 @@ impl InputAggregator {
                 }
                 DeviceKind::Mouse => {
                     dev.grab().with_context(|| format!("grabbing mouse {path:?}"))?;
-                    info!("Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
+                    info!("🤏⌨️ Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
 
                     // let mouse_agg = MouseAggregator::new(dev);
                     let mouse_agg = MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lesavka‑core.sh – one‑shot USB‑gadget bring‑up (Pi‑5 / Arch‑ARM)
+# lesavka‑core.sh - one‑shot USB‑gadget bring‑up (Pi‑5 / Arch‑ARM)
 # Presents:  • Boot‑protocol keyboard (hidg0)
 #            • Boot‑protocol mouse    (hidg1)
 #            • Stereo UAC2 speaker + microphone
@@ -98,7 +98,7 @@ printf '\x05\x01\x09\x02\xa1\x01\x09\x01\xa1\x00'\
 '\x05\x01\x09\x30\x09\x31\x09\x38\x15\x81\x25\x7f\x75\x08\x95\x03\x81\x06'\
 '\xc0\xc0' >"$G/functions/hid.usb1/report_desc"
 
-# ---------- UAC2 function – speaker + mic, 2×48 kHz stereo ---------
+# ---------- UAC2 function - speaker + mic, 2×48 kHz stereo ---------
 mkdir -p "$G/functions/uac2.usb0"
 U="$G/functions/uac2.usb0"
 # Playback (speaker)

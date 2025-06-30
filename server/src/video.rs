@@ -32,7 +32,7 @@ impl Stream for VideoStream {
 
 impl Drop for VideoStream {
     fn drop(&mut self) {
-        // shut down nicely – avoids the “dispose element … READY/PLAYING …” spam
+        // shut down nicely - avoids the “dispose element … READY/PLAYING …” spam
         let _ = self._pipeline.set_state(gst::State::Null);
     }
 }
@@ -93,7 +93,7 @@ pub async fn eye_ball(
     } else {
         warn!(target:"lesavka_server::video",
               eye = %eye,
-              "🍪 cam_{eye} not found – skipping pad-probe");
+              "🍪 cam_{eye} not found - skipping pad-probe");
     }
 
     let eye_clone = eye.to_owned();
@@ -191,7 +191,7 @@ pub async fn eye_ball(
                             debug!(target:"lesavka_server::video",
                                    eye = %eye,
                                    dropped = c,
-                                   "⏳ channel full – dropping frames");
+                                   "⏳ channel full - dropping frames");
                         }
                     }
                     Err(e) => error!("mpsc send err: {e}"),
