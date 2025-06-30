@@ -1,19 +1,21 @@
+//  server/src/audio.rs
+#![forbid(unsafe_code)]
+
 use anyhow::Context;
 use futures_util::Stream;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
+use gst::prelude::*;
 use lesavka_common::lesavka::AudioPacket;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
-use tracing::{debug, trace};
-use gst::prelude::*;
+use tracing::{debug, error, warn};
 
-const EAR_ID: [&str; 2] = ["l", "r"];
-const PIPE: &str = "appsrc name=audsrc is-live=true do-timestamp=true ! aacparse ! queue ! appsink name=asink emit-signals=true";
-
+/// “Speaker” stream coming **from** the remote host (UAC2‑gadget playback
+/// endpoint) **towards** the client.
 pub struct AudioStream {
-    _pipe: gst::Pipeline,
-    inner: ReceiverStream<Result<AudioPacket, Status>>,
+    _pipeline: gst::Pipeline,
+    inner:     ReceiverStream<Result<AudioPacket, Status>>,
 }
 
 impl Stream for AudioStream {
@@ -26,51 +28,90 @@ impl Stream for AudioStream {
     }
 }
 
-// pub async fn eye_ear(
-//     dev: &str,
-//     id:  u32,
-// ) -> anyhow::Result<AudioStream> {
-//     let ear = EAR_ID[id as usize];
-//     gst::init().context("gst init")?;
-//     let desc = format!(
-//         "v4l2src device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
-//          video/mpegts,systemstream=true,packetsize=188 ! \
-//          tsdemux name=d  d.audio_0 ! queue ! \
-//          aacparse ! queue ! \
-//          appsink name=asink emit-signals=true max-buffers=64 drop=true"
-//     );
-//     let pipe: gst::Pipeline = gst::parse::launch(&desc)?
-//         .downcast()
-//         .expect("pipeline");
+impl Drop for AudioStream {
+    fn drop(&mut self) {
+        let _ = self._pipeline.set_state(gst::State::Null);
+    }
+}
 
-//     let sink = pipe.by_name("asink").expect("asink").downcast::<gst_app::AppSink>().unwrap();
-//     let (tx, rx) = tokio::sync::mpsc::channel(8192);
+/*───────────────────────────────────────────────────────────────────────────*/
+/*  eye_ear() – capture from ALSA (“speaker”) and push AAC AUs via gRPC     */
+/*───────────────────────────────────────────────────────────────────────────*/
 
-//     sink.set_callbacks(
-//         gst_app::AppSinkCallbacks::builder()
-//             .new_sample(move |s| {
-//                 let samp = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-//                 let buf  = samp.buffer().ok_or(gst::FlowError::Error)?;
-//                 let map  = buf.map_readable().map_err(|_| gst::FlowError::Error)?;
-//                 let pts  = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds()/1_000;
-//                 let pkt  = AudioPacket { id, pts, data: map.as_slice().to_vec() };
-//                 debug!(target:"lesavka_server::audio",
-//                        eye = id, bytes = pkt.data.len(), pts = pkt.pts,
-//                        "⬆️  pushed audio sample ear-{ear}");
-//                 let _ = tx.try_send(Ok(pkt));
-//                 Ok(gst::FlowSuccess::Ok)
-//             }).build()
-//     );
+pub async fn eye_ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
+    //   NB: one *logical* speaker → id==0.  A 2nd logical stream could be
+    //   added later (for multi‑channel) without changing the client.
+    gst::init().context("gst init")?;
 
-//     pipe.set_state(gst::State::Playing)?;
-//     Ok(AudioStream{ _pipe: pipe, inner: ReceiverStream::new(rx) })
-// }
+    /*──────────── pipeline description ────────────
+     *
+     *    ALSA (UAC2 gadget)       AAC+ADTS            AppSink
+     *   ┌───────────┐ raw 48 kHz ┌─────────┐ AU/ADTS ┌──────────┐
+     *   │  alsasrc  │────────────► voaacenc │────────► appsink   │
+     *   └───────────┘            └─────────┘         └──────────┘
+     */
+    let desc = format!(
+        "alsasrc name=audsrc device=\"{alsa_dev}\" do-timestamp=true ! \
+         audio/x-raw,channels=2,rate=48000 ! \
+         voaacenc bitrate=192000 ! aacparse ! queue ! \
+         appsink name=asink emit-signals=true max-buffers=64 drop=true"
+    );
 
-pub async fn eye_ear(_dev: &str, _id: u32) -> anyhow::Result<AudioStream> {
-    use tokio_stream::StreamExt;
-    let (_tx, rx) = tokio::sync::mpsc::channel(1);
+    let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
+        .downcast()
+        .expect("pipeline");
+
+    let sink: gst_app::AppSink = pipeline
+        .by_name("asink")
+        .expect("asink")
+        .downcast()
+        .expect("appsink");
+
+    let (tx, rx) = tokio::sync::mpsc::channel(8192);
+
+    /*──────────── callbacks ────────────*/
+    sink.set_callbacks(
+        gst_app::AppSinkCallbacks::builder()
+            .new_sample(move |s| {
+                let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                let map    = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+
+                static CNT: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n < 10 || n % 300 == 0 {
+                    debug!("🔊 eye‑ear #{n}: {} bytes", map.len());
+                }
+
+                let pts_us = buffer
+                    .pts()
+                    .unwrap_or(gst::ClockTime::ZERO)
+                    .nseconds() / 1_000;
+
+                // push non‑blocking; drop oldest on overflow
+                if tx.try_send(Ok(AudioPacket {
+                    id,
+                    pts: pts_us,
+                    data: map.as_slice().to_vec(),
+                })).is_err() {
+                    static DROPS: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let d = DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if d % 300 == 0 {
+                        warn!("🔊💔 dropped {d} audio AUs (client too slow)");
+                    }
+                }
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+
+    pipeline.set_state(gst::State::Playing)
+        .context("starting audio pipeline")?;
+
     Ok(AudioStream {
-        _pipe: gst::Pipeline::new(),
-        inner: ReceiverStream::new(rx), // always empty
+        _pipeline: pipeline,
+        inner:     ReceiverStream::new(rx),
     })
 }

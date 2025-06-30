@@ -93,11 +93,15 @@ printf '\x05\x01\x09\x02\xa1\x01\x09\x01\xa1\x00'\
 '\x05\x01\x09\x30\x09\x31\x09\x38\x15\x81\x25\x7f\x75\x08\x95\x03\x81\x06'\
 '\xc0\xc0' >"$G/functions/hid.usb1/report_desc"
 
-# # -- UAC2 Audio
-# mkdir -p $G/functions/uac2.usb0
-# echo 48000 > $G/functions/uac2.usb0/c_srate
-# echo 2     > $G/functions/uac2.usb0/c_ssize
-# echo 2     > $G/functions/uac2.usb0/p_chmask
+# ---------- UAC2 function – speaker + mic, 2×48 kHz stereo ---------
+mkdir -p "$G/functions/uac2.usb0"
+cfg="$G/functions/uac2.usb0"
+echo 48000  >"$cfg/s_spk/freq"
+echo 2      >"$cfg/s_spk/chs"   # L+R
+echo 16     >"$cfg/s_spk/strm_maxpacket"
+echo 48000  >"$cfg/c_mic/freq"
+echo 2      >"$cfg/c_mic/chs"
+echo 16     >"$cfg/c_mic/strm_maxpacket"
 
 # ----------------------- configuration -----------------------------
 mkdir -p "$G/configs/c.1/strings/0x409"
@@ -107,8 +111,12 @@ echo "Config 1" > "$G/configs/c.1/strings/0x409/configuration"
 # 6) Finally bind to first available UDC
 ln -s $G/functions/hid.usb0  $G/configs/c.1/
 ln -s $G/functions/hid.usb1  $G/configs/c.1/
-# ln -s $G/functions/uac2.usb0 $G/configs/c.1/
+ln -sf "$cfg" "$G/configs/c.1/"
 
 # 7) Finally bind to first available UDC
 echo "$UDC" > "$G/UDC"
-echo "[lesavka-core] 🎉 gadget ready on $UDC (keyboard: hidg0, mouse: hidg1)"
+echo "[lesavka-core] 🎉 gadget ready"
+echo "⌨️ hidg0 gadget ready on controller $UDC"
+echo "🖱️ hidg1 gadget ready on controller $UDC"
+echo "🎧 UAC2  gadget ready on controller $UDC"
+echo "🎤 UAC2  gadget ready on controller $UDC"

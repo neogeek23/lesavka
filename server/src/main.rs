@@ -186,15 +186,17 @@ impl Relay for Handler {
         &self,
         req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureAudioStream>, Status> {
-        // let id  = req.into_inner().id;
-        // let dev = match id { 0 => "/dev/lesavka_l_eye",
-        //                      1 => "/dev/lesavka_r_eye",
-        //                      _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")) };
-        // let s = audio::eye_ear(dev, id)
-        //     .await
-        //     .map_err(|e| Status::internal(format!("{e:#}")))?;
-        // Ok(Response::new(Box::pin(s)))
-        Err(Status::unimplemented("GC311 has no embedded audio"))
+        // Only one speaker stream for now; both 0/1 → same ALSA dev.
+        let _id  = req.into_inner().id;
+        // Allow override (`LESAVKA_ALSA_DEV=hw:2,0` for debugging).
+        let dev = std::env::var("LESAVKA_ALSA_DEV")
+            .unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
+
+        let s = audio::eye_ear(&dev, 0)
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+
+        Ok(Response::new(Box::pin(s)))
     }
 
     /*────────────── USB-reset RPC ───────────*/
