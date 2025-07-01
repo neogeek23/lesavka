@@ -210,11 +210,11 @@ impl LesavkaClientApp {
                     let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
-                            debug!("🎥 cli video{monitor_id}: stream opened");
+                            debug!("🎥🏁 cli video{monitor_id}: stream opened");
                             while let Some(res) = stream.get_mut().message().await.transpose() {
                                 match res {
                                     Ok(pkt) => {
-                                        trace!("🎥 cli video{monitor_id}: got {} bytes", pkt.data.len());
+                                        trace!("🎥📥 cli video{monitor_id}: got {} bytes", pkt.data.len());
                                         if tx.send(pkt).is_err() {
                                             warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
                                             break;

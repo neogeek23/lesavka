@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# scripts/manual/audio-clip-fetch.sh
+# scripts/manual/audio-mic-fetch.sh
 
-# Pull & play the most recent 1 s AAC clip from lesavka‑server
-PI_HOST="nikto@192.168.42.253"   # adjust
+PI_HOST="nikto@192.168.42.253"   # adjust if needed
 REMOTE_DIR="/tmp"
-DEST="$(mktemp -u).aac"
+TMPDIR=$(mktemp -d)
+scp -q "${PI_HOST}:${REMOTE_DIR}/mic-*.aac" "$TMPDIR/" 2>/dev/null \
+  || { echo "❌  no mic clip files found yet"; exit 1; }
 
-scp "${PI_HOST}:${REMOTE_DIR}/ear-*.aac" "$DEST" 2>/dev/null \
-  || { echo "❌ no clip files yet"; exit 1; }
-
-LATEST=$(ls -1t ear-*.aac | head -n1)
-echo "🎧 playing ${LATEST} ..."
-gst-play-1.0 --quiet "${LATEST}"
+LATEST=$(ls -1t "$TMPDIR"/mic-*.aac | head -n1)
+echo "🎤 playing $(basename "$LATEST") ..."
+gst-play-1.0 --quiet "$LATEST"
