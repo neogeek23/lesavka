@@ -122,9 +122,9 @@ ln -s  $G/functions/hid.usb0  $G/configs/c.1/
 ln -s  $G/functions/hid.usb1  $G/configs/c.1/
 ln -s "$U"                   "$G/configs/c.1/"
 
-mkdir -p $G/functions/hid.usb0/os_desc
-mkdir -p $G/functions/hid.usb1/os_desc
-mkdir -p $U/os_desc
+# mkdir -p $G/functions/hid.usb0/os_desc
+# mkdir -p $G/functions/hid.usb1/os_desc
+# mkdir -p $U/os_desc
 
 # ---------- optional Microsoft OS descriptors ----------------------
 if [ -e "$G/os_desc/use" ]; then
