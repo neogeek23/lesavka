@@ -7,8 +7,7 @@ use tracing::{debug, info, warn};
 
 use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
-use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator,
-            camera::CameraCapture,  microphone::MicrophoneCapture};
+use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator, camera::CameraCapture};
 use crate::layout::{Layout, apply as apply_layout};
 
 pub struct InputAggregator {

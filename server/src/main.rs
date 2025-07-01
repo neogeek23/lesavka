@@ -184,6 +184,13 @@ impl Relay for Handler {
         tokio::spawn(async move {
             let mut inbound = req.into_inner();
             while let Some(pkt) = inbound.next().await.transpose()? {
+                static CNT: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n < 10 || n % 300 == 0 {
+                    trace!("🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
+                }
+
                 let mut buf = gst::Buffer::from_slice(pkt.data);
                 buf.get_mut().unwrap()
                     .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));

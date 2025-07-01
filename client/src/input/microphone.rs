@@ -7,7 +7,9 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
 use lesavka_common::lesavka::AudioPacket;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, warn, trace};
+use shell_escape::unix::escape;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct MicrophoneCapture {
     pipeline: gst::Pipeline,
@@ -19,15 +21,24 @@ impl MicrophoneCapture {
         gst::init().ok();                        // idempotent
 
         /* pulsesrc (default mic) → AAC/ADTS → appsink  -------------------*/
-        let desc = concat!(
-            "pulsesrc do-timestamp=true ! ",
-            "audio/x-raw,format=S16LE,channels=2,rate=48000 ! ",
-            "audioconvert ! audioresample ! avenc_aac bitrate=128000 ! ",
-            "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2 ! ",
-            "appsink name=asink emit-signals=true max-buffers=50 drop=true"
+        // Optional override: LESAVKA_MIC_SOURCE=<pulse‑device‑name>
+        let device_arg = match std::env::var("LESAVKA_MIC_SOURCE") {
+            Ok(s) if !s.is_empty() => {
+                let full = Self::pulse_source_by_substr(&s).unwrap_or(s);
+                format!("device={}", escape(full.into()))
+            }
+            _ => String::new(),
+        };
+        debug!("🎤 device: {device_arg}");
+        let desc = format!(
+            "pulsesrc {device_arg} do-timestamp=true ! \
+            audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+            audioconvert ! audioresample ! avenc_aac bitrate=128000 ! \
+            aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2 ! \
+            appsink name=asink emit-signals=true max-buffers=50 drop=true"
         );
 
-        let pipeline: gst::Pipeline = gst::parse::launch(desc)?
+        let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
             .downcast()
             .expect("pipeline");
         let sink: gst_app::AppSink = pipeline
@@ -69,9 +80,29 @@ impl MicrophoneCapture {
                 let buf = sample.buffer().unwrap();
                 let map = buf.map_readable().unwrap();
                 let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
+                static CNT: AtomicU64 = AtomicU64::new(0);
+                let n = CNT.fetch_add(1, Ordering::Relaxed);
+                if n < 10 || n % 300 == 0 {
+                    trace!("🎤⇧ cli  pkt#{n}  {} bytes", map.len());
+                }
                 Some(AudioPacket { id: 0, pts, data: map.as_slice().to_vec() })
+
             }
             Err(_) => None,
         }
+    }
+
+    fn pulse_source_by_substr(fragment: &str) -> Option<String> {
+        use std::process::Command;
+        let out = Command::new("pactl").args(["list", "short", "sources"])
+            .output().ok()?;
+        let list = String::from_utf8_lossy(&out.stdout);
+        list.lines()
+            .find_map(|ln| {
+                let mut cols = ln.split_whitespace();
+                let _id   = cols.next()?;
+                let name  = cols.next()?;             // column #1
+                if name.contains(fragment) { Some(name.to_owned()) } else { None }
+            })
     }
 }

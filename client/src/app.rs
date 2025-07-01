@@ -14,7 +14,8 @@ use winit::{
 };
 
 use lesavka_common::lesavka::{
-    relay_client::RelayClient, KeyboardReport, MonitorRequest, MouseReport, VideoPacket,
+    relay_client::RelayClient, KeyboardReport, 
+    MonitorRequest, MouseReport, VideoPacket, AudioPacket
 };
 
 use crate::{input::inputs::InputAggregator,
@@ -51,7 +52,7 @@ impl LesavkaClientApp {
         /*────────── persistent gRPC channels ──────────*/
         let hid_ep = Channel::from_shared(self.server_addr.clone())?
             .tcp_nodelay(true)
-            .concurrency_limit(1)
+            .concurrency_limit(4)
             .http2_keep_alive_interval(Duration::from_secs(15))
             .connect_lazy();
 
@@ -256,32 +257,34 @@ impl LesavkaClientApp {
     async fn mic_loop(ep: Channel, mic: Arc<MicrophoneCapture>) {
         loop {
             let mut cli = RelayClient::new(ep.clone());
-
+    
+            // 1. create a Tokio MPSC channel
+            let (tx, rx) = tokio::sync::mpsc::channel::<AudioPacket>(256);
+            let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    
+            // 2. spawn a real thread that does the blocking `pull()`
             let mic_clone = mic.clone();
-            let stream = async_stream::stream! {
-                loop {
+            std::thread::spawn(move || {
+                while stop_rx.try_recv().is_err() {
                     if let Some(pkt) = mic_clone.pull() {
-                        yield pkt;
-                    } else {
-                        break;                    // EOS (should never happen)
+                        trace!("🎤📤 cli  {} bytes → gRPC", pkt.data.len());
+                        let _ = tx.blocking_send(pkt);
                     }
                 }
-            };
+            });
+    
+            // 3. turn `rx` into an async stream for gRPC
+            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
 
-            match cli.stream_microphone(Request::new(stream)).await {
+            match cli.stream_microphone(Request::new(outbound)).await {
                 Ok(mut resp) => {
-                    // Drain the (mostly empty) response stream
-                    while let Some(res) = resp.get_mut().message().await.transpose() {
-                        if let Err(e) = res {
-                            warn!("🎤 server err: {e}");
-                            break;
-                        }
-                    }
+                    // Drain and ignore Empty replies
+                    while resp.get_mut().message().await.transpose().is_some() {}
                 }
                 Err(e) => warn!("🎤 connect failed: {e}"),
             }
-
-            tokio::time::sleep(Duration::from_secs(1)).await;   // retry
+            let _ = stop_tx.send(());
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
-    }
+    }    
 }

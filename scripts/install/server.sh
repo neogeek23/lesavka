@@ -20,7 +20,8 @@ sudo pacman -Syq --needed --noconfirm git \
                                       gst-plugins-bad-libs \
                                       gst-plugins-ugly \
                                       gst-libav \
-                                      tcpdump
+                                      tcpdump \
+                                      lsof
 if ! command -v yay >/dev/null 2>&1; then
   echo "==> 1b. installing yay from AUR ..."
   sudo -u "$ORIG_USER" bash -c '
@@ -123,6 +124,7 @@ ExecStart=/usr/local/bin/lesavka-server
 Restart=always
 Environment=RUST_LOG=lesavka_server=trace,lesavka_server::audio=trace,lesavka_server::video=trace,lesavka_server::gadget=trace
 Environment=RUST_BACKTRACE=1
+Environment=GST_DEBUG="*:2,alsasink:6,alsasrc:6"
 Restart=always
 RestartSec=5
 StandardError=append:/tmp/lesavka-server.stderr
