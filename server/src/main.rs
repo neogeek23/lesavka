@@ -180,60 +180,32 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<AudioPacket>>,
     ) -> Result<Response<Self::StreamMicrophoneStream>, Status> {
-    
-        // Build playback pipeline (AppSrc → alsasink)
-        let (_pipeline, src) = audio::voice("hw:UAC2Gadget,0")
-            .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
-    
-        // channel just to satisfy the “stream Empty” return type
-        let (tx, rx) = tokio::sync::mpsc::channel(1);
-    
-        // -------- 1 clip‑tap variables ----------------------------
-        use std::time::{SystemTime, UNIX_EPOCH, Duration};
-        let mut capturing = Vec::with_capacity(200_000);   // ~1 s @128 kbit
-        let mut next_min_boundary = next_minute();
 
-        // -------- 2 forward packets + collect for clip‑tap --------
+        // 1 ─ build once, early
+        let mut sink = audio::Voice::new("hw:UAC2Gadget,0").await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+
+        // 2 ─ dummy outbound stream (same trick as before)
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+
+        // 3 ─ drive the sink in a background task
         tokio::spawn(async move {
             let mut inbound = req.into_inner();
+            static CNT: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+
             while let Some(pkt) = inbound.next().await.transpose()? {
-                /* ---- clip‑tap: accumulate raw AAC ----- */
-                capturing.extend_from_slice(&pkt.data);
-                if capturing.len() > 192_000 {          // keep at most ~1 s
-                    capturing.truncate(192_000);
-                }
-                if tracing::enabled!(tracing::Level::TRACE)
-                   && SystemTime::now() >= next_min_boundary {
-                    if !capturing.is_empty() {
-                        let ts = chrono::Local::now()
-                                  .format("%Y%m%d-%H%M%S").to_string();
-                        let path = format!("/tmp/mic-{ts}.aac");
-                        std::fs::write(&path, &capturing).ok();
-                        tracing::debug!("📼 wrote mic clip → {}", path);
-                    }
-                    capturing.clear();
-                    next_min_boundary = next_minute();
-                }
-                static CNT: std::sync::atomic::AtomicU64 =
-                    std::sync::atomic::AtomicU64::new(0);
                 let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n < 10 || n % 300 == 0 {
-                    trace!("🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
+                    tracing::trace!("🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
                 }
-
-                let mut buf = gst::Buffer::from_slice(pkt.data);
-                buf.get_mut().unwrap()
-                    .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
-                if let Err(e) = src.push_buffer(buf) {
-                    warn!("🎤 AppSrc push failed: {e:?}");
-                }
+                sink.push(&pkt);
             }
-            // optional: send a single Empty to show EOS
+            sink.finish();                  // flush on EOS
             let _ = tx.send(Ok(Empty {})).await;
-            Result::<(), Status>::Ok(())
+            Ok::<(), Status>(())
         });
-    
+
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
