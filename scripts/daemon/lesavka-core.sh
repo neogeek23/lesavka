@@ -122,6 +122,10 @@ ln -s  $G/functions/hid.usb0  $G/configs/c.1/
 ln -s  $G/functions/hid.usb1  $G/configs/c.1/
 ln -s "$U"                   "$G/configs/c.1/"
 
+mkdir -p $G/functions/hid.usb0/os_desc
+mkdir -p $G/functions/hid.usb1/os_desc
+mkdir -p $U/os_desc
+
 echo "Lesavka Keyboard"  >$G/functions/hid.usb0/os_desc/interface
 echo "Lesavka Mouse"     >$G/functions/hid.usb1/os_desc/interface
 echo "Lesavka Mic+Spkr"  >$U/os_desc/interface
