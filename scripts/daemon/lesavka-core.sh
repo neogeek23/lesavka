@@ -127,17 +127,17 @@ ln -s "$U"                   "$G/configs/c.1/"
 # mkdir -p $U/os_desc
 
 # ---------- optional Microsoft OS descriptors ----------------------
-if [ -e "$G/os_desc/use" ]; then
-    echo 1        >"$G/os_desc/use"
-    echo 0xcd     >"$G/os_desc/b_vendor_code"
-    echo "MSFT100" >"$G/os_desc/qw_sign"
+# if [ -e "$G/os_desc/use" ]; then
+#     echo 1        >"$G/os_desc/use"
+#     echo 0xcd     >"$G/os_desc/b_vendor_code"
+#     echo "MSFT100" >"$G/os_desc/qw_sign"
 
-    ln -s "$G/configs/c.1" "$G/os_desc"          # creates $G/os_desc/conf
+#     ln -s "$G/configs/c.1" "$G/os_desc"          # creates $G/os_desc/conf
 
-    echo "Lesavka Keyboard" >"$G/functions/hid.usb0/os_desc/interface"
-    echo "Lesavka Mouse"    >"$G/functions/hid.usb1/os_desc/interface"
-    echo "Lesavka Mic+Spkr" >"$U/os_desc/interface"
-fi
+#     echo "Lesavka Keyboard" >"$G/functions/hid.usb0/os_desc/interface"
+#     echo "Lesavka Mouse"    >"$G/functions/hid.usb1/os_desc/interface"
+#     echo "Lesavka Mic+Spkr" >"$U/os_desc/interface"
+# fi
 
 #──────────────────────────────────────────────────
 # 4.  Bind gadget
