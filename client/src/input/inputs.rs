@@ -20,7 +20,6 @@ pub struct InputAggregator {
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
     camera: Option<CameraCapture>,
-    mic:    Option<MicrophoneCapture>,
 }
 
 impl InputAggregator {
@@ -29,7 +28,7 @@ impl InputAggregator {
                mou_tx: Sender<MouseReport>) -> Self {
         Self { kbd_tx, mou_tx, dev_mode, released: false, magic_active: false,
                keyboards: Vec::new(), mice: Vec::new(),
-               camera: None, mic: None }
+               camera: None }
     }
 
     /// Called once at startup: enumerates input devices,
@@ -96,7 +95,6 @@ impl InputAggregator {
 
         // Stubs for camera / mic:
         self.camera = Some(CameraCapture::new_stub());
-        self.mic    = Some(MicrophoneCapture::new_stub());
 
         Ok(())
     }
@@ -134,8 +132,6 @@ impl InputAggregator {
             for mouse in &mut self.mice {
                 mouse.process_events();
             }
-
-            // camera / mic stubs go here
 
             self.magic_active = magic_now;
             tick.tick().await;

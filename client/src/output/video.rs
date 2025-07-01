@@ -149,6 +149,39 @@ impl MonitorWindow {
             }
         }
         
+        {
+            let id  = id;                                   // move into thread
+            let bus = pipeline.bus().expect("no bus");
+            std::thread::spawn(move || {
+                use gst::MessageView::*;
+                for msg in bus.iter_timed(gst::ClockTime::NONE) {
+                    match msg.view() {
+                        StateChanged(s) if s.current() == gst::State::Playing => {
+                            if msg
+                                .src()
+                                .map(|s| s.is::<gst::Pipeline>())
+                                .unwrap_or(false)
+                            {
+                                info!(
+                                    "🎞️  video{id} pipeline ▶️ (sink='glimagesink')"
+                                );
+                            }
+                        }
+                        Error(e) => error!(
+                            "💥 gst video{id}: {} ({})",
+                            e.error(),
+                            e.debug().unwrap_or_default()
+                        ),
+                        Warning(w) => warn!(
+                            "⚠️  gst video{id}: {} ({})",
+                            w.error(),
+                            w.debug().unwrap_or_default()
+                        ),
+                        _ => {}
+                    }
+                }
+            });
+        }
 
         pipeline.set_state(gst::State::Playing)?;
 

@@ -17,6 +17,7 @@ use lesavka_common::lesavka::{
 };
 
 use crate::{input::inputs::InputAggregator,
+            input::microphone::MicrophoneCapture,
             output::video::MonitorWindow,
             output::audio::AudioOut};
 
@@ -98,7 +99,7 @@ impl LesavkaClientApp {
                 while let Ok(pkt) = video_rx.try_recv() {
                     CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
-                        tracing::debug!("🎥 received {} video packets", CNT.load(std::sync::atomic::Ordering::Relaxed));
+                        debug!("🎥 received {} video packets", CNT.load(std::sync::atomic::Ordering::Relaxed));
                     }
                     let n = DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if n % 120 == 0 {
@@ -125,6 +126,11 @@ impl LesavkaClientApp {
 
         tokio::spawn(Self::audio_loop(ep_audio, audio_out));
 
+        /*────────── microphone gRPC pusher ───────────*/
+        let mic = Arc::new(MicrophoneCapture::new()?);
+        let ep_mic = vid_ep.clone();
+        tokio::spawn(Self::mic_loop(ep_mic, mic));
+
         /*────────── central reactor ───────────────────*/
         tokio::select! {
             _ = kbd_loop  => { warn!("⚠️⌨️ keyboard stream finished"); },
@@ -149,20 +155,19 @@ impl LesavkaClientApp {
     /*──────────────── keyboard stream ───────────────*/
     async fn stream_loop_keyboard(&self, ep: Channel) {
         loop {
-            info!("⌨️🤙  dial {}", self.server_addr);            // LESAVKA-client
+            info!("⌨️🤙 Keyboard dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
     
-            //  ✅ use kbd_tx here - fixes E0271
             let outbound = BroadcastStream::new(self.kbd_tx.subscribe())
                 .filter_map(|r| r.ok());
     
             match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(mut resp) => {
                     while let Some(msg) = resp.get_mut().message().await.transpose() {
-                        if let Err(e) = msg { warn!("⌨️  server err: {e}"); break; }
+                        if let Err(e) = msg { warn!("⌨️ server err: {e}"); break; }
                     }
                 }
-                Err(e) => warn!("⌨️  connect failed: {e}"),
+                Err(e) => warn!("⌨️ connect failed: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;  // retry
         }
@@ -171,7 +176,7 @@ impl LesavkaClientApp {
     /*──────────────── mouse stream ──────────────────*/
     async fn stream_loop_mouse(&self, ep: Channel) {
         loop {
-            info!("🖱️🤙  dial {}", self.server_addr);
+            info!("🖱️🤙 Mouse dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
     
             let outbound = BroadcastStream::new(self.mou_tx.subscribe())
@@ -180,10 +185,10 @@ impl LesavkaClientApp {
             match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(mut resp) => {
                     while let Some(msg) = resp.get_mut().message().await.transpose() {
-                        if let Err(e) = msg { warn!("🖱️  server err: {e}"); break; }
+                        if let Err(e) = msg { warn!("🖱️ server err: {e}"); break; }
                     }
                 }
-                Err(e) => warn!("🖱️  connect failed: {e}"),
+                Err(e) => warn!("🖱️ connect failed: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -203,7 +208,7 @@ impl LesavkaClientApp {
                     let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
-                            info!("🎥 cli video{monitor_id}: stream opened");
+                            debug!("🎥 cli video{monitor_id}: stream opened");
                             while let Some(res) = stream.get_mut().message().await.transpose() {
                                 match res {
                                     Ok(pkt) => {
@@ -241,6 +246,32 @@ impl LesavkaClientApp {
                     }
                 }
                 Err(e) => tracing::warn!("audio stream err: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /*──────────────── mic stream ─────────────────*/
+    async fn mic_loop(ep: Channel, mic: Arc<MicrophoneCapture>) {
+        loop {
+            let mut cli = RelayClient::new(ep.clone());
+
+            let mic_clone = mic.clone();
+            let stream = async_stream::stream! {
+                loop {
+                    if let Some(pkt) = mic_clone.pull() {
+                        yield pkt;
+                    } else {
+                        break;                    // EOS – should not happen
+                    }
+                }
+            };
+
+            match cli.stream_microphone(Request::new(stream)).await {
+                Ok(mut resp) => {
+                    while resp.get_mut().message().await?.is_some() {}
+                }
+                Err(e) => warn!("🎤 connect failed: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

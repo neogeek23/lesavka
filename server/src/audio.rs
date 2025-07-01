@@ -136,6 +136,30 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     })
 }
 
+pub async fn voice(
+    alsa_dev: &str,
+) -> anyhow::Result<(gst::Pipeline, gst_app::AppSrc)> {
+    gst::init()?;
+
+    let desc = format!(
+        "appsrc name=src is-live=true format=time do-timestamp=true ! \
+        aacparse ! avdec_aac ! audioconvert ! audioresample ! \
+        alsasink device=\"{alsa_dev}\""
+    );
+    let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
+        .downcast()
+        .unwrap();
+    
+    let src: gst_app::AppSrc = pipeline
+        .by_name("src")
+        .unwrap()
+        .downcast()
+        .unwrap();
+    
+    pipeline.set_state(gst::State::Playing)?;
+    Ok((pipeline, src))
+}
+
 /*────────────────────────── build_pipeline_desc ───────────────────────────*/
 fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
     let reg = gst::Registry::get();

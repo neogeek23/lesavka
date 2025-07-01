@@ -11,6 +11,7 @@ use tokio::{
     io::AsyncWriteExt,
     sync::Mutex,
 };
+use gstreamer as gst;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 use tonic::transport::Server;
@@ -20,7 +21,7 @@ use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 use tracing_appender::non_blocking::WorkerGuard;
 
 use lesavka_common::lesavka::{
-    ResetUsbRequest, ResetUsbReply,
+    Empty, ResetUsbReply,
     relay_server::{Relay, RelayServer},
     KeyboardReport, MouseReport, 
     MonitorRequest, VideoPacket, AudioPacket
@@ -118,10 +119,11 @@ impl Handler {
 #[tonic::async_trait]
 impl Relay for Handler {
     /* existing streams ─ unchanged, except: no more auto-reset */
-    type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
-    type StreamMouseStream    = ReceiverStream<Result<MouseReport, Status>>;
-    type CaptureVideoStream   = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send>>;
-    type CaptureAudioStream   = Pin<Box<dyn Stream<Item=Result<AudioPacket,Status>> + Send>>;
+    type StreamKeyboardStream   = ReceiverStream<Result<KeyboardReport, Status>>;
+    type StreamMouseStream      = ReceiverStream<Result<MouseReport, Status>>;
+    type CaptureVideoStream     = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send>>;
+    type CaptureAudioStream     = Pin<Box<dyn Stream<Item=Result<AudioPacket,Status>> + Send>>;
+    type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
 
     async fn stream_keyboard(
         &self,
@@ -165,6 +167,38 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    async fn stream_microphone(
+        &self,
+        req: Request<tonic::Streaming<AudioPacket>>,
+    ) -> Result<Response<Self::StreamMicrophoneStream>, Status> {
+    
+        // Build playback pipeline (AppSrc → alsasink)
+        let (_pipeline, src) = audio::voice("hw:UAC2Gadget,0")
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+    
+        // channel just to satisfy the “stream Empty” return type
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+    
+        // forward packets from gRPC to AppSrc
+        tokio::spawn(async move {
+            let mut inbound = req.into_inner();
+            while let Some(pkt) = inbound.next().await.transpose()? {
+                let mut buf = gst::Buffer::from_slice(pkt.data);
+                buf.get_mut().unwrap()
+                    .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+                if let Err(e) = src.push_buffer(buf) {
+                    warn!("🎤 AppSrc push failed: {e:?}");
+                }
+            }
+            // optional: send a single Empty to show EOS
+            let _ = tx.send(Ok(Empty {})).await;
+            Result::<(), Status>::Ok(())
+        });
+    
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
     async fn capture_video(
         &self,
         req: Request<MonitorRequest>,
@@ -202,7 +236,7 @@ impl Relay for Handler {
     /*────────────── USB-reset RPC ───────────*/
     async fn reset_usb(
         &self,
-        _req: Request<ResetUsbRequest>,
+        _req: Request<Empty>,
     ) -> Result<Response<ResetUsbReply>, Status> {
         info!("🔴 explicit ResetUsb() called");
         match self.gadget.cycle() {

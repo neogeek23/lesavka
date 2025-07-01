@@ -66,7 +66,7 @@ impl AudioOut {
             .build()
         ));
         src.set_format(gst::Format::Time);
-        
+
         // ── 4. Log *all* warnings/errors from the bus ──────────────────────
         let bus = pipeline.bus().unwrap();
         std::thread::spawn(move || {
@@ -88,9 +88,9 @@ impl AudioOut {
                             .map(|s| s.is::<gst::Pipeline>())
                             .unwrap_or(false)
                         {
-                            info!("🔊 audio pipeline PLAYING (sink='{}')", sink);
+                            info!("🔊 audio pipeline ▶️ (sink='{}')", sink);
                         } else {
-                            debug!("🔊 element {} now PLAYING",
+                            debug!("🔊 element {} now ▶️",
                                     msg.src().map(|s| s.name()).unwrap_or_default());
                         }
                     },
