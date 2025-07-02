@@ -40,11 +40,11 @@ impl KeyboardAggregator {
         let events: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-            Err(e) => { if self.dev_mode { error!("read error: {e}"); } return }
+            Err(e) => { if self.dev_mode { error!("⌨️❌ read error: {e}"); } return }
         };
 
         if self.dev_mode && !events.is_empty() {
-            trace!("{} kbd evts from {}", events.len(), self.dev.name().unwrap_or("?"));
+            trace!("⌨️ {} kbd evts from {}", events.len(), self.dev.name().unwrap_or("?"));
         }
 
         for ev in events {

@@ -169,7 +169,7 @@ impl LesavkaClientApp {
                         if let Err(e) = msg { warn!("⌨️ server err: {e}"); break; }
                     }
                 }
-                Err(e) => warn!("⌨️ connect failed: {e}"),
+                Err(e) => warn!("❌⌨️ connect failed: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;  // retry
         }
@@ -190,7 +190,7 @@ impl LesavkaClientApp {
                         if let Err(e) = msg { warn!("🖱️ server err: {e}"); break; }
                     }
                 }
-                Err(e) => warn!("🖱️ connect failed: {e}"),
+                Err(e) => warn!("❌🖱️ connect failed: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -247,7 +247,7 @@ impl LesavkaClientApp {
                         if let Ok(pkt) = res { out.push(pkt); }
                     }
                 }
-                Err(e) => tracing::warn!("audio stream err: {e}"),
+                Err(e) => tracing::warn!("❌🔊 audio stream err: {e}"),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -281,7 +281,7 @@ impl LesavkaClientApp {
                     // Drain and ignore Empty replies
                     while resp.get_mut().message().await.transpose().is_some() {}
                 }
-                Err(e) => warn!("🎤 connect failed: {e}"),
+                Err(e) => warn!("❌🎤 connect failed: {e}"),
             }
             let _ = stop_tx.send(());
             tokio::time::sleep(Duration::from_secs(1)).await;

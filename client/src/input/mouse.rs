@@ -41,11 +41,11 @@ impl MouseAggregator {
         let evts: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-            Err(e) => { if self.dev_mode { error!("mouse read err: {e}"); } return }
+            Err(e) => { if self.dev_mode { error!("🖱️❌ mouse read err: {e}"); } return }
         };
 
         if self.dev_mode && !evts.is_empty() {
-            trace!("🖱️  {} evts from {}", evts.len(), self.dev.name().unwrap_or("?"));
+            trace!("🖱️ {} evts from {}", evts.len(), self.dev.name().unwrap_or("?"));
         }
 
         for e in evts {
@@ -86,9 +86,9 @@ impl MouseAggregator {
             if let Err(broadcast::error::SendError(_)) =
                 self.tx.send(MouseReport { data: pkt.to_vec() })
             {
-                if self.dev_mode { warn!("❌ no HID receiver (mouse)"); }
+                if self.dev_mode { warn!("❌🖱️ no HID receiver (mouse)"); }
             } else if self.dev_mode {
-                debug!("📤 mouse {:?}", pkt);
+                debug!("📤🖱️ mouse {:?}", pkt);
             }
         }
 
