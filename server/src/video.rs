@@ -181,7 +181,7 @@ pub async fn eye_ball(
                         trace!(target:"lesavka_server::video",
                                eye = %eye,
                                size = size,
-                               "📤 sent");
+                               "🎥📤 sent");
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                         static DROP_CNT: std::sync::atomic::AtomicU64 =
@@ -191,7 +191,7 @@ pub async fn eye_ball(
                             debug!(target:"lesavka_server::video",
                                    eye = %eye,
                                    dropped = c,
-                                   "⏳ channel full - dropping frames");
+                                   "🎥⏳ channel full - dropping frames");
                         }
                     }
                     Err(e) => error!("mpsc send err: {e}"),
@@ -293,7 +293,7 @@ impl CameraRelay {
             tracing::trace!(target:"lesavka_server::video",
                             cam_id = self.id,
                             bytes  = pkt.data.len(),
-                            "📥 srv  pkt");
+                            "📸📥 srv  pkt");
         }
         self.sink.push(pkt);
     }

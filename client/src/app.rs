@@ -138,18 +138,14 @@ impl LesavkaClientApp {
 
         tokio::spawn(Self::audio_loop(ep_audio, audio_out));
 
-        /*────────── microphone gRPC pusher ───────────*/
-        let mic = Arc::new(MicrophoneCapture::new()?);
-        let ep_mic = vid_ep.clone();
-        tokio::spawn(Self::mic_loop(ep_mic, mic));
+        /*────────── camera & mic tasks ───────────────*/
+        let cam = Arc::new(CameraCapture::new(
+            std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
+        )?);
+        tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
 
-        /*────────── webcam gRPC pusher ───────────────*/
-        if !std::env::var("LESAVKA_CAM_DISABLE").is_ok() {
-            let cam = Arc::new(CameraCapture::new(
-                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
-            )?);
-            tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
-        }
+        let mic = Arc::new(MicrophoneCapture::new()?);
+        tokio::spawn(Self::mic_loop(vid_ep.clone(), mic));
 
         /*────────── central reactor ───────────────────*/
         tokio::select! {
@@ -318,9 +314,8 @@ impl LesavkaClientApp {
     async fn cam_loop(ep: Channel, cam: Arc<CameraCapture>) {
         loop {
             let mut cli = RelayClient::new(ep.clone());
+            let (tx, rx) = tokio::sync::mpsc::channel::<VideoPacket>(256);
 
-            // pull frames in a real thread so we don’t block async scheduler
-            let (tx_pkt, rx_pkt) = tokio::sync::mpsc::channel::<VideoPacket>(256);
             std::thread::spawn({
                 let cam = cam.clone();
                 move || {
@@ -332,17 +327,14 @@ impl LesavkaClientApp {
                         if n < 10 || n % 120 == 0 {
                             tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
                         }
-                        let _ = tx_pkt.blocking_send(pkt);
+                        let _ = tx.blocking_send(pkt);
                     }
                 }
             });
 
-            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx_pkt);
-            match cli.stream_camera(Request::new(outbound)).await {
-                Ok(mut resp) => {
-                    while resp.get_mut().message().await.transpose().is_some() {}
-                }
-                Err(e) => tracing::warn!("❌📸 connect failed: {e}"),
+            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+            if let Err(e) = cli.stream_camera(Request::new(outbound)).await {
+                tracing::warn!("❌📸 connect failed: {e}");
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
