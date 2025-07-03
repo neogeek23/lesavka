@@ -282,13 +282,18 @@ impl CameraRelay {
     /// Push one VideoPacket coming from the client
     pub fn feed(&self, pkt: VideoPacket) {
         let n = self.frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if n < 10 || n % 300 == 0 {
+        if n < 10 || n % 60 == 0 {
             tracing::debug!(target:"lesavka_server::video",
                             cam_id = self.id,
                             frame  = n,
                             bytes  = pkt.data.len(),
                             pts    = pkt.pts,
                             "📸 srv  webcam frame");
+        } else if n % 10 == 0 {
+            tracing::trace!(target:"lesavka_server::video",
+                            cam_id = self.id,
+                            bytes  = pkt.data.len(),
+                            "📥 srv  pkt");
         }
         self.sink.push(pkt);
     }

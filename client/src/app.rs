@@ -21,6 +21,7 @@ use lesavka_common::lesavka::{
 
 use crate::{input::inputs::InputAggregator,
             input::microphone::MicrophoneCapture,
+            input::camera::CameraCapture,
             output::video::MonitorWindow,
             output::audio::AudioOut};
 
@@ -45,6 +46,14 @@ impl LesavkaClientApp {
 
         let mut agg = InputAggregator::new(dev_mode, kbd_tx.clone(), mou_tx.clone());
         agg.init()?;           // grab devices immediately
+
+        let cam = if std::env::var("LESAVKA_CAM_DISABLE").is_ok() {
+            None
+        } else {
+            Some(Arc::new(CameraCapture::new(
+                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
+            )?))
+        };
 
         Ok(Self { aggregator: Some(agg), server_addr, dev_mode, kbd_tx, mou_tx })
     }
@@ -133,6 +142,14 @@ impl LesavkaClientApp {
         let mic = Arc::new(MicrophoneCapture::new()?);
         let ep_mic = vid_ep.clone();
         tokio::spawn(Self::mic_loop(ep_mic, mic));
+
+        /*────────── webcam gRPC pusher ───────────────*/
+        if !std::env::var("LESAVKA_CAM_DISABLE").is_ok() {
+            let cam = Arc::new(CameraCapture::new(
+                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
+            )?);
+            tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
+        }
 
         /*────────── central reactor ───────────────────*/
         tokio::select! {
@@ -295,5 +312,39 @@ impl LesavkaClientApp {
             let _ = stop_tx.send(());
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-    }    
+    }
+
+    /*──────────────── cam stream ───────────────────*/
+    async fn cam_loop(ep: Channel, cam: Arc<CameraCapture>) {
+        loop {
+            let mut cli = RelayClient::new(ep.clone());
+
+            // pull frames in a real thread so we don’t block async scheduler
+            let (tx_pkt, rx_pkt) = tokio::sync::mpsc::channel::<VideoPacket>(256);
+            std::thread::spawn({
+                let cam = cam.clone();
+                move || {
+                    while let Some(pkt) = cam.pull() {
+                        // TRACE every 120 frames only
+                        static CNT: std::sync::atomic::AtomicU64 =
+                            std::sync::atomic::AtomicU64::new(0);
+                        let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if n < 10 || n % 120 == 0 {
+                            tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
+                        }
+                        let _ = tx_pkt.blocking_send(pkt);
+                    }
+                }
+            });
+
+            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx_pkt);
+            match cli.stream_camera(Request::new(outbound)).await {
+                Ok(mut resp) => {
+                    while resp.get_mut().message().await.transpose().is_some() {}
+                }
+                Err(e) => tracing::warn!("❌📸 connect failed: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
 }

@@ -3,7 +3,7 @@
 use anyhow::{bail, Context, Result};
 use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
 use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
-use tracing::{debug, info, warn};
+use tracing::{debug, info, warn, trace};
 
 use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
@@ -102,7 +102,11 @@ impl InputAggregator {
                     Some(c)
                 }
                 Some(Err(e)) => {
-                    warn!("📸 webcam disabled: {e:#}");
+                    warn!(
+                        "📸 webcam disabled – {:?}. \
+                         Hint: install gst‑plugins‑bad or provide LESAVKA_CAM_DISABLE=1",
+                        e.root_cause()
+                    );
                     Some(CameraCapture::new_stub())        // keep stub so call‑sites compile
                 }
                 None => {
@@ -149,7 +153,7 @@ impl InputAggregator {
             }
 
             if let Some(cam) = &self.camera {
-                debug!("📸 CameraCapture present – first pull() will block until a frame arrives");
+                trace!("📸 CameraCapture present – first pull() will block until a frame arrives");
             } else {
                 debug!("📸 No camera pipeline active");
             }
