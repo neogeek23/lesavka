@@ -92,8 +92,11 @@ impl InputAggregator {
             bail!("No suitable keyboard/mouse devices found or none grabbed.");
         }
 
-        // Stubs for camera / mic:
-        self.camera = Some(CameraCapture::new_stub());
+        // Auto‑select webcam (may be toggled later through magic chord)
+        self.camera = match CameraCapture::new(std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()) {
+            Ok(cam) => { info!("📸 webcam enabled"); Some(cam) }
+            Err(e)  => { warn!("📸 webcam disabled: {e}");     None }
+        };
 
         Ok(())
     }

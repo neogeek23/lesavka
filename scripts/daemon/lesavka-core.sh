@@ -112,6 +112,14 @@ echo 2       >"$U/c_ssize"
 # Optional: allocate a few extra request buffers
 echo 32      >"$U/req_number" 2>/dev/null || true
 
+# ----------------------- UVC function (usb‑video) ------------------
+mkdir -p "$G/functions/uvc.usb0"
+# Mandatory control interface strings
+mkdir -p "$G/functions/uvc.usb0/control/strings/0x409"
+echo "Lesavka UVC" >"$G/functions/uvc.usb0/control/strings/0x409/label"
+# Simple 720p MJPEG + 720p H.264 alt‑setting
+printf '\x50\x00\x00\x00' >"$G/functions/uvc.usb0/control/header/h_video"
+
 # ----------------------- configuration -----------------------------
 mkdir -p "$G/configs/c.1/strings/0x409"
 echo 500 > "$G/configs/c.1/MaxPower"
@@ -120,7 +128,8 @@ echo "Config 1: HID + UAC2" >"$G/configs/c.1/strings/0x409/configuration"
 
 ln -s  $G/functions/hid.usb0  $G/configs/c.1/
 ln -s  $G/functions/hid.usb1  $G/configs/c.1/
-ln -s "$U"                   "$G/configs/c.1/"
+ln -s  $U                     $G/configs/c.1/
+ln -s  $G/functions/uvc.usb0  $G/configs/c.1/
 
 # mkdir -p $G/functions/hid.usb0/os_desc
 # mkdir -p $G/functions/hid.usb1/os_desc

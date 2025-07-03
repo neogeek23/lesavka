@@ -133,6 +133,7 @@ impl Relay for Handler {
     type CaptureVideoStream     = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send>>;
     type CaptureAudioStream     = Pin<Box<dyn Stream<Item=Result<AudioPacket,Status>> + Send>>;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
+    type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
 
     async fn stream_keyboard(
         &self,
@@ -206,6 +207,16 @@ impl Relay for Handler {
             Ok::<(), Status>(())
         });
 
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn stream_camera(
+        &self,
+        _req: Request<tonic::Streaming<VideoPacket>>,
+    ) -> Result<Response<Self::StreamCameraStream>, Status> {
+        // Simply consume the inbound stream and discard; echo back a single Empty.
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.send(Ok(Empty {})).await.ok();
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 

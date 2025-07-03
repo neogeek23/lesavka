@@ -214,3 +214,48 @@ pub async fn eye_ball(
     }
     Ok(VideoStream { _pipeline: pipeline, inner: ReceiverStream::new(rx) })
 }
+
+pub struct WebcamSink {
+    appsrc: gst_app::AppSrc,
+    _pipe:  gst::Pipeline,
+}
+
+impl WebcamSink {
+    pub fn new(uvc_dev: &str) -> anyhow::Result<Self> {
+        gst::init()?;
+
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("appsrc")
+            .build()?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_is_live(true);
+        src.set_format(gst::Format::Time);
+
+        let h264parse = gst::ElementFactory::make("h264parse").build()?;
+        let decoder   = gst::ElementFactory::make("v4l2h264dec").build()?;
+        let convert   = gst::ElementFactory::make("videoconvert").build()?;
+        let sink      = gst::ElementFactory::make("v4l2sink")
+                           .property("device", &uvc_dev)
+                           .property("sync", &false)
+                           .build()?;
+
+        // Up‑cast to &gst::Element for the collection macros
+        pipeline.add_many(&[
+            src.upcast_ref(), &h264parse, &decoder, &convert, &sink
+        ])?;
+        gst::Element::link_many(&[
+            src.upcast_ref(), &h264parse, &decoder, &convert, &sink
+        ])?;
+        pipeline.set_state(gst::State::Playing)?;
+
+        Ok(Self { appsrc: src, _pipe: pipeline })
+    }
+
+    pub fn push(&self, pkt: VideoPacket) {
+        let mut buf = gst::Buffer::from_slice(pkt.data);
+        buf.get_mut().unwrap()
+           .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        let _ = self.appsrc.push_buffer(buf);
+    }
+}

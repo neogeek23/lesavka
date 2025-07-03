@@ -17,6 +17,8 @@ service Relay {
   rpc StreamMouse      (stream MouseReport)      returns (stream MouseReport);
   rpc CaptureVideo     (MonitorRequest)          returns (stream VideoPacket);
   rpc CaptureAudio     (MonitorRequest)          returns (stream AudioPacket);
-  rpc StreamMicrophone (stream AudioPacket)      returns (stream Empty) {}
+  rpc StreamMicrophone (stream AudioPacket)      returns (stream Empty);
+  rpc StreamCamera     (stream VideoPacket)      returns (stream Empty);
+
   rpc ResetUsb         (Empty)                   returns (ResetUsbReply);
 }
