@@ -114,7 +114,6 @@ echo 32      >"$U/req_number" 2>/dev/null || true
 
 # ----------------------- UVC function (usb‑video) ------------------
 mkdir -p "$G/functions/uvc.usb0"
-# Mandatory control interface strings
 mkdir -p "$G/functions/uvc.usb0/control/strings/0x409"
 echo "Lesavka UVC" >"$G/functions/uvc.usb0/control/strings/0x409/label"
 # Simple 720p MJPEG + 720p H.264 alt‑setting
@@ -152,6 +151,6 @@ ln -s  $G/functions/uvc.usb0  $G/configs/c.1/
 # 4.  Bind gadget
 #──────────────────────────────────────────────────
 echo "$UDC" >"$G/UDC"
-log "🎉 gadget bound on $UDC (hidg0, hidg1, UAC2 L+R)"
+log "🎉 gadget bound on $UDC (hidg0, hidg1, UAC2 L+R, UVC)"
 
 exit 0

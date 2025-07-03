@@ -212,11 +212,28 @@ impl Relay for Handler {
 
     async fn stream_camera(
         &self,
-        _req: Request<tonic::Streaming<VideoPacket>>,
+        req: Request<tonic::Streaming<VideoPacket>>,
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
-        // Simply consume the inbound stream and discard; echo back a single Empty.
+        // map gRPC camera id → UVC device
+        let uvc = std::env::var("LESAVKA_UVC_DEV")
+            .unwrap_or_else(|_| "/dev/video4".into());
+    
+        // build once
+        let relay = video::CameraRelay::new(0, &uvc)
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+    
+        // dummy outbound (same pattern as other streams)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
-        tx.send(Ok(Empty {})).await.ok();
+    
+        tokio::spawn(async move {
+            let mut s = req.into_inner();
+            while let Some(pkt) = s.next().await.transpose()? {
+                relay.feed(pkt);                    // ← all logging inside video.rs
+            }
+            tx.send(Ok(Empty {})).await.ok();
+            Ok::<(), Status>(())
+        });
+    
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 

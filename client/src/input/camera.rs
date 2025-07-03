@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use anyhow::Result;
+use anyhow::Context;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
@@ -22,7 +23,7 @@ impl CameraCapture {
             .unwrap_or_else(|| "/dev/video0".into());
 
         let desc = format!(
-            "v4l2src device={dev} io-mode=dmabuf-do-timestamp=true ! \
+            "v4l2src device={dev} io-mode=dmabuf do-timestamp=true ! \
                 videoconvert ! videoscale ! video/x-raw,width=1280,height=720 ! \
                 v4l2h264enc key-int-max=30 \
                 extra-controls=\"encode,frame_level_rate_control_enable=1,h264_profile=4\" ! \
@@ -30,12 +31,13 @@ impl CameraCapture {
                 appsink name=asink emit-signals=true max-buffers=60 drop=true"
         );
 
-        // --- NEW: propagate the Result and down‑cast with `?`
-        let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
+        tracing::debug!("📸 pipeline‑desc:\n{desc}");
+        let pipeline: gst::Pipeline = gst::parse::launch(&desc)
+            .context("gst parse_launch(cam)")?
             .downcast::<gst::Pipeline>()
             .expect("not a pipeline");
 
-        // --- NEW: the lookup already returns the concrete AppSink → just unwrap with `?`
+        tracing::debug!("📸 pipeline built OK – setting PLAYING…");
         let sink: gst_app::AppSink = pipeline
             .by_name("asink")
             .expect("appsink element not found")
@@ -43,6 +45,7 @@ impl CameraCapture {
             .expect("appsink down‑cast");
 
         pipeline.set_state(gst::State::Playing)?;
+        tracing::info!("📸 webcam pipeline ▶️ device={dev}");
 
         Ok(Self { pipeline, sink })
     }
@@ -72,14 +75,11 @@ impl CameraCapture {
     /// Cheap stub used when the web‑cam is disabled
     pub fn new_stub() -> Self {
         let pipeline = gst::Pipeline::new();
-
-        // --- NEW: AppSink factory helper (AppSink::new() does not exist)
         let sink: gst_app::AppSink = gst::ElementFactory::make("appsink")
             .build()
-            .expect("make appsink")
+            .expect("appsink")
             .downcast::<gst_app::AppSink>()
-            .expect("appsink down‑cast");
-
+            .unwrap();
         Self { pipeline, sink }
     }
 }

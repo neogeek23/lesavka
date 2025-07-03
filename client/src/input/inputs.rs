@@ -93,9 +93,22 @@ impl InputAggregator {
         }
 
         // Auto‑select webcam (may be toggled later through magic chord)
-        self.camera = match CameraCapture::new(std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()) {
-            Ok(cam) => { info!("📸 webcam enabled"); Some(cam) }
-            Err(e)  => { warn!("📸 webcam disabled: {e}");     None }
+        let cam_src_env = std::env::var("LESAVKA_CAM_SOURCE").ok();
+        self.camera = match cam_src_env.as_deref()
+            // .or(device_fragment)              // <- if you later wire CLI arg
+            .map(|s| CameraCapture::new(Some(s))) {
+                Some(Ok(c)) => {
+                    info!("📸 webcam enabled (device fragment = {:?})", cam_src_env);
+                    Some(c)
+                }
+                Some(Err(e)) => {
+                    warn!("📸 webcam disabled: {e:#}");
+                    Some(CameraCapture::new_stub())        // keep stub so call‑sites compile
+                }
+                None => {
+                    info!("📸 webcam disabled (no CAM_SOURCE set)");
+                    None                                   // or Stub – your choice
+                }
         };
 
         Ok(())
@@ -133,6 +146,12 @@ impl InputAggregator {
 
             for mouse in &mut self.mice {
                 mouse.process_events();
+            }
+
+            if let Some(cam) = &self.camera {
+                debug!("📸 CameraCapture present – first pull() will block until a frame arrives");
+            } else {
+                debug!("📸 No camera pipeline active");
             }
 
             self.magic_active = magic_now;

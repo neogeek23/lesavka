@@ -259,3 +259,37 @@ impl WebcamSink {
         let _ = self.appsrc.push_buffer(buf);
     }
 }
+
+/*─────────────────────────────────*/
+/*  gRPC → WebcamSink relay        */
+/*─────────────────────────────────*/
+
+pub struct CameraRelay {
+    sink:  WebcamSink,             // the v4l2sink pipeline (or stub)
+    id:    u32,                    // gRPC “id” (for future multi‑cam)
+    frames: std::sync::atomic::AtomicU64,
+}
+
+impl CameraRelay {
+    pub fn new(id: u32, uvc_dev: &str) -> anyhow::Result<Self> {
+        Ok(Self {
+            sink:   WebcamSink::new(uvc_dev)?,
+            id,
+            frames: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
+    /// Push one VideoPacket coming from the client
+    pub fn feed(&self, pkt: VideoPacket) {
+        let n = self.frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n < 10 || n % 300 == 0 {
+            tracing::debug!(target:"lesavka_server::video",
+                            cam_id = self.id,
+                            frame  = n,
+                            bytes  = pkt.data.len(),
+                            pts    = pkt.pts,
+                            "📸 srv  webcam frame");
+        }
+        self.sink.push(pkt);
+    }
+}
