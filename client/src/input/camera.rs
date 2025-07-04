@@ -26,17 +26,24 @@ impl CameraCapture {
         // (NVIDIA → VA-API → software x264).
         let (enc, kf_prop, kf_val) = Self::choose_encoder();
         tracing::info!("📸 using encoder element: {enc}");
+        let have_nvvidconv = gst::ElementFactory::find("nvvidconv").is_some();
         let (src_caps, preenc) = match enc {
-            "nvh264enc" => (
-                "video/x-raw(memory:NVMM),format=NV12,width=1280,height=720",
-                "nvvidconv !"
-            ),
-            "vaapih264enc" => (
-                "video/x-raw,format=NV12,width=1280,height=720",
-                "videoconvert !"
-            ),
-            _ => ("video/x-raw,width=1280,height=720", "videoconvert !"),
-        };        
+            // ───────────────────────────────────────────────────────────────────
+            // Jetson (has nvvidconv)      Desktop (falls back to videoconvert)
+            // ───────────────────────────────────────────────────────────────────
+            "nvh264enc" if have_nvvidconv =>
+                ("video/x-raw(memory:NVMM),format=NV12,width=1280,height=720",
+                "nvvidconv !"),
+            "nvh264enc" /* else */ =>
+                ("video/x-raw,format=NV12,width=1280,height=720",
+                "videoconvert !"),
+            "vaapih264enc" =>
+                ("video/x-raw,format=NV12,width=1280,height=720",
+                "videoconvert !"),
+            _ =>
+                ("video/x-raw,width=1280,height=720",
+                "videoconvert !"),
+        };      
 
         // let desc = format!(
         //     "v4l2src device={dev} do-timestamp=true ! {raw_caps},width=1280,height=720 ! \
