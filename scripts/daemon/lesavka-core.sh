@@ -131,7 +131,7 @@ echo 1843200 >"$F/streaming/uncompressed/u/f1/dwMaxVideoFrameBufferSize"
 echo 333333  >"$F/streaming/uncompressed/u/f1/dwDefaultFrameInterval"  # 30 fps
 echo 333333  >"$F/streaming/uncompressed/u/f1/dwFrameInterval"
 
-# ── 3.  REQUIRED HEADER LINKS ──────────────────────────────────────
+# ── 3.  REQUIRED HEADER LINKS  (absolute‑paths, no “1”)  ──────────────
 header_h="$F/streaming/header/h"          # convenience variables
 fmt_dir="$F/streaming/uncompressed/u"
 
