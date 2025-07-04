@@ -181,7 +181,7 @@ pub async fn eye_ball(
                         trace!(target:"lesavka_server::video",
                                eye = %eye,
                                size = size,
-                               "📤 sent");
+                               "🎥📤 sent");
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                         static DROP_CNT: std::sync::atomic::AtomicU64 =
@@ -191,7 +191,7 @@ pub async fn eye_ball(
                             debug!(target:"lesavka_server::video",
                                    eye = %eye,
                                    dropped = c,
-                                   "⏳ channel full - dropping frames");
+                                   "🎥⏳ channel full - dropping frames");
                         }
                     }
                     Err(e) => error!("mpsc send err: {e}"),
@@ -213,4 +213,100 @@ pub async fn eye_ball(
         }
     }
     Ok(VideoStream { _pipeline: pipeline, inner: ReceiverStream::new(rx) })
+}
+
+pub struct WebcamSink {
+    appsrc: gst_app::AppSrc,
+    _pipe:  gst::Pipeline,
+}
+
+impl WebcamSink {
+    pub fn new(uvc_dev: &str) -> anyhow::Result<Self> {
+        gst::init()?;
+
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("appsrc")
+            .build()?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_is_live(true);
+        src.set_format(gst::Format::Time);
+
+        let h264parse = gst::ElementFactory::make("h264parse").build()?;
+        let decoder   = gst::ElementFactory::make("v4l2h264dec").build()?;
+        let convert   = gst::ElementFactory::make("videoconvert").build()?;
+        let sink      = gst::ElementFactory::make("v4l2sink")
+                           .property("device", &uvc_dev)
+                           .property("sync", &false)
+                           .build()?;
+
+        // Up‑cast to &gst::Element for the collection macros
+        pipeline.add_many(&[
+            src.upcast_ref(), &h264parse, &decoder, &convert, &sink
+        ])?;
+        gst::Element::link_many(&[
+            src.upcast_ref(), &h264parse, &decoder, &convert, &sink
+        ])?;
+        pipeline.set_state(gst::State::Playing)?;
+
+        Ok(Self { appsrc: src, _pipe: pipeline })
+    }
+
+    pub fn push(&self, pkt: VideoPacket) {
+        let mut buf = gst::Buffer::from_slice(pkt.data);
+        buf.get_mut().unwrap()
+           .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        let _ = self.appsrc.push_buffer(buf);
+    }
+}
+
+/*─────────────────────────────────*/
+/*  gRPC → WebcamSink relay        */
+/*─────────────────────────────────*/
+
+pub struct CameraRelay {
+    sink:  WebcamSink,             // the v4l2sink pipeline (or stub)
+    id:    u32,                    // gRPC “id” (for future multi‑cam)
+    frames: std::sync::atomic::AtomicU64,
+}
+
+impl CameraRelay {
+    pub fn new(id: u32, uvc_dev: &str) -> anyhow::Result<Self> {
+        Ok(Self {
+            sink:   WebcamSink::new(uvc_dev)?,
+            id,
+            frames: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
+    /// Push one VideoPacket coming from the client
+    pub fn feed(&self, pkt: VideoPacket) {
+        let n = self.frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n < 10 || n % 60 == 0 {
+            tracing::debug!(target:"lesavka_server::video",
+                            cam_id = self.id,
+                            frame  = n,
+                            bytes  = pkt.data.len(),
+                            pts    = pkt.pts,
+                            "📸 srv  webcam frame");
+        } else if n % 10 == 0 {
+            tracing::trace!(target:"lesavka_server::video",
+                            cam_id = self.id,
+                            bytes  = pkt.data.len(),
+                            "📸📥 srv  pkt");
+        }
+
+        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::TRACE) {
+            if n % 120 == 0 {
+                let path = format!("/tmp/eye3-cli-{n:05}.h264");
+                if let Err(e) = std::fs::write(&path, &pkt.data) {
+                    tracing::warn!("📸💾 dump failed: {e}");
+                } else {
+                    tracing::debug!("📸💾 wrote {}", path);
+                }
+            }
+        }
+
+        self.sink.push(pkt);
+    }
 }

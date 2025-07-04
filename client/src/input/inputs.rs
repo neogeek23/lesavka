@@ -3,11 +3,11 @@
 use anyhow::{bail, Context, Result};
 use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
 use tokio::{sync::broadcast::Sender, time::{interval, Duration}};
-use tracing::{debug, info, warn};
+use tracing::{debug, info, warn, trace};
 
 use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
-use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator, camera::CameraCapture};
+use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator};
 use crate::layout::{Layout, apply as apply_layout};
 
 pub struct InputAggregator {
@@ -18,7 +18,6 @@ pub struct InputAggregator {
     magic_active: bool,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
-    camera: Option<CameraCapture>,
 }
 
 impl InputAggregator {
@@ -26,8 +25,8 @@ impl InputAggregator {
                kbd_tx: Sender<KeyboardReport>,
                mou_tx: Sender<MouseReport>) -> Self {
         Self { kbd_tx, mou_tx, dev_mode, released: false, magic_active: false,
-               keyboards: Vec::new(), mice: Vec::new(),
-               camera: None }
+               keyboards: Vec::new(), mice: Vec::new()
+            }
     }
 
     /// Called once at startup: enumerates input devices,
@@ -91,9 +90,6 @@ impl InputAggregator {
         if !found_any {
             bail!("No suitable keyboard/mouse devices found or none grabbed.");
         }
-
-        // Stubs for camera / mic:
-        self.camera = Some(CameraCapture::new_stub());
 
         Ok(())
     }

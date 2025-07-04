@@ -28,11 +28,13 @@ use lesavka_common::lesavka::{
     MonitorRequest, VideoPacket, AudioPacket
 };
 
-use lesavka_server::{gadget::UsbGadget, video, audio};
+use lesavka_server::{gadget::UsbGadget, video, audio, handshake::HandshakeSvc};
 
 /*──────────────── constants ────────────────*/
 /// **false** = never reset automatically.  
 const AUTO_CYCLE: bool = false;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 
 /*──────────────── logging ───────────────────*/
 fn init_tracing() -> anyhow::Result<WorkerGuard> {
@@ -133,6 +135,7 @@ impl Relay for Handler {
     type CaptureVideoStream     = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send>>;
     type CaptureAudioStream     = Pin<Box<dyn Stream<Item=Result<AudioPacket,Status>> + Send>>;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
+    type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
 
     async fn stream_keyboard(
         &self,
@@ -209,6 +212,33 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    async fn stream_camera(
+        &self,
+        req: Request<tonic::Streaming<VideoPacket>>,
+    ) -> Result<Response<Self::StreamCameraStream>, Status> {
+        // map gRPC camera id → UVC device
+        let uvc = std::env::var("LESAVKA_UVC_DEV")
+            .unwrap_or_else(|_| "/dev/video4".into());
+    
+        // build once
+        let relay = video::CameraRelay::new(0, &uvc)
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+    
+        // dummy outbound (same pattern as other streams)
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+    
+        tokio::spawn(async move {
+            let mut s = req.into_inner();
+            while let Some(pkt) = s.next().await.transpose()? {
+                relay.feed(pkt);                    // ← all logging inside video.rs
+            }
+            tx.send(Ok(Empty {})).await.ok();
+            Ok::<(), Status>(())
+        });
+    
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
     async fn capture_video(
         &self,
         req: Request<MonitorRequest>,
@@ -263,6 +293,7 @@ impl Relay for Handler {
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
     let _guard = init_tracing()?;
+    info!("🚀 {} v{} starting up", PKG_NAME, VERSION);
 
     panic::set_hook(Box::new(|p| {
         let bt = Backtrace::force_capture();
@@ -277,6 +308,7 @@ async fn main() -> anyhow::Result<()> {
         .tcp_nodelay(true)
         .max_frame_size(Some(2*1024*1024))
         .add_service(RelayServer::new(handler))
+        .add_service(HandshakeSvc::server())
         .add_service(ReflBuilder::configure().build_v1().unwrap())
         .serve(([0,0,0,0], 50051).into())
         .await?;

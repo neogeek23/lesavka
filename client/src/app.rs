@@ -19,8 +19,10 @@ use lesavka_common::lesavka::{
     MonitorRequest, MouseReport, VideoPacket, AudioPacket
 };
 
-use crate::{input::inputs::InputAggregator,
+use crate::{handshake,
+            input::inputs::InputAggregator,
             input::microphone::MicrophoneCapture,
+            input::camera::CameraCapture,
             output::video::MonitorWindow,
             output::audio::AudioOut};
 
@@ -50,6 +52,10 @@ impl LesavkaClientApp {
     }
 
     pub async fn run(&mut self) -> Result<()> {
+        /*────────── handshake / feature-negotiation ───────────────*/
+        let caps = handshake::negotiate(&self.server_addr).await;
+        tracing::info!("🤝 server capabilities = {:?}", caps);
+
         /*────────── persistent gRPC channels ──────────*/
         let hid_ep = Channel::from_shared(self.server_addr.clone())?
             .tcp_nodelay(true)
@@ -128,11 +134,17 @@ impl LesavkaClientApp {
         let ep_audio  = vid_ep.clone();
 
         tokio::spawn(Self::audio_loop(ep_audio, audio_out));
-
-        /*────────── microphone gRPC pusher ───────────*/
-        let mic = Arc::new(MicrophoneCapture::new()?);
-        let ep_mic = vid_ep.clone();
-        tokio::spawn(Self::mic_loop(ep_mic, mic));
+        /*────────── camera & mic tasks (gated by caps) ───────────*/
+        if caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err() {
+            let cam = Arc::new(CameraCapture::new(
+                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
+            )?);
+            tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
+        }
+        if caps.microphone {
+            let mic = Arc::new(MicrophoneCapture::new()?);
+            tokio::spawn(Self::voice_loop(vid_ep.clone(), mic));   // renamed
+        }
 
         /*────────── central reactor ───────────────────*/
         tokio::select! {
@@ -255,7 +267,8 @@ impl LesavkaClientApp {
     }
 
     /*──────────────── mic stream ─────────────────*/
-    async fn mic_loop(ep: Channel, mic: Arc<MicrophoneCapture>) {
+    async fn voice_loop(ep: Channel, mic: Arc<MicrophoneCapture>) {
+        let mut delay = Duration::from_secs(1);
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let mut cli = RelayClient::new(ep.clone());
@@ -277,12 +290,11 @@ impl LesavkaClientApp {
     
             // 3. turn `rx` into an async stream for gRPC
             let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-
-            match cli.stream_microphone(Request::new(outbound)).await {
-                Ok(mut resp) => {
-                    while resp.get_mut().message().await.transpose().is_some() {}
-                }
-                Err(e) => {
+                match cli.stream_microphone(Request::new(outbound)).await {
+                    Ok(mut resp) => {
+                        while resp.get_mut().message().await.transpose().is_some() {}
+                    }
+                    Err(e) => {
                     // first failure → warn, subsequent ones → debug
                     if FAIL_CNT.fetch_add(1, Ordering::Relaxed) == 0 {
                         warn!("❌🎤 connect failed: {e}");
@@ -290,10 +302,59 @@ impl LesavkaClientApp {
                     } else {
                         debug!("❌🎤 reconnect failed: {e}");
                     }
+                    delay = next_delay(delay);
                 }
             }
             let _ = stop_tx.send(());
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(delay).await;
         }
-    }    
+    }
+
+    /*──────────────── cam stream ───────────────────*/
+    async fn cam_loop(ep: Channel, cam: Arc<CameraCapture>) {
+        let mut delay = Duration::from_secs(1);
+        loop {
+            let mut cli = RelayClient::new(ep.clone());
+            let (tx, rx) = tokio::sync::mpsc::channel::<VideoPacket>(256);
+
+            std::thread::spawn({
+                let cam = cam.clone();
+                move || {
+                    while let Some(pkt) = cam.pull() {
+                        // TRACE every 120 frames only
+                        static CNT: std::sync::atomic::AtomicU64 =
+                            std::sync::atomic::AtomicU64::new(0);
+                        let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if n < 10 || n % 120 == 0 {
+                            tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
+                        }
+                        tracing::trace!("📸⬆️ sent webcam AU pts={} {} B",
+                                        pkt.pts, pkt.data.len());
+                        let _ = tx.try_send(pkt);
+                    }
+                }
+            });
+
+            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+            match cli.stream_camera(Request::new(outbound)).await {
+                Ok(_) => delay = Duration::from_secs(1),          // got a stream → reset
+                Err(e) if e.code() == tonic::Code::Unimplemented => {
+                    tracing::warn!("📸 server does not support StreamCamera – giving up");
+                    return;                                       // stop the task completely  (#3)
+                }
+                Err(e) => {
+                    tracing::warn!("❌📸 connect failed: {e:?}");
+                    delay = next_delay(delay);                    // back-off      (#2)
+                }
+            }
+            tokio::time::sleep(delay).await;
+        }
+    }
+}
+
+fn next_delay(cur: std::time::Duration) -> std::time::Duration {
+    match cur.as_secs() {
+        1..=15 => cur * 2,
+        _      => std::time::Duration::from_secs(30),
+    }
 }
