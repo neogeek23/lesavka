@@ -164,8 +164,8 @@ mkdir -p "$F/control/header"
 # done
 
 # friendly label
-mkdir -p "$F/control/header/strings/0x409"
-echo "Lesavka UVC" >"$F/control/header/strings/0x409/label"
+# mkdir -p "$F/control/header/strings/0x409"
+# echo "Lesavka UVC" >"$F/control/header/strings/0x409/label"
 
 # ----------------------- configuration -----------------------------
 mkdir -p "$G/configs/c.1/strings/0x409"
