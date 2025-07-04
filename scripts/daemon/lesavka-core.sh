@@ -131,12 +131,11 @@ echo 1843200 >"$F/streaming/uncompressed/u/f1/dwMaxVideoFrameBufferSize"
 echo 333333  >"$F/streaming/uncompressed/u/f1/dwDefaultFrameInterval"  # 30 fps
 echo 333333  >"$F/streaming/uncompressed/u/f1/dwFrameInterval"
 
-# ── 3.  REQUIRED HEADER LINKS ──────────────────────────────────────
-mkdir -p "$F/streaming/header"
-ln -sf ../../uncompressed/u           "$F/streaming/header/h"
-
-mkdir -p "$F/control/header"
-ln -sf ../../streaming/header/h       "$F/control/header/h"
+# 3.  REQUIRED HEADER LINKS  ────────────────────────────────────────
+mkdir -p "$F/streaming/header/h"
+ln -sf ../../uncompressed/u "$F/streaming/header/h/1"
+mkdir -p "$F/control/header/h"
+ln -sf ../../../streaming/header/h "$F/control/header/h/1"
 
 # Friendly string
 mkdir -p "$F/control/header/strings/0x409"
