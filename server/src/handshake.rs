@@ -6,7 +6,6 @@ use lesavka_common::lesavka::{
     handshake_server::{Handshake, HandshakeServer},
 };
 
-/// Static capabilities for now; could be probed at runtime
 pub struct HandshakeSvc {
     pub camera:     bool,
     pub microphone: bool,
