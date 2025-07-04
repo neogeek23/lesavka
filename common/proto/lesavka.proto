@@ -1,3 +1,4 @@
+// ───────────────────────────────────────── proto/lesavka.proto
 syntax = "proto3";
 package lesavka;
 
@@ -10,6 +11,8 @@ message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 
 message ResetUsbReply  { bool ok = 1; } // true = success
 
+message HandshakeSet  { bool camera = 1; bool microphone = 2; }
+
 message Empty          {}
 
 service Relay {
@@ -21,4 +24,8 @@ service Relay {
   rpc StreamCamera     (stream VideoPacket)      returns (stream Empty);
 
   rpc ResetUsb         (Empty)                   returns (ResetUsbReply);
+}
+
+service Handshake {
+  rpc GetCapabilities (Empty)                    returns (HandshakeSet);
 }

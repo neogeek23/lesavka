@@ -295,6 +295,18 @@ impl CameraRelay {
                             bytes  = pkt.data.len(),
                             "📸📥 srv  pkt");
         }
+
+        if cfg!(debug_assertions) || tracing::enabled!(tracing::Level::TRACE) {
+            if n % 120 == 0 {
+                let path = format!("/tmp/eye3-cli-{n:05}.h264");
+                if let Err(e) = std::fs::write(&path, &pkt.data) {
+                    tracing::warn!("📸💾 dump failed: {e}");
+                } else {
+                    tracing::debug!("📸💾 wrote {}", path);
+                }
+            }
+        }
+
         self.sink.push(pkt);
     }
 }

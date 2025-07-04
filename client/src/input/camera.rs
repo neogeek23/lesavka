@@ -26,6 +26,17 @@ impl CameraCapture {
         // (NVIDIA → VA-API → software x264).
         let (enc, kf_prop, kf_val) = Self::choose_encoder();
         tracing::info!("📸 using encoder element: {enc}");
+        let (src_caps, preenc) = match enc {
+            "nvh264enc" => (
+                "video/x-raw(memory:NVMM),format=NV12,width=1280,height=720",
+                "nvvidconv !"
+            ),
+            "vaapih264enc" => (
+                "video/x-raw,format=NV12,width=1280,height=720",
+                "videoconvert !"
+            ),
+            _ => ("video/x-raw,width=1280,height=720", "videoconvert !"),
+        };        
 
         // let desc = format!(
         //     "v4l2src device={dev} do-timestamp=true ! {raw_caps},width=1280,height=720 ! \
@@ -39,9 +50,10 @@ impl CameraCapture {
         //  * vaapih264enc wants system-memory caps;
         //  * x264enc needs the usual raw caps.
         let desc = format!(
-            "v4l2src device={dev} do-timestamp=true ! \
-             videoconvert ! {enc} {kf_prop}={kf_val} ! \
-             h264parse config-interval=-1 ! \
+            "v4l2src device={dev} do-timestamp=true ! {src_caps} ! \
+             {preenc} {enc} {kf_prop}={kf_val} ! \
+             h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
+             queue max-size-buffers=30 leaky=downstream ! \
              appsink name=asink emit-signals=true max-buffers=60 drop=true"
         );
         tracing::info!(%enc, ?desc, "📸 using encoder element");
@@ -97,6 +109,7 @@ impl CameraCapture {
         Self { pipeline, sink }
     }
 
+    #[allow(dead_code)]                       // helper kept for future heuristics
     fn pick_encoder() -> (&'static str, &'static str) {
         let encoders = &[
             ("nvh264enc",  "video/x-raw(memory:NVMM),format=NV12"),
@@ -113,15 +126,15 @@ impl CameraCapture {
         ("x264enc", "video/x-raw")
     }
 
-    /// Return the encoder element *and* the property/key-frame pair we must
-    /// set to get an IDR every 30 frames.
     fn choose_encoder() -> (&'static str, &'static str, &'static str) {
-        if gst::ElementFactory::find("nvh264enc").is_some() {
-            ("nvh264enc", "gop-size", "30")          // NVIDIA NVENC uses `gop-size` :contentReference[oaicite:0]{index=0}
-        } else if gst::ElementFactory::find("vaapih264enc").is_some() {
-            ("vaapih264enc", "keyframe-period", "30")// VA-API uses `keyframe-period` :contentReference[oaicite:1]{index=1}
-        } else {
-            ("x264enc", "key-int-max", "30")         // libx264 fallback :contentReference[oaicite:2]{index=2}
+        match () {
+            _ if gst::ElementFactory::find("nvh264enc").is_some() =>
+                ("nvh264enc",  "gop-size",        "30"),
+            _ if gst::ElementFactory::find("vaapih264enc").is_some() =>
+                ("vaapih264enc","keyframe-period","30"),
+            _ if gst::ElementFactory::find("v4l2h264enc").is_some() =>
+                ("v4l2h264enc","idrcount",        "30"),
+            _ => ("x264enc",  "key-int-max",     "30"),
         }
     }
 }

@@ -7,7 +7,7 @@ use tracing::{debug, info, warn, trace};
 
 use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
-use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator, camera::CameraCapture};
+use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator};
 use crate::layout::{Layout, apply as apply_layout};
 
 pub struct InputAggregator {
@@ -18,7 +18,6 @@ pub struct InputAggregator {
     magic_active: bool,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
-    camera: Option<CameraCapture>,
 }
 
 impl InputAggregator {
@@ -26,8 +25,8 @@ impl InputAggregator {
                kbd_tx: Sender<KeyboardReport>,
                mou_tx: Sender<MouseReport>) -> Self {
         Self { kbd_tx, mou_tx, dev_mode, released: false, magic_active: false,
-               keyboards: Vec::new(), mice: Vec::new(),
-               camera: None }
+               keyboards: Vec::new(), mice: Vec::new()
+            }
     }
 
     /// Called once at startup: enumerates input devices,
@@ -92,29 +91,6 @@ impl InputAggregator {
             bail!("No suitable keyboard/mouse devices found or none grabbed.");
         }
 
-        // Auto‑select webcam (may be toggled later through magic chord)
-        let cam_src_env = std::env::var("LESAVKA_CAM_SOURCE").ok();
-        self.camera = match cam_src_env.as_deref()
-            // .or(device_fragment)              // <- if you later wire CLI arg
-            .map(|s| CameraCapture::new(Some(s))) {
-                Some(Ok(c)) => {
-                    info!("📸 webcam enabled (device fragment = {:?})", cam_src_env);
-                    Some(c)
-                }
-                Some(Err(e)) => {
-                    warn!(
-                        "📸 webcam disabled – {:?}. \
-                         Hint: install gst‑plugins‑bad or provide LESAVKA_CAM_DISABLE=1",
-                        e.root_cause()
-                    );
-                    Some(CameraCapture::new_stub())        // keep stub so call‑sites compile
-                }
-                None => {
-                    info!("📸 webcam disabled (no CAM_SOURCE set)");
-                    None                                   // or Stub – your choice
-                }
-        };
-
         Ok(())
     }
 
@@ -150,12 +126,6 @@ impl InputAggregator {
 
             for mouse in &mut self.mice {
                 mouse.process_events();
-            }
-
-            if let Some(cam) = &self.camera {
-                trace!("📸 CameraCapture present – first pull() will block until a frame arrives");
-            } else {
-                debug!("📸 No camera pipeline active");
             }
 
             self.magic_active = magic_now;

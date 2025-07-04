@@ -30,12 +30,24 @@ impl MicrophoneCapture {
             _ => String::new(),
         };
         debug!("🎤 device: {device_arg}");
+        let aac = ["avenc_aac", "fdkaacenc", "faac", "opusenc"]
+            .into_iter()
+            .find(|e| gst::ElementFactory::find(e).is_some())
+            .unwrap_or("opusenc");
+        let parser = if aac.contains("opus") {
+            // opusenc already outputs raw Opus frames – just state the caps
+            "capsfilter caps=audio/x-opus,rate=48000,channels=2"
+        } else {
+            // AAC → ADTS frames
+            "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2"
+        };
         let desc = format!(
             "pulsesrc {device_arg} do-timestamp=true ! \
-            audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
-            audioconvert ! audioresample ! avenc_aac bitrate=128000 ! \
-            aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2 ! \
-            appsink name=asink emit-signals=true max-buffers=50 drop=true"
+             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+             audioconvert ! audioresample ! {aac} bitrate=128000 ! \
+             {parser} ! \
+             queue max-size-buffers=100 leaky=downstream ! \
+             appsink name=asink emit-signals=true max-buffers=50 drop=true"
         );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
