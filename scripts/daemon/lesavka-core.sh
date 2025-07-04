@@ -146,8 +146,8 @@ done
 
 # ABSOLUTE symlink → no relative elements, name is “fmt” (not “1”)
 ln -sf "$fmt_dir"  "$header_h/fmt"
-echo 1 >"$header_h/bNumFormats"
-echo 0 >"$header_h/bmInfo"
+# echo 1 >"$header_h/bNumFormats"
+# echo 0 >"$header_h/bmInfo"
 
 # per‑speed class directories (absolute links)
 for s in fs hs ss; do
