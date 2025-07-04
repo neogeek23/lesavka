@@ -158,10 +158,10 @@ done
 # control‑interface header – share the very same directory
 mkdir -p "$F/control/header"
 # ln -sf "$header_h"  "$F/control/header/h"
-for s in fs hs ss; do
-    mkdir -p "$F/control/class/$s"
-    ln -sf "$header_h"  "$F/control/class/$s/h"
-done
+# for s in fs hs ss; do
+#     mkdir -p "$F/control/class/$s"
+#     ln -sf "$header_h"  "$F/control/class/$s/h"
+# done
 
 # friendly label
 mkdir -p "$F/control/header/strings/0x409"
