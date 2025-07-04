@@ -28,7 +28,7 @@ use lesavka_common::lesavka::{
     MonitorRequest, VideoPacket, AudioPacket
 };
 
-use lesavka_server::{gadget::UsbGadget, video, audio};
+use lesavka_server::{gadget::UsbGadget, video, audio, handshake::HandshakeSvc};
 
 /*──────────────── constants ────────────────*/
 /// **false** = never reset automatically.  
@@ -305,6 +305,7 @@ async fn main() -> anyhow::Result<()> {
         .tcp_nodelay(true)
         .max_frame_size(Some(2*1024*1024))
         .add_service(RelayServer::new(handler))
+        .add_service(HandshakeSvc::server())
         .add_service(ReflBuilder::configure().build_v1().unwrap())
         .serve(([0,0,0,0], 50051).into())
         .await?;

@@ -81,7 +81,7 @@ impl CameraCapture {
         let buf    = sample.buffer()?;
         let map    = buf.map_readable().ok()?;
         let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
-        Some(VideoPacket { id: 0, pts, data: map.as_slice().to_vec() })
+        Some(VideoPacket { id: 2, pts, data: map.as_slice().to_vec() })
     }
 
     /// Fuzzy‑match devices under `/dev/v4l/by-id`

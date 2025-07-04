@@ -140,13 +140,11 @@ impl LesavkaClientApp {
                 std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
             )?);
             tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
-            if caps.microphone {
-                let mic = Arc::new(MicrophoneCapture::new()?);
-                tokio::spawn(Self::mic_loop(vid_ep.clone(), mic));
-            }
         }
-        let mic = Arc::new(MicrophoneCapture::new()?);
-        tokio::spawn(Self::mic_loop(vid_ep.clone(), mic));
+        if caps.microphone {
+            let mic = Arc::new(MicrophoneCapture::new()?);
+            tokio::spawn(Self::voice_loop(vid_ep.clone(), mic));   // renamed
+        }
 
         /*────────── central reactor ───────────────────*/
         tokio::select! {
@@ -269,7 +267,7 @@ impl LesavkaClientApp {
     }
 
     /*──────────────── mic stream ─────────────────*/
-    async fn mic_loop(ep: Channel, mic: Arc<MicrophoneCapture>) {
+    async fn voice_loop(ep: Channel, mic: Arc<MicrophoneCapture>) {
         let mut delay = Duration::from_secs(1);
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
         loop {
