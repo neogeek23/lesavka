@@ -157,18 +157,18 @@ done
 
 # control‑interface header – share the very same directory
 mkdir -p "$F/control/header"
-# ln -sf "$header_h"  "$F/control/header/h"
-# for s in fs hs ss; do
-#     mkdir -p "$F/control/class/$s"
-#     ln -sf "$header_h"  "$F/control/class/$s/h"
-# done
+ln -sf "$header_h"  "$F/control/header/h"
+for s in fs hs ss; do
+    mkdir -p "$F/control/class/$s"
+    ln -sf "$header_h"  "$F/control/class/$s/h"
+done
 
 echo 0x0 >"$F/control/terminal/camera/default/bmControls"    2>/dev/null || true
 echo 0x0 >"$F/control/processing/default/bmControls"         2>/dev/null || true
 
 # friendly label
-# mkdir -p "$F/control/header/strings/0x409"
-# echo "Lesavka UVC" >"$F/control/header/strings/0x409/label"
+mkdir -p "$F/control/header/strings/0x409"
+echo "Lesavka UVC" >"$F/control/header/strings/0x409/label"
 
 # ----------------------- configuration -----------------------------
 mkdir -p "$G/configs/c.1/strings/0x409"
