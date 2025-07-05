@@ -163,6 +163,9 @@ mkdir -p "$F/control/header"
 #     ln -sf "$header_h"  "$F/control/class/$s/h"
 # done
 
+echo 0x0 >"$F/control/terminal/camera/default/bmControls"    2>/dev/null || true
+echo 0x0 >"$F/control/processing/default/bmControls"         2>/dev/null || true
+
 # friendly label
 # mkdir -p "$F/control/header/strings/0x409"
 # echo "Lesavka UVC" >"$F/control/header/strings/0x409/label"

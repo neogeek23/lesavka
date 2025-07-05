@@ -124,6 +124,14 @@ impl Handler {
             did_cycle: AtomicBool::new(false),
         })
     }
+
+    async fn reopen_hid(&self) -> anyhow::Result<()> {
+        let kb_new = open_with_retry("/dev/hidg0").await?;
+        let ms_new = open_with_retry("/dev/hidg1").await?;
+        *self.kb.lock().await = kb_new;
+        *self.ms.lock().await = ms_new;
+        Ok(())
+    }
 }
 
 /*──────────────── gRPC service ─────────────*/
@@ -280,7 +288,13 @@ impl Relay for Handler {
     ) -> Result<Response<ResetUsbReply>, Status> {
         info!("🔴 explicit ResetUsb() called");
         match self.gadget.cycle() {
-            Ok(_)  => Ok(Response::new(ResetUsbReply { ok: true })),
+            Ok(_) => {
+                if let Err(e) = self.reopen_hid().await {
+                    error!("💥 reopen HID failed: {e:#}");
+                    return Err(Status::internal(e.to_string()));
+                }
+                Ok(Response::new(ResetUsbReply { ok: true }))
+            }
             Err(e) => {
                 error!("💥 cycle failed: {e:#}");
                 Err(Status::internal(e.to_string()))
