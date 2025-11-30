@@ -2,33 +2,27 @@
 // server/src/main.rs
 #![forbid(unsafe_code)]
 
-use std::{panic, backtrace::Backtrace, pin::Pin, sync::Arc};
-use std::sync::atomic::AtomicBool;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context as _;
 use futures_util::{Stream, StreamExt};
-use tokio::{
-    fs::{OpenOptions},
-    io::AsyncWriteExt,
-    sync::Mutex,
-};
 use gstreamer as gst;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc};
+use tokio::{fs::OpenOptions, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::{Request, Response, Status};
 use tonic::transport::Server;
-use tonic_reflection::server::{Builder as ReflBuilder};
-use tracing::{info, warn, error, trace, debug};
-use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
+use tonic::{Request, Response, Status};
+use tonic_reflection::server::Builder as ReflBuilder;
+use tracing::{debug, error, info, trace, warn};
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 
 use lesavka_common::lesavka::{
-    Empty, ResetUsbReply,
+    AudioPacket, Empty, KeyboardReport, MonitorRequest, MouseReport, ResetUsbReply, VideoPacket,
     relay_server::{Relay, RelayServer},
-    KeyboardReport, MouseReport, 
-    MonitorRequest, VideoPacket, AudioPacket
 };
 
-use lesavka_server::{gadget::UsbGadget, video, audio, handshake::HandshakeSvc};
+use lesavka_server::{audio, gadget::UsbGadget, handshake::HandshakeSvc, video};
 
 /*──────────────── constants ────────────────*/
 /// **false** = never reset automatically.  
@@ -39,22 +33,19 @@ const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 /*──────────────── logging ───────────────────*/
 fn init_tracing() -> anyhow::Result<WorkerGuard> {
     let file = std::fs::OpenOptions::new()
-        .create(true).truncate(true).write(true)
+        .create(true)
+        .truncate(true)
+        .write(true)
         .open("/tmp/lesavka-server.log")?;
     let (file_writer, guard) = tracing_appender::non_blocking(file);
 
-    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        EnvFilter::new("lesavka_server=info,lesavka_server::video=warn")
-    });
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("lesavka_server=info,lesavka_server::video=warn"));
     let filter_str = env_filter.to_string();
 
     tracing_subscriber::registry()
         .with(env_filter)
-        .with(
-            fmt::layer()
-                .with_target(true)
-                .with_thread_ids(true),
-        )
+        .with(fmt::layer().with_target(true).with_thread_ids(true))
         .with(
             fmt::layer()
                 .with_writer(file_writer)
@@ -69,9 +60,13 @@ fn init_tracing() -> anyhow::Result<WorkerGuard> {
 
 /*──────────────── helpers ───────────────────*/
 async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
-    for attempt in 1..=200 {                       // ≈10 s
+    for attempt in 1..=200 {
+        // ≈10 s
         match OpenOptions::new()
-            .write(true).custom_flags(libc::O_NONBLOCK).open(path).await
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+            .await
         {
             Ok(f) => {
                 info!("✅ {path} opened on attempt #{attempt}");
@@ -88,8 +83,7 @@ async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
 }
 
 fn next_minute() -> SystemTime {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let secs = now.as_secs();
     let next = (secs / 60 + 1) * 60;
     UNIX_EPOCH + Duration::from_secs(next)
@@ -107,7 +101,7 @@ impl Handler {
     async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
         if AUTO_CYCLE {
             info!("🛠️  Initial USB reset…");
-            let _ = gadget.cycle();        // ignore failure - may boot without host
+            let _ = gadget.cycle(); // ignore failure - may boot without host
         } else {
             info!("🛠️  AUTO_CYCLE disabled - no initial reset");
         }
@@ -138,10 +132,10 @@ impl Handler {
 #[tonic::async_trait]
 impl Relay for Handler {
     /* existing streams ─ unchanged, except: no more auto-reset */
-    type StreamKeyboardStream   = ReceiverStream<Result<KeyboardReport, Status>>;
-    type StreamMouseStream      = ReceiverStream<Result<MouseReport, Status>>;
-    type CaptureVideoStream     = Pin<Box<dyn Stream<Item=Result<VideoPacket,Status>> + Send>>;
-    type CaptureAudioStream     = Pin<Box<dyn Stream<Item=Result<AudioPacket,Status>> + Send>>;
+    type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
+    type StreamMouseStream = ReceiverStream<Result<MouseReport, Status>>;
+    type CaptureVideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
+    type CaptureAudioStream = Pin<Box<dyn Stream<Item = Result<AudioPacket, Status>> + Send>>;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
     type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
 
@@ -191,9 +185,9 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<AudioPacket>>,
     ) -> Result<Response<Self::StreamMicrophoneStream>, Status> {
-
         // 1 ─ build once, early
-        let mut sink = audio::Voice::new("hw:UAC2Gadget,0").await
+        let mut sink = audio::Voice::new("hw:UAC2Gadget,0")
+            .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
 
         // 2 ─ dummy outbound stream (same trick as before)
@@ -202,8 +196,7 @@ impl Relay for Handler {
         // 3 ─ drive the sink in a background task
         tokio::spawn(async move {
             let mut inbound = req.into_inner();
-            static CNT: std::sync::atomic::AtomicU64 =
-                std::sync::atomic::AtomicU64::new(0);
+            static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
             while let Some(pkt) = inbound.next().await.transpose()? {
                 let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -212,7 +205,7 @@ impl Relay for Handler {
                 }
                 sink.push(&pkt);
             }
-            sink.finish();                  // flush on EOS
+            sink.finish(); // flush on EOS
             let _ = tx.send(Ok(Empty {})).await;
             Ok::<(), Status>(())
         });
@@ -225,25 +218,24 @@ impl Relay for Handler {
         req: Request<tonic::Streaming<VideoPacket>>,
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
         // map gRPC camera id → UVC device
-        let uvc = std::env::var("LESAVKA_UVC_DEV")
-            .unwrap_or_else(|_| "/dev/video4".into());
-    
+        let uvc = std::env::var("LESAVKA_UVC_DEV").unwrap_or_else(|_| "/dev/video4".into());
+
         // build once
-        let relay = video::CameraRelay::new(0, &uvc)
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
-    
+        let relay =
+            video::CameraRelay::new(0, &uvc).map_err(|e| Status::internal(format!("{e:#}")))?;
+
         // dummy outbound (same pattern as other streams)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
-    
+
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
-                relay.feed(pkt);                    // ← all logging inside video.rs
+                relay.feed(pkt); // ← all logging inside video.rs
             }
             tx.send(Ok(Empty {})).await.ok();
             Ok::<(), Status>(())
         });
-    
+
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
@@ -269,10 +261,9 @@ impl Relay for Handler {
         req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureAudioStream>, Status> {
         // Only one speaker stream for now; both 0/1 → same ALSA dev.
-        let _id  = req.into_inner().id;
+        let _id = req.into_inner().id;
         // Allow override (`LESAVKA_ALSA_DEV=hw:2,0` for debugging).
-        let dev = std::env::var("LESAVKA_ALSA_DEV")
-            .unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
+        let dev = std::env::var("LESAVKA_ALSA_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
 
         let s = audio::ear(&dev, 0)
             .await
@@ -282,10 +273,7 @@ impl Relay for Handler {
     }
 
     /*────────────── USB-reset RPC ────────────*/
-    async fn reset_usb(
-        &self,
-        _req: Request<Empty>,
-    ) -> Result<Response<ResetUsbReply>, Status> {
+    async fn reset_usb(&self, _req: Request<Empty>) -> Result<Response<ResetUsbReply>, Status> {
         info!("🔴 explicit ResetUsb() called");
         match self.gadget.cycle() {
             Ok(_) => {
@@ -314,17 +302,17 @@ async fn main() -> anyhow::Result<()> {
         error!("💥 panic: {p}\n{bt}");
     }));
 
-    let gadget  = UsbGadget::new("lesavka");
+    let gadget = UsbGadget::new("lesavka");
     let handler = Handler::new(gadget.clone()).await?;
 
     info!("🌐 lesavka-server listening on 0.0.0.0:50051");
     Server::builder()
         .tcp_nodelay(true)
-        .max_frame_size(Some(2*1024*1024))
+        .max_frame_size(Some(2 * 1024 * 1024))
         .add_service(RelayServer::new(handler))
         .add_service(HandshakeSvc::server())
         .add_service(ReflBuilder::configure().build_v1().unwrap())
-        .serve(([0,0,0,0], 50051).into())
+        .serve(([0, 0, 0, 0], 50051).into())
         .await?;
     Ok(())
 }

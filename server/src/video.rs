@@ -1,16 +1,16 @@
 // server/src/video.rs
 
 use anyhow::Context;
+use futures_util::Stream;
+use gst::MessageView::*;
+use gst::prelude::*;
+use gst::{MessageView, log};
 use gstreamer as gst;
 use gstreamer_app as gst_app;
-use gst::prelude::*;
-use gst::{log, MessageView};
-use gst::MessageView::*;
 use lesavka_common::lesavka::VideoPacket;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
-use tracing::{debug, warn, error, info, enabled, trace, Level};
-use futures_util::Stream;
+use tracing::{Level, debug, enabled, error, info, trace, warn};
 
 const EYE_ID: [&str; 2] = ["l", "r"];
 static START: std::sync::OnceLock<gst::ClockTime> = std::sync::OnceLock::new();
@@ -37,11 +37,7 @@ impl Drop for VideoStream {
     }
 }
 
-pub async fn eye_ball(
-    dev: &str,
-    id: u32,
-    _max_bitrate_kbit: u32,
-) -> anyhow::Result<VideoStream> {
+pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
 
@@ -79,8 +75,10 @@ pub async fn eye_ball(
 
     /* ----- BUS WATCH: show errors & warnings immediately --------------- */
     let bus = pipeline.bus().expect("bus");
-    if let Some(src_pad) = pipeline.by_name(&format!("cam_{eye}"))
-                                   .and_then(|e| e.static_pad("src")) {
+    if let Some(src_pad) = pipeline
+        .by_name(&format!("cam_{eye}"))
+        .and_then(|e| e.static_pad("src"))
+    {
         src_pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |pad, info| {
             if let Some(gst::PadProbeData::Event(ref ev)) = info.data {
                 if let gst::EventView::Caps(c) = ev.view() {
@@ -139,8 +137,7 @@ pub async fn eye_ball(
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
 
                 /* -------- basic counters ------ */
-                static FRAME: std::sync::atomic::AtomicU64 =
-                    std::sync::atomic::AtomicU64::new(0);
+                static FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n % 120 == 0 {
                     trace!(target: "lesavka_server::video", "eye-{eye}: delivered {n} frames");
@@ -157,7 +154,9 @@ pub async fn eye_ball(
                 /* -------- detect SPS / IDR ---- */
                 if enabled!(Level::DEBUG) {
                     if let Some(&nal) = map.as_slice().get(4) {
-                        if (nal & 0x1F) == 0x05 /* IDR */ {
+                        if (nal & 0x1F) == 0x05
+                        /* IDR */
+                        {
                             debug!("eye-{eye}: IDR");
                         }
                     }
@@ -175,7 +174,11 @@ pub async fn eye_ball(
                 /* -------- ship over gRPC ----- */
                 let data = map.as_slice().to_vec();
                 let size = data.len();
-                let pkt = VideoPacket { id, pts: pts_us, data };
+                let pkt = VideoPacket {
+                    id,
+                    pts: pts_us,
+                    data,
+                };
                 match tx.try_send(Ok(pkt)) {
                     Ok(_) => {
                         trace!(target:"lesavka_server::video",
@@ -202,22 +205,31 @@ pub async fn eye_ball(
             .build(),
     );
 
-    pipeline.set_state(gst::State::Playing).context("🎥 starting video pipeline eye-{eye}")?;
+    pipeline
+        .set_state(gst::State::Playing)
+        .context("🎥 starting video pipeline eye-{eye}")?;
     let bus = pipeline.bus().unwrap();
     loop {
         match bus.timed_pop(gst::ClockTime::NONE) {
-            Some(msg) if matches!(msg.view(), MessageView::StateChanged(s)
-                        if s.current() == gst::State::Playing) => break,
+            Some(msg)
+                if matches!(msg.view(), MessageView::StateChanged(s)
+                        if s.current() == gst::State::Playing) =>
+            {
+                break;
+            }
             Some(_) => continue,
             None => continue,
         }
     }
-    Ok(VideoStream { _pipeline: pipeline, inner: ReceiverStream::new(rx) })
+    Ok(VideoStream {
+        _pipeline: pipeline,
+        inner: ReceiverStream::new(rx),
+    })
 }
 
 pub struct WebcamSink {
     appsrc: gst_app::AppSrc,
-    _pipe:  gst::Pipeline,
+    _pipe: gst::Pipeline,
 }
 
 impl WebcamSink {
@@ -225,38 +237,84 @@ impl WebcamSink {
         gst::init()?;
 
         let pipeline = gst::Pipeline::new();
+
+        let caps_h264 = gst::Caps::builder("video/x-h264")
+            .field("stream-format", "byte-stream")
+            .field("alignment", "au")
+            .build();
+        let raw_caps = gst::Caps::builder("video/x-raw")
+            .field("format", "YUY2")
+            .field("width", 1280i32)
+            .field("height", 720i32)
+            .field("framerate", gst::Fraction::new(30, 1))
+            .build();
+
         let src = gst::ElementFactory::make("appsrc")
             .build()?
             .downcast::<gst_app::AppSrc>()
             .expect("appsrc");
         src.set_is_live(true);
         src.set_format(gst::Format::Time);
+        src.set_caps(Some(&caps_h264));
+        src.set_property("block", &true);
 
         let h264parse = gst::ElementFactory::make("h264parse").build()?;
-        let decoder   = gst::ElementFactory::make("v4l2h264dec").build()?;
-        let convert   = gst::ElementFactory::make("videoconvert").build()?;
-        let sink      = gst::ElementFactory::make("v4l2sink")
-                           .property("device", &uvc_dev)
-                           .property("sync", &false)
-                           .build()?;
+        let decoder_name = Self::pick_decoder();
+        let decoder = gst::ElementFactory::make(decoder_name)
+            .build()
+            .with_context(|| format!("building decoder element {decoder_name}"))?;
+        let convert = gst::ElementFactory::make("videoconvert").build()?;
+        let caps = gst::ElementFactory::make("capsfilter")
+            .property("caps", &raw_caps)
+            .build()?;
+        let sink = gst::ElementFactory::make("v4l2sink")
+            .property("device", &uvc_dev)
+            .property("sync", &false)
+            .build()?;
 
         // Up‑cast to &gst::Element for the collection macros
         pipeline.add_many(&[
-            src.upcast_ref(), &h264parse, &decoder, &convert, &sink
+            src.upcast_ref(),
+            &h264parse,
+            &decoder,
+            &convert,
+            &caps,
+            &sink,
         ])?;
         gst::Element::link_many(&[
-            src.upcast_ref(), &h264parse, &decoder, &convert, &sink
+            src.upcast_ref(),
+            &h264parse,
+            &decoder,
+            &convert,
+            &caps,
+            &sink,
         ])?;
         pipeline.set_state(gst::State::Playing)?;
 
-        Ok(Self { appsrc: src, _pipe: pipeline })
+        Ok(Self {
+            appsrc: src,
+            _pipe: pipeline,
+        })
     }
 
     pub fn push(&self, pkt: VideoPacket) {
         let mut buf = gst::Buffer::from_slice(pkt.data);
-        buf.get_mut().unwrap()
-           .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        buf.get_mut()
+            .unwrap()
+            .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
         let _ = self.appsrc.push_buffer(buf);
+    }
+
+    fn pick_decoder() -> &'static str {
+        if gst::ElementFactory::find("v4l2h264dec").is_some() {
+            "v4l2h264dec"
+        } else if gst::ElementFactory::find("v4l2slh264dec").is_some() {
+            "v4l2slh264dec"
+        } else if gst::ElementFactory::find("omxh264dec").is_some() {
+            "omxh264dec"
+        } else {
+            "avdec_h264"
+        }
     }
 }
 
@@ -265,15 +323,15 @@ impl WebcamSink {
 /*─────────────────────────────────*/
 
 pub struct CameraRelay {
-    sink:  WebcamSink,             // the v4l2sink pipeline (or stub)
-    id:    u32,                    // gRPC “id” (for future multi‑cam)
+    sink: WebcamSink, // the v4l2sink pipeline (or stub)
+    id: u32,          // gRPC “id” (for future multi‑cam)
     frames: std::sync::atomic::AtomicU64,
 }
 
 impl CameraRelay {
     pub fn new(id: u32, uvc_dev: &str) -> anyhow::Result<Self> {
         Ok(Self {
-            sink:   WebcamSink::new(uvc_dev)?,
+            sink: WebcamSink::new(uvc_dev)?,
             id,
             frames: std::sync::atomic::AtomicU64::new(0),
         })
@@ -281,7 +339,9 @@ impl CameraRelay {
 
     /// Push one VideoPacket coming from the client
     pub fn feed(&self, pkt: VideoPacket) {
-        let n = self.frames.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let n = self
+            .frames
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n < 10 || n % 60 == 0 {
             tracing::debug!(target:"lesavka_server::video",
                             cam_id = self.id,

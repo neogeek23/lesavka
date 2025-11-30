@@ -7,7 +7,7 @@ use lesavka_common::lesavka::{
 };
 
 pub struct HandshakeSvc {
-    pub camera:     bool,
+    pub camera: bool,
     pub microphone: bool,
 }
 
@@ -18,7 +18,7 @@ impl Handshake for HandshakeSvc {
         _req: Request<Empty>,
     ) -> Result<Response<HandshakeSet>, Status> {
         Ok(Response::new(HandshakeSet {
-            camera:     self.camera,
+            camera: self.camera,
             microphone: self.microphone,
         }))
     }
@@ -26,6 +26,9 @@ impl Handshake for HandshakeSvc {
 
 impl HandshakeSvc {
     pub fn server() -> HandshakeServer<Self> {
-        HandshakeServer::new(Self { camera: true, microphone: true })
+        HandshakeServer::new(Self {
+            camera: true,
+            microphone: true,
+        })
     }
 }

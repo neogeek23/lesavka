@@ -1,19 +1,19 @@
 //  server/src/audio.rs
 #![forbid(unsafe_code)]
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use chrono::Local;
 use futures_util::Stream;
-use gstreamer as gst;
-use gstreamer_app as gst_app;
-use gst::prelude::*;
 use gst::ElementFactory;
 use gst::MessageView::*;
+use gst::prelude::*;
+use gstreamer as gst;
+use gstreamer_app as gst_app;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 use tracing::{debug, error, warn};
-use std::time::{Instant, Duration, SystemTime, UNIX_EPOCH};
-use std::sync::{Arc, Mutex};
 
 use lesavka_common::lesavka::AudioPacket;
 
@@ -21,7 +21,7 @@ use lesavka_common::lesavka::AudioPacket;
 /// endpoint) **towards** the client.
 pub struct AudioStream {
     _pipeline: gst::Pipeline,
-    inner:     ReceiverStream<Result<AudioPacket, Status>>,
+    inner: ReceiverStream<Result<AudioPacket, Status>>,
 }
 
 impl Stream for AudioStream {
@@ -58,17 +58,18 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
      */
     let desc = build_pipeline_desc(alsa_dev)?;
 
-    let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
-        .downcast()
-        .expect("pipeline");
+    let pipeline: gst::Pipeline = gst::parse::launch(&desc)?.downcast().expect("pipeline");
 
     let sink: gst_app::AppSink = pipeline
         .by_name("asink")
         .expect("asink")
         .downcast()
         .expect("appsink");
-    
-    let tap = Arc::new(Mutex::new(ClipTap::new("🎧 - ear", Duration::from_secs(60))));
+
+    let tap = Arc::new(Mutex::new(ClipTap::new(
+        "🎧 - ear",
+        Duration::from_secs(60),
+    )));
     // sink.connect("underrun", false, |_| {
     //     tracing::warn!("⚠️  USB playback underrun – host muted or not reading");
     //     None
@@ -80,12 +81,19 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     std::thread::spawn(move || {
         for msg in bus.iter_timed(gst::ClockTime::NONE) {
             match msg.view() {
-                Error(e)   => error!("💥 audio pipeline: {} ({})",
-                                      e.error(), e.debug().unwrap_or_default()),
-                Warning(w) => warn!("⚠️  audio pipeline: {} ({})",
-                                      w.error(), w.debug().unwrap_or_default()),
-                StateChanged(s) if s.current() == gst::State::Playing =>
-                    debug!("🎶 audio pipeline PLAYING"),
+                Error(e) => error!(
+                    "💥 audio pipeline: {} ({})",
+                    e.error(),
+                    e.debug().unwrap_or_default()
+                ),
+                Warning(w) => warn!(
+                    "⚠️  audio pipeline: {} ({})",
+                    w.error(),
+                    w.debug().unwrap_or_default()
+                ),
+                StateChanged(s) if s.current() == gst::State::Playing => {
+                    debug!("🎶 audio pipeline PLAYING")
+                }
                 _ => {}
             }
         }
@@ -94,52 +102,53 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     /*──────────── callbacks ────────────*/
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
-        .new_sample({
-            let tap = tap.clone();
-            move |s| {
-                let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
-                let map    = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
+            .new_sample({
+                let tap = tap.clone();
+                move |s| {
+                    let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                    let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
 
-                // -------- clip‑tap (minute dumps) ------------
-                tap.lock().unwrap().feed(map.as_slice());
+                    // -------- clip‑tap (minute dumps) ------------
+                    tap.lock().unwrap().feed(map.as_slice());
 
-                static CNT: std::sync::atomic::AtomicU64 =
-                    std::sync::atomic::AtomicU64::new(0);
-                let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if n < 10 || n % 300 == 0 {
-                    debug!("🎧 ear #{n}: {} bytes", map.len());
-                }
-
-                let pts_us = buffer
-                    .pts()
-                    .unwrap_or(gst::ClockTime::ZERO)
-                    .nseconds() / 1_000;
-
-                // push non‑blocking; drop oldest on overflow
-                if tx.try_send(Ok(AudioPacket {
-                    id,
-                    pts: pts_us,
-                    data: map.as_slice().to_vec(),
-                })).is_err() {
-                    static DROPS: std::sync::atomic::AtomicU64 =
-                        std::sync::atomic::AtomicU64::new(0);
-                    let d = DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if d % 300 == 0 {
-                        warn!("🎧💔 dropped {d} audio AUs (client too slow)");
+                    static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n < 10 || n % 300 == 0 {
+                        debug!("🎧 ear #{n}: {} bytes", map.len());
                     }
+
+                    let pts_us = buffer.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
+
+                    // push non‑blocking; drop oldest on overflow
+                    if tx
+                        .try_send(Ok(AudioPacket {
+                            id,
+                            pts: pts_us,
+                            data: map.as_slice().to_vec(),
+                        }))
+                        .is_err()
+                    {
+                        static DROPS: std::sync::atomic::AtomicU64 =
+                            std::sync::atomic::AtomicU64::new(0);
+                        let d = DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if d % 300 == 0 {
+                            warn!("🎧💔 dropped {d} audio AUs (client too slow)");
+                        }
+                    }
+                    Ok(gst::FlowSuccess::Ok)
                 }
-                Ok(gst::FlowSuccess::Ok)
-            }
-        }).build(),
+            })
+            .build(),
     );
 
-    pipeline.set_state(gst::State::Playing)
+    pipeline
+        .set_state(gst::State::Playing)
         .context("starting audio pipeline")?;
 
     Ok(AudioStream {
         _pipeline: pipeline,
-        inner:     ReceiverStream::new(rx),
+        inner: ReceiverStream::new(rx),
     })
 }
 
@@ -152,9 +161,7 @@ fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
         .into_iter()
         .find(|&e| {
             reg.find_plugin(e).is_some()
-                || reg
-                    .find_feature(e, ElementFactory::static_type())
-                    .is_some()
+                || reg.find_feature(e, ElementFactory::static_type()).is_some()
         })
         .ok_or_else(|| anyhow!("no AAC encoder plugin available"))?;
 
@@ -176,8 +183,8 @@ fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
 
 // ────────────────────── minute‑clip helper ───────────────────────────────
 pub struct ClipTap {
-    buf:    Vec<u8>,
-    tag:    &'static str,
+    buf: Vec<u8>,
+    tag: &'static str,
     next_dump: Instant,
     period: Duration,
 }
@@ -222,8 +229,8 @@ impl Drop for ClipTap {
 // ────────────────────── microphone sink  ────────────────────────────────
 pub struct Voice {
     appsrc: gst_app::AppSrc,
-    _pipe:  gst::Pipeline,        // keep pipeline alive
-    tap:    ClipTap,
+    _pipe: gst::Pipeline, // keep pipeline alive
+    tap: ClipTap,
 }
 
 impl Voice {
@@ -236,7 +243,7 @@ impl Voice {
         let pipeline = gst::Pipeline::new();
 
         // elements
-        let appsrc     = gst::ElementFactory::make("appsrc")
+        let appsrc = gst::ElementFactory::make("appsrc")
             .build()
             .context("make appsrc")?
             .downcast::<gst_app::AppSrc>()
@@ -246,10 +253,10 @@ impl Voice {
         appsrc.set_format(gst::Format::Time);
         appsrc.set_is_live(true);
 
-        let decodebin  = gst::ElementFactory::make("decodebin")
+        let decodebin = gst::ElementFactory::make("decodebin")
             .build()
             .context("make decodebin")?;
-        let alsa_sink  = gst::ElementFactory::make("alsasink")
+        let alsa_sink = gst::ElementFactory::make("alsasink")
             .build()
             .context("make alsasink")?;
 
@@ -259,7 +266,7 @@ impl Voice {
         appsrc.link(&decodebin)?;
 
         /*------------ decodebin autolink ----------------*/
-        let sink_clone = alsa_sink.clone();          // keep original for later
+        let sink_clone = alsa_sink.clone(); // keep original for later
         decodebin.connect_pad_added(move |_db, pad| {
             let sink_pad = sink_clone.static_pad("sink").unwrap();
             if !sink_pad.is_linked() {
