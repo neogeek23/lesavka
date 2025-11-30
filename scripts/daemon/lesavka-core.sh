@@ -163,16 +163,15 @@ done
 # ── 4.  Video‑Control interface ─────────────────────────────────────
 mkdir -p "$F/control/header/h"                    # real dir – mandatory
 mkdir -p "$F/control/class"                       # parent once
+mkdir -p "$F/control/class/fs" "$F/control/class/hs" "$F/control/class/ss"
 
 echo "[lesavka-core] ★ directory tree just before links:"
 tree -L 3 "$F/control" | sed 's/^/[lesavka-core]  /'
 
 for s in fs hs ss; do
-    # ensure the per‑speed dir exists (created by kernel)
-    mkdir -p   "$F/control/class/$s"      # harmless if already there
-
-    # create the mandatory *symlink inside* that directory:
-    ln -snf ../../header/h  "$F/control/class/$s/h"
+    mkdir -p "$F/control/class/$s"
+    # use absolute path to avoid relative path issues under configfs
+    ln -snf "$F/control/header/h" "$F/control/class/$s/h"
 done
 
 for s in fs hs ss; do
