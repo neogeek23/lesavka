@@ -3,11 +3,11 @@
 use std::process::Command;
 use anyhow::Context;
 use gstreamer as gst;
-use gstreamer::prelude::Cast;
+use gstreamer::prelude::{Cast, ElementExt, GstBinExt};
 use gstreamer_app as gst_app;
 use gstreamer_video::prelude::VideoOverlayExt;
 use gstreamer_video::VideoOverlay;
-use gstreamer_video::prelude::VideoOverlayExtManual;
+use gstreamer_video::prelude::VideoOverlayExt;
 use lesavka_common::lesavka::VideoPacket;
 use tracing::{error, info, warn, debug};
 
