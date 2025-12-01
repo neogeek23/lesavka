@@ -7,7 +7,6 @@ use gstreamer::prelude::{Cast, ElementExt, GstBinExt, ObjectExt};
 use gstreamer_app as gst_app;
 use gstreamer_video::prelude::VideoOverlayExt;
 use gstreamer_video::VideoOverlay;
-use gstreamer_video::prelude::VideoOverlayExt;
 use lesavka_common::lesavka::VideoPacket;
 use tracing::{error, info, warn, debug};
 
