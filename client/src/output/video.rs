@@ -3,7 +3,7 @@
 use std::process::Command;
 use anyhow::Context;
 use gstreamer as gst;
-use gstreamer::prelude::{Cast, ElementExt, GstBinExt};
+use gstreamer::prelude::{Cast, ElementExt, GstBinExt, ObjectExt};
 use gstreamer_app as gst_app;
 use gstreamer_video::prelude::VideoOverlayExt;
 use gstreamer_video::VideoOverlay;
