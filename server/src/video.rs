@@ -3,7 +3,8 @@
 use anyhow::Context;
 use futures_util::Stream;
 use gst::prelude::*;
-use gst::{MessageView, log};
+use gst::MessageView::*;
+use gst::MessageView;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
@@ -18,6 +19,33 @@ static DEV_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 fn dev_mode_enabled() -> bool {
     *DEV_MODE
         .get_or_init(|| std::env::var("LESAVKA_DEV_MODE").is_ok())
+}
+
+fn contains_idr(h264: &[u8]) -> bool {
+    // naive Annex‑B scan for H.264 IDR (NAL type 5)
+    let mut i = 0;
+    while i + 4 < h264.len() {
+        // find start code 0x000001 or 0x00000001
+        if h264[i] == 0 && h264[i + 1] == 0 {
+            let offset = if h264[i + 2] == 1 {
+                3
+            } else if h264[i + 2] == 0 && h264[i + 3] == 1 {
+                4
+            } else {
+                i += 1;
+                continue;
+            };
+            let nal_idx = i + offset;
+            if nal_idx < h264.len() {
+                let nal = h264[nal_idx] & 0x1F;
+                if nal == 5 {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 pub struct VideoStream {
@@ -144,7 +172,7 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
                 /* -------- basic counters ------ */
                 static FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if n % 120 == 0 {
+                if n % 120 == 0 && contains_idr(map.as_slice()) {
                     trace!(target: "lesavka_server::video", "eye-{eye}: delivered {n} frames");
                     if enabled!(Level::TRACE) {
                         let path = format!("/tmp/eye-{eye}-srv-{:05}.h264", n);
@@ -361,14 +389,15 @@ impl CameraRelay {
                             "📸📥 srv  pkt");
         }
 
-        if dev_mode_enabled() && (cfg!(debug_assertions) || tracing::enabled!(tracing::Level::TRACE)) {
-            if n % 120 == 0 {
-                let path = format!("/tmp/eye3-cli-{n:05}.h264");
-                if let Err(e) = std::fs::write(&path, &pkt.data) {
-                    tracing::warn!("📸💾 dump failed: {e}");
-                } else {
-                    tracing::debug!("📸💾 wrote {}", path);
-                }
+        if dev_mode_enabled()
+            && (cfg!(debug_assertions) || tracing::enabled!(tracing::Level::TRACE))
+            && contains_idr(&pkt.data)
+        {
+            let path = format!("/tmp/eye3-cli-{n:05}.h264");
+            if let Err(e) = std::fs::write(&path, &pkt.data) {
+                tracing::warn!("📸💾 dump failed: {e}");
+            } else {
+                tracing::debug!("📸💾 wrote {}", path);
             }
         }
 
