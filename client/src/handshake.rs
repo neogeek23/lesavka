@@ -44,7 +44,13 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
             warn!("🤝 handshake not implemented on server – assuming defaults");
             PeerCaps::default()
         }
-        Ok(Err(e)) => panic!("\"handshake failed: {e}\""),
-        Err(_) => panic!("handshake timed out"),
+        Ok(Err(e)) => {
+            warn!("🤝 handshake failed: {e} – assuming defaults");
+            PeerCaps::default()
+        }
+        Err(_) => {
+            warn!("🤝 handshake timed out – assuming defaults");
+            PeerCaps::default()
+        }
     }
 }
