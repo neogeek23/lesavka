@@ -28,11 +28,14 @@ async fn main() -> Result<()> {
     /*------------- common filter & stderr layer ------------------------*/
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "lesavka_client=trace,\
-             lesavka_server=trace,\
-             tonic=debug,\
-             h2=debug,\
-             tower=debug",
+            "warn,\
+             lesavka_client::app=info,\
+             lesavka_client::input::camera=debug,\
+             lesavka_client::output::video=info,\
+             lesavka_client::output::audio=info,\
+             tonic=warn,\
+             h2=warn,\
+             tower=warn",
         )
     });
 

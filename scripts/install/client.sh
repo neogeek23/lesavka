@@ -8,7 +8,8 @@ ORIG_USER=${SUDO_USER:-$(id -un)}
 sudo pacman -Syq --needed --noconfirm \
   git rustup protobuf gcc evtest base-devel \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
-  pipewire pipewire-pulse
+  pipewire pipewire-pulse \
+  wmctrl qt6-tools
 
 # 1b. yay for AUR bits (run as the invoking user, never root)
 if ! command -v yay >/dev/null 2>&1; then

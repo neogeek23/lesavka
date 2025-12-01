@@ -62,6 +62,9 @@ impl MonitorWindow {
 
         /* -------- move/resize overlay ---------------------------------- */
         if let Some(sink_elem) = pipeline.by_name("sink") {
+            // give the native window a predictable title for wmctrl/placement
+            sink_elem.set_property("window-title", &format!("Lesavka-eye-{id}")).ok();
+
             if let Ok(overlay) = sink_elem.dynamic_cast::<VideoOverlay>() {
                 if let Some(r) = rects.get(id as usize) {
                     // 1. Tell glimagesink how to crop the texture in its own window
@@ -84,6 +87,11 @@ impl MonitorWindow {
                             run:  Arc<dyn Fn(&str) -> std::io::Result<ExitStatus> + Send + Sync>,
                         }
         
+                        let is_kde = std::env::var("XDG_CURRENT_DESKTOP")
+                            .unwrap_or_default()
+                            .to_ascii_lowercase()
+                            .contains("kde");
+
                         let placer = if Command::new("swaymsg").arg("-t").arg("get_tree")
                             .output().is_ok()
                         {
@@ -100,6 +108,30 @@ impl MonitorWindow {
                                         .status()
                                 }),
                             }
+                        } else if is_kde {
+                            // KWin DBus script: move/resize by title
+                            Placer {
+                                name: "kwin",
+                                run: Arc::new(|script| {
+                                    let dbus = if Command::new("qdbus6")
+                                        .arg("--version")
+                                        .status()
+                                        .is_ok()
+                                    {
+                                        "qdbus6"
+                                    } else {
+                                        "qdbus"
+                                    };
+                                    Command::new(dbus)
+                                        .args([
+                                            "org.kde.KWin",
+                                            "/KWin",
+                                            "org.kde.KWin.evaluateScript",
+                                            script,
+                                        ])
+                                        .status()
+                                }),
+                            }
                         } else {
                             Placer {
                                 name: "noop",
@@ -113,24 +145,40 @@ impl MonitorWindow {
                         };
         
                         if placer.name != "noop" {
-                            // Criteria string that works for i3-/sway-compatible IPC
-                            let criteria = format!(
-                                r#"[title="^Lesavka-eye-{id}$"] \
-                                   resize set {w} {h}; \
-                                   move absolute position {x} {y}"#,
-                                w = r.w,
-                                h = r.h,
-                                x = r.x,
-                                y = r.y,
-                            );
-        
+                            let cmd = match placer.name {
+                                // Criteria string that works for i3-/sway-compatible IPC
+                                "swaymsg" | "hyprctl" => format!(
+                                    r#"[title="^Lesavka-eye-{id}$"] \
+                                       resize set {w} {h}; \
+                                       move absolute position {x} {y}"#,
+                                    w = r.w,
+                                    h = r.h,
+                                    x = r.x,
+                                    y = r.y,
+                                ),
+                                // KWin JS via DBus
+                                "kwin" => format!(
+                                    "var clients = workspace.clientList(); \
+                                     clients.forEach(function(c) {{ \
+                                         if (c.caption === \"Lesavka-eye-{id}\") {{ \
+                                             c.geometry = {{x:{x}, y:{y}, width:{w}, height:{h}}}; \
+                                         }} \
+                                     }});",
+                                    x = r.x,
+                                    y = r.y,
+                                    w = r.w,
+                                    h = r.h,
+                                ),
+                                _ => String::new(),
+                            };
+
                             // Retry in a detached thread - avoids blocking GStreamer
                             let placename = placer.name;
                             let runner    = placer.run.clone();
                             thread::spawn(move || {
                                 for attempt in 1..=10 {
                                     thread::sleep(Duration::from_millis(300));
-                                    match runner(&criteria) {
+                                    match runner(&cmd) {
                                         Ok(st) if st.success() => {
                                             tracing::info!(
                                                 "✅ {placename}: placed eye-{id} (attempt {attempt})"
@@ -144,6 +192,38 @@ impl MonitorWindow {
                                 }
                             });
                         }
+                    }
+                    // 3. X11 placement (kwin/i3/etc.) via wmctrl
+                    else if std::env::var_os("DISPLAY").is_some() {
+                        let title = format!("Lesavka-eye-{id}");
+                        let w = r.w;
+                        let h = r.h;
+                        let x = r.x;
+                        let y = r.y;
+                        std::thread::spawn(move || {
+                            for attempt in 1..=10 {
+                                std::thread::sleep(std::time::Duration::from_millis(300));
+                                let status = Command::new("wmctrl")
+                                    .args([
+                                        "-r",
+                                        &title,
+                                        "-e",
+                                        &format!("0,{x},{y},{w},{h}"),
+                                    ])
+                                    .status();
+                                match status {
+                                    Ok(st) if st.success() => {
+                                        tracing::info!(
+                                            "✅ wmctrl placed eye-{id} (attempt {attempt})"
+                                        );
+                                        break;
+                                    }
+                                    _ => tracing::debug!(
+                                        "⌛ wmctrl: eye-{id} not mapped yet (attempt {attempt})"
+                                    ),
+                                }
+                            }
+                        });
                     }
                 }
             }

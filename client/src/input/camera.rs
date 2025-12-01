@@ -7,6 +7,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
+use v4l::capability::Capabilities;
 
 pub struct CameraCapture {
     pipeline: gst::Pipeline,
@@ -17,10 +18,13 @@ impl CameraCapture {
     pub fn new(device_fragment: Option<&str>) -> anyhow::Result<Self> {
         gst::init().ok();
 
-        // Pick device
-        let dev = device_fragment
-            .and_then(Self::find_device)
-            .unwrap_or_else(|| "/dev/video0".into());
+        // Pick device (prefers V4L2 nodes with capture capability)
+        let dev = match device_fragment {
+            Some(path) if path.starts_with("/dev/") => path.to_string(),
+            Some(fragment) => Self::find_device(fragment)
+                .unwrap_or_else(|| "/dev/video0".into()),
+            None => "/dev/video0".into(),
+        };
 
         // let (enc, raw_caps) = Self::pick_encoder();
         // (NVIDIA → VA-API → software x264).
@@ -91,18 +95,49 @@ impl CameraCapture {
         Some(VideoPacket { id: 2, pts, data: map.as_slice().to_vec() })
     }
 
-    /// Fuzzy‑match devices under `/dev/v4l/by-id`
+    /// Fuzzy‑match devices under `/dev/v4l/by-id`, preferring capture nodes
     fn find_device(substr: &str) -> Option<String> {
-        let dir = std::fs::read_dir("/dev/v4l/by-id").ok()?;
-        for e in dir.flatten() {
-            let p = e.path();
-            if p.file_name()?.to_string_lossy().contains(substr) {
-                if let Ok(target) = std::fs::read_link(&p) {
-                    return Some(format!("/dev/{}", target.file_name()?.to_string_lossy()));
+        let wanted = substr.to_ascii_lowercase();
+        let mut matches: Vec<_> = std::fs::read_dir("/dev/v4l/by-id")
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                let name = p.file_name()?.to_string_lossy().to_ascii_lowercase();
+                if name.contains(&wanted) {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // deterministic order
+        matches.sort();
+
+        for p in matches {
+            if let Ok(target) = std::fs::read_link(&p) {
+                let dev = format!("/dev/{}", target.file_name()?.to_string_lossy());
+                if Self::is_capture(&dev) {
+                    return Some(dev);
                 }
             }
         }
         None
+    }
+
+    fn is_capture(dev: &str) -> bool {
+        match v4l::Device::with_path(dev) {
+            Ok(d) => d
+                .query_caps()
+                .map(|caps| {
+                    let c = caps.capabilities;
+                    c.contains(Capabilities::VIDEO_CAPTURE)
+                        || c.contains(Capabilities::VIDEO_CAPTURE_MPLANE)
+                })
+                .unwrap_or(false),
+            Err(_) => false,
+        }
     }
 
     /// Cheap stub used when the web‑cam is disabled
