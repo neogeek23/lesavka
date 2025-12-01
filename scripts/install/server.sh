@@ -20,6 +20,7 @@ sudo pacman -Syq --needed --noconfirm git \
                                       rustup \
                                       protobuf \
                                       gcc \
+                                      alsa-utils \
                                       pipewire \
                                       pipewire-pulse \
                                       tailscale \
