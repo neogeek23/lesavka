@@ -1,30 +1,28 @@
 #![forbid(unsafe_code)]
 
 use anyhow::Result;
-use std::time::Duration;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::sync::broadcast;
-use tokio_stream::{wrappers::BroadcastStream, StreamExt};
-use tonic::{transport::Channel, Request};
-use tracing::{error, trace, debug, info, warn};
+use tokio_stream::{StreamExt, wrappers::BroadcastStream};
+use tonic::{Request, transport::Channel};
+use tracing::{debug, error, info, trace, warn};
 use winit::{
     event::Event,
-    event_loop::{EventLoopBuilder, ControlFlow},
+    event_loop::{ControlFlow, EventLoopBuilder},
     platform::wayland::EventLoopBuilderExtWayland,
 };
 
 use lesavka_common::lesavka::{
-    relay_client::RelayClient, KeyboardReport, 
-    MonitorRequest, MouseReport, VideoPacket, AudioPacket
+    AudioPacket, KeyboardReport, MonitorRequest, MouseReport, VideoPacket,
+    relay_client::RelayClient,
 };
 
-use crate::{handshake,
-            input::inputs::InputAggregator,
-            input::microphone::MicrophoneCapture,
-            input::camera::CameraCapture,
-            output::video::MonitorWindow,
-            output::audio::AudioOut};
+use crate::{
+    handshake, input::camera::CameraCapture, input::inputs::InputAggregator,
+    input::microphone::MicrophoneCapture, output::audio::AudioOut, output::video::MonitorWindow,
+};
 
 pub struct LesavkaClientApp {
     aggregator: Option<InputAggregator>,
@@ -36,7 +34,7 @@ pub struct LesavkaClientApp {
 
 impl LesavkaClientApp {
     pub fn new() -> Result<Self> {
-        let dev_mode    = std::env::var("LESAVKA_DEV_MODE").is_ok();
+        let dev_mode = std::env::var("LESAVKA_DEV_MODE").is_ok();
         let server_addr = std::env::args()
             .nth(1)
             .or_else(|| std::env::var("LESAVKA_SERVER_ADDR").ok())
@@ -47,7 +45,13 @@ impl LesavkaClientApp {
 
         let agg = InputAggregator::new(dev_mode, kbd_tx.clone(), mou_tx.clone());
 
-        Ok(Self { aggregator: Some(agg), server_addr, dev_mode, kbd_tx, mou_tx })
+        Ok(Self {
+            aggregator: Some(agg),
+            server_addr,
+            dev_mode,
+            kbd_tx,
+            mou_tx,
+        })
     }
 
     pub async fn run(&mut self) -> Result<()> {
@@ -64,16 +68,16 @@ impl LesavkaClientApp {
             .connect_lazy();
 
         let vid_ep = Channel::from_shared(self.server_addr.clone())?
-            .initial_connection_window_size(4<<20)
-            .initial_stream_window_size(4<<20)
+            .initial_connection_window_size(4 << 20)
+            .initial_stream_window_size(4 << 20)
             .tcp_nodelay(true)
             .connect_lazy();
 
         /*────────── input aggregator task (grab after handshake) ─────────────*/
         let mut aggregator = self.aggregator.take().expect("InputAggregator present");
         info!("⌛ grabbing input devices…");
-        aggregator.init()?;           // grab devices now that handshake succeeded
-        let agg_task   = tokio::spawn(async move {
+        aggregator.init()?; // grab devices now that handshake succeeded
+        let agg_task = tokio::spawn(async move {
             let mut a = aggregator;
             a.run().await
         });
@@ -98,19 +102,27 @@ impl LesavkaClientApp {
 
         std::thread::spawn(move || {
             gtk::init().expect("GTK initialisation failed");
-            let el   = EventLoopBuilder::<()>::new().with_any_thread(true).build().unwrap();
+            let el = EventLoopBuilder::<()>::new()
+                .with_any_thread(true)
+                .build()
+                .unwrap();
             let win0 = MonitorWindow::new(0).expect("win0");
             let win1 = MonitorWindow::new(1).expect("win1");
 
             let _ = el.run(move |_: Event<()>, _elwt| {
                 _elwt.set_control_flow(ControlFlow::WaitUntil(
-                    std::time::Instant::now() + std::time::Duration::from_millis(16)));
+                    std::time::Instant::now() + std::time::Duration::from_millis(16),
+                ));
                 static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                static DUMP_CNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                static DUMP_CNT: std::sync::atomic::AtomicU32 =
+                    std::sync::atomic::AtomicU32::new(0);
                 while let Ok(pkt) = video_rx.try_recv() {
                     CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
-                        debug!("🎥 received {} video packets", CNT.load(std::sync::atomic::Ordering::Relaxed));
+                        debug!(
+                            "🎥 received {} video packets",
+                            CNT.load(std::sync::atomic::Ordering::Relaxed)
+                        );
                     }
                     let n = DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if n % 120 == 0 {
@@ -133,19 +145,19 @@ impl LesavkaClientApp {
 
         /*────────── audio renderer & puller ───────────*/
         let audio_out = AudioOut::new()?;
-        let ep_audio  = vid_ep.clone();
+        let ep_audio = vid_ep.clone();
 
         tokio::spawn(Self::audio_loop(ep_audio, audio_out));
         /*────────── camera & mic tasks (gated by caps) ───────────*/
         if caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err() {
             let cam = Arc::new(CameraCapture::new(
-                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref()
+                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref(),
             )?);
             tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
         }
         if caps.microphone {
             let mic = Arc::new(MicrophoneCapture::new()?);
-            tokio::spawn(Self::voice_loop(vid_ep.clone(), mic));   // renamed
+            tokio::spawn(Self::voice_loop(vid_ep.clone(), mic)); // renamed
         }
 
         /*────────── central reactor ───────────────────*/
@@ -174,19 +186,21 @@ impl LesavkaClientApp {
         loop {
             info!("⌨️🤙 Keyboard dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
-    
-            let outbound = BroadcastStream::new(self.kbd_tx.subscribe())
-                .filter_map(|r| r.ok());
-    
+
+            let outbound = BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(|r| r.ok());
+
             match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(mut resp) => {
                     while let Some(msg) = resp.get_mut().message().await.transpose() {
-                        if let Err(e) = msg { warn!("⌨️ server err: {e}"); break; }
+                        if let Err(e) = msg {
+                            warn!("⌨️ server err: {e}");
+                            break;
+                        }
                     }
                 }
                 Err(e) => warn!("❌⌨️ connect failed: {e}"),
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;  // retry
+            tokio::time::sleep(Duration::from_secs(1)).await; // retry
         }
     }
 
@@ -195,14 +209,16 @@ impl LesavkaClientApp {
         loop {
             info!("🖱️🤙 Mouse dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
-    
-            let outbound = BroadcastStream::new(self.mou_tx.subscribe())
-                .filter_map(|r| r.ok());
-    
+
+            let outbound = BroadcastStream::new(self.mou_tx.subscribe()).filter_map(|r| r.ok());
+
             match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(mut resp) => {
                     while let Some(msg) = resp.get_mut().message().await.transpose() {
-                        if let Err(e) = msg { warn!("🖱️ server err: {e}"); break; }
+                        if let Err(e) = msg {
+                            warn!("🖱️ server err: {e}");
+                            break;
+                        }
                     }
                 }
                 Err(e) => warn!("❌🖱️ connect failed: {e}"),
@@ -212,24 +228,27 @@ impl LesavkaClientApp {
     }
 
     /*──────────────── monitor stream ────────────────*/
-    async fn video_loop(
-        ep: Channel,
-        tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>,
-    ) {
+    async fn video_loop(ep: Channel, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
         for monitor_id in 0..=1 {
             let ep = ep.clone();
             let tx = tx.clone();
             tokio::spawn(async move {
                 loop {
                     let mut cli = RelayClient::new(ep.clone());
-                    let req = MonitorRequest { id: monitor_id, max_bitrate: 6_000 };
+                    let req = MonitorRequest {
+                        id: monitor_id,
+                        max_bitrate: 6_000,
+                    };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
                             debug!("🎥🏁 cli video{monitor_id}: stream opened");
                             while let Some(res) = stream.get_mut().message().await.transpose() {
                                 match res {
                                     Ok(pkt) => {
-                                        trace!("🎥📥 cli video{monitor_id}: got {} bytes", pkt.data.len());
+                                        trace!(
+                                            "🎥📥 cli video{monitor_id}: got {} bytes",
+                                            pkt.data.len()
+                                        );
                                         if tx.send(pkt).is_err() {
                                             warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
                                             break;
@@ -255,11 +274,16 @@ impl LesavkaClientApp {
     async fn audio_loop(ep: Channel, out: AudioOut) {
         loop {
             let mut cli = RelayClient::new(ep.clone());
-            let req = MonitorRequest { id: 0, max_bitrate: 0 };
+            let req = MonitorRequest {
+                id: 0,
+                max_bitrate: 0,
+            };
             match cli.capture_audio(Request::new(req)).await {
                 Ok(mut stream) => {
                     while let Some(res) = stream.get_mut().message().await.transpose() {
-                        if let Ok(pkt) = res { out.push(pkt); }
+                        if let Ok(pkt) = res {
+                            out.push(pkt);
+                        }
                     }
                 }
                 Err(e) => tracing::warn!("❌🔊 audio stream err: {e}"),
@@ -274,11 +298,11 @@ impl LesavkaClientApp {
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let mut cli = RelayClient::new(ep.clone());
-    
+
             // 1. create a Tokio MPSC channel
             let (tx, rx) = tokio::sync::mpsc::channel::<AudioPacket>(256);
             let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    
+
             // 2. spawn a real thread that does the blocking `pull()`
             let mic_clone = mic.clone();
             std::thread::spawn(move || {
@@ -289,14 +313,12 @@ impl LesavkaClientApp {
                     }
                 }
             });
-    
+
             // 3. turn `rx` into an async stream for gRPC
             let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                match cli.stream_microphone(Request::new(outbound)).await {
-                    Ok(mut resp) => {
-                        while resp.get_mut().message().await.transpose().is_some() {}
-                    }
-                    Err(e) => {
+            match cli.stream_microphone(Request::new(outbound)).await {
+                Ok(mut resp) => while resp.get_mut().message().await.transpose().is_some() {},
+                Err(e) => {
                     // first failure → warn, subsequent ones → debug
                     if FAIL_CNT.fetch_add(1, Ordering::Relaxed) == 0 {
                         warn!("❌🎤 connect failed: {e}");
@@ -330,8 +352,7 @@ impl LesavkaClientApp {
                         if n < 10 || n % 120 == 0 {
                             tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
                         }
-                        tracing::trace!("📸⬆️ sent webcam AU pts={} {} B",
-                                        pkt.pts, pkt.data.len());
+                        tracing::trace!("📸⬆️ sent webcam AU pts={} {} B", pkt.pts, pkt.data.len());
                         let _ = tx.try_send(pkt);
                     }
                 }
@@ -339,14 +360,14 @@ impl LesavkaClientApp {
 
             let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
             match cli.stream_camera(Request::new(outbound)).await {
-                Ok(_) => delay = Duration::from_secs(1),          // got a stream → reset
+                Ok(_) => delay = Duration::from_secs(1), // got a stream → reset
                 Err(e) if e.code() == tonic::Code::Unimplemented => {
                     tracing::warn!("📸 server does not support StreamCamera – giving up");
-                    return;                                       // stop the task completely  (#3)
+                    return; // stop the task completely  (#3)
                 }
                 Err(e) => {
                     tracing::warn!("❌📸 connect failed: {e:?}");
-                    delay = next_delay(delay);                    // back-off      (#2)
+                    delay = next_delay(delay); // back-off      (#2)
                 }
             }
             tokio::time::sleep(delay).await;
@@ -357,6 +378,6 @@ impl LesavkaClientApp {
 fn next_delay(cur: std::time::Duration) -> std::time::Duration {
     match cur.as_secs() {
         1..=15 => cur * 2,
-        _      => std::time::Duration::from_secs(30),
+        _ => std::time::Duration::from_secs(30),
     }
 }

@@ -1,20 +1,20 @@
 // client/src/output/video.rs
 
-use std::process::Command;
 use anyhow::Context;
 use gstreamer as gst;
 use gstreamer::prelude::{Cast, ElementExt, GstBinExt, ObjectExt};
 use gstreamer_app as gst_app;
-use gstreamer_video::prelude::VideoOverlayExt;
 use gstreamer_video::VideoOverlay;
+use gstreamer_video::prelude::VideoOverlayExt;
 use lesavka_common::lesavka::VideoPacket;
-use tracing::{error, info, warn, debug};
+use std::process::Command;
+use tracing::{debug, error, info, warn};
 
 use crate::output::{display, layout};
 
 pub struct MonitorWindow {
     _pipeline: gst::Pipeline,
-    src:     gst_app::AppSrc,
+    src: gst_app::AppSrc,
 }
 
 impl MonitorWindow {
@@ -43,9 +43,9 @@ impl MonitorWindow {
             .expect("not a pipeline");
 
         /* -------- placement maths -------------------------------------- */
-        let monitors    = display::enumerate_monitors();
+        let monitors = display::enumerate_monitors();
         let stream_defs = &[("eye-0", 1920, 1080), ("eye-1", 1920, 1080)];
-        let rects       = layout::assign_rectangles(&monitors, stream_defs);
+        let rects = layout::assign_rectangles(&monitors, stream_defs);
 
         // --- AppSrc------------------------------------------------------------
         let src: gst_app::AppSrc = pipeline
@@ -54,10 +54,12 @@ impl MonitorWindow {
             .downcast::<gst_app::AppSrc>()
             .unwrap();
 
-        src.set_caps(Some(&gst::Caps::builder("video/x-h264")
-            .field("stream-format", &"byte-stream")
-            .field("alignment",      &"au")
-            .build()));
+        src.set_caps(Some(
+            &gst::Caps::builder("video/x-h264")
+                .field("stream-format", &"byte-stream")
+                .field("alignment", &"au")
+                .build(),
+        ));
         src.set_format(gst::Format::Time);
 
         /* -------- move/resize overlay ---------------------------------- */
@@ -73,22 +75,25 @@ impl MonitorWindow {
                         "🔲 eye-{id} → render_rectangle({}, {}, {}, {})",
                         r.x, r.y, r.w, r.h
                     );
-        
+
                     // 2. **Compositor-level** placement (Wayland only)
                     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
                         use std::process::{Command, ExitStatus};
                         use std::sync::Arc;
                         use std::thread;
                         use std::time::Duration;
-        
+
                         // A small helper struct so the two branches return the same type
                         struct Placer {
                             name: &'static str,
-                            run:  Arc<dyn Fn(&str) -> std::io::Result<ExitStatus> + Send + Sync>,
+                            run: Arc<dyn Fn(&str) -> std::io::Result<ExitStatus> + Send + Sync>,
                         }
-        
-                        let placer = if Command::new("swaymsg").arg("-t").arg("get_tree")
-                            .output().is_ok()
+
+                        let placer = if Command::new("swaymsg")
+                            .arg("-t")
+                            .arg("get_tree")
+                            .output()
+                            .is_ok()
                         {
                             Placer {
                                 name: "swaymsg",
@@ -114,7 +119,7 @@ impl MonitorWindow {
                                 }),
                             }
                         };
-        
+
                         if placer.name != "noop" {
                             let cmd = match placer.name {
                                 // Criteria string that works for i3-/sway-compatible IPC
@@ -132,7 +137,7 @@ impl MonitorWindow {
 
                             // Retry in a detached thread - avoids blocking GStreamer
                             let placename = placer.name;
-                            let runner    = placer.run.clone();
+                            let runner = placer.run.clone();
                             thread::spawn(move || {
                                 for attempt in 1..=10 {
                                     thread::sleep(Duration::from_millis(300));
@@ -162,12 +167,7 @@ impl MonitorWindow {
                             for attempt in 1..=10 {
                                 std::thread::sleep(std::time::Duration::from_millis(300));
                                 let status = Command::new("wmctrl")
-                                    .args([
-                                        "-r",
-                                        &title,
-                                        "-e",
-                                        &format!("0,{x},{y},{w},{h}"),
-                                    ])
+                                    .args(["-r", &title, "-e", &format!("0,{x},{y},{w},{h}")])
                                     .status();
                                 match status {
                                     Ok(st) if st.success() => {
@@ -186,23 +186,17 @@ impl MonitorWindow {
                 }
             }
         }
-        
+
         {
-            let id  = id;                                   // move into thread
+            let id = id; // move into thread
             let bus = pipeline.bus().expect("no bus");
             std::thread::spawn(move || {
                 use gst::MessageView::*;
                 for msg in bus.iter_timed(gst::ClockTime::NONE) {
                     match msg.view() {
                         StateChanged(s) if s.current() == gst::State::Playing => {
-                            if msg
-                                .src()
-                                .map(|s| s.is::<gst::Pipeline>())
-                                .unwrap_or(false)
-                            {
-                                info!(
-                                    "🎞️  video{id} pipeline ▶️ (sink='glimagesink')"
-                                );
+                            if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
+                                info!("🎞️  video{id} pipeline ▶️ (sink='glimagesink')");
                             }
                         }
                         Error(e) => error!(
@@ -223,16 +217,23 @@ impl MonitorWindow {
 
         pipeline.set_state(gst::State::Playing)?;
 
-        Ok(Self { _pipeline: pipeline, src })
+        Ok(Self {
+            _pipeline: pipeline,
+            src,
+        })
     }
 
     /// Feed one access-unit to the decoder.
     pub fn push_packet(&self, pkt: VideoPacket) {
-        static CNT : std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(0);
+        static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n % 150 == 0 || n < 10 {
-            debug!(eye = pkt.id, bytes = pkt.data.len(), pts = pkt.pts, "⬇️  received video AU");
+            debug!(
+                eye = pkt.id,
+                bytes = pkt.data.len(),
+                pts = pkt.pts,
+                "⬇️  received video AU"
+            );
         }
         let mut buf = gst::Buffer::from_slice(pkt.data);
         buf.get_mut()

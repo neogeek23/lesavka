@@ -1,11 +1,11 @@
 // client/src/output/audio.rs
 
 use anyhow::{Context, Result};
+use gst::MessageView::*;
+use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
-use gst::prelude::*;
-use gst::MessageView::*;
-use tracing::{error, info, warn, debug};
+use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::AudioPacket;
 
@@ -57,13 +57,14 @@ impl AudioOut {
             .expect("no src element")
             .downcast::<gst_app::AppSrc>()
             .expect("src not an AppSrc");
-        
-        src.set_caps(Some(&gst::Caps::builder("audio/mpeg")
-            .field("mpegversion",   &4i32)         // AAC
-            .field("stream-format", &"adts")       // ADTS frames
-            .field("rate",          &48_000i32)    // 48 kHz
-            .field("channels",      &2i32)         // stereo
-            .build()
+
+        src.set_caps(Some(
+            &gst::Caps::builder("audio/mpeg")
+                .field("mpegversion", &4i32) // AAC
+                .field("stream-format", &"adts") // ADTS frames
+                .field("rate", &48_000i32) // 48 kHz
+                .field("channels", &2i32) // stereo
+                .build(),
         ));
         src.set_format(gst::Format::Time);
 
@@ -72,34 +73,40 @@ impl AudioOut {
         std::thread::spawn(move || {
             for msg in bus.iter_timed(gst::ClockTime::NONE) {
                 match msg.view() {
-                    Error(e) => error!("💥 gst error from {:?}: {} ({})",
-                                       msg.src().map(|s| s.path_string()),
-                                       e.error(), e.debug().unwrap_or_default()),
-                    Warning(w) => warn!("⚠️ gst warning from {:?}: {} ({})",
-                                        msg.src().map(|s| s.path_string()),
-                                        w.error(), w.debug().unwrap_or_default()),
-                    Element(e) => debug!("🔎 gst element message: {}", e
-                        .structure()
-                        .map(|s| s.to_string())
-                        .unwrap_or_default()),
+                    Error(e) => error!(
+                        "💥 gst error from {:?}: {} ({})",
+                        msg.src().map(|s| s.path_string()),
+                        e.error(),
+                        e.debug().unwrap_or_default()
+                    ),
+                    Warning(w) => warn!(
+                        "⚠️ gst warning from {:?}: {} ({})",
+                        msg.src().map(|s| s.path_string()),
+                        w.error(),
+                        w.debug().unwrap_or_default()
+                    ),
+                    Element(e) => debug!(
+                        "🔎 gst element message: {}",
+                        e.structure().map(|s| s.to_string()).unwrap_or_default()
+                    ),
                     StateChanged(s) if s.current() == gst::State::Playing => {
-                        if msg
-                            .src()
-                            .map(|s| s.is::<gst::Pipeline>())
-                            .unwrap_or(false)
-                        {
+                        if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
                             info!("🔊 audio pipeline ▶️ (sink='{}')", sink);
                         } else {
-                            debug!("🔊 element {} now ▶️",
-                                    msg.src().map(|s| s.name()).unwrap_or_default());
+                            debug!(
+                                "🔊 element {} now ▶️",
+                                msg.src().map(|s| s.name()).unwrap_or_default()
+                            );
                         }
-                    },
+                    }
                     _ => {}
                 }
             }
         });
 
-        pipeline.set_state(gst::State::Playing).context("starting audio pipeline")?;
+        pipeline
+            .set_state(gst::State::Playing)
+            .context("starting audio pipeline")?;
 
         Ok(Self { pipeline, src })
     }
@@ -131,7 +138,7 @@ fn pick_sink_element() -> Result<String> {
     }
 
     // 2. Query PipeWire for default & running sinks
-    let sinks = list_pw_sinks();                 // Vec<(name,state)>
+    let sinks = list_pw_sinks(); // Vec<(name,state)>
     for (n, st) in &sinks {
         if *st == "RUNNING" {
             info!("🔈 using default RUNNING sink '{}'", n);

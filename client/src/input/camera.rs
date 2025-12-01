@@ -2,15 +2,15 @@
 #![forbid(unsafe_code)]
 
 use anyhow::Context;
+use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
-use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
 
 pub struct CameraCapture {
-    #[allow(dead_code)]  // kept alive to hold PLAYING state
+    #[allow(dead_code)] // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
-    sink:     gst_app::AppSink,
+    sink: gst_app::AppSink,
 }
 
 impl CameraCapture {
@@ -20,8 +20,7 @@ impl CameraCapture {
         // Pick device (prefers V4L2 nodes with capture capability)
         let dev = match device_fragment {
             Some(path) if path.starts_with("/dev/") => path.to_string(),
-            Some(fragment) => Self::find_device(fragment)
-                .unwrap_or_else(|| "/dev/video0".into()),
+            Some(fragment) => Self::find_device(fragment).unwrap_or_else(|| "/dev/video0".into()),
             None => "/dev/video0".into(),
         };
 
@@ -46,7 +45,7 @@ impl CameraCapture {
             _ =>
                 ("video/x-raw,width=1280,height=720",
                 "videoconvert !"),
-        };      
+        };
 
         // let desc = format!(
         //     "v4l2src device={dev} do-timestamp=true ! {raw_caps},width=1280,height=720 ! \
@@ -88,10 +87,14 @@ impl CameraCapture {
 
     pub fn pull(&self) -> Option<VideoPacket> {
         let sample = self.sink.pull_sample().ok()?;
-        let buf    = sample.buffer()?;
-        let map    = buf.map_readable().ok()?;
+        let buf = sample.buffer()?;
+        let map = buf.map_readable().ok()?;
         let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
-        Some(VideoPacket { id: 2, pts, data: map.as_slice().to_vec() })
+        Some(VideoPacket {
+            id: 2,
+            pts,
+            data: map.as_slice().to_vec(),
+        })
     }
 
     /// Fuzzy‑match devices under `/dev/v4l/by-id`, preferring capture nodes
@@ -134,8 +137,7 @@ impl CameraCapture {
             .and_then(|d| d.query_caps().ok())
             .map(|caps| {
                 let bits = caps.capabilities.bits();
-                (bits & V4L2_CAP_VIDEO_CAPTURE != 0)
-                    || (bits & V4L2_CAP_VIDEO_CAPTURE_MPLANE != 0)
+                (bits & V4L2_CAP_VIDEO_CAPTURE != 0) || (bits & V4L2_CAP_VIDEO_CAPTURE_MPLANE != 0)
             })
             .unwrap_or(false)
     }
@@ -151,13 +153,13 @@ impl CameraCapture {
         Self { pipeline, sink }
     }
 
-    #[allow(dead_code)]                       // helper kept for future heuristics
+    #[allow(dead_code)] // helper kept for future heuristics
     fn pick_encoder() -> (&'static str, &'static str) {
         let encoders = &[
-            ("nvh264enc",  "video/x-raw(memory:NVMM),format=NV12"),
-            ("vaapih264enc","video/x-raw,format=NV12"),
-            ("v4l2h264enc", "video/x-raw"),               // RPi, Jetson, etc.
-            ("x264enc",     "video/x-raw"),               // software
+            ("nvh264enc", "video/x-raw(memory:NVMM),format=NV12"),
+            ("vaapih264enc", "video/x-raw,format=NV12"),
+            ("v4l2h264enc", "video/x-raw"), // RPi, Jetson, etc.
+            ("x264enc", "video/x-raw"),     // software
         ];
         for (name, caps) in encoders {
             if gst::ElementFactory::find(name).is_some() {
@@ -170,13 +172,16 @@ impl CameraCapture {
 
     fn choose_encoder() -> (&'static str, &'static str, &'static str) {
         match () {
-            _ if gst::ElementFactory::find("nvh264enc").is_some() =>
-                ("nvh264enc",  "gop-size",        "30"),
-            _ if gst::ElementFactory::find("vaapih264enc").is_some() =>
-                ("vaapih264enc","keyframe-period","30"),
-            _ if gst::ElementFactory::find("v4l2h264enc").is_some() =>
-                ("v4l2h264enc","idrcount",        "30"),
-            _ => ("x264enc",  "key-int-max",     "30"),
+            _ if gst::ElementFactory::find("nvh264enc").is_some() => {
+                ("nvh264enc", "gop-size", "30")
+            }
+            _ if gst::ElementFactory::find("vaapih264enc").is_some() => {
+                ("vaapih264enc", "keyframe-period", "30")
+            }
+            _ if gst::ElementFactory::find("v4l2h264enc").is_some() => {
+                ("v4l2h264enc", "idrcount", "30")
+            }
+            _ => ("x264enc", "key-int-max", "30"),
         }
     }
 }

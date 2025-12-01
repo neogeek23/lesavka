@@ -1,16 +1,16 @@
 // client/src/handshake.rs
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
 use lesavka_common::lesavka::{self as pb, handshake_client::HandshakeClient};
-use tonic::{Code, transport::Endpoint};
+use std::time::Duration;
 use tokio::time::timeout;
+use tonic::{Code, transport::Endpoint};
 use tracing::{info, warn};
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct PeerCaps {
-    pub camera:       bool,
-    pub microphone:   bool,
+    pub camera: bool,
+    pub microphone: bool,
 }
 
 pub async fn negotiate(uri: &str) -> PeerCaps {
@@ -34,7 +34,7 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
     match timeout(Duration::from_secs(5), cli.get_capabilities(pb::Empty {})).await {
         Ok(Ok(rsp)) => {
             let caps = PeerCaps {
-                camera:     rsp.get_ref().camera,
+                camera: rsp.get_ref().camera,
                 microphone: rsp.get_ref().microphone,
             };
             info!(?caps, "🤝 handshake ok");

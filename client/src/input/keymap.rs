@@ -77,46 +77,46 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
         KeyCode::KEY_F10 => Some(0x43),
         KeyCode::KEY_F11 => Some(0x44),
         KeyCode::KEY_F12 => Some(0x45),
-      
+
         // --- Navigation / editing cluster ---------------------------------
-        KeyCode::KEY_SYSRQ        => Some(0x46),   // Print-Screen
-        KeyCode::KEY_SCROLLLOCK   => Some(0x47),
-        KeyCode::KEY_PAUSE        => Some(0x48),
-        KeyCode::KEY_INSERT       => Some(0x49),
-        KeyCode::KEY_HOME         => Some(0x4A),
-        KeyCode::KEY_PAGEUP       => Some(0x4B),
-        KeyCode::KEY_DELETE       => Some(0x4C),
-        KeyCode::KEY_END          => Some(0x4D),
-        KeyCode::KEY_PAGEDOWN     => Some(0x4E),
-        KeyCode::KEY_RIGHT        => Some(0x4F),
-        KeyCode::KEY_LEFT         => Some(0x50),
-        KeyCode::KEY_DOWN         => Some(0x51),
-        KeyCode::KEY_UP           => Some(0x52),
+        KeyCode::KEY_SYSRQ => Some(0x46), // Print-Screen
+        KeyCode::KEY_SCROLLLOCK => Some(0x47),
+        KeyCode::KEY_PAUSE => Some(0x48),
+        KeyCode::KEY_INSERT => Some(0x49),
+        KeyCode::KEY_HOME => Some(0x4A),
+        KeyCode::KEY_PAGEUP => Some(0x4B),
+        KeyCode::KEY_DELETE => Some(0x4C),
+        KeyCode::KEY_END => Some(0x4D),
+        KeyCode::KEY_PAGEDOWN => Some(0x4E),
+        KeyCode::KEY_RIGHT => Some(0x4F),
+        KeyCode::KEY_LEFT => Some(0x50),
+        KeyCode::KEY_DOWN => Some(0x51),
+        KeyCode::KEY_UP => Some(0x52),
 
         // --- Keypad / Num-lock block --------------------------------------
-        KeyCode::KEY_NUMLOCK      => Some(0x53),
-        KeyCode::KEY_KPSLASH      => Some(0x54),
-        KeyCode::KEY_KPASTERISK   => Some(0x55),
-        KeyCode::KEY_KPMINUS      => Some(0x56),
-        KeyCode::KEY_KPPLUS       => Some(0x57),
-        KeyCode::KEY_KPENTER      => Some(0x58),
-        KeyCode::KEY_KP1          => Some(0x59),
-        KeyCode::KEY_KP2          => Some(0x5A),
-        KeyCode::KEY_KP3          => Some(0x5B),
-        KeyCode::KEY_KP4          => Some(0x5C),
-        KeyCode::KEY_KP5          => Some(0x5D),
-        KeyCode::KEY_KP6          => Some(0x5E),
-        KeyCode::KEY_KP7          => Some(0x5F),
-        KeyCode::KEY_KP8          => Some(0x60),
-        KeyCode::KEY_KP9          => Some(0x61),
-        KeyCode::KEY_KP0          => Some(0x62),
-        KeyCode::KEY_KPDOT        => Some(0x63),
-        KeyCode::KEY_KPEQUAL      => Some(0x67),
+        KeyCode::KEY_NUMLOCK => Some(0x53),
+        KeyCode::KEY_KPSLASH => Some(0x54),
+        KeyCode::KEY_KPASTERISK => Some(0x55),
+        KeyCode::KEY_KPMINUS => Some(0x56),
+        KeyCode::KEY_KPPLUS => Some(0x57),
+        KeyCode::KEY_KPENTER => Some(0x58),
+        KeyCode::KEY_KP1 => Some(0x59),
+        KeyCode::KEY_KP2 => Some(0x5A),
+        KeyCode::KEY_KP3 => Some(0x5B),
+        KeyCode::KEY_KP4 => Some(0x5C),
+        KeyCode::KEY_KP5 => Some(0x5D),
+        KeyCode::KEY_KP6 => Some(0x5E),
+        KeyCode::KEY_KP7 => Some(0x5F),
+        KeyCode::KEY_KP8 => Some(0x60),
+        KeyCode::KEY_KP9 => Some(0x61),
+        KeyCode::KEY_KP0 => Some(0x62),
+        KeyCode::KEY_KPDOT => Some(0x63),
+        KeyCode::KEY_KPEQUAL => Some(0x67),
 
         // --- Misc ---------------------------------------------------------
-        KeyCode::KEY_102ND        => Some(0x64),   // “<>” on ISO boards
-        KeyCode::KEY_MENU         => Some(0x65),   // Application / Compose
-        
+        KeyCode::KEY_102ND => Some(0x64), // “<>” on ISO boards
+        KeyCode::KEY_MENU => Some(0x65),  // Application / Compose
+
         // We'll handle modifiers (ctrl, shift, alt, meta) in `is_modifier()`
         _ => None,
     }
@@ -125,13 +125,13 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
 /// If a key is a modifier, return the bit(s) to set in HID byte[0].
 pub fn is_modifier(key: KeyCode) -> Option<u8> {
     match key {
-        KeyCode::KEY_LEFTCTRL  => Some(0x01),
+        KeyCode::KEY_LEFTCTRL => Some(0x01),
         KeyCode::KEY_LEFTSHIFT => Some(0x02),
-        KeyCode::KEY_LEFTALT   => Some(0x04),
-        KeyCode::KEY_LEFTMETA  => Some(0x08),
+        KeyCode::KEY_LEFTALT => Some(0x04),
+        KeyCode::KEY_LEFTMETA => Some(0x08),
         KeyCode::KEY_RIGHTCTRL => Some(0x10),
         KeyCode::KEY_RIGHTSHIFT => Some(0x20),
-        KeyCode::KEY_RIGHTALT  => Some(0x40),
+        KeyCode::KEY_RIGHTALT => Some(0x40),
         KeyCode::KEY_RIGHTMETA => Some(0x80),
         _ => None,
     }
