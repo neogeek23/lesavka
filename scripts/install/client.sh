@@ -6,7 +6,7 @@ ORIG_USER=${SUDO_USER:-$(id -un)}
 
 # 1. packages (Arch)
 sudo pacman -Syq --needed --noconfirm \
-  git rustup protobuf gcc evtest base-devel \
+  git rustup protobuf gcc clang evtest base-devel \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   pipewire pipewire-pulse \
   wmctrl qt6-tools

@@ -157,20 +157,16 @@ fn pick_sink_element() -> Result<String> {
 }
 
 fn list_pw_sinks() -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    if out.is_empty() {
-        // ── PulseAudio / pactl fallback ────────────────────────────────
-        if let Ok(info) = std::process::Command::new("pactl")
-            .args(["info"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        {
-            if let Some(line) = info.lines().find(|l| l.starts_with("Default Sink:")) {
-                let def = line["Default Sink:".len()..].trim();
-                return vec![(def.to_string(), "UNKNOWN".to_string())];
-            }
+    // ── PulseAudio / pactl fallback ────────────────────────────────
+    if let Ok(info) = std::process::Command::new("pactl")
+        .args(["info"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    {
+        if let Some(line) = info.lines().find(|l| l.starts_with("Default Sink:")) {
+            let def = line["Default Sink:".len()..].trim();
+            return vec![(def.to_string(), "UNKNOWN".to_string())];
         }
     }
-
-    out
+    Vec::new()
 }

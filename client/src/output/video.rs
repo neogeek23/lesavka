@@ -1,17 +1,14 @@
 // client/src/output/video.rs
 
 use std::process::Command;
-use std::time::Duration;
-use std::thread;
 use anyhow::Context;
 use gstreamer as gst;
+use gst::glib::{Cast, ObjectExt};
 use gstreamer_app as gst_app;
-use gstreamer_video::{prelude::*, VideoOverlay};
-use gst::prelude::*;
+use gstreamer_video::VideoOverlay;
+use gstreamer_video::prelude::VideoOverlayExtManual;
 use lesavka_common::lesavka::VideoPacket;
 use tracing::{error, info, warn, debug};
-use gstreamer_video as gst_video;
-use gstreamer_video::glib::Type;
 
 use crate::output::{display, layout};
 
@@ -63,7 +60,7 @@ impl MonitorWindow {
         /* -------- move/resize overlay ---------------------------------- */
         if let Some(sink_elem) = pipeline.by_name("sink") {
             // give the native window a predictable title for wmctrl/placement
-            sink_elem.set_property("window-title", &format!("Lesavka-eye-{id}")).ok();
+            let _ = sink_elem.set_property("window-title", &format!("Lesavka-eye-{id}"));
 
             if let Ok(overlay) = sink_elem.dynamic_cast::<VideoOverlay>() {
                 if let Some(r) = rects.get(id as usize) {

@@ -1,13 +1,11 @@
 // client/src/input/camera.rs
 #![forbid(unsafe_code)]
 
-use anyhow::Result;
 use anyhow::Context;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
-use v4l::capability::Capabilities;
 
 pub struct CameraCapture {
     pipeline: gst::Pipeline,
@@ -127,17 +125,18 @@ impl CameraCapture {
     }
 
     fn is_capture(dev: &str) -> bool {
-        match v4l::Device::with_path(dev) {
-            Ok(d) => d
-                .query_caps()
-                .map(|caps| {
-                    let c = caps.capabilities;
-                    c.contains(Capabilities::VIDEO_CAPTURE)
-                        || c.contains(Capabilities::VIDEO_CAPTURE_MPLANE)
-                })
-                .unwrap_or(false),
-            Err(_) => false,
-        }
+        const V4L2_CAP_VIDEO_CAPTURE: u32 = 0x0000_0001;
+        const V4L2_CAP_VIDEO_CAPTURE_MPLANE: u32 = 0x0000_1000;
+
+        v4l::Device::with_path(dev)
+            .ok()
+            .and_then(|d| d.query_caps().ok())
+            .map(|caps| {
+                let bits = caps.capabilities.bits();
+                (bits & V4L2_CAP_VIDEO_CAPTURE != 0)
+                    || (bits & V4L2_CAP_VIDEO_CAPTURE_MPLANE != 0)
+            })
+            .unwrap_or(false)
     }
 
     /// Cheap stub used when the web‑cam is disabled
