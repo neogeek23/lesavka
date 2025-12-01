@@ -145,12 +145,6 @@ impl InputAggregator {
     }
 }
 
-#[derive(Debug)]
-struct Classification {
-    keyboard: Option<()>,
-    mouse: Option<()>,
-}
-
 /// The classification function
 fn classify_device(dev: &Device) -> DeviceKind {
     let evbits = dev.supported_events();

@@ -12,6 +12,7 @@ use shell_escape::unix::escape;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct MicrophoneCapture {
+    #[allow(dead_code)]  // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
     sink:     gst_app::AppSink,
 }

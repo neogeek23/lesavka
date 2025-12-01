@@ -27,8 +27,10 @@ async fn main() -> Result<()> {
     if env::var_os("WAYLAND_DISPLAY").is_some() {
         if let Some(desktop) = env::var_os("XDG_CURRENT_DESKTOP") {
             if desktop.to_string_lossy().to_ascii_lowercase().contains("kde") {
-                env::set_var("GDK_BACKEND", "x11");
-                env::set_var("WINIT_UNIX_BACKEND", "x11");
+                unsafe {
+                    env::set_var("GDK_BACKEND", "x11");
+                    env::set_var("WINIT_UNIX_BACKEND", "x11");
+                }
             }
         }
     }

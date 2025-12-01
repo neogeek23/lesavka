@@ -28,7 +28,9 @@ impl MouseAggregator {
         Self { dev, tx, dev_mode, sending_disabled: false, next_send: Instant::now(), buttons:0, last_buttons:0, dx:0, dy:0, wheel:0 }
     }
 
-    #[inline] fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
+    #[inline]
+    #[allow(dead_code)]
+    fn slog(&self, f: impl FnOnce()) { if self.dev_mode { f() } }
     pub fn set_grab(&mut self, grab: bool) {
         let _ = if grab { self.dev.grab() } else { self.dev.ungrab() };
     }
@@ -108,4 +110,3 @@ impl Drop for MouseAggregator {
         });
     }
 }
-

@@ -8,6 +8,7 @@ use gst::prelude::*;
 use lesavka_common::lesavka::VideoPacket;
 
 pub struct CameraCapture {
+    #[allow(dead_code)]  // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
     sink:     gst_app::AppSink,
 }
