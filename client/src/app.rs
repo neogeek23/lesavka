@@ -52,6 +52,7 @@ impl LesavkaClientApp {
 
     pub async fn run(&mut self) -> Result<()> {
         /*────────── handshake / feature-negotiation ───────────────*/
+        info!(server = %self.server_addr, "🚦 starting handshake");
         let caps = handshake::negotiate(&self.server_addr).await;
         tracing::info!("🤝 server capabilities = {:?}", caps);
 
@@ -70,6 +71,7 @@ impl LesavkaClientApp {
 
         /*────────── input aggregator task (grab after handshake) ─────────────*/
         let mut aggregator = self.aggregator.take().expect("InputAggregator present");
+        info!("⌛ grabbing input devices…");
         aggregator.init()?;           // grab devices now that handshake succeeded
         let agg_task   = tokio::spawn(async move {
             let mut a = aggregator;
