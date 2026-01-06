@@ -94,6 +94,7 @@ mkdir -p "$G"
 echo 0x1d6b >"$G/idVendor"       # Linux Foundation
 echo 0x0104 >"$G/idProduct"      # Multifunction Composite Gadget
 echo 0x0200 >"$G/bcdUSB"
+echo high-speed >"$G/max_speed"
 
 mkdir -p "$G/strings/0x409"
 echo "$(cat /proc/sys/kernel/random/uuid)" >"$G/strings/0x409/serialnumber"
