@@ -10,6 +10,8 @@ use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tracing::{Level, debug, enabled, error, info, trace, warn};
 
 const EYE_ID: [&str; 2] = ["l", "r"];
@@ -80,6 +82,14 @@ impl Drop for VideoStream {
 pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
+
+    let target_fps = env_u32("LESAVKA_EYE_FPS", 25);
+    let frame_interval_us = if target_fps == 0 {
+        0
+    } else {
+        (1_000_000 / target_fps) as u64
+    };
+    let last_sent = Arc::new(AtomicU64::new(0));
 
     let desc = format!(
         "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
@@ -166,6 +176,7 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
         }
     });
 
+    let last_sent_cloned = last_sent.clone();
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -210,6 +221,14 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
                     .saturating_sub(origin)
                     .nseconds()
                     / 1_000;
+
+                if frame_interval_us > 0 {
+                    let last = last_sent_cloned.load(Ordering::Relaxed);
+                    if last != 0 && pts_us.saturating_sub(last) < frame_interval_us {
+                        return Ok(gst::FlowSuccess::Ok);
+                    }
+                    last_sent_cloned.store(pts_us, Ordering::Relaxed);
+                }
 
                 /* -------- ship over gRPC ----- */
                 let data = map.as_slice().to_vec();

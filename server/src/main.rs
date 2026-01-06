@@ -5,6 +5,7 @@
 use anyhow::Context as _;
 use futures_util::{Stream, StreamExt};
 use gstreamer as gst;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc};
@@ -141,7 +142,16 @@ fn pick_uvc_device() -> anyhow::Result<String> {
         return Ok(path);
     }
 
+    let ctrl = UsbGadget::find_controller().ok();
+    if let Some(ctrl) = ctrl.as_deref() {
+        let by_path = format!("/dev/v4l/by-path/platform-{ctrl}-video-index0");
+        if Path::new(&by_path).exists() {
+            return Ok(by_path);
+        }
+    }
+
     // walk /dev/video* via udev and look for an output‑capable node (gadget exposes one)
+    let mut fallback: Option<String> = None;
     if let Ok(mut en) = udev::Enumerator::new() {
         let _ = en.match_subsystem("video4linux");
         if let Ok(devs) = en.scan_devices() {
@@ -150,13 +160,32 @@ fn pick_uvc_device() -> anyhow::Result<String> {
                     .property_value("ID_V4L_CAPABILITIES")
                     .and_then(|v| v.to_str())
                     .unwrap_or_default();
-                if caps.contains(":video_output:") {
-                    if let Some(node) = dev.devnode() {
-                        return Ok(node.to_string_lossy().into_owned());
+                if !caps.contains(":video_output:") {
+                    continue;
+                }
+                let Some(node) = dev.devnode() else { continue };
+                let node = node.to_string_lossy().into_owned();
+                let product = dev
+                    .property_value("ID_V4L_PRODUCT")
+                    .and_then(|v| v.to_str())
+                    .unwrap_or_default();
+                let path = dev
+                    .property_value("ID_PATH")
+                    .and_then(|v| v.to_str())
+                    .unwrap_or_default();
+                if let Some(ctrl) = ctrl.as_deref() {
+                    if product == ctrl || path.contains(ctrl) {
+                        return Ok(node);
                     }
+                }
+                if fallback.is_none() {
+                    fallback = Some(node);
                 }
             }
         }
+    }
+    if let Some(node) = fallback {
+        return Ok(node);
     }
 
     Err(anyhow::anyhow!(
