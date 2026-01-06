@@ -11,6 +11,21 @@ cleanup() { echo "" >"$G/UDC" 2>/dev/null || true; }
 DISABLE_UAC=${LESAVKA_DISABLE_UAC:-}
 DISABLE_UVC=${LESAVKA_DISABLE_UVC:-}
 UVC_FALLBACK=${LESAVKA_UVC_FALLBACK:-1}
+UVC_STREAMING_INTERVAL=${LESAVKA_UVC_STREAMING_INTERVAL:-1}
+UVC_MAXPACKET=${LESAVKA_UVC_MAXPACKET:-1024}
+UVC_MAXBURST=${LESAVKA_UVC_MAXBURST:-1}
+UVC_INTERVAL=${LESAVKA_UVC_INTERVAL:-}
+UVC_WIDTH=${LESAVKA_UVC_WIDTH:-1280}
+UVC_HEIGHT=${LESAVKA_UVC_HEIGHT:-720}
+UVC_FPS=${LESAVKA_UVC_FPS:-30}
+UVC_DISABLE_IRQ=${LESAVKA_UVC_DISABLE_IRQ:-}
+UVC_BULK=${LESAVKA_UVC_BULK:-}
+MAX_SPEED=${LESAVKA_MAX_SPEED:-high-speed}
+
+if [[ -z $UVC_INTERVAL ]]; then
+    UVC_INTERVAL=$((10000000 / UVC_FPS))
+fi
+UVC_FRAME_SIZE=$((UVC_WIDTH * UVC_HEIGHT * 2))
 
 wait_for_enum() {
     local tries=${1:-50}   # 50 x 100ms = 5s
@@ -86,15 +101,19 @@ G=/sys/kernel/config/usb_gadget/lesavka
 if [[ -d $G ]]; then
   echo '' >"$G/UDC" 2>/dev/null || true
   sleep 0.2
-  find "$G/configs" -type l -delete 2>/dev/null || true
-  rm -rf "$G" 2>/dev/null || true
+  # configfs doesn't allow unlinking attribute files; remove links then rmdir.
+  find "$G" -type l -delete 2>/dev/null || true
+  for dir in "$G/functions" "$G/configs" "$G/strings" "$G/os_desc" "$G/webusb"; do
+    [[ -d $dir ]] || continue
+    find "$dir" -mindepth 1 -depth -type d -exec rmdir {} \; 2>/dev/null || true
+  done
 fi
 
 mkdir -p "$G"
 echo 0x1d6b >"$G/idVendor"       # Linux Foundation
 echo 0x0104 >"$G/idProduct"      # Multifunction Composite Gadget
 echo 0x0200 >"$G/bcdUSB"
-echo high-speed >"$G/max_speed"
+echo "$MAX_SPEED" >"$G/max_speed"
 
 mkdir -p "$G/strings/0x409"
 echo "$(cat /proc/sys/kernel/random/uuid)" >"$G/strings/0x409/serialnumber"
@@ -145,6 +164,12 @@ if [[ -z $DISABLE_UVC ]]; then
   # ----------------------- UVC function (usb‑video) ------------------
   mkdir -p "$G/functions/uvc.usb0"
   F="$G/functions/uvc.usb0"
+  echo "$UVC_STREAMING_INTERVAL" >"$F/streaming_interval"
+  echo "$UVC_MAXPACKET" >"$F/streaming_maxpacket"
+  echo "$UVC_MAXBURST" >"$F/streaming_maxburst"
+  if [[ -n $UVC_BULK ]]; then
+    echo 1 >"$F/streaming_bulk" 2>/dev/null || true
+  fi
 
 # ── 1.  FORMAT DESCRIPTOR (uncompressed YUY2, 16 bpp) ──────────────
   mkdir -p "$F/streaming/uncompressed/yuyv"
@@ -153,14 +178,15 @@ if [[ -z $DISABLE_UVC ]]; then
       >"$F/streaming/uncompressed/yuyv/guidFormat"
   echo 16  >"$F/streaming/uncompressed/yuyv/bBitsPerPixel"
 
-# ── 2.  FRAME DESCRIPTOR (720p @ 30 fps) ───────────────────────────
-  mkdir -p "$F/streaming/uncompressed/yuyv/720p"
-  echo 1280    >"$F/streaming/uncompressed/yuyv/720p/wWidth"
-  echo 720     >"$F/streaming/uncompressed/yuyv/720p/wHeight"
-  echo 1843200 >"$F/streaming/uncompressed/yuyv/720p/dwMaxVideoFrameBufferSize"
-  echo 333333  >"$F/streaming/uncompressed/yuyv/720p/dwDefaultFrameInterval"
-  cat <<'EOF' >"$F/streaming/uncompressed/yuyv/720p/dwFrameInterval"
-333333
+# ── 2.  FRAME DESCRIPTOR (480p @ 30 fps) ───────────────────────────
+  mkdir -p "$F/streaming/uncompressed/yuyv/480p"
+  echo "$UVC_WIDTH"  >"$F/streaming/uncompressed/yuyv/480p/wWidth"
+  echo "$UVC_HEIGHT" >"$F/streaming/uncompressed/yuyv/480p/wHeight"
+  echo "$UVC_FRAME_SIZE" >"$F/streaming/uncompressed/yuyv/480p/dwMaxVideoFrameBufferSize"
+  echo "$UVC_INTERVAL" >"$F/streaming/uncompressed/yuyv/480p/dwDefaultFrameInterval"
+  cat <<EOF >"$F/streaming/uncompressed/yuyv/480p/dwFrameInterval"
+${UVC_INTERVAL}
+$((UVC_INTERVAL * 2))
 EOF
 
 # ── 3.  REQUIRED HEADER LINKS (per UVC gadget docs) ────────────────
@@ -186,6 +212,10 @@ EOF
       popd >/dev/null
   done
   set -e
+
+  if [[ -n $UVC_DISABLE_IRQ ]]; then
+    echo 0 >"$F/control/enable_interrupt_ep" 2>/dev/null || true
+  fi
 
 # optional: hide unsupported controls
   echo 0 >"$F/control/terminal/camera/default/bmControls"    2>/dev/null || true

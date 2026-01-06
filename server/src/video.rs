@@ -16,6 +16,13 @@ const EYE_ID: [&str; 2] = ["l", "r"];
 static START: std::sync::OnceLock<gst::ClockTime> = std::sync::OnceLock::new();
 static DEV_MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
+fn env_u32(name: &str, default: u32) -> u32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(default)
+}
+
 fn dev_mode_enabled() -> bool {
     *DEV_MODE
         .get_or_init(|| std::env::var("LESAVKA_DEV_MODE").is_ok())
@@ -271,15 +278,19 @@ impl WebcamSink {
 
         let pipeline = gst::Pipeline::new();
 
+        let width = env_u32("LESAVKA_UVC_WIDTH", 1280) as i32;
+        let height = env_u32("LESAVKA_UVC_HEIGHT", 720) as i32;
+        let fps = env_u32("LESAVKA_UVC_FPS", 30).max(1) as i32;
+
         let caps_h264 = gst::Caps::builder("video/x-h264")
             .field("stream-format", "byte-stream")
             .field("alignment", "au")
             .build();
         let raw_caps = gst::Caps::builder("video/x-raw")
             .field("format", "YUY2")
-            .field("width", 1280i32)
-            .field("height", 720i32)
-            .field("framerate", gst::Fraction::new(30, 1))
+            .field("width", width)
+            .field("height", height)
+            .field("framerate", gst::Fraction::new(fps, 1))
             .build();
 
         let src = gst::ElementFactory::make("appsrc")
@@ -297,6 +308,7 @@ impl WebcamSink {
             .build()
             .with_context(|| format!("building decoder element {decoder_name}"))?;
         let convert = gst::ElementFactory::make("videoconvert").build()?;
+        let scale = gst::ElementFactory::make("videoscale").build()?;
         let caps = gst::ElementFactory::make("capsfilter")
             .property("caps", &raw_caps)
             .build()?;
@@ -311,6 +323,7 @@ impl WebcamSink {
             &h264parse,
             &decoder,
             &convert,
+            &scale,
             &caps,
             &sink,
         ])?;
@@ -319,6 +332,7 @@ impl WebcamSink {
             &h264parse,
             &decoder,
             &convert,
+            &scale,
             &caps,
             &sink,
         ])?;

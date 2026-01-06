@@ -229,11 +229,11 @@ fn parse_args() -> Result<(String, UvcConfig)> {
 
 impl UvcConfig {
     fn from_env() -> Self {
-        let width = env_u32("LESAVKA_UVC_WIDTH", 640);
-        let height = env_u32("LESAVKA_UVC_HEIGHT", 480);
+        let width = env_u32("LESAVKA_UVC_WIDTH", 1280);
+        let height = env_u32("LESAVKA_UVC_HEIGHT", 720);
         let fps = env_u32("LESAVKA_UVC_FPS", 30).max(1);
         let interval = env_u32("LESAVKA_UVC_INTERVAL", 0);
-        let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 3072);
+        let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
         if env::var("LESAVKA_UVC_BULK").is_ok() {
             max_packet = max_packet.min(512);
         } else {
