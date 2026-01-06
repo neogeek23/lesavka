@@ -37,7 +37,7 @@ impl CameraCapture {
         tracing::info!("📸 using encoder element: {enc}");
         let width = env_u32("LESAVKA_CAM_WIDTH", 1280);
         let height = env_u32("LESAVKA_CAM_HEIGHT", 720);
-        let fps = env_u32("LESAVKA_CAM_FPS", 30).max(1);
+        let fps = env_u32("LESAVKA_CAM_FPS", 25).max(1);
         let have_nvvidconv = gst::ElementFactory::find("nvvidconv").is_some();
         let (src_caps, preenc) = match enc {
             // ───────────────────────────────────────────────────────────────────

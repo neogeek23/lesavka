@@ -280,7 +280,7 @@ impl WebcamSink {
 
         let width = env_u32("LESAVKA_UVC_WIDTH", 1280) as i32;
         let height = env_u32("LESAVKA_UVC_HEIGHT", 720) as i32;
-        let fps = env_u32("LESAVKA_UVC_FPS", 30).max(1) as i32;
+        let fps = env_u32("LESAVKA_UVC_FPS", 25).max(1) as i32;
 
         let caps_h264 = gst::Caps::builder("video/x-h264")
             .field("stream-format", "byte-stream")
