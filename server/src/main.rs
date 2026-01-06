@@ -5,9 +5,9 @@
 use anyhow::Context as _;
 use futures_util::{Stream, StreamExt};
 use gstreamer as gst;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc};
+use std::{backtrace::Backtrace, panic, pin::Pin, process::Command, sync::Arc};
 use tokio::{fs::OpenOptions, io::AsyncWriteExt, sync::Mutex};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Server;
@@ -89,6 +89,50 @@ fn next_minute() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(next)
 }
 
+async fn recover_hid_if_needed(
+    err: &std::io::Error,
+    gadget: UsbGadget,
+    kb: Arc<Mutex<tokio::fs::File>>,
+    ms: Arc<Mutex<tokio::fs::File>>,
+    did_cycle: Arc<AtomicBool>,
+) {
+    let code = err.raw_os_error();
+    let should_recover = matches!(code, Some(libc::ENOTCONN) | Some(libc::ESHUTDOWN) | Some(libc::EPIPE));
+    if !should_recover {
+        return;
+    }
+    if did_cycle
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    tokio::spawn(async move {
+        warn!("🔁 HID transport down (errno={code:?}) - cycling gadget");
+        match tokio::task::spawn_blocking(move || gadget.cycle()).await {
+            Ok(Ok(())) => info!("✅ USB gadget cycle complete (auto-recover)"),
+            Ok(Err(e)) => error!("💥 USB gadget cycle failed: {e:#}"),
+            Err(e) => error!("💥 USB gadget cycle task panicked: {e:#}"),
+        }
+
+        if let Err(e) = async {
+            let kb_new = open_with_retry("/dev/hidg0").await?;
+            let ms_new = open_with_retry("/dev/hidg1").await?;
+            *kb.lock().await = kb_new;
+            *ms.lock().await = ms_new;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await
+        {
+            error!("💥 HID reopen failed: {e:#}");
+        }
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        did_cycle.store(false, Ordering::SeqCst);
+    });
+}
+
 /// Pick the UVC gadget video node.
 /// Priority: 1) `LESAVKA_UVC_DEV` override; 2) first `video_output` node.
 /// Returns an error when nothing matches instead of guessing a capture card.
@@ -120,12 +164,22 @@ fn pick_uvc_device() -> anyhow::Result<String> {
     ))
 }
 
+fn spawn_uvc_control(uvc_dev: &str) -> anyhow::Result<std::process::Child> {
+    let bin = std::env::var("LESAVKA_UVC_CTRL_BIN")
+        .unwrap_or_else(|_| "/usr/local/bin/lesavka-uvc".to_string());
+    Command::new(bin)
+        .arg("--device")
+        .arg(uvc_dev)
+        .spawn()
+        .context("spawning lesavka-uvc")
+}
+
 /*──────────────── Handler ───────────────────*/
 struct Handler {
     kb: Arc<Mutex<tokio::fs::File>>,
     ms: Arc<Mutex<tokio::fs::File>>,
     gadget: UsbGadget,
-    did_cycle: AtomicBool,
+    did_cycle: Arc<AtomicBool>,
 }
 
 impl Handler {
@@ -146,7 +200,7 @@ impl Handler {
             kb: Arc::new(Mutex::new(kb)),
             ms: Arc::new(Mutex::new(ms)),
             gadget,
-            did_cycle: AtomicBool::new(false),
+            did_cycle: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -176,12 +230,17 @@ impl Relay for Handler {
     ) -> Result<Response<Self::StreamKeyboardStream>, Status> {
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let kb = self.kb.clone();
+        let ms = self.ms.clone();
+        let gadget = self.gadget.clone();
+        let did_cycle = self.did_cycle.clone();
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 if let Err(e) = kb.lock().await.write_all(&pkt.data).await {
                     warn!("⌨️  write failed: {e} (dropped)");
+                    recover_hid_if_needed(&e, gadget.clone(), kb.clone(), ms.clone(), did_cycle.clone())
+                        .await;
                 }
                 tx.send(Ok(pkt)).await.ok();
             }
@@ -197,12 +256,17 @@ impl Relay for Handler {
     ) -> Result<Response<Self::StreamMouseStream>, Status> {
         let (tx, rx) = tokio::sync::mpsc::channel(1024);
         let ms = self.ms.clone();
+        let kb = self.kb.clone();
+        let gadget = self.gadget.clone();
+        let did_cycle = self.did_cycle.clone();
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 if let Err(e) = ms.lock().await.write_all(&pkt.data).await {
                     warn!("🖱️  write failed: {e} (dropped)");
+                    recover_hid_if_needed(&e, gadget.clone(), kb.clone(), ms.clone(), did_cycle.clone())
+                        .await;
                 }
                 tx.send(Ok(pkt)).await.ok();
             }
@@ -337,6 +401,27 @@ async fn main() -> anyhow::Result<()> {
     }));
 
     let gadget = UsbGadget::new("lesavka");
+    let _uvc_ctrl = if std::env::var("LESAVKA_DISABLE_UVC").is_err() {
+        match pick_uvc_device() {
+            Ok(uvc_dev) => match spawn_uvc_control(&uvc_dev) {
+                Ok(child) => {
+                    info!(%uvc_dev, "📷 UVC control helper started");
+                    Some(child)
+                }
+                Err(e) => {
+                    warn!("⚠️  failed to start lesavka-uvc: {e:#}");
+                    None
+                }
+            },
+            Err(e) => {
+                warn!("⚠️  UVC device not ready: {e:#}");
+                None
+            }
+        }
+    } else {
+        info!("📷 UVC disabled (LESAVKA_DISABLE_UVC set)");
+        None
+    };
     let handler = Handler::new(gadget.clone()).await?;
 
     info!("🌐 lesavka-server listening on 0.0.0.0:50051");
