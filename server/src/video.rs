@@ -300,17 +300,11 @@ impl WebcamSink {
         let width = env_u32("LESAVKA_UVC_WIDTH", 1280) as i32;
         let height = env_u32("LESAVKA_UVC_HEIGHT", 720) as i32;
         let fps = env_u32("LESAVKA_UVC_FPS", 25).max(1) as i32;
-
-        let caps_h264 = gst::Caps::builder("video/x-h264")
-            .field("stream-format", "byte-stream")
-            .field("alignment", "au")
-            .build();
-        let raw_caps = gst::Caps::builder("video/x-raw")
-            .field("format", "YUY2")
-            .field("width", width)
-            .field("height", height)
-            .field("framerate", gst::Fraction::new(fps, 1))
-            .build();
+        let use_mjpeg = std::env::var("LESAVKA_UVC_MJPEG").is_ok()
+            || std::env::var("LESAVKA_UVC_CODEC")
+                .ok()
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg"))
+                .unwrap_or(false);
 
         let src = gst::ElementFactory::make("appsrc")
             .build()?
@@ -318,43 +312,72 @@ impl WebcamSink {
             .expect("appsrc");
         src.set_is_live(true);
         src.set_format(gst::Format::Time);
-        src.set_caps(Some(&caps_h264));
         src.set_property("block", &true);
 
-        let h264parse = gst::ElementFactory::make("h264parse").build()?;
-        let decoder_name = Self::pick_decoder();
-        let decoder = gst::ElementFactory::make(decoder_name)
-            .build()
-            .with_context(|| format!("building decoder element {decoder_name}"))?;
-        let convert = gst::ElementFactory::make("videoconvert").build()?;
-        let scale = gst::ElementFactory::make("videoscale").build()?;
-        let caps = gst::ElementFactory::make("capsfilter")
-            .property("caps", &raw_caps)
-            .build()?;
-        let sink = gst::ElementFactory::make("v4l2sink")
-            .property("device", &uvc_dev)
-            .property("sync", &false)
-            .build()?;
+        if use_mjpeg {
+            let caps_mjpeg = gst::Caps::builder("image/jpeg")
+                .field("width", width)
+                .field("height", height)
+                .field("framerate", gst::Fraction::new(fps, 1))
+                .build();
+            src.set_caps(Some(&caps_mjpeg));
 
-        // Up‑cast to &gst::Element for the collection macros
-        pipeline.add_many(&[
-            src.upcast_ref(),
-            &h264parse,
-            &decoder,
-            &convert,
-            &scale,
-            &caps,
-            &sink,
-        ])?;
-        gst::Element::link_many(&[
-            src.upcast_ref(),
-            &h264parse,
-            &decoder,
-            &convert,
-            &scale,
-            &caps,
-            &sink,
-        ])?;
+            let jpegparse = gst::ElementFactory::make("jpegparse").build()?;
+            let queue = gst::ElementFactory::make("queue").build()?;
+            let sink = gst::ElementFactory::make("v4l2sink")
+                .property("device", &uvc_dev)
+                .property("sync", &false)
+                .build()?;
+
+            pipeline.add_many(&[src.upcast_ref(), &jpegparse, &queue, &sink])?;
+            gst::Element::link_many(&[src.upcast_ref(), &jpegparse, &queue, &sink])?;
+        } else {
+            let caps_h264 = gst::Caps::builder("video/x-h264")
+                .field("stream-format", "byte-stream")
+                .field("alignment", "au")
+                .build();
+            let raw_caps = gst::Caps::builder("video/x-raw")
+                .field("format", "YUY2")
+                .field("width", width)
+                .field("height", height)
+                .field("framerate", gst::Fraction::new(fps, 1))
+                .build();
+            src.set_caps(Some(&caps_h264));
+
+            let h264parse = gst::ElementFactory::make("h264parse").build()?;
+            let decoder_name = Self::pick_decoder();
+            let decoder = gst::ElementFactory::make(decoder_name)
+                .build()
+                .with_context(|| format!("building decoder element {decoder_name}"))?;
+            let convert = gst::ElementFactory::make("videoconvert").build()?;
+            let scale = gst::ElementFactory::make("videoscale").build()?;
+            let caps = gst::ElementFactory::make("capsfilter")
+                .property("caps", &raw_caps)
+                .build()?;
+            let sink = gst::ElementFactory::make("v4l2sink")
+                .property("device", &uvc_dev)
+                .property("sync", &false)
+                .build()?;
+
+            pipeline.add_many(&[
+                src.upcast_ref(),
+                &h264parse,
+                &decoder,
+                &convert,
+                &scale,
+                &caps,
+                &sink,
+            ])?;
+            gst::Element::link_many(&[
+                src.upcast_ref(),
+                &h264parse,
+                &decoder,
+                &convert,
+                &scale,
+                &caps,
+                &sink,
+            ])?;
+        }
         pipeline.set_state(gst::State::Playing)?;
 
         Ok(Self {

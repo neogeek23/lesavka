@@ -20,12 +20,16 @@ UVC_HEIGHT=${LESAVKA_UVC_HEIGHT:-720}
 UVC_FPS=${LESAVKA_UVC_FPS:-25}
 UVC_DISABLE_IRQ=${LESAVKA_UVC_DISABLE_IRQ:-}
 UVC_BULK=${LESAVKA_UVC_BULK:-}
+UVC_CODEC=${LESAVKA_UVC_CODEC:-yuyv}
+if [[ -n ${LESAVKA_UVC_MJPEG:-} ]]; then
+    UVC_CODEC=mjpeg
+fi
 MAX_SPEED=${LESAVKA_MAX_SPEED:-high-speed}
 
 if [[ -z $UVC_INTERVAL ]]; then
     UVC_INTERVAL=$((10000000 / UVC_FPS))
 fi
-UVC_FRAME_SIZE=$((UVC_WIDTH * UVC_HEIGHT * 2))
+UVC_FRAME_SIZE=${LESAVKA_UVC_FRAME_SIZE:-$((UVC_WIDTH * UVC_HEIGHT * 2))}
 
 wait_for_enum() {
     local tries=${1:-50}   # 50 x 100ms = 5s
@@ -171,28 +175,55 @@ if [[ -z $DISABLE_UVC ]]; then
     echo 1 >"$F/streaming_bulk" 2>/dev/null || true
   fi
 
-# ── 1.  FORMAT DESCRIPTOR (uncompressed YUY2, 16 bpp) ──────────────
-  mkdir -p "$F/streaming/uncompressed/yuyv"
-# GUID = {59555932-0000-0010-8000-00aa00389b71} (“YUY2”) little-endian
-  printf '\x59\x55\x59\x32\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71' \
-      >"$F/streaming/uncompressed/yuyv/guidFormat"
-  echo 16  >"$F/streaming/uncompressed/yuyv/bBitsPerPixel"
+# ── 1.  FORMAT DESCRIPTOR ──────────────────────────────────────────
+  if [[ "$UVC_CODEC" == "mjpeg" ]]; then
+    mkdir -p "$F/streaming/mjpeg/m"
+    echo 1 >"$F/streaming/mjpeg/m/bFormatIndex"
+    echo 1 >"$F/streaming/mjpeg/m/bDefaultFrameIndex"
+    echo 0 >"$F/streaming/mjpeg/m/bAspectRatioX"
+    echo 0 >"$F/streaming/mjpeg/m/bAspectRatioY"
+    echo 0 >"$F/streaming/mjpeg/m/bmInterlaceFlags"
+    echo 0 >"$F/streaming/mjpeg/m/bmFlags"
+    echo 0 >"$F/streaming/mjpeg/m/bmaControls"
 
-# ── 2.  FRAME DESCRIPTOR (480p @ 30 fps) ───────────────────────────
-  mkdir -p "$F/streaming/uncompressed/yuyv/480p"
-  echo "$UVC_WIDTH"  >"$F/streaming/uncompressed/yuyv/480p/wWidth"
-  echo "$UVC_HEIGHT" >"$F/streaming/uncompressed/yuyv/480p/wHeight"
-  echo "$UVC_FRAME_SIZE" >"$F/streaming/uncompressed/yuyv/480p/dwMaxVideoFrameBufferSize"
-  echo "$UVC_INTERVAL" >"$F/streaming/uncompressed/yuyv/480p/dwDefaultFrameInterval"
-  cat <<EOF >"$F/streaming/uncompressed/yuyv/480p/dwFrameInterval"
+    mkdir -p "$F/streaming/mjpeg/m/720p"
+    echo 1 >"$F/streaming/mjpeg/m/720p/bFrameIndex"
+    echo 0 >"$F/streaming/mjpeg/m/720p/bmCapabilities"
+    echo "$UVC_WIDTH"  >"$F/streaming/mjpeg/m/720p/wWidth"
+    echo "$UVC_HEIGHT" >"$F/streaming/mjpeg/m/720p/wHeight"
+    echo "$UVC_FRAME_SIZE" >"$F/streaming/mjpeg/m/720p/dwMaxVideoFrameBufferSize"
+    echo "$UVC_INTERVAL" >"$F/streaming/mjpeg/m/720p/dwDefaultFrameInterval"
+    cat <<EOF >"$F/streaming/mjpeg/m/720p/dwFrameInterval"
 ${UVC_INTERVAL}
 $((UVC_INTERVAL * 2))
 EOF
+  else
+    # uncompressed YUY2, 16 bpp
+    mkdir -p "$F/streaming/uncompressed/yuyv"
+    # GUID = {59555932-0000-0010-8000-00aa00389b71} (“YUY2”) little-endian
+    printf '\x59\x55\x59\x32\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71' \
+        >"$F/streaming/uncompressed/yuyv/guidFormat"
+    echo 16  >"$F/streaming/uncompressed/yuyv/bBitsPerPixel"
+
+    mkdir -p "$F/streaming/uncompressed/yuyv/480p"
+    echo "$UVC_WIDTH"  >"$F/streaming/uncompressed/yuyv/480p/wWidth"
+    echo "$UVC_HEIGHT" >"$F/streaming/uncompressed/yuyv/480p/wHeight"
+    echo "$UVC_FRAME_SIZE" >"$F/streaming/uncompressed/yuyv/480p/dwMaxVideoFrameBufferSize"
+    echo "$UVC_INTERVAL" >"$F/streaming/uncompressed/yuyv/480p/dwDefaultFrameInterval"
+    cat <<EOF >"$F/streaming/uncompressed/yuyv/480p/dwFrameInterval"
+${UVC_INTERVAL}
+$((UVC_INTERVAL * 2))
+EOF
+  fi
 
 # ── 3.  REQUIRED HEADER LINKS (per UVC gadget docs) ────────────────
   mkdir -p "$F/streaming/header/h"
   pushd "$F/streaming/header/h" >/dev/null
-  ln -s ../../uncompressed/yuyv yuyv
+  if [[ "$UVC_CODEC" == "mjpeg" ]]; then
+      ln -s ../../mjpeg/m mjpeg
+  else
+      ln -s ../../uncompressed/yuyv yuyv
+  fi
   popd >/dev/null
 
   for s in fs hs ss; do

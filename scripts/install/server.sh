@@ -150,6 +150,7 @@ Type=oneshot
 ExecStart=/usr/local/bin/lesavka-core.sh
 RemainAfterExit=yes
 Environment=LESAVKA_UVC_FALLBACK=0
+Environment=LESAVKA_UVC_CODEC=mjpeg
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_MODULE
 AmbientCapabilities=CAP_SYS_MODULE
 MountFlags=slave
@@ -170,6 +171,7 @@ Restart=always
 Environment=RUST_LOG=lesavka_server=info,lesavka_server::audio=info,lesavka_server::video=debug,lesavka_server::gadget=info
 Environment=RUST_BACKTRACE=1
 Environment=GST_DEBUG="*:2,alsasink:6,alsasrc:6"
+Environment=LESAVKA_UVC_CODEC=mjpeg
 Restart=always
 RestartSec=5
 StandardError=append:/tmp/lesavka-server.stderr

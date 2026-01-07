@@ -88,6 +88,7 @@ struct UvcConfig {
     fps: u32,
     interval: u32,
     max_packet: u32,
+    frame_size: u32,
 }
 
 struct UvcState {
@@ -251,6 +252,7 @@ impl UvcConfig {
         let fps = env_u32("LESAVKA_UVC_FPS", 25).max(1);
         let interval = env_u32("LESAVKA_UVC_INTERVAL", 0);
         let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
+        let frame_size = env_u32("LESAVKA_UVC_FRAME_SIZE", width * height * 2);
         if env::var("LESAVKA_UVC_BULK").is_ok() {
             max_packet = max_packet.min(512);
         } else {
@@ -269,6 +271,7 @@ impl UvcConfig {
             fps,
             interval,
             max_packet,
+            frame_size,
         }
     }
 }
@@ -626,7 +629,6 @@ fn send_stall(fd: i32, req: libc::c_ulong) -> Result<()> {
 
 fn build_streaming_control(cfg: &UvcConfig, ctrl_len: usize) -> [u8; STREAM_CTRL_SIZE_MAX] {
     let mut buf = [0u8; STREAM_CTRL_SIZE_MAX];
-    let frame_size = cfg.width * cfg.height * 2;
 
     write_le16(&mut buf[0..2], 1); // bmHint: dwFrameInterval
     buf[2] = 1; // bFormatIndex
@@ -637,7 +639,7 @@ fn build_streaming_control(cfg: &UvcConfig, ctrl_len: usize) -> [u8; STREAM_CTRL
     write_le16(&mut buf[12..14], 0);
     write_le16(&mut buf[14..16], 0);
     write_le16(&mut buf[16..18], 0);
-    write_le32(&mut buf[18..22], frame_size);
+    write_le32(&mut buf[18..22], cfg.frame_size);
     write_le32(&mut buf[22..26], cfg.max_packet);
     if ctrl_len >= STREAM_CTRL_SIZE_15 {
         write_le32(&mut buf[26..30], 48_000_000);

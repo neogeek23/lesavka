@@ -31,20 +31,28 @@ impl CameraCapture {
             None => "/dev/video0".into(),
         };
 
-        let use_mjpg = std::env::var("LESAVKA_CAM_MJPG").is_ok()
+        let use_mjpg_source = std::env::var("LESAVKA_CAM_MJPG").is_ok()
             || std::env::var("LESAVKA_CAM_FORMAT")
                 .ok()
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpg" | "mjpeg" | "jpeg"))
                 .unwrap_or(false);
-        let (enc, kf_prop, kf_val) = if use_mjpg {
+        let output_mjpeg = std::env::var("LESAVKA_CAM_CODEC")
+            .ok()
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg"))
+            .unwrap_or(false);
+        let (enc, kf_prop, kf_val) = if use_mjpg_source && !output_mjpeg {
             ("x264enc", "key-int-max", "30")
         } else {
             Self::choose_encoder()
         };
-        if use_mjpg {
+        if use_mjpg_source && !output_mjpeg {
             tracing::info!("📸 using MJPG source with software encode");
         }
-        tracing::info!("📸 using encoder element: {enc}");
+        if output_mjpeg {
+            tracing::info!("📸 outputting MJPEG frames for UVC");
+        } else {
+            tracing::info!("📸 using encoder element: {enc}");
+        }
         let width = env_u32("LESAVKA_CAM_WIDTH", 1280);
         let height = env_u32("LESAVKA_CAM_HEIGHT", 720);
         let fps = env_u32("LESAVKA_CAM_FPS", 25).max(1);
@@ -82,7 +90,24 @@ impl CameraCapture {
         //  * nvh264enc needs NVMM memory caps;
         //  * vaapih264enc wants system-memory caps;
         //  * x264enc needs the usual raw caps.
-        let desc = if use_mjpg {
+        let desc = if output_mjpeg {
+            if use_mjpg_source {
+                format!(
+                    "v4l2src device={dev} do-timestamp=true ! \
+                     image/jpeg,width={width},height={height} ! \
+                     queue max-size-buffers=30 leaky=downstream ! \
+                     appsink name=asink emit-signals=true max-buffers=60 drop=true"
+                )
+            } else {
+                format!(
+                    "v4l2src device={dev} do-timestamp=true ! \
+                     video/x-raw,width={width},height={height},framerate={fps}/1 ! \
+                     videoconvert ! jpegenc ! \
+                     queue max-size-buffers=30 leaky=downstream ! \
+                     appsink name=asink emit-signals=true max-buffers=60 drop=true"
+                )
+            }
+        } else if use_mjpg_source {
             format!(
                 "v4l2src device={dev} do-timestamp=true ! \
                  image/jpeg,width={width},height={height} ! \
