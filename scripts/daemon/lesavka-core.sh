@@ -178,13 +178,8 @@ if [[ -z $DISABLE_UVC ]]; then
 # ── 1.  FORMAT DESCRIPTOR ──────────────────────────────────────────
   if [[ "$UVC_CODEC" == "mjpeg" ]]; then
     mkdir -p "$F/streaming/mjpeg/m"
-    echo 1 >"$F/streaming/mjpeg/m/bFormatIndex"
-    echo 1 >"$F/streaming/mjpeg/m/bDefaultFrameIndex"
-    echo 0 >"$F/streaming/mjpeg/m/bAspectRatioX"
-    echo 0 >"$F/streaming/mjpeg/m/bAspectRatioY"
-    echo 0 >"$F/streaming/mjpeg/m/bmInterlaceFlags"
-    echo 0 >"$F/streaming/mjpeg/m/bmFlags"
-    echo 0 >"$F/streaming/mjpeg/m/bmaControls"
+    echo 1 >"$F/streaming/mjpeg/m/bDefaultFrameIndex" 2>/dev/null || true
+    echo 0 >"$F/streaming/mjpeg/m/bmaControls" 2>/dev/null || true
 
     mkdir -p "$F/streaming/mjpeg/m/720p"
     echo 1 >"$F/streaming/mjpeg/m/720p/bFrameIndex"
