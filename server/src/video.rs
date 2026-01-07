@@ -395,7 +395,9 @@ impl WebcamSink {
         buf.get_mut()
             .unwrap()
             .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
-        let _ = self.appsrc.push_buffer(buf);
+        if let Err(err) = self.appsrc.push_buffer(buf) {
+            tracing::warn!(target:"lesavka_server::video", %err, "📸⚠️  appsrc push failed");
+        }
     }
 
     fn pick_decoder() -> &'static str {
