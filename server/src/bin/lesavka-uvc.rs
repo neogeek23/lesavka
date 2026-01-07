@@ -378,15 +378,18 @@ fn handle_setup(
     }
     let interface = map_interface(interface_raw, selector, interfaces, debug);
 
-        if !is_in && req.b_request == UVC_SET_CUR {
-            if interface != interfaces.streaming {
-                let _ = send_stall(fd, uvc_send_response);
-                return;
-            }
-            *pending = Some(PendingRequest { interface, selector });
-            if debug {
-                eprintln!(
-                    "[lesavka-uvc] SET_CUR queued len={} iface={} sel={}",
+    if !is_in && req.b_request == UVC_SET_CUR {
+        if interface != interfaces.streaming {
+            let _ = send_stall(fd, uvc_send_response);
+            return;
+        }
+        *pending = Some(PendingRequest { interface, selector });
+        let len = req.w_length as usize;
+        let payload = vec![0u8; len.min(UVC_DATA_SIZE)];
+        let _ = send_response(fd, uvc_send_response, &payload);
+        if debug {
+            eprintln!(
+                "[lesavka-uvc] SET_CUR queued len={} iface={} sel={}",
                 req.w_length, interface, selector
             );
         }
