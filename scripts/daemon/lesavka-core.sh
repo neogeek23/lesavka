@@ -182,7 +182,6 @@ if [[ -z $DISABLE_UVC ]]; then
     echo 0 >"$F/streaming/mjpeg/m/bmaControls" 2>/dev/null || true
 
     mkdir -p "$F/streaming/mjpeg/m/720p"
-    echo 1 >"$F/streaming/mjpeg/m/720p/bFrameIndex"
     echo 0 >"$F/streaming/mjpeg/m/720p/bmCapabilities"
     echo "$UVC_WIDTH"  >"$F/streaming/mjpeg/m/720p/wWidth"
     echo "$UVC_HEIGHT" >"$F/streaming/mjpeg/m/720p/wHeight"
