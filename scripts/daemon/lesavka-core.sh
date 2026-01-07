@@ -64,7 +64,7 @@ modprobe uvcvideo || { echo "uvcvideo not in kernel; abort" >&2; exit 1; }
 
 udevadm control --reload
 udevadm trigger --subsystem-match=video4linux
-udevadm settle
+udevadm settle --timeout=5 || log "⚠️  udevadm settle timed out"
 
 #──────────────────────────────────────────────────
 # 2.  Wait for UDC device to appear (max 10 s)
