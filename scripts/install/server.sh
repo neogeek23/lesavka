@@ -137,6 +137,7 @@ echo "==> 5. Install binaries"
 sudo install -Dm755 "$SRC_DIR/server/target/release/lesavka-server" /usr/local/bin/lesavka-server
 sudo install -Dm755 "$SRC_DIR/server/target/release/lesavka-uvc"    /usr/local/bin/lesavka-uvc
 sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-core.sh"       /usr/local/bin/lesavka-core.sh
+sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-uvc.sh"        /usr/local/bin/lesavka-uvc.sh
 
 echo "==> 6a. Systemd units - lesavka-core"
 cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-core.service >/dev/null
@@ -178,6 +179,7 @@ Environment=RUST_LOG=lesavka_server=info,lesavka_server::audio=info,lesavka_serv
 Environment=RUST_BACKTRACE=1
 Environment=GST_DEBUG="*:2,alsasink:6,alsasrc:6"
 Environment=LESAVKA_UVC_CODEC=mjpeg
+Environment=LESAVKA_UVC_EXTERNAL=1
 Restart=always
 RestartSec=5
 StandardError=append:/tmp/lesavka-server.stderr
@@ -193,6 +195,29 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now lesavka-core
 sudo systemctl restart lesavka-core
 echo "✅  lesavka-core installed and restarted..."
+
+cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-uvc.service >/dev/null
+[Unit]
+Description=lesavka UVC control helper
+After=lesavka-core.service
+Requires=lesavka-core.service
+
+[Service]
+ExecStart=/usr/local/bin/lesavka-uvc.sh
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardError=append:/tmp/lesavka-uvc.stderr
+User=root
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+sudo systemctl enable --now lesavka-uvc
+sudo systemctl restart lesavka-uvc
+echo "✅  lesavka-uvc installed and restarted..."
 
 sudo systemctl enable --now lesavka-server
 sudo systemctl restart lesavka-server

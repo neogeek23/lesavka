@@ -476,8 +476,12 @@ async fn main() -> anyhow::Result<()> {
 
     let gadget = UsbGadget::new("lesavka");
     if std::env::var("LESAVKA_DISABLE_UVC").is_err() {
-        let bin = uvc_ctrl_bin();
-        tokio::spawn(supervise_uvc_control(bin));
+        if std::env::var("LESAVKA_UVC_EXTERNAL").is_ok() {
+            info!("📷 UVC control helper external; not spawning");
+        } else {
+            let bin = uvc_ctrl_bin();
+            tokio::spawn(supervise_uvc_control(bin));
+        }
     } else {
         info!("📷 UVC disabled (LESAVKA_DISABLE_UVC set)");
     }
