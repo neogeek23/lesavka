@@ -201,14 +201,14 @@ cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-uvc.service >/dev/null
 Description=lesavka UVC control helper
 After=lesavka-core.service
 Requires=lesavka-core.service
+RefuseManualStop=yes
 
 [Service]
 ExecStart=/usr/local/bin/lesavka-uvc.sh
 Restart=always
 RestartSec=2
 KillSignal=SIGTERM
-KillMode=none
-RefuseManualStop=yes
+KillMode=process
 TimeoutStopSec=10
 StandardError=append:/tmp/lesavka-uvc.stderr
 User=root
