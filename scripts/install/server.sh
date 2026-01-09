@@ -5,6 +5,25 @@ ORIG_USER=${SUDO_USER:-$(id -un)}
 
 REF=${LESAVKA_REF:-master}        # fallback
 
+udc_state() {
+  local udc=""
+  udc=$(ls /sys/class/udc 2>/dev/null | head -n1 || true)
+  if [[ -z $udc ]]; then
+    echo "unknown"
+    return 0
+  fi
+  cat "/sys/class/udc/$udc/state" 2>/dev/null || echo "unknown"
+}
+
+is_attached_state() {
+  case "$1" in
+    configured|addressed|default|suspended|unknown)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
 while [[ $# -gt 0 ]]; do
   case $1 in
     -r|--ref) REF="$2"; shift 2 ;;
@@ -192,9 +211,16 @@ UNIT
 echo "==> 6c. Systemd units - initialization"
 sudo truncate -s 0 /tmp/lesavka-server.log
 sudo systemctl daemon-reload
-sudo systemctl enable --now lesavka-core
-sudo systemctl restart lesavka-core
-echo "✅  lesavka-core installed and restarted..."
+sudo systemctl enable lesavka-core lesavka-uvc lesavka-server
+
+UDC_STATE=$(udc_state)
+if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || ! is_attached_state "$UDC_STATE"; then
+  sudo systemctl restart lesavka-core
+  echo "✅  lesavka-core installed and restarted..."
+else
+  echo "⚠️  UDC state is '$UDC_STATE' - skipping lesavka-core restart."
+  echo "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
+fi
 
 cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-uvc.service >/dev/null
 [Unit]
@@ -217,10 +243,12 @@ User=root
 WantedBy=multi-user.target
 UNIT
 
-sudo systemctl enable --now lesavka-uvc
-sudo systemctl restart lesavka-uvc
-echo "✅  lesavka-uvc installed and restarted..."
+if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || ! is_attached_state "$UDC_STATE"; then
+  sudo systemctl restart lesavka-uvc
+  echo "✅  lesavka-uvc installed and restarted..."
+else
+  echo "⚠️  UDC state is '$UDC_STATE' - skipping lesavka-uvc restart."
+fi
 
-sudo systemctl enable --now lesavka-server
 sudo systemctl restart lesavka-server
 echo "✅  lesavka-server installed and restarted..."

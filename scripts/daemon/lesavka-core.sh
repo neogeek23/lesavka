@@ -22,6 +22,15 @@ udc_state() {
     cat "/sys/class/udc/$udc/state" 2>/dev/null || echo "unknown"
 }
 
+is_attached_state() {
+    case "$1" in
+        configured|addressed|default|suspended)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 detach_gadget() {
     local udc=""
     udc="$(find_udc)"
@@ -176,6 +185,14 @@ fi
 
 [[ -n $UDC ]] || { log "❌ UDC not present after manual bind"; exit 1; }
 log "✅ UDC detected: $UDC"
+
+# Guard against lockups: don't reset gadget while host is attached unless forced.
+UDC_STATE="$(udc_state "$UDC")"
+if [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]] && is_attached_state "$UDC_STATE"; then
+    log "🔒 UDC state is '$UDC_STATE' - refusing gadget reset while host attached."
+    log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
+    exit 0
+fi
 
 #──────────────────────────────────────────────────
 # 3.  (Re‑)create gadget

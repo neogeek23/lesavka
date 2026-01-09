@@ -1,6 +1,7 @@
 // server/src/gadget.rs
 use anyhow::{Context, Result};
 use std::{
+    env,
     fs::{self, OpenOptions},
     io::Write,
     path::Path,
@@ -115,6 +116,31 @@ impl UsbGadget {
         let ctrl = Self::find_controller().or_else(|_| {
             Self::probe_platform_udc()?.ok_or_else(|| anyhow::anyhow!("no UDC present"))
         })?;
+        let force_cycle = env::var("LESAVKA_GADGET_FORCE_CYCLE").is_ok();
+        match Self::state(&ctrl) {
+            Ok(state)
+                if !force_cycle
+                    && matches!(state.as_str(), "configured" | "addressed" | "default" | "suspended") =>
+            {
+                warn!(
+                    "🔒 refusing gadget cycle while host attached (state={state}); set LESAVKA_GADGET_FORCE_CYCLE=1 to override"
+                );
+                return Ok(());
+            }
+            Ok(state) if !force_cycle && state == "unknown" => {
+                warn!(
+                    "🔒 refusing gadget cycle with unknown UDC state; set LESAVKA_GADGET_FORCE_CYCLE=1 to override"
+                );
+                return Ok(());
+            }
+            Err(_) if !force_cycle => {
+                warn!(
+                    "🔒 refusing gadget cycle without UDC state; set LESAVKA_GADGET_FORCE_CYCLE=1 to override"
+                );
+                return Ok(());
+            }
+            _ => {}
+        }
 
         /* 1 - detach gadget */
         info!("🔌 detaching gadget from {ctrl}");

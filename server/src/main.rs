@@ -1,4 +1,4 @@
-//! lesavka-server - **auto-cycle disabled**
+//! lesavka-server - gadget cycle guarded by env
 // server/src/main.rs
 #![forbid(unsafe_code)]
 
@@ -26,8 +26,6 @@ use lesavka_common::lesavka::{
 use lesavka_server::{audio, gadget::UsbGadget, handshake::HandshakeSvc, video};
 
 /*──────────────── constants ────────────────*/
-/// **false** = never reset automatically.  
-const AUTO_CYCLE: bool = false;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 
@@ -90,6 +88,10 @@ fn next_minute() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(next)
 }
 
+fn allow_gadget_cycle() -> bool {
+    std::env::var("LESAVKA_ALLOW_GADGET_CYCLE").is_ok()
+}
+
 async fn recover_hid_if_needed(
     err: &std::io::Error,
     gadget: UsbGadget,
@@ -109,12 +111,19 @@ async fn recover_hid_if_needed(
         return;
     }
 
+    let allow_cycle = allow_gadget_cycle();
     tokio::spawn(async move {
-        warn!("🔁 HID transport down (errno={code:?}) - cycling gadget");
-        match tokio::task::spawn_blocking(move || gadget.cycle()).await {
-            Ok(Ok(())) => info!("✅ USB gadget cycle complete (auto-recover)"),
-            Ok(Err(e)) => error!("💥 USB gadget cycle failed: {e:#}"),
-            Err(e) => error!("💥 USB gadget cycle task panicked: {e:#}"),
+        if allow_cycle {
+            warn!("🔁 HID transport down (errno={code:?}) - cycling gadget");
+            match tokio::task::spawn_blocking(move || gadget.cycle()).await {
+                Ok(Ok(())) => info!("✅ USB gadget cycle complete (auto-recover)"),
+                Ok(Err(e)) => error!("💥 USB gadget cycle failed: {e:#}"),
+                Err(e) => error!("💥 USB gadget cycle task panicked: {e:#}"),
+            }
+        } else {
+            warn!(
+                "🔒 HID transport down (errno={code:?}) - gadget cycle disabled; set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable"
+            );
         }
 
         if let Err(e) = async {
@@ -258,11 +267,11 @@ struct Handler {
 
 impl Handler {
     async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
-        if AUTO_CYCLE {
+        if allow_gadget_cycle() {
             info!("🛠️  Initial USB reset…");
             let _ = gadget.cycle(); // ignore failure - may boot without host
         } else {
-            info!("🛠️  AUTO_CYCLE disabled - no initial reset");
+            info!("🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)");
         }
 
         info!("🛠️  opening HID endpoints …");
