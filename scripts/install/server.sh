@@ -157,6 +157,8 @@ sudo install -Dm755 "$SRC_DIR/server/target/release/lesavka-server" /usr/local/b
 sudo install -Dm755 "$SRC_DIR/server/target/release/lesavka-uvc"    /usr/local/bin/lesavka-uvc
 sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-core.sh"       /usr/local/bin/lesavka-core.sh
 sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-uvc.sh"        /usr/local/bin/lesavka-uvc.sh
+sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-watchdog.sh"   /usr/local/bin/lesavka-watchdog.sh
+sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-hw-watchdog.py" /usr/local/bin/lesavka-hw-watchdog.py
 
 echo "==> 6a. Systemd units - lesavka-core"
 cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-core.service >/dev/null
@@ -242,6 +244,57 @@ User=root
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+echo "==> 6d. Systemd units - watchdogs"
+cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-watchdog.service >/dev/null
+[Unit]
+Description=Lesavka reboot watchdog
+ConditionPathExists=!/etc/lesavka/no-reboot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lesavka-watchdog.sh
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-watchdog.timer >/dev/null
+[Unit]
+Description=Lesavka reboot watchdog timer
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-hw-watchdog.service >/dev/null
+[Unit]
+Description=Lesavka hardware watchdog
+ConditionPathExists=/dev/watchdog
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/lesavka-hw-watchdog.py
+Restart=always
+RestartSec=2
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+sudo install -d /etc/lesavka
+sudo touch /etc/lesavka/watchdog.touch
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now lesavka-hw-watchdog
+sudo systemctl enable --now lesavka-watchdog.timer
 
 if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || ! is_attached_state "$UDC_STATE"; then
   sudo systemctl restart lesavka-uvc

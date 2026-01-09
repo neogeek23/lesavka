@@ -1,0 +1,10 @@
+[Unit]
+Description=Lesavka reboot watchdog
+ConditionPathExists=!/etc/lesavka/no-reboot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lesavka-watchdog.sh
+
+[Install]
+WantedBy=multi-user.target
