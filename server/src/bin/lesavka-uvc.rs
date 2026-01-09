@@ -524,9 +524,9 @@ fn handle_data(
                     payload
                 );
             }
+            // ACK commit after we've processed the payload.
+            let _ = send_response(fd, uvc_send_response, &[]);
         }
-        // ACK the OUT transfer after we've processed the payload.
-        let _ = send_response(fd, uvc_send_response, &[]);
     }
 }
 
