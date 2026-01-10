@@ -295,6 +295,11 @@ impl UvcConfig {
                     cap.non_periodic_dw
                 );
             }
+        } else {
+            eprintln!(
+                "[lesavka-uvc] payload cap unavailable; using max_packet {}",
+                max_packet
+            );
         }
         if env::var("LESAVKA_UVC_BULK").is_ok() {
             max_packet = max_packet.min(512);

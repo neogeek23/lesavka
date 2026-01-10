@@ -133,14 +133,14 @@ uvc_fifo_min() {
 
 uvc_fifo_min_debugfs() {
     local path="$1"
-    awk -F': ' '/^g_tx_fifo_size\\[/{print $2}' "$path" 2>/dev/null | awk '
+    awk -F': ' '/^g_tx_fifo_size\[/{print $2}' "$path" 2>/dev/null | awk '
         $1 > 0 { if (min == "" || $1 < min) min = $1 }
-        END { if (min != "") print min }'
+        END { if (min != "") print min }' || true
 }
 
 uvc_fifo_np_debugfs() {
     local path="$1"
-    awk -F': ' '/^g_np_tx_fifo_size/{print $2; exit}' "$path" 2>/dev/null
+    awk -F': ' '/^g_np_tx_fifo_size/{print $2; exit}' "$path" 2>/dev/null || true
 }
 
 compute_uvc_payload_cap() {
