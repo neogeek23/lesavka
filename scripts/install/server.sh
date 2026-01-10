@@ -149,7 +149,14 @@ else
   sudo -u "$ORIG_USER" git -C "$SRC_DIR" checkout --force "$REF"
 fi
 
-echo "==> 4b. Source build"
+echo "==> 4b. Kernel upgrade (optional)"
+if [[ "${LESAVKA_KERNEL_UPDATE:-1}" != "0" ]]; then
+  sudo LESAVKA_KERNEL_BUILD_USER="$ORIG_USER" "$SRC_DIR/scripts/kernel/build-linux-rpi.sh"
+else
+  echo "⚠️  skipping kernel upgrade (LESAVKA_KERNEL_UPDATE=0)"
+fi
+
+echo "==> 4c. Source build"
 sudo -u "$ORIG_USER" bash -c "cd '$SRC_DIR/server' && cargo clean && cargo build --release --bins"
 
 echo "==> 5. Install binaries"

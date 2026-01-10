@@ -106,6 +106,7 @@ cleanup() {
 
 DISABLE_UAC=${LESAVKA_DISABLE_UAC:-}
 DISABLE_UVC=${LESAVKA_DISABLE_UVC:-}
+ALLOW_RESET=${LESAVKA_ALLOW_GADGET_RESET:-}
 UVC_FALLBACK=${LESAVKA_UVC_FALLBACK:-1}
 UVC_STREAMING_INTERVAL=${LESAVKA_UVC_STREAMING_INTERVAL:-1}
 UVC_MAXPACKET=${LESAVKA_UVC_MAXPACKET:-1024}
@@ -155,7 +156,9 @@ grep -q 'dtoverlay=dwc2,dr_mode=peripheral' "$CFG" || echo 'dtoverlay=dwc2,dr_mo
 modprobe dwc2 || { echo "dwc2 not in kernel; abort" >&2; exit 1; }
 modprobe libcomposite || { echo "libcomposite not in kernel; abort" >&2; exit 1; }
 
-modprobe -r uvcvideo 2>/dev/null || true
+if [[ -n ${LESAVKA_RELOAD_UVCVIDEO:-} ]]; then
+    modprobe -r uvcvideo 2>/dev/null || true
+fi
 modprobe uvcvideo || { echo "uvcvideo not in kernel; abort" >&2; exit 1; }
 
 udevadm control --reload
@@ -192,12 +195,22 @@ fi
 [[ -n $UDC ]] || { log "❌ UDC not present after manual bind"; exit 1; }
 log "✅ UDC detected: $UDC"
 
+# If a gadget is already configured, avoid tearing it down unless forced.
+if [[ -d $G && -z $ALLOW_RESET ]]; then
+    if [[ -s $G/UDC || -d $G/configs/c.1 ]]; then
+        log "🔒 gadget already configured; skipping reset."
+        log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force rebuild."
+        attach_gadget || true
+        exit 0
+    fi
+fi
+
 # Guard against lockups: if the gadget is already bound, don't reset unless forced.
 BOUND_UDC=""
 if [[ -r $G/UDC ]]; then
     BOUND_UDC=$(cat "$G/UDC" 2>/dev/null || true)
 fi
-if [[ -n $BOUND_UDC && -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]]; then
+if [[ -n $BOUND_UDC && -z $ALLOW_RESET ]]; then
     log "🔒 gadget already bound to '$BOUND_UDC' - refusing reset."
     log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
     exit 0
@@ -205,7 +218,7 @@ fi
 
 # Guard against lockups: don't reset gadget while host is attached unless forced.
 UDC_STATE="$(udc_state "$UDC")"
-if [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]] && is_attached_state "$UDC_STATE"; then
+if [[ -z $ALLOW_RESET ]] && is_attached_state "$UDC_STATE"; then
     log "🔒 UDC state is '$UDC_STATE' - refusing gadget reset while host attached."
     log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
     exit 0
