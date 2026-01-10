@@ -118,6 +118,79 @@ UVC_FPS=${LESAVKA_UVC_FPS:-25}
 UVC_DISABLE_IRQ=${LESAVKA_UVC_DISABLE_IRQ:-}
 UVC_BULK=${LESAVKA_UVC_BULK:-}
 UVC_CODEC=${LESAVKA_UVC_CODEC:-yuyv}
+
+uvc_fifo_min() {
+    local path="$1"
+    local raw=""
+    raw="$(cat "$path" 2>/dev/null || true)"
+    if [[ -z $raw ]]; then
+        return 0
+    fi
+    echo "$raw" | tr ', ' '\n' | awk 'NF{print $1}' | awk '
+        $1 > 0 { if (min == "" || $1 < min) min = $1 }
+        END { if (min != "") print min }'
+}
+
+compute_uvc_payload_cap() {
+    UVC_PAYLOAD_CAP=""
+    UVC_PAYLOAD_SRC=""
+    UVC_PAYLOAD_PCT=""
+    UVC_FIFO_PERIODIC="$(uvc_fifo_min /sys/module/dwc2/parameters/g_tx_fifo_size)"
+    UVC_FIFO_NP="$(uvc_fifo_min /sys/module/dwc2/parameters/g_np_tx_fifo_size)"
+
+    if [[ -n ${LESAVKA_UVC_MAXPAYLOAD_LIMIT:-} ]]; then
+        UVC_PAYLOAD_CAP="${LESAVKA_UVC_MAXPAYLOAD_LIMIT}"
+        UVC_PAYLOAD_SRC="env"
+        UVC_PAYLOAD_PCT=100
+        return
+    fi
+
+    local chosen=""
+    if [[ -n $UVC_BULK ]]; then
+        if [[ -n $UVC_FIFO_NP ]]; then
+            chosen="$UVC_FIFO_NP"
+            UVC_PAYLOAD_SRC="dwc2.g_np_tx_fifo_size"
+        elif [[ -n $UVC_FIFO_PERIODIC ]]; then
+            chosen="$UVC_FIFO_PERIODIC"
+            UVC_PAYLOAD_SRC="dwc2.g_tx_fifo_size"
+        fi
+    else
+        if [[ -n $UVC_FIFO_PERIODIC ]]; then
+            chosen="$UVC_FIFO_PERIODIC"
+            UVC_PAYLOAD_SRC="dwc2.g_tx_fifo_size"
+        elif [[ -n $UVC_FIFO_NP ]]; then
+            chosen="$UVC_FIFO_NP"
+            UVC_PAYLOAD_SRC="dwc2.g_np_tx_fifo_size"
+        fi
+    fi
+
+    if [[ -z $chosen ]]; then
+        return
+    fi
+
+    local pct=${LESAVKA_UVC_LIMIT_PCT:-95}
+    if ((pct < 1)); then
+        pct=1
+    elif ((pct > 100)); then
+        pct=100
+    fi
+    UVC_PAYLOAD_PCT=$pct
+    local bytes=$((chosen * 4))
+    UVC_PAYLOAD_CAP=$((bytes * pct / 100))
+}
+
+compute_uvc_payload_cap
+if [[ -n $UVC_PAYLOAD_CAP && $UVC_PAYLOAD_CAP -gt 0 ]]; then
+    log "UVC fifo periodic=${UVC_FIFO_PERIODIC:-?} np=${UVC_FIFO_NP:-?} cap=${UVC_PAYLOAD_CAP}B pct=${UVC_PAYLOAD_PCT:-?} src=${UVC_PAYLOAD_SRC:-?}"
+    if ((UVC_MAXPACKET > UVC_PAYLOAD_CAP)); then
+        log "clamping UVC maxpacket $UVC_MAXPACKET -> $UVC_PAYLOAD_CAP"
+        UVC_MAXPACKET=$UVC_PAYLOAD_CAP
+    fi
+fi
+if [[ -n $UVC_BULK && $UVC_MAXPACKET -gt 512 ]]; then
+    log "clamping UVC maxpacket $UVC_MAXPACKET -> 512 (bulk)"
+    UVC_MAXPACKET=512
+fi
 if [[ -n ${LESAVKA_UVC_MJPEG:-} ]]; then
     UVC_CODEC=mjpeg
 fi
