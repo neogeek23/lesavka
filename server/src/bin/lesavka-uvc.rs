@@ -807,21 +807,35 @@ fn compute_payload_cap(bulk: bool) -> Option<PayloadCap> {
         });
     }
 
-    let periodic_dw = read_fifo_min("/sys/module/dwc2/parameters/g_tx_fifo_size");
-    let non_periodic_dw = read_fifo_min("/sys/module/dwc2/parameters/g_np_tx_fifo_size");
+    let mut periodic = read_fifo_min("/sys/module/dwc2/parameters/g_tx_fifo_size")
+        .map(|v| (v, "dwc2.params"));
+    let mut non_periodic = read_fifo_min("/sys/module/dwc2/parameters/g_np_tx_fifo_size")
+        .map(|v| (v, "dwc2.params"));
+    if periodic.is_none() || non_periodic.is_none() {
+        if let Some((p, np)) = read_debugfs_fifos() {
+            if periodic.is_none() {
+                periodic = p.map(|v| (v, "debugfs.params"));
+            }
+            if non_periodic.is_none() {
+                non_periodic = np.map(|v| (v, "debugfs.params"));
+            }
+        }
+    }
+    let periodic_dw = periodic.map(|(v, _)| v);
+    let non_periodic_dw = non_periodic.map(|(v, _)| v);
 
     let (fifo_dw, source) = if bulk {
-        if let Some(np) = non_periodic_dw {
-            (np, "dwc2.g_np_tx_fifo_size")
-        } else if let Some(p) = periodic_dw {
-            (p, "dwc2.g_tx_fifo_size")
+        if let Some((np, src)) = non_periodic {
+            (np, src)
+        } else if let Some((p, src)) = periodic {
+            (p, src)
         } else {
             return None;
         }
-    } else if let Some(p) = periodic_dw {
-        (p, "dwc2.g_tx_fifo_size")
-    } else if let Some(np) = non_periodic_dw {
-        (np, "dwc2.g_np_tx_fifo_size")
+    } else if let Some((p, src)) = periodic {
+        (p, src)
+    } else if let Some((np, src)) = non_periodic {
+        (np, src)
     } else {
         return None;
     };
@@ -853,6 +867,36 @@ fn read_fifo_min(path: &str) -> Option<u32> {
         .filter_map(|v| v.trim().parse::<u32>().ok())
         .filter(|v| *v > 0)
         .min()
+}
+
+fn read_debugfs_fifos() -> Option<(Option<u32>, Option<u32>)> {
+    let udc = std::fs::read_dir("/sys/class/udc")
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .next()?;
+    let path = format!("/sys/kernel/debug/usb/{udc}/params");
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut periodic: Option<u32> = None;
+    let mut non_periodic: Option<u32> = None;
+    for line in text.lines() {
+        let mut parts = line.splitn(2, ':');
+        let key = parts.next()?.trim();
+        let val = parts.next()?.trim().parse::<u32>().ok()?;
+        if key == "g_np_tx_fifo_size" {
+            non_periodic = Some(val);
+        } else if key.starts_with("g_tx_fifo_size[") && val > 0 {
+            periodic = Some(match periodic {
+                Some(prev) => prev.min(val),
+                None => val,
+            });
+        }
+    }
+    if periodic.is_none() && non_periodic.is_none() {
+        None
+    } else {
+        Some((periodic, non_periodic))
+    }
 }
 
 const IOC_NRBITS: u8 = 8;

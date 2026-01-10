@@ -131,12 +131,50 @@ uvc_fifo_min() {
         END { if (min != "") print min }'
 }
 
+uvc_fifo_min_debugfs() {
+    local path="$1"
+    awk -F': ' '/^g_tx_fifo_size\\[/{print $2}' "$path" 2>/dev/null | awk '
+        $1 > 0 { if (min == "" || $1 < min) min = $1 }
+        END { if (min != "") print min }'
+}
+
+uvc_fifo_np_debugfs() {
+    local path="$1"
+    awk -F': ' '/^g_np_tx_fifo_size/{print $2; exit}' "$path" 2>/dev/null
+}
+
 compute_uvc_payload_cap() {
     UVC_PAYLOAD_CAP=""
     UVC_PAYLOAD_SRC=""
     UVC_PAYLOAD_PCT=""
     UVC_FIFO_PERIODIC="$(uvc_fifo_min /sys/module/dwc2/parameters/g_tx_fifo_size)"
     UVC_FIFO_NP="$(uvc_fifo_min /sys/module/dwc2/parameters/g_np_tx_fifo_size)"
+    UVC_FIFO_SRC_PERIODIC=""
+    UVC_FIFO_SRC_NP=""
+    if [[ -n $UVC_FIFO_PERIODIC ]]; then
+        UVC_FIFO_SRC_PERIODIC="dwc2.params"
+    fi
+    if [[ -n $UVC_FIFO_NP ]]; then
+        UVC_FIFO_SRC_NP="dwc2.params"
+    fi
+    UVC_UDC="$(ls /sys/class/udc 2>/dev/null | head -n1 || true)"
+    if [[ -n $UVC_UDC ]]; then
+        local params="/sys/kernel/debug/usb/$UVC_UDC/params"
+        if [[ -r $params ]]; then
+            if [[ -z $UVC_FIFO_PERIODIC ]]; then
+                UVC_FIFO_PERIODIC="$(uvc_fifo_min_debugfs "$params")"
+                if [[ -n $UVC_FIFO_PERIODIC ]]; then
+                    UVC_FIFO_SRC_PERIODIC="debugfs.params"
+                fi
+            fi
+            if [[ -z $UVC_FIFO_NP ]]; then
+                UVC_FIFO_NP="$(uvc_fifo_np_debugfs "$params")"
+                if [[ -n $UVC_FIFO_NP ]]; then
+                    UVC_FIFO_SRC_NP="debugfs.params"
+                fi
+            fi
+        fi
+    fi
 
     if [[ -n ${LESAVKA_UVC_MAXPAYLOAD_LIMIT:-} ]]; then
         UVC_PAYLOAD_CAP="${LESAVKA_UVC_MAXPAYLOAD_LIMIT}"
@@ -149,18 +187,18 @@ compute_uvc_payload_cap() {
     if [[ -n $UVC_BULK ]]; then
         if [[ -n $UVC_FIFO_NP ]]; then
             chosen="$UVC_FIFO_NP"
-            UVC_PAYLOAD_SRC="dwc2.g_np_tx_fifo_size"
+            UVC_PAYLOAD_SRC="${UVC_FIFO_SRC_NP:-dwc2.g_np_tx_fifo_size}"
         elif [[ -n $UVC_FIFO_PERIODIC ]]; then
             chosen="$UVC_FIFO_PERIODIC"
-            UVC_PAYLOAD_SRC="dwc2.g_tx_fifo_size"
+            UVC_PAYLOAD_SRC="${UVC_FIFO_SRC_PERIODIC:-dwc2.g_tx_fifo_size}"
         fi
     else
         if [[ -n $UVC_FIFO_PERIODIC ]]; then
             chosen="$UVC_FIFO_PERIODIC"
-            UVC_PAYLOAD_SRC="dwc2.g_tx_fifo_size"
+            UVC_PAYLOAD_SRC="${UVC_FIFO_SRC_PERIODIC:-dwc2.g_tx_fifo_size}"
         elif [[ -n $UVC_FIFO_NP ]]; then
             chosen="$UVC_FIFO_NP"
-            UVC_PAYLOAD_SRC="dwc2.g_np_tx_fifo_size"
+            UVC_PAYLOAD_SRC="${UVC_FIFO_SRC_NP:-dwc2.g_np_tx_fifo_size}"
         fi
     fi
 
@@ -181,7 +219,7 @@ compute_uvc_payload_cap() {
 
 compute_uvc_payload_cap
 if [[ -n $UVC_PAYLOAD_CAP && $UVC_PAYLOAD_CAP -gt 0 ]]; then
-    log "UVC fifo periodic=${UVC_FIFO_PERIODIC:-?} np=${UVC_FIFO_NP:-?} cap=${UVC_PAYLOAD_CAP}B pct=${UVC_PAYLOAD_PCT:-?} src=${UVC_PAYLOAD_SRC:-?}"
+    log "UVC fifo periodic=${UVC_FIFO_PERIODIC:-?} np=${UVC_FIFO_NP:-?} cap=${UVC_PAYLOAD_CAP}B pct=${UVC_PAYLOAD_PCT:-?} src=${UVC_PAYLOAD_SRC:-?} udc=${UVC_UDC:-?}"
     if ((UVC_MAXPACKET > UVC_PAYLOAD_CAP)); then
         log "clamping UVC maxpacket $UVC_MAXPACKET -> $UVC_PAYLOAD_CAP"
         UVC_MAXPACKET=$UVC_PAYLOAD_CAP
