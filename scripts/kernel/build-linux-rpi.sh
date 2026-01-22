@@ -20,6 +20,11 @@ PKGBUILD_REPO=${LESAVKA_KERNEL_PKG_REPO:-https://github.com/archlinuxarm/PKGBUIL
 BUILD_ROOT=${LESAVKA_KERNEL_BUILD_ROOT:-/var/tmp/lesavka-linux-rpi}
 PKGREL=${LESAVKA_KERNEL_PKGREL:-2}
 JOBS=${LESAVKA_KERNEL_JOBS:-2}
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PATCH_DIR=${LESAVKA_KERNEL_PATCH_DIR:-$SCRIPT_DIR}
+PATCH_DWC2_FIFO=${LESAVKA_KERNEL_PATCH_DWC2_FIFO:-}
+PATCH_UVC_BULK=${LESAVKA_KERNEL_PATCH_UVC_BULK:-}
+PATCH_UVC_DEBUG=${LESAVKA_KERNEL_PATCH_UVC_DEBUG:-}
 
 HEARTBEAT=/etc/lesavka/watchdog.touch
 if [[ -w $HEARTBEAT && -z ${LESAVKA_DISABLE_KEEPALIVE:-} ]]; then
@@ -94,10 +99,69 @@ for line in sums:
 pkgbuild.write_text(text)
 PY
 
+MAKEPKG_EXTRA=""
+KERNEL_SRC="$BUILD_ROOT/linux-rpi/src/linux-$KERNEL_COMMIT"
+PATCHES=()
+if [[ -n $PATCH_DWC2_FIFO ]]; then
+  PATCHES+=("dwc2-fifo.patch")
+fi
+if [[ -n $PATCH_UVC_BULK ]]; then
+  PATCHES+=("uvc-bulk.patch")
+fi
+if [[ -n $PATCH_UVC_DEBUG ]]; then
+  PATCHES+=("uvc-debug.patch")
+fi
+if [[ ${#PATCHES[@]} -gt 0 ]]; then
+  sudo -u "$BUILD_USER" bash -c "
+    set -euo pipefail
+    cd '$BUILD_ROOT/linux-rpi'
+    MAKEFLAGS='-j$JOBS' makepkg -o --noconfirm
+  "
+  sudo -u "$BUILD_USER" bash -c "
+    set -euo pipefail
+    src='$KERNEL_SRC'
+    if [[ ! -d \$src ]]; then
+      echo \"missing kernel source \$src\" >&2
+      exit 1
+    fi
+    cd \"\$src\"
+    for patch in ${PATCHES[*]}; do
+      patch_file='$PATCH_DIR/'\"\$patch\"
+      if [[ ! -f \$patch_file ]]; then
+        echo \"missing patch \$patch_file\" >&2
+        exit 1
+      fi
+      case \"\$patch\" in
+        dwc2-fifo.patch)
+          if grep -q 'dwc2_check_param_fifo_total' \"drivers/usb/dwc2/params.c\"; then
+            echo \"dwc2-fifo patch already applied\"
+            continue
+          fi
+          ;;
+        uvc-bulk.patch)
+          if grep -q 'streaming_bulk' \"drivers/usb/gadget/function/uvc_configfs.c\"; then
+            echo \"uvc-bulk patch already applied\"
+            continue
+          fi
+          ;;
+        uvc-debug.patch)
+          if grep -q 'uvcg_video_enable: missing uvc/func/config' \
+            \"drivers/usb/gadget/function/uvc_video.c\"; then
+            echo \"uvc-debug patch already applied\"
+            continue
+          fi
+          ;;
+      esac
+      patch -p1 < \"\$patch_file\"
+    done
+  "
+  MAKEPKG_EXTRA="-e"
+fi
+
 sudo -u "$BUILD_USER" bash -c "
   set -euo pipefail
   cd '$BUILD_ROOT/linux-rpi'
-  MAKEFLAGS='-j$JOBS' makepkg -s --noconfirm
+  MAKEFLAGS='-j$JOBS' makepkg -s --noconfirm $MAKEPKG_EXTRA
 "
 
 mapfile -t PKGS < <(ls "$BUILD_ROOT/linux-rpi"/*.pkg.tar.* 2>/dev/null)
