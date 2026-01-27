@@ -9,6 +9,11 @@ log() { printf '[lesavka-core] %s\n' "$*"; }
 
 G=/sys/kernel/config/usb_gadget/lesavka
 
+if [[ -r /etc/lesavka/uvc.env ]]; then
+    # shellcheck disable=SC1091
+    source /etc/lesavka/uvc.env
+fi
+
 find_udc() {
     ls /sys/class/udc 2>/dev/null | head -n1 || true
 }
