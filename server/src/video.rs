@@ -2,17 +2,19 @@
 
 use anyhow::Context;
 use futures_util::Stream;
-use gst::prelude::*;
-use gst::MessageView::*;
 use gst::MessageView;
+use gst::MessageView::*;
+use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use tracing::{Level, debug, enabled, error, info, trace, warn};
+
+use crate::camera::{CameraCodec, CameraConfig};
 
 const EYE_ID: [&str; 2] = ["l", "r"];
 static START: std::sync::OnceLock<gst::ClockTime> = std::sync::OnceLock::new();
@@ -26,8 +28,19 @@ fn env_u32(name: &str, default: u32) -> u32 {
 }
 
 fn dev_mode_enabled() -> bool {
-    *DEV_MODE
-        .get_or_init(|| std::env::var("LESAVKA_DEV_MODE").is_ok())
+    *DEV_MODE.get_or_init(|| std::env::var("LESAVKA_DEV_MODE").is_ok())
+}
+
+fn pick_h264_decoder() -> &'static str {
+    if gst::ElementFactory::find("v4l2h264dec").is_some() {
+        "v4l2h264dec"
+    } else if gst::ElementFactory::find("v4l2slh264dec").is_some() {
+        "v4l2slh264dec"
+    } else if gst::ElementFactory::find("omxh264dec").is_some() {
+        "omxh264dec"
+    } else {
+        "avdec_h264"
+    }
 }
 
 fn contains_idr(h264: &[u8]) -> bool {
@@ -292,19 +305,15 @@ pub struct WebcamSink {
 }
 
 impl WebcamSink {
-    pub fn new(uvc_dev: &str) -> anyhow::Result<Self> {
+    pub fn new(uvc_dev: &str, cfg: &CameraConfig) -> anyhow::Result<Self> {
         gst::init()?;
 
         let pipeline = gst::Pipeline::new();
 
-        let width = env_u32("LESAVKA_UVC_WIDTH", 1280) as i32;
-        let height = env_u32("LESAVKA_UVC_HEIGHT", 720) as i32;
-        let fps = env_u32("LESAVKA_UVC_FPS", 25).max(1) as i32;
-        let use_mjpeg = std::env::var("LESAVKA_UVC_MJPEG").is_ok()
-            || std::env::var("LESAVKA_UVC_CODEC")
-                .ok()
-                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg"))
-                .unwrap_or(false);
+        let width = cfg.width as i32;
+        let height = cfg.height as i32;
+        let fps = cfg.fps.max(1) as i32;
+        let use_mjpeg = matches!(cfg.codec, CameraCodec::Mjpeg);
 
         let src = gst::ElementFactory::make("appsrc")
             .build()?
@@ -354,7 +363,7 @@ impl WebcamSink {
             src.set_caps(Some(&caps_h264));
 
             let h264parse = gst::ElementFactory::make("h264parse").build()?;
-            let decoder_name = Self::pick_decoder();
+            let decoder_name = pick_h264_decoder();
             let decoder = gst::ElementFactory::make(decoder_name)
                 .build()
                 .with_context(|| format!("building decoder element {decoder_name}"))?;
@@ -405,33 +414,187 @@ impl WebcamSink {
         }
     }
 
-    fn pick_decoder() -> &'static str {
-        if gst::ElementFactory::find("v4l2h264dec").is_some() {
-            "v4l2h264dec"
-        } else if gst::ElementFactory::find("v4l2slh264dec").is_some() {
-            "v4l2slh264dec"
-        } else if gst::ElementFactory::find("omxh264dec").is_some() {
-            "omxh264dec"
-        } else {
-            "avdec_h264"
+}
+
+pub struct HdmiSink {
+    appsrc: gst_app::AppSrc,
+    _pipe: gst::Pipeline,
+}
+
+impl HdmiSink {
+    pub fn new(cfg: &CameraConfig) -> anyhow::Result<Self> {
+        gst::init()?;
+
+        let pipeline = gst::Pipeline::new();
+        let width = cfg.width as i32;
+        let height = cfg.height as i32;
+        let fps = cfg.fps.max(1) as i32;
+
+        let src = gst::ElementFactory::make("appsrc")
+            .build()?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_is_live(true);
+        src.set_format(gst::Format::Time);
+
+        let raw_caps = gst::Caps::builder("video/x-raw")
+            .field("width", width)
+            .field("height", height)
+            .field("framerate", gst::Fraction::new(fps, 1))
+            .build();
+        let capsfilter = gst::ElementFactory::make("capsfilter")
+            .property("caps", &raw_caps)
+            .build()?;
+
+        let queue = gst::ElementFactory::make("queue")
+            .property("max-size-buffers", 4u32)
+            .build()?;
+        let convert = gst::ElementFactory::make("videoconvert").build()?;
+        let scale = gst::ElementFactory::make("videoscale").build()?;
+        let sink = build_hdmi_sink(cfg)?;
+
+        match cfg.codec {
+            CameraCodec::H264 => {
+                let caps_h264 = gst::Caps::builder("video/x-h264")
+                    .field("stream-format", "byte-stream")
+                    .field("alignment", "au")
+                    .build();
+                src.set_caps(Some(&caps_h264));
+                let h264parse = gst::ElementFactory::make("h264parse").build()?;
+                let decoder_name = pick_h264_decoder();
+                let decoder = gst::ElementFactory::make(decoder_name)
+                    .build()
+                    .with_context(|| format!("building decoder element {decoder_name}"))?;
+
+                pipeline.add_many(&[
+                    src.upcast_ref(),
+                    &queue,
+                    &h264parse,
+                    &decoder,
+                    &convert,
+                    &scale,
+                    &capsfilter,
+                    &sink,
+                ])?;
+                gst::Element::link_many(&[
+                    src.upcast_ref(),
+                    &queue,
+                    &h264parse,
+                    &decoder,
+                    &convert,
+                    &scale,
+                    &capsfilter,
+                    &sink,
+                ])?;
+            }
+            CameraCodec::Mjpeg => {
+                let caps_mjpeg = gst::Caps::builder("image/jpeg")
+                    .field("parsed", true)
+                    .field("width", width)
+                    .field("height", height)
+                    .field("framerate", gst::Fraction::new(fps, 1))
+                    .build();
+                src.set_caps(Some(&caps_mjpeg));
+                let jpegdec = gst::ElementFactory::make("jpegdec").build()?;
+
+                pipeline.add_many(&[
+                    src.upcast_ref(),
+                    &queue,
+                    &jpegdec,
+                    &convert,
+                    &scale,
+                    &capsfilter,
+                    &sink,
+                ])?;
+                gst::Element::link_many(&[
+                    src.upcast_ref(),
+                    &queue,
+                    &jpegdec,
+                    &convert,
+                    &scale,
+                    &capsfilter,
+                    &sink,
+                ])?;
+            }
+        }
+
+        pipeline.set_state(gst::State::Playing)?;
+        Ok(Self {
+            appsrc: src,
+            _pipe: pipeline,
+        })
+    }
+
+    pub fn push(&self, pkt: VideoPacket) {
+        let mut buf = gst::Buffer::from_slice(pkt.data);
+        buf.get_mut()
+            .unwrap()
+            .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        if let Err(err) = self.appsrc.push_buffer(buf) {
+            tracing::warn!(target:"lesavka_server::video", %err, "📺⚠️  HDMI appsrc push failed");
         }
     }
 }
 
+fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
+    if let Ok(name) = std::env::var("LESAVKA_HDMI_SINK") {
+        return gst::ElementFactory::make(&name)
+            .build()
+            .context("building HDMI sink");
+    }
+
+    if gst::ElementFactory::find("kmssink").is_some() {
+        let sink = gst::ElementFactory::make("kmssink").build()?;
+        if let Some(connector) = cfg.hdmi.as_ref().and_then(|h| h.id) {
+            sink.set_property("connector-id", &connector);
+        }
+        sink.set_property("sync", &false);
+        return Ok(sink);
+    }
+
+    let sink = gst::ElementFactory::make("autovideosink")
+        .build()
+        .context("building HDMI sink")?;
+    let _ = sink.set_property("sync", &false);
+    Ok(sink)
+}
+
 /*─────────────────────────────────*/
-/*  gRPC → WebcamSink relay        */
+/*  gRPC → CameraSink relay        */
 /*─────────────────────────────────*/
 
+enum CameraSink {
+    Uvc(WebcamSink),
+    Hdmi(HdmiSink),
+}
+
+impl CameraSink {
+    fn push(&self, pkt: VideoPacket) {
+        match self {
+            CameraSink::Uvc(sink) => sink.push(pkt),
+            CameraSink::Hdmi(sink) => sink.push(pkt),
+        }
+    }
+}
+
 pub struct CameraRelay {
-    sink: WebcamSink, // the v4l2sink pipeline (or stub)
-    id: u32,          // gRPC “id” (for future multi‑cam)
+    sink: CameraSink,
+    id: u32, // gRPC “id” (for future multi‑cam)
     frames: std::sync::atomic::AtomicU64,
 }
 
 impl CameraRelay {
-    pub fn new(id: u32, uvc_dev: &str) -> anyhow::Result<Self> {
+    pub fn new_uvc(id: u32, uvc_dev: &str, cfg: &CameraConfig) -> anyhow::Result<Self> {
         Ok(Self {
-            sink: WebcamSink::new(uvc_dev)?,
+            sink: CameraSink::Uvc(WebcamSink::new(uvc_dev, cfg)?),
+            id,
+            frames: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
+    pub fn new_hdmi(id: u32, cfg: &CameraConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            sink: CameraSink::Hdmi(HdmiSink::new(cfg)?),
             id,
             frames: std::sync::atomic::AtomicU64::new(0),
         })

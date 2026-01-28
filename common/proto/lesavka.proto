@@ -11,7 +11,15 @@ message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 
 message ResetUsbReply  { bool ok = 1; } // true = success
 
-message HandshakeSet  { bool camera = 1; bool microphone = 2; }
+message HandshakeSet  {
+  bool camera = 1;
+  bool microphone = 2;
+  string camera_output = 3;
+  string camera_codec = 4;
+  uint32 camera_width = 5;
+  uint32 camera_height = 6;
+  uint32 camera_fps = 7;
+}
 
 message Empty          {}
 

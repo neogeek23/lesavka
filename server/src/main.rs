@@ -23,7 +23,7 @@ use lesavka_common::lesavka::{
     relay_server::{Relay, RelayServer},
 };
 
-use lesavka_server::{audio, gadget::UsbGadget, handshake::HandshakeSvc, video};
+use lesavka_server::{audio, camera, gadget::UsbGadget, handshake::HandshakeSvc, video};
 
 /*──────────────── constants ────────────────*/
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -100,7 +100,10 @@ async fn recover_hid_if_needed(
     did_cycle: Arc<AtomicBool>,
 ) {
     let code = err.raw_os_error();
-    let should_recover = matches!(code, Some(libc::ENOTCONN) | Some(libc::ESHUTDOWN) | Some(libc::EPIPE));
+    let should_recover = matches!(
+        code,
+        Some(libc::ENOTCONN) | Some(libc::ESHUTDOWN) | Some(libc::EPIPE)
+    );
     if !should_recover {
         return;
     }
@@ -271,7 +274,9 @@ impl Handler {
             info!("🛠️  Initial USB reset…");
             let _ = gadget.cycle(); // ignore failure - may boot without host
         } else {
-            info!("🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)");
+            info!(
+                "🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)"
+            );
         }
 
         info!("🛠️  opening HID endpoints …");
@@ -322,8 +327,14 @@ impl Relay for Handler {
             while let Some(pkt) = s.next().await.transpose()? {
                 if let Err(e) = kb.lock().await.write_all(&pkt.data).await {
                     warn!("⌨️  write failed: {e} (dropped)");
-                    recover_hid_if_needed(&e, gadget.clone(), kb.clone(), ms.clone(), did_cycle.clone())
-                        .await;
+                    recover_hid_if_needed(
+                        &e,
+                        gadget.clone(),
+                        kb.clone(),
+                        ms.clone(),
+                        did_cycle.clone(),
+                    )
+                    .await;
                 }
                 tx.send(Ok(pkt)).await.ok();
             }
@@ -348,8 +359,14 @@ impl Relay for Handler {
             while let Some(pkt) = s.next().await.transpose()? {
                 if let Err(e) = ms.lock().await.write_all(&pkt.data).await {
                     warn!("🖱️  write failed: {e} (dropped)");
-                    recover_hid_if_needed(&e, gadget.clone(), kb.clone(), ms.clone(), did_cycle.clone())
-                        .await;
+                    recover_hid_if_needed(
+                        &e,
+                        gadget.clone(),
+                        kb.clone(),
+                        ms.clone(),
+                        did_cycle.clone(),
+                    )
+                    .await;
                 }
                 tx.send(Ok(pkt)).await.ok();
             }
@@ -397,13 +414,32 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<VideoPacket>>,
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
-        // map gRPC camera id → UVC device
-        let uvc = pick_uvc_device().map_err(|e| Status::internal(format!("{e:#}")))?;
-        info!(%uvc, "🎥 stream_camera using UVC sink");
+        let cfg = camera::current_camera_config();
+        info!(
+            output = cfg.output.as_str(),
+            codec = cfg.codec.as_str(),
+            width = cfg.width,
+            height = cfg.height,
+            fps = cfg.fps,
+            hdmi = cfg.hdmi.as_ref().map(|h| h.name.as_str()).unwrap_or("none"),
+            "🎥 stream_camera output selected"
+        );
 
-        // build once
-        let relay =
-            video::CameraRelay::new(0, &uvc).map_err(|e| Status::internal(format!("{e:#}")))?;
+        let relay = match cfg.output {
+            camera::CameraOutput::Uvc => {
+                if std::env::var("LESAVKA_DISABLE_UVC").is_ok() {
+                    return Err(Status::failed_precondition(
+                        "UVC output disabled (LESAVKA_DISABLE_UVC set)",
+                    ));
+                }
+                let uvc = pick_uvc_device().map_err(|e| Status::internal(format!("{e:#}")))?;
+                info!(%uvc, "🎥 stream_camera using UVC sink");
+                video::CameraRelay::new_uvc(0, &uvc, &cfg)
+                    .map_err(|e| Status::internal(format!("{e:#}")))?
+            }
+            camera::CameraOutput::Hdmi => video::CameraRelay::new_hdmi(0, &cfg)
+                .map_err(|e| Status::internal(format!("{e:#}")))?,
+        };
 
         // dummy outbound (same pattern as other streams)
         let (tx, rx) = tokio::sync::mpsc::channel(1);

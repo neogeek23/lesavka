@@ -14,6 +14,20 @@ fn env_u32(name: &str, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum CameraCodec {
+    H264,
+    Mjpeg,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CameraConfig {
+    pub codec: CameraCodec,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
 pub struct CameraCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
@@ -21,7 +35,10 @@ pub struct CameraCapture {
 }
 
 impl CameraCapture {
-    pub fn new(device_fragment: Option<&str>) -> anyhow::Result<Self> {
+    pub fn new(
+        device_fragment: Option<&str>,
+        cfg: Option<CameraConfig>,
+    ) -> anyhow::Result<Self> {
         gst::init().ok();
 
         // Pick device (prefers V4L2 nodes with capture capability)
@@ -36,10 +53,14 @@ impl CameraCapture {
                 .ok()
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpg" | "mjpeg" | "jpeg"))
                 .unwrap_or(false);
-        let output_mjpeg = std::env::var("LESAVKA_CAM_CODEC")
-            .ok()
-            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg"))
-            .unwrap_or(false);
+        let output_mjpeg = cfg
+            .map(|cfg| matches!(cfg.codec, CameraCodec::Mjpeg))
+            .unwrap_or_else(|| {
+                std::env::var("LESAVKA_CAM_CODEC")
+                    .ok()
+                    .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg"))
+                    .unwrap_or(false)
+            });
         let jpeg_quality = env_u32("LESAVKA_CAM_JPEG_QUALITY", 85).clamp(1, 100);
         let (enc, kf_prop, kf_val) = if use_mjpg_source && !output_mjpeg {
             ("x264enc", "key-int-max", "30")
@@ -56,9 +77,9 @@ impl CameraCapture {
         } else {
             tracing::info!("📸 using encoder element: {enc}");
         }
-        let width = env_u32("LESAVKA_CAM_WIDTH", 1280);
-        let height = env_u32("LESAVKA_CAM_HEIGHT", 720);
-        let fps = env_u32("LESAVKA_CAM_FPS", 25).max(1);
+        let width = cfg.map(|cfg| cfg.width).unwrap_or_else(|| env_u32("LESAVKA_CAM_WIDTH", 1280));
+        let height = cfg.map(|cfg| cfg.height).unwrap_or_else(|| env_u32("LESAVKA_CAM_HEIGHT", 720));
+        let fps = cfg.map(|cfg| cfg.fps).unwrap_or_else(|| env_u32("LESAVKA_CAM_FPS", 25)).max(1);
         let have_nvvidconv = gst::ElementFactory::find("nvvidconv").is_some();
         let (src_caps, preenc) = match enc {
             // ───────────────────────────────────────────────────────────────────

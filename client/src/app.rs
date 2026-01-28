@@ -20,8 +20,12 @@ use lesavka_common::lesavka::{
 };
 
 use crate::{
-    handshake, input::camera::CameraCapture, input::inputs::InputAggregator,
-    input::microphone::MicrophoneCapture, output::audio::AudioOut, output::video::MonitorWindow,
+    handshake,
+    input::camera::{CameraCapture, CameraCodec, CameraConfig},
+    input::inputs::InputAggregator,
+    input::microphone::MicrophoneCapture,
+    output::audio::AudioOut,
+    output::video::MonitorWindow,
 };
 
 pub struct LesavkaClientApp {
@@ -59,6 +63,27 @@ impl LesavkaClientApp {
         info!(server = %self.server_addr, "🚦 starting handshake");
         let caps = handshake::negotiate(&self.server_addr).await;
         tracing::info!("🤝 server capabilities = {:?}", caps);
+        let camera_cfg = match (
+            caps.camera_codec.as_deref(),
+            caps.camera_width,
+            caps.camera_height,
+            caps.camera_fps,
+        ) {
+            (Some(codec), Some(width), Some(height), Some(fps)) => {
+                let codec = match codec.to_ascii_lowercase().as_str() {
+                    "mjpeg" | "mjpg" | "jpeg" => CameraCodec::Mjpeg,
+                    "h264" => CameraCodec::H264,
+                    _ => CameraCodec::H264,
+                };
+                Some(CameraConfig {
+                    codec,
+                    width,
+                    height,
+                    fps,
+                })
+            }
+            _ => None,
+        };
 
         /*────────── persistent gRPC channels ──────────*/
         let hid_ep = Channel::from_shared(self.server_addr.clone())?
@@ -150,8 +175,18 @@ impl LesavkaClientApp {
         tokio::spawn(Self::audio_loop(ep_audio, audio_out));
         /*────────── camera & mic tasks (gated by caps) ───────────*/
         if caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err() {
+            if let Some(cfg) = camera_cfg {
+                info!(
+                    codec = ?cfg.codec,
+                    width = cfg.width,
+                    height = cfg.height,
+                    fps = cfg.fps,
+                    "📸 using camera settings from server"
+                );
+            }
             let cam = Arc::new(CameraCapture::new(
                 std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref(),
+                camera_cfg,
             )?);
             tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
         }

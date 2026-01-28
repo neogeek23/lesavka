@@ -7,10 +7,15 @@ use tokio::time::timeout;
 use tonic::{Code, transport::Endpoint};
 use tracing::{info, warn};
 
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Default, Clone, Debug)]
 pub struct PeerCaps {
     pub camera: bool,
     pub microphone: bool,
+    pub camera_output: Option<String>,
+    pub camera_codec: Option<String>,
+    pub camera_width: Option<u32>,
+    pub camera_height: Option<u32>,
+    pub camera_fps: Option<u32>,
 }
 
 pub async fn negotiate(uri: &str) -> PeerCaps {
@@ -33,9 +38,35 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
 
     match timeout(Duration::from_secs(5), cli.get_capabilities(pb::Empty {})).await {
         Ok(Ok(rsp)) => {
+            let rsp = rsp.get_ref();
             let caps = PeerCaps {
-                camera: rsp.get_ref().camera,
-                microphone: rsp.get_ref().microphone,
+                camera: rsp.camera,
+                microphone: rsp.microphone,
+                camera_output: if rsp.camera_output.is_empty() {
+                    None
+                } else {
+                    Some(rsp.camera_output.clone())
+                },
+                camera_codec: if rsp.camera_codec.is_empty() {
+                    None
+                } else {
+                    Some(rsp.camera_codec.clone())
+                },
+                camera_width: if rsp.camera_width == 0 {
+                    None
+                } else {
+                    Some(rsp.camera_width)
+                },
+                camera_height: if rsp.camera_height == 0 {
+                    None
+                } else {
+                    Some(rsp.camera_height)
+                },
+                camera_fps: if rsp.camera_fps == 0 {
+                    None
+                } else {
+                    Some(rsp.camera_fps)
+                },
             };
             info!(?caps, "🤝 handshake ok");
             caps
