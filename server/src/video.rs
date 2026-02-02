@@ -546,7 +546,15 @@ fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
     if gst::ElementFactory::find("kmssink").is_some() {
         let sink = gst::ElementFactory::make("kmssink").build()?;
         if let Some(connector) = cfg.hdmi.as_ref().and_then(|h| h.id) {
-            sink.set_property("connector-id", &connector);
+            if sink.has_property("connector-id", None) {
+                sink.set_property("connector-id", &(connector as i32));
+            } else {
+                tracing::warn!(
+                    target: "lesavka_server::video",
+                    %connector,
+                    "kmssink does not expose connector-id property; using default connector"
+                );
+            }
         }
         sink.set_property("sync", &false);
         return Ok(sink);

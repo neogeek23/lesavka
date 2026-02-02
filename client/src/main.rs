@@ -23,7 +23,10 @@ fn ensure_runtime_dir() {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    ensure_runtime_dir();
+    let headless = env::var("LESAVKA_HEADLESS").is_ok();
+    if !headless {
+        ensure_runtime_dir();
+    }
 
     /*------------- common filter & stderr layer ------------------------*/
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
