@@ -7,5 +7,6 @@ pub mod handshake;
 pub mod input;
 pub mod layout;
 pub mod output;
+pub mod paste;
 
 pub use app::LesavkaClientApp;

@@ -70,9 +70,7 @@ pub fn current_camera_config() -> CameraConfig {
 
 fn select_camera_config() -> CameraConfig {
     let output_env = std::env::var("LESAVKA_CAM_OUTPUT").ok();
-    let output_override = output_env
-        .as_deref()
-        .and_then(parse_camera_output);
+    let output_override = output_env.as_deref().and_then(parse_camera_output);
 
     let require_connected = output_override != Some(CameraOutput::Hdmi);
     let hdmi = detect_hdmi_connector(require_connected);
@@ -204,15 +202,12 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
         connectors.push((name, status, id));
     }
 
-    let matches_preferred = |name: &str, preferred: &str| {
-        name == preferred || name.ends_with(preferred)
-    };
+    let matches_preferred =
+        |name: &str, preferred: &str| name == preferred || name.ends_with(preferred);
 
     if let Some(pref) = preferred.as_deref() {
         for (name, status, id) in &connectors {
-            if matches_preferred(name, pref)
-                && (!require_connected || status == "connected")
-            {
+            if matches_preferred(name, pref) && (!require_connected || status == "connected") {
                 return Some(HdmiConnector {
                     name: name.clone(),
                     id: *id,

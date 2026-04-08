@@ -29,54 +29,40 @@ pub fn assign_rectangles(
     match monitors.len() {
         0 => return rects, // impossible, but keep compiler happy
         1 => {
-            // One monitor: side-by-side layout
+            // One monitor: side-by-side layout, full height
             let m = &monitors[0].geometry;
-            let total_native_width: i32 = streams.iter().map(|(_, w, _)| *w).sum();
-            let scale = f64::min(
-                m.width() as f64 / total_native_width as f64,
-                m.height() as f64 / streams[0].2 as f64,
-            );
-            debug!("one-monitor scale = {}", scale);
-
+            let count = streams.len().max(1) as i32;
+            let base_w = m.width() / count;
             let mut x = m.x();
-            for (idx, &(_, w, h)) in streams.iter().enumerate() {
-                let ww = (w as f64 * scale).round() as i32;
-                let hh = (h as f64 * scale).round() as i32;
+            for (idx, _stream) in streams.iter().enumerate() {
+                let w = if idx == streams.len() - 1 {
+                    m.width() - base_w * (count - 1)
+                } else {
+                    base_w
+                };
                 rects[idx] = Rect {
                     x,
                     y: m.y(),
-                    w: ww,
-                    h: hh,
+                    w,
+                    h: m.height(),
                 };
-                x += ww;
+                x += w;
             }
         }
         _ => {
-            // ≥2 monitors: map 1-to-1 until we run out
-            for (idx, stream) in streams.iter().enumerate() {
+            // ≥2 monitors: map 1-to-1 until we run out, full screen per monitor
+            for (idx, _stream) in streams.iter().enumerate() {
                 if idx >= monitors.len() {
                     break;
                 }
 
                 let m = &monitors[idx];
                 let geom = m.geometry;
-                let (w, h) = (stream.1, stream.2);
-
-                let scale = f64::min(
-                    geom.width() as f64 / w as f64,
-                    geom.height() as f64 / h as f64,
-                );
-                debug!("monitor#{idx} scale = {scale}");
-
-                let ww = (w as f64 * scale).round() as i32;
-                let hh = (h as f64 * scale).round() as i32;
-                let xx = geom.x() + (geom.width() - ww) / 2;
-                let yy = geom.y() + (geom.height() - hh) / 2;
                 rects[idx] = Rect {
-                    x: xx,
-                    y: yy,
-                    w: ww,
-                    h: hh,
+                    x: geom.x(),
+                    y: geom.y(),
+                    w: geom.width(),
+                    h: geom.height(),
                 };
             }
         }

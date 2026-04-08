@@ -35,24 +35,44 @@ pub struct CameraCapture {
 }
 
 impl CameraCapture {
-    pub fn new(
-        device_fragment: Option<&str>,
-        cfg: Option<CameraConfig>,
-    ) -> anyhow::Result<Self> {
+    pub fn new(device_fragment: Option<&str>, cfg: Option<CameraConfig>) -> anyhow::Result<Self> {
         gst::init().ok();
 
-        // Pick device (prefers V4L2 nodes with capture capability)
-        let dev = match device_fragment {
-            Some(path) if path.starts_with("/dev/") => path.to_string(),
-            Some(fragment) => Self::find_device(fragment).unwrap_or_else(|| "/dev/video0".into()),
-            None => "/dev/video0".into(),
+        // Select source: V4L2 device or test pattern
+        let (src_desc, dev_label, allow_mjpg_source) = match device_fragment {
+            Some(fragment)
+                if fragment.eq_ignore_ascii_case("test")
+                    || fragment.eq_ignore_ascii_case("videotestsrc") =>
+            {
+                let pattern =
+                    std::env::var("LESAVKA_CAM_TEST_PATTERN").unwrap_or_else(|_| "smpte".into());
+                (
+                    format!("videotestsrc is-live=true pattern={pattern}"),
+                    format!("videotestsrc:{pattern}"),
+                    false,
+                )
+            }
+            Some(path) if path.starts_with("/dev/") => (
+                format!("v4l2src device={path} do-timestamp=true"),
+                path.to_string(),
+                true,
+            ),
+            Some(fragment) => {
+                let dev = Self::find_device(fragment).unwrap_or_else(|| "/dev/video0".into());
+                (format!("v4l2src device={dev} do-timestamp=true"), dev, true)
+            }
+            None => {
+                let dev = "/dev/video0".to_string();
+                (format!("v4l2src device={dev} do-timestamp=true"), dev, true)
+            }
         };
 
-        let use_mjpg_source = std::env::var("LESAVKA_CAM_MJPG").is_ok()
-            || std::env::var("LESAVKA_CAM_FORMAT")
-                .ok()
-                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpg" | "mjpeg" | "jpeg"))
-                .unwrap_or(false);
+        let use_mjpg_source = allow_mjpg_source
+            && (std::env::var("LESAVKA_CAM_MJPG").is_ok()
+                || std::env::var("LESAVKA_CAM_FORMAT")
+                    .ok()
+                    .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpg" | "mjpeg" | "jpeg"))
+                    .unwrap_or(false));
         let output_mjpeg = cfg
             .map(|cfg| matches!(cfg.codec, CameraCodec::Mjpeg))
             .unwrap_or_else(|| {
@@ -71,15 +91,20 @@ impl CameraCapture {
             tracing::info!("📸 using MJPG source with software encode");
         }
         if output_mjpeg {
-            tracing::info!(
-                "📸 outputting MJPEG frames for UVC (quality={jpeg_quality})"
-            );
+            tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
         } else {
             tracing::info!("📸 using encoder element: {enc}");
         }
-        let width = cfg.map(|cfg| cfg.width).unwrap_or_else(|| env_u32("LESAVKA_CAM_WIDTH", 1280));
-        let height = cfg.map(|cfg| cfg.height).unwrap_or_else(|| env_u32("LESAVKA_CAM_HEIGHT", 720));
-        let fps = cfg.map(|cfg| cfg.fps).unwrap_or_else(|| env_u32("LESAVKA_CAM_FPS", 25)).max(1);
+        let width = cfg
+            .map(|cfg| cfg.width)
+            .unwrap_or_else(|| env_u32("LESAVKA_CAM_WIDTH", 1280));
+        let height = cfg
+            .map(|cfg| cfg.height)
+            .unwrap_or_else(|| env_u32("LESAVKA_CAM_HEIGHT", 720));
+        let fps = cfg
+            .map(|cfg| cfg.fps)
+            .unwrap_or_else(|| env_u32("LESAVKA_CAM_FPS", 25))
+            .max(1);
         let have_nvvidconv = gst::ElementFactory::find("nvvidconv").is_some();
         let (src_caps, preenc) = match enc {
             // ───────────────────────────────────────────────────────────────────
@@ -117,14 +142,14 @@ impl CameraCapture {
         let desc = if output_mjpeg {
             if use_mjpg_source {
                 format!(
-                    "v4l2src device={dev} do-timestamp=true ! \
+                    "{src_desc} ! \
                      image/jpeg,width={width},height={height},framerate={fps}/1 ! \
                      queue max-size-buffers=30 leaky=downstream ! \
                      appsink name=asink emit-signals=true max-buffers=60 drop=true"
                 )
             } else {
                 format!(
-                    "v4l2src device={dev} do-timestamp=true ! \
+                    "{src_desc} ! \
                      video/x-raw,width={width},height={height},framerate={fps}/1 ! \
                      videoconvert ! jpegenc quality={jpeg_quality} ! \
                      queue max-size-buffers=30 leaky=downstream ! \
@@ -133,7 +158,7 @@ impl CameraCapture {
             }
         } else if use_mjpg_source {
             format!(
-                "v4l2src device={dev} do-timestamp=true ! \
+                "{src_desc} ! \
                  image/jpeg,width={width},height={height} ! \
                  jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
                  videoconvert ! {enc} {kf_prop}={kf_val} ! \
@@ -143,7 +168,7 @@ impl CameraCapture {
             )
         } else {
             format!(
-                "v4l2src device={dev} do-timestamp=true ! {src_caps} ! \
+                "{src_desc} ! {src_caps} ! \
                  {preenc} {enc} {kf_prop}={kf_val} ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                  queue max-size-buffers=30 leaky=downstream ! \
@@ -165,7 +190,7 @@ impl CameraCapture {
             .expect("appsink down‑cast");
 
         pipeline.set_state(gst::State::Playing)?;
-        tracing::info!("📸 webcam pipeline ▶️ device={dev}");
+        tracing::info!("📸 webcam pipeline ▶️ device={dev_label}");
 
         Ok(Self { pipeline, sink })
     }
@@ -268,5 +293,11 @@ impl CameraCapture {
             }
             _ => ("x264enc", "key-int-max", "30"),
         }
+    }
+}
+
+impl Drop for CameraCapture {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
     }
 }

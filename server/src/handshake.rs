@@ -1,11 +1,11 @@
 // ─── server/src/handshake.rs ───────────────────────────────────────────────
 use tonic::{Request, Response, Status};
 
+use crate::camera;
 use lesavka_common::lesavka::{
     Empty, HandshakeSet,
     handshake_server::{Handshake, HandshakeServer},
 };
-use crate::camera;
 
 pub struct HandshakeSvc;
 

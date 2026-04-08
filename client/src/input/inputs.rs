@@ -1,7 +1,8 @@
 // client/src/input/inputs.rs
 
 use anyhow::{Context, Result, bail};
-use evdev::{Device, EventType, KeyCode, RelativeAxisCode};
+use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
+use std::collections::HashSet;
 use tokio::{
     sync::broadcast::Sender,
     time::{Duration, interval},
@@ -12,6 +13,7 @@ use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
 use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator};
 use crate::layout::{Layout, apply as apply_layout};
+use tokio::sync::mpsc::UnboundedSender;
 
 pub struct InputAggregator {
     kbd_tx: Sender<KeyboardReport>,
@@ -19,6 +21,10 @@ pub struct InputAggregator {
     dev_mode: bool,
     released: bool,
     magic_active: bool,
+    pending_release: bool,
+    pending_kill: bool,
+    pending_keys: HashSet<KeyCode>,
+    paste_tx: Option<UnboundedSender<String>>,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
 }
@@ -28,6 +34,7 @@ impl InputAggregator {
         dev_mode: bool,
         kbd_tx: Sender<KeyboardReport>,
         mou_tx: Sender<MouseReport>,
+        paste_tx: Option<UnboundedSender<String>>,
     ) -> Self {
         Self {
             kbd_tx,
@@ -35,6 +42,10 @@ impl InputAggregator {
             dev_mode,
             released: false,
             magic_active: false,
+            pending_release: false,
+            pending_kill: false,
+            pending_keys: HashSet::new(),
+            paste_tx,
             keyboards: Vec::new(),
             mice: Vec::new(),
         }
@@ -83,7 +94,12 @@ impl InputAggregator {
 
                     // pass dev_mode to aggregator
                     // let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode);
-                    let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode, self.kbd_tx.clone());
+                    let kbd_agg = KeyboardAggregator::new(
+                        dev,
+                        self.dev_mode,
+                        self.kbd_tx.clone(),
+                        self.paste_tx.clone(),
+                    );
                     self.keyboards.push(kbd_agg);
                     found_any = true;
                     continue;
@@ -123,14 +139,14 @@ impl InputAggregator {
         let mut tick = interval(Duration::from_millis(10));
         let mut current = Layout::SideBySide;
         loop {
-            let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
-            let magic_left = self.keyboards.iter().any(|k| k.magic_left());
-            let magic_right = self.keyboards.iter().any(|k| k.magic_right());
             let mut want_kill = false;
             for kbd in &mut self.keyboards {
                 kbd.process_events();
                 want_kill |= kbd.magic_kill();
             }
+            let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
+            let magic_left = self.keyboards.iter().any(|k| k.magic_left());
+            let magic_right = self.keyboards.iter().any(|k| k.magic_right());
 
             if magic_now && !self.magic_active {
                 self.toggle_grab();
@@ -143,9 +159,47 @@ impl InputAggregator {
                 };
                 apply_layout(current);
             }
-            if want_kill {
+            if want_kill && !self.pending_kill {
                 warn!("🧙  magic chord - killing 🪄 AVADA KEDAVRA!!! 💥💀⚰️");
-                std::process::exit(0);
+                for k in &mut self.keyboards {
+                    k.send_empty_report();
+                    k.set_send(false);
+                }
+                for m in &mut self.mice {
+                    m.reset_state();
+                    m.set_send(false);
+                }
+                self.pending_kill = true;
+                self.capture_pending_keys();
+            }
+
+            if self.pending_release || self.pending_kill {
+                let chord_released = if self.pending_keys.is_empty() {
+                    !self
+                        .keyboards
+                        .iter()
+                        .any(|k| k.magic_grab() || k.magic_kill())
+                } else {
+                    self.pending_keys
+                        .iter()
+                        .all(|key| !self.keyboards.iter().any(|k| k.has_key(*key)))
+                };
+                if chord_released {
+                    for k in &mut self.keyboards {
+                        k.set_grab(false);
+                        k.reset_state();
+                    }
+                    for m in &mut self.mice {
+                        m.set_grab(false);
+                        m.reset_state();
+                    }
+                    self.released = true;
+                    if self.pending_kill {
+                        return Ok(());
+                    }
+                    self.pending_release = false;
+                    self.pending_keys.clear();
+                }
             }
 
             for mouse in &mut self.mice {
@@ -158,20 +212,50 @@ impl InputAggregator {
     }
 
     fn toggle_grab(&mut self) {
+        if self.pending_release || self.pending_kill {
+            return;
+        }
         if self.released {
             tracing::info!("🧙  magic chord - restricting devices 🪄 IMPERIUS!!! 🎮🔒");
         } else {
             tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
         }
-        for k in &mut self.keyboards {
-            k.set_grab(self.released);
-            k.set_send(self.released);
+        if self.released {
+            // switching to remote control
+            for k in &mut self.keyboards {
+                k.reset_state();
+                k.set_send(true);
+                k.set_grab(true);
+            }
+            for m in &mut self.mice {
+                m.reset_state();
+                m.set_send(true);
+                m.set_grab(true);
+            }
+            self.released = false;
+            self.pending_release = false;
+        } else {
+            // switching to local control: stop sending, keep grab until chord released
+            for k in &mut self.keyboards {
+                k.send_empty_report();
+                k.set_send(false);
+            }
+            for m in &mut self.mice {
+                m.reset_state();
+                m.set_send(false);
+            }
+            self.pending_release = true;
+            self.capture_pending_keys();
         }
-        for m in &mut self.mice {
-            m.set_grab(self.released);
-            m.set_send(self.released);
+    }
+
+    fn capture_pending_keys(&mut self) {
+        self.pending_keys.clear();
+        for k in &self.keyboards {
+            for key in k.pressed_keys_snapshot() {
+                self.pending_keys.insert(key);
+            }
         }
-        self.released = !self.released;
     }
 }
 
@@ -188,12 +272,25 @@ fn classify_device(dev: &Device) -> DeviceKind {
         }
     }
 
-    // Mouse logic
+    // Mouse logic (relative)
     if evbits.contains(EventType::RELATIVE) {
         if let (Some(rel), Some(keys)) = (dev.supported_relative_axes(), dev.supported_keys()) {
             let has_xy =
                 rel.contains(RelativeAxisCode::REL_X) && rel.contains(RelativeAxisCode::REL_Y);
             let has_btn = keys.contains(KeyCode::BTN_LEFT) || keys.contains(KeyCode::BTN_RIGHT);
+            if has_xy && has_btn {
+                return DeviceKind::Mouse;
+            }
+        }
+    }
+    // Touchpad logic (absolute)
+    if evbits.contains(EventType::ABSOLUTE) {
+        if let (Some(abs), Some(keys)) = (dev.supported_absolute_axes(), dev.supported_keys()) {
+            let has_xy = (abs.contains(AbsoluteAxisCode::ABS_X)
+                && abs.contains(AbsoluteAxisCode::ABS_Y))
+                || (abs.contains(AbsoluteAxisCode::ABS_MT_POSITION_X)
+                    && abs.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y));
+            let has_btn = keys.contains(KeyCode::BTN_TOUCH) || keys.contains(KeyCode::BTN_LEFT);
             if has_xy && has_btn {
                 return DeviceKind::Mouse;
             }

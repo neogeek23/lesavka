@@ -25,6 +25,8 @@ gstreamer-video         = "0.23"
 udev                    = "0.8"
 prost-types             = "0.13"
 chrono                  = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+chacha20poly1305        = "0.10"
+base64                  = "0.22"
 
 [build-dependencies]
 prost-build             = "0.13"

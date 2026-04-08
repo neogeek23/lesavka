@@ -311,9 +311,7 @@ impl UvcConfig {
                 max_packet
             );
         }
-        if let Some(cfg_max) = read_u32_file(
-            &format!("{CONFIGFS_UVC_BASE}/streaming_maxpacket"),
-        ) {
+        if let Some(cfg_max) = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming_maxpacket")) {
             if max_packet > cfg_max {
                 eprintln!(
                     "[lesavka-uvc] configfs maxpacket {}: clamp max_packet {} -> {}",
@@ -820,13 +818,19 @@ fn read_u32_first(path: &str) -> Option<u32> {
 }
 
 fn read_configfs_snapshot() -> Option<ConfigfsSnapshot> {
-    let width = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/wWidth"))?;
-    let height = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/wHeight"))?;
-    let default_interval =
-        read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/dwDefaultFrameInterval"))?;
-    let frame_interval =
-        read_u32_first(&format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/dwFrameInterval"))
-            .unwrap_or(0);
+    let width = read_u32_file(&format!(
+        "{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/wWidth"
+    ))?;
+    let height = read_u32_file(&format!(
+        "{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/wHeight"
+    ))?;
+    let default_interval = read_u32_file(&format!(
+        "{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/dwDefaultFrameInterval"
+    ))?;
+    let frame_interval = read_u32_first(&format!(
+        "{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/dwFrameInterval"
+    ))
+    .unwrap_or(0);
     let maxpacket = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming_maxpacket"))?;
     let maxburst = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming_maxburst")).unwrap_or(0);
     Some(ConfigfsSnapshot {

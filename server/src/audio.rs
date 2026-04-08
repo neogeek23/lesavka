@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, anyhow};
-use chrono::Local;
 use futures_util::Stream;
 use gst::ElementFactory;
 use gst::MessageView::*;
@@ -10,7 +9,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 use tracing::{debug, error, warn};
@@ -256,22 +255,55 @@ impl Voice {
         let decodebin = gst::ElementFactory::make("decodebin")
             .build()
             .context("make decodebin")?;
+        let convert = gst::ElementFactory::make("audioconvert")
+            .build()
+            .context("make audioconvert")?;
+        let resample = gst::ElementFactory::make("audioresample")
+            .build()
+            .context("make audioresample")?;
+        let caps = gst::Caps::builder("audio/x-raw")
+            .field("format", "S16LE")
+            .field("channels", 2i32)
+            .field("rate", 48_000i32)
+            .build();
+        let capsfilter = gst::ElementFactory::make("capsfilter")
+            .property("caps", &caps)
+            .build()
+            .context("make capsfilter")?;
         let alsa_sink = gst::ElementFactory::make("alsasink")
             .build()
             .context("make alsasink")?;
 
         alsa_sink.set_property("device", &alsa_dev);
 
-        pipeline.add_many(&[appsrc.upcast_ref(), &decodebin, &alsa_sink])?;
+        pipeline.add_many(&[
+            appsrc.upcast_ref(),
+            &decodebin,
+            &convert,
+            &resample,
+            &capsfilter,
+            &alsa_sink,
+        ])?;
         appsrc.link(&decodebin)?;
+        gst::Element::link_many(&[&convert, &resample, &capsfilter, &alsa_sink])?;
 
         /*------------ decodebin autolink ----------------*/
-        let sink_clone = alsa_sink.clone(); // keep original for later
+        let convert_sink = convert
+            .static_pad("sink")
+            .context("audioconvert sink pad")?;
         decodebin.connect_pad_added(move |_db, pad| {
-            let sink_pad = sink_clone.static_pad("sink").unwrap();
-            if !sink_pad.is_linked() {
-                let _ = pad.link(&sink_pad);
+            if convert_sink.is_linked() {
+                return;
             }
+            let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
+            let is_audio = caps
+                .structure(0)
+                .map(|s| s.name().starts_with("audio/"))
+                .unwrap_or(false);
+            if !is_audio {
+                return;
+            }
+            let _ = pad.link(&convert_sink);
         });
 
         // underrun ≠ error – just show a warning
@@ -290,8 +322,6 @@ impl Voice {
     }
 
     pub fn push(&mut self, pkt: &AudioPacket) {
-        use gst::prelude::*;
-
         self.tap.feed(&pkt.data);
 
         let mut buf = gst::Buffer::from_slice(pkt.data.clone());

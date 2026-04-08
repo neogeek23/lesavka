@@ -120,7 +120,10 @@ impl UsbGadget {
         match Self::state(&ctrl) {
             Ok(state)
                 if !force_cycle
-                    && matches!(state.as_str(), "configured" | "addressed" | "default" | "suspended") =>
+                    && matches!(
+                        state.as_str(),
+                        "configured" | "addressed" | "default" | "suspended"
+                    ) =>
             {
                 warn!(
                     "🔒 refusing gadget cycle while host attached (state={state}); set LESAVKA_GADGET_FORCE_CYCLE=1 to override"

@@ -4,7 +4,7 @@ use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use tonic::{Request, transport::Channel};
 use tracing::{debug, error, info, trace, warn};
@@ -26,6 +26,7 @@ use crate::{
     input::microphone::MicrophoneCapture,
     output::audio::AudioOut,
     output::video::MonitorWindow,
+    paste,
 };
 
 pub struct LesavkaClientApp {
@@ -35,6 +36,7 @@ pub struct LesavkaClientApp {
     headless: bool,
     kbd_tx: broadcast::Sender<KeyboardReport>,
     mou_tx: broadcast::Sender<MouseReport>,
+    paste_rx: Option<mpsc::UnboundedReceiver<String>>,
 }
 
 impl LesavkaClientApp {
@@ -48,11 +50,17 @@ impl LesavkaClientApp {
 
         let (kbd_tx, _) = broadcast::channel(1024);
         let (mou_tx, _) = broadcast::channel(4096);
+        let (paste_tx, paste_rx) = mpsc::unbounded_channel();
 
         let agg = if headless {
             None
         } else {
-            Some(InputAggregator::new(dev_mode, kbd_tx.clone(), mou_tx.clone()))
+            Some(InputAggregator::new(
+                dev_mode,
+                kbd_tx.clone(),
+                mou_tx.clone(),
+                Some(paste_tx),
+            ))
         };
 
         Ok(Self {
@@ -62,6 +70,7 @@ impl LesavkaClientApp {
             headless,
             kbd_tx,
             mou_tx,
+            paste_rx: Some(paste_rx),
         })
     }
 
@@ -108,6 +117,8 @@ impl LesavkaClientApp {
         let mut agg_task = None;
         let mut kbd_loop = None;
         let mut mou_loop = None;
+        let mut paste_task = None;
+        let paste_rx = self.paste_rx.take();
         if !self.headless {
             /*────────── input aggregator task (grab after handshake) ─────────────*/
             let mut aggregator = self.aggregator.take().expect("InputAggregator present");
@@ -121,6 +132,9 @@ impl LesavkaClientApp {
             /*────────── HID streams (never return) ────────*/
             kbd_loop = Some(self.stream_loop_keyboard(hid_ep.clone()));
             mou_loop = Some(self.stream_loop_mouse(hid_ep.clone()));
+            if let Some(rx) = paste_rx {
+                paste_task = Some(Self::paste_loop(hid_ep.clone(), rx));
+            }
         } else {
             info!("🧪 headless mode: skipping HID input capture");
         }
@@ -222,9 +236,11 @@ impl LesavkaClientApp {
             let kbd_loop = kbd_loop.expect("kbd_loop");
             let mou_loop = mou_loop.expect("mou_loop");
             let agg_task = agg_task.expect("agg_task");
+            let paste_task = paste_task.expect("paste_task");
             tokio::select! {
                 _ = kbd_loop  => { warn!("⚠️⌨️ keyboard stream finished"); },
                 _ = mou_loop  => { warn!("⚠️🖱️ mouse stream finished"); },
+                _ = paste_task => { warn!("⚠️📋 paste loop finished"); },
                 _ = suicide   => { /* handled above */ },
                 r = agg_task  => {
                     match r {
@@ -232,7 +248,7 @@ impl LesavkaClientApp {
                         Ok(Err(e))        => error!("input aggregator error: {e:?}"),
                         Err(join_err)     => error!("aggregator task panicked: {join_err:?}"),
                     }
-                    std::process::exit(1);
+                    return Ok(());
                 }
             }
         }
@@ -241,6 +257,37 @@ impl LesavkaClientApp {
         // point is unreachable but satisfies the type checker.
         #[allow(unreachable_code)]
         Ok(())
+    }
+
+    /*──────────────── paste loop ───────────────*/
+    fn paste_loop(
+        ep: Channel,
+        mut rx: mpsc::UnboundedReceiver<String>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut cli = RelayClient::new(ep.clone());
+            while let Some(text) = rx.recv().await {
+                match paste::build_paste_request(&text) {
+                    Ok(req) => match cli.paste_text(Request::new(req)).await {
+                        Ok(resp) => {
+                            let reply = resp.get_ref();
+                            if !reply.ok {
+                                warn!("📋 paste rejected: {}", reply.error);
+                            } else {
+                                debug!("📋 paste delivered");
+                            }
+                        }
+                        Err(e) => {
+                            warn!("📋 paste failed: {e}");
+                            cli = RelayClient::new(ep.clone());
+                        }
+                    },
+                    Err(e) => {
+                        warn!("📋 paste build failed: {e}");
+                    }
+                }
+            }
+        })
     }
 
     /*──────────────── keyboard stream ───────────────*/

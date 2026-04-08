@@ -247,6 +247,7 @@ KillMode=process
 TimeoutStopSec=10
 StandardError=append:/tmp/lesavka-uvc.stderr
 User=root
+EnvironmentFile=-/etc/lesavka/uvc.env
 
 [Install]
 WantedBy=multi-user.target

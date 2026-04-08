@@ -154,3 +154,9 @@ impl MicrophoneCapture {
         String::new()
     }
 }
+
+impl Drop for MicrophoneCapture {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}

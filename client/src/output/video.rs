@@ -70,10 +70,10 @@ impl MonitorWindow {
             if let Ok(overlay) = sink_elem.dynamic_cast::<VideoOverlay>() {
                 if let Some(r) = rects.get(id as usize) {
                     // 1. Tell glimagesink how to crop the texture in its own window
-                    let _ = overlay.set_render_rectangle(r.x, r.y, r.w, r.h);
+                    let _ = overlay.set_render_rectangle(0, 0, r.w, r.h);
                     debug!(
                         "🔲 eye-{id} → render_rectangle({}, {}, {}, {})",
-                        r.x, r.y, r.w, r.h
+                        0, 0, r.w, r.h
                     );
 
                     // 2. **Compositor-level** placement (Wayland only)
@@ -240,5 +240,11 @@ impl MonitorWindow {
             .unwrap()
             .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
         let _ = self.src.push_buffer(buf); // ignore Eos/flushing
+    }
+}
+
+impl Drop for MonitorWindow {
+    fn drop(&mut self) {
+        let _ = self._pipeline.set_state(gst::State::Null);
     }
 }

@@ -19,11 +19,12 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 
 use lesavka_common::lesavka::{
-    AudioPacket, Empty, KeyboardReport, MonitorRequest, MouseReport, ResetUsbReply, VideoPacket,
+    AudioPacket, Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply, PasteRequest,
+    ResetUsbReply, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 
-use lesavka_server::{audio, camera, gadget::UsbGadget, handshake::HandshakeSvc, video};
+use lesavka_server::{audio, camera, gadget::UsbGadget, handshake::HandshakeSvc, paste, video};
 
 /*──────────────── constants ────────────────*/
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -487,6 +488,21 @@ impl Relay for Handler {
             .map_err(|e| Status::internal(format!("{e:#}")))?;
 
         Ok(Response::new(Box::pin(s)))
+    }
+
+    async fn paste_text(&self, req: Request<PasteRequest>) -> Result<Response<PasteReply>, Status> {
+        let req = req.into_inner();
+        let text = paste::decrypt(&req).map_err(|e| Status::unauthenticated(format!("{e}")))?;
+        if let Err(e) = paste::type_text(self.kb.as_ref(), &text).await {
+            return Ok(Response::new(PasteReply {
+                ok: false,
+                error: format!("{e}"),
+            }));
+        }
+        Ok(Response::new(PasteReply {
+            ok: true,
+            error: String::new(),
+        }))
     }
 
     /*────────────── USB-reset RPC ────────────*/

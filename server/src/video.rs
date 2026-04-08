@@ -413,7 +413,6 @@ impl WebcamSink {
             tracing::warn!(target:"lesavka_server::video", %err, "📸⚠️  appsrc push failed");
         }
     }
-
 }
 
 pub struct HdmiSink {

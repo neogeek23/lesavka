@@ -11,6 +11,13 @@ message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 
 message ResetUsbReply  { bool ok = 1; } // true = success
 
+message PasteRequest   {
+  bytes nonce = 1;
+  bytes data = 2;
+  bool encrypted = 3;
+}
+message PasteReply     { bool ok = 1; string error = 2; }
+
 message HandshakeSet  {
   bool camera = 1;
   bool microphone = 2;
@@ -31,6 +38,7 @@ service Relay {
   rpc StreamMicrophone (stream AudioPacket)      returns (stream Empty);
   rpc StreamCamera     (stream VideoPacket)      returns (stream Empty);
 
+  rpc PasteText        (PasteRequest)            returns (PasteReply);
   rpc ResetUsb         (Empty)                   returns (ResetUsbReply);
 }
 
