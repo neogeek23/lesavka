@@ -341,7 +341,7 @@ impl LesavkaClientApp {
         let max_bitrate = std::env::var("LESAVKA_VIDEO_MAX_KBIT")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(6_000);
+            .unwrap_or(4_000);
         for monitor_id in 0..=1 {
             let ep = ep.clone();
             let tx = tx.clone();

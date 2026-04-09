@@ -109,4 +109,5 @@ echo "   Service: systemctl status lesavka-client --no-pager"
 echo
 echo "Fish quick start:"
 echo "  set -gx LESAVKA_SERVER_ADDR http://<server-ip>:50051"
+echo "  set -gx LESAVKA_VIDEO_MAX_KBIT 4000"
 echo "  /usr/local/bin/lesavka-client"
