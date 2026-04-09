@@ -26,13 +26,6 @@ PATCH_DWC2_FIFO=${LESAVKA_KERNEL_PATCH_DWC2_FIFO:-}
 PATCH_UVC_BULK=${LESAVKA_KERNEL_PATCH_UVC_BULK:-}
 PATCH_UVC_DEBUG=${LESAVKA_KERNEL_PATCH_UVC_DEBUG:-}
 
-HEARTBEAT=/etc/lesavka/watchdog.touch
-if [[ -w $HEARTBEAT && -z ${LESAVKA_DISABLE_KEEPALIVE:-} ]]; then
-  (while true; do touch "$HEARTBEAT"; sleep 600; done) &
-  KEEPALIVE_PID=$!
-  trap 'kill $KEEPALIVE_PID' EXIT
-fi
-
 if [[ -z $KERNEL_COMMIT ]]; then
   KERNEL_COMMIT=$(git ls-remote "$KERNEL_REPO" "refs/heads/$KERNEL_BRANCH" | awk '{print $1}')
 fi
