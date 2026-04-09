@@ -4,10 +4,9 @@
 
 use anyhow::Context as _;
 use futures_util::{Stream, StreamExt};
-use gstreamer as gst;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc};
 use tokio::{fs::OpenOptions, io::AsyncWriteExt, process::Command, sync::Mutex};
 use tokio_stream::wrappers::ReceiverStream;
@@ -82,13 +81,6 @@ async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
     Err(anyhow::anyhow!("timeout waiting for {path}"))
 }
 
-fn next_minute() -> SystemTime {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let secs = now.as_secs();
-    let next = (secs / 60 + 1) * 60;
-    UNIX_EPOCH + Duration::from_secs(next)
-}
-
 fn allow_gadget_cycle() -> bool {
     std::env::var("LESAVKA_ALLOW_GADGET_CYCLE").is_ok()
 }
@@ -145,6 +137,35 @@ async fn recover_hid_if_needed(
         tokio::time::sleep(Duration::from_secs(2)).await;
         did_cycle.store(false, Ordering::SeqCst);
     });
+}
+
+async fn open_voice_with_retry(uac_dev: &str) -> anyhow::Result<audio::Voice> {
+    let attempts = std::env::var("LESAVKA_MIC_INIT_ATTEMPTS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(5)
+        .max(1);
+    let delay_ms = std::env::var("LESAVKA_MIC_INIT_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(250);
+    let mut last_err: Option<anyhow::Error> = None;
+    for attempt in 1..=attempts {
+        match audio::Voice::new(uac_dev).await {
+            Ok(v) => {
+                if attempt > 1 {
+                    info!(%uac_dev, attempt, "🎤 microphone sink recovered");
+                }
+                return Ok(v);
+            }
+            Err(e) => {
+                warn!(%uac_dev, attempt, "⚠️  microphone sink init failed: {e:#}");
+                last_err = Some(e);
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("microphone sink init failed")))
 }
 
 /// Pick the UVC gadget video node.
@@ -267,6 +288,105 @@ struct Handler {
     ms: Arc<Mutex<tokio::fs::File>>,
     gadget: UsbGadget,
     did_cycle: Arc<AtomicBool>,
+    camera_rt: Arc<CameraRuntime>,
+}
+
+struct CameraRelaySlot {
+    cfg: camera::CameraConfig,
+    relay: Arc<video::CameraRelay>,
+}
+
+struct CameraRuntime {
+    generation: AtomicU64,
+    slot: Mutex<Option<CameraRelaySlot>>,
+}
+
+impl CameraRuntime {
+    fn new() -> Self {
+        Self {
+            generation: AtomicU64::new(0),
+            slot: Mutex::new(None),
+        }
+    }
+
+    async fn activate(
+        &self,
+        cfg: &camera::CameraConfig,
+    ) -> Result<(u64, Arc<video::CameraRelay>), Status> {
+        let session_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut slot = self.slot.lock().await;
+        let mut reused = false;
+
+        let relay = if let Some(existing) = slot.as_ref() {
+            if camera_cfg_eq(&existing.cfg, cfg) {
+                reused = true;
+                existing.relay.clone()
+            } else {
+                self.make_relay(cfg)?
+            }
+        } else {
+            self.make_relay(cfg)?
+        };
+
+        if !reused {
+            *slot = Some(CameraRelaySlot {
+                cfg: cfg.clone(),
+                relay: relay.clone(),
+            });
+            info!(
+                session_id,
+                output = cfg.output.as_str(),
+                codec = cfg.codec.as_str(),
+                width = cfg.width,
+                height = cfg.height,
+                fps = cfg.fps,
+                "🎥 camera relay (re)created"
+            );
+        } else {
+            info!(session_id, "🎥 camera relay reused");
+        }
+
+        Ok((session_id, relay))
+    }
+
+    fn is_active(&self, session_id: u64) -> bool {
+        self.generation.load(Ordering::Relaxed) == session_id
+    }
+
+    fn make_relay(&self, cfg: &camera::CameraConfig) -> Result<Arc<video::CameraRelay>, Status> {
+        let relay = match cfg.output {
+            camera::CameraOutput::Uvc => {
+                if std::env::var("LESAVKA_DISABLE_UVC").is_ok() {
+                    return Err(Status::failed_precondition(
+                        "UVC output disabled (LESAVKA_DISABLE_UVC set)",
+                    ));
+                }
+                let uvc = pick_uvc_device().map_err(|e| Status::internal(format!("{e:#}")))?;
+                info!(%uvc, "🎥 stream_camera using UVC sink");
+                video::CameraRelay::new_uvc(0, &uvc, cfg)
+                    .map_err(|e| Status::internal(format!("{e:#}")))?
+            }
+            camera::CameraOutput::Hdmi => video::CameraRelay::new_hdmi(0, cfg)
+                .map_err(|e| Status::internal(format!("{e:#}")))?,
+        };
+        Ok(Arc::new(relay))
+    }
+}
+
+fn camera_cfg_eq(a: &camera::CameraConfig, b: &camera::CameraConfig) -> bool {
+    if a.output != b.output
+        || a.codec != b.codec
+        || a.width != b.width
+        || a.height != b.height
+        || a.fps != b.fps
+    {
+        return false;
+    }
+    match (&a.hdmi, &b.hdmi) {
+        (Some(ha), Some(hb)) => ha.name == hb.name && ha.id == hb.id,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 impl Handler {
@@ -290,6 +410,7 @@ impl Handler {
             ms: Arc::new(Mutex::new(ms)),
             gadget,
             did_cycle: Arc::new(AtomicBool::new(false)),
+            camera_rt: Arc::new(CameraRuntime::new()),
         })
     }
 
@@ -384,7 +505,7 @@ impl Relay for Handler {
         // 1 ─ build once, early
         let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
         info!(%uac_dev, "🎤 stream_microphone using UAC sink");
-        let mut sink = audio::Voice::new(&uac_dev)
+        let mut sink = open_voice_with_retry(&uac_dev)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
 
@@ -426,21 +547,8 @@ impl Relay for Handler {
             "🎥 stream_camera output selected"
         );
 
-        let relay = match cfg.output {
-            camera::CameraOutput::Uvc => {
-                if std::env::var("LESAVKA_DISABLE_UVC").is_ok() {
-                    return Err(Status::failed_precondition(
-                        "UVC output disabled (LESAVKA_DISABLE_UVC set)",
-                    ));
-                }
-                let uvc = pick_uvc_device().map_err(|e| Status::internal(format!("{e:#}")))?;
-                info!(%uvc, "🎥 stream_camera using UVC sink");
-                video::CameraRelay::new_uvc(0, &uvc, &cfg)
-                    .map_err(|e| Status::internal(format!("{e:#}")))?
-            }
-            camera::CameraOutput::Hdmi => video::CameraRelay::new_hdmi(0, &cfg)
-                .map_err(|e| Status::internal(format!("{e:#}")))?,
-        };
+        let (session_id, relay) = self.camera_rt.activate(&cfg).await?;
+        let camera_rt = self.camera_rt.clone();
 
         // dummy outbound (same pattern as other streams)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -448,6 +556,10 @@ impl Relay for Handler {
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
+                if !camera_rt.is_active(session_id) {
+                    info!(session_id, "🎥 stream_camera session superseded");
+                    break;
+                }
                 relay.feed(pkt); // ← all logging inside video.rs
             }
             tx.send(Ok(Empty {})).await.ok();
@@ -461,14 +573,15 @@ impl Relay for Handler {
         &self,
         req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureVideoStream>, Status> {
-        let id = req.into_inner().id;
+        let req = req.into_inner();
+        let id = req.id;
         let dev = match id {
             0 => "/dev/lesavka_l_eye",
             1 => "/dev/lesavka_r_eye",
             _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
         };
         debug!("🎥 streaming {dev}");
-        let s = video::eye_ball(dev, id, 6_000)
+        let s = video::eye_ball(dev, id, req.max_bitrate)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
         Ok(Response::new(Box::pin(s)))

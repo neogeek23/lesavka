@@ -9,7 +9,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
 use tracing::{Level, debug, enabled, error, info, trace, warn};
@@ -92,16 +92,35 @@ impl Drop for VideoStream {
     }
 }
 
-pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
+pub async fn eye_ball(dev: &str, id: u32, max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
 
-    let target_fps = env_u32("LESAVKA_EYE_FPS", 25);
-    let frame_interval_us = if target_fps == 0 {
-        0
-    } else {
-        (1_000_000 / target_fps) as u64
+    let bitrate_default_fps = match max_bitrate_kbit {
+        0 => 25,
+        1..=2_500 => 15,
+        2_501..=4_000 => 20,
+        _ => 25,
     };
+    let target_fps = env_u32("LESAVKA_EYE_FPS", bitrate_default_fps).max(1);
+    let min_fps = env_u32("LESAVKA_EYE_MIN_FPS", 12).clamp(1, target_fps);
+    let adaptive = std::env::var("LESAVKA_EYE_ADAPTIVE")
+        .map(|v| v != "0")
+        .unwrap_or(true);
+    info!(
+        target: "lesavka_server::video",
+        eye = %eye,
+        max_bitrate_kbit,
+        target_fps,
+        min_fps,
+        adaptive,
+        "🎥 eye stream profile selected"
+    );
+    let effective_fps = Arc::new(std::sync::atomic::AtomicU32::new(target_fps));
+    let dropped_window = Arc::new(AtomicU64::new(0));
+    let sent_window = Arc::new(AtomicU64::new(0));
+    let last_adjust_sec = Arc::new(AtomicU64::new(0));
+    let wait_for_idr = Arc::new(AtomicBool::new(false));
     let last_sent = Arc::new(AtomicU64::new(0));
 
     let desc = format!(
@@ -190,6 +209,12 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
     });
 
     let last_sent_cloned = last_sent.clone();
+    let effective_fps_cloned = effective_fps.clone();
+    let dropped_window_cloned = dropped_window.clone();
+    let sent_window_cloned = sent_window.clone();
+    let last_adjust_sec_cloned = last_adjust_sec.clone();
+    let wait_for_idr_cloned = wait_for_idr.clone();
+    let eye_name = eye.to_string();
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -200,10 +225,12 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
                 /* -------- map once, reuse ----- */
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
 
+                let is_idr = contains_idr(map.as_slice());
+
                 /* -------- basic counters ------ */
                 static FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if n % 120 == 0 && contains_idr(map.as_slice()) {
+                if n % 120 == 0 && is_idr {
                     trace!(target: "lesavka_server::video", "eye-{eye}: delivered {n} frames");
                     if enabled!(Level::TRACE) {
                         let path = format!("/tmp/eye-{eye}-srv-{:05}.h264", n);
@@ -216,14 +243,8 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
                 }
 
                 /* -------- detect SPS / IDR ---- */
-                if enabled!(Level::DEBUG) {
-                    if let Some(&nal) = map.as_slice().get(4) {
-                        if (nal & 0x1F) == 0x05
-                        /* IDR */
-                        {
-                            debug!("eye-{eye}: IDR");
-                        }
-                    }
+                if enabled!(Level::DEBUG) && is_idr {
+                    debug!("eye-{eye}: IDR");
                 }
 
                 /* -------- timestamps ---------- */
@@ -235,12 +256,56 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
                     .nseconds()
                     / 1_000;
 
+                if adaptive {
+                    let sec = pts_us / 1_000_000;
+                    let prev = last_adjust_sec_cloned.load(Ordering::Relaxed);
+                    if sec > prev
+                        && last_adjust_sec_cloned
+                            .compare_exchange(prev, sec, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                    {
+                        let dropped = dropped_window_cloned.swap(0, Ordering::Relaxed);
+                        let sent = sent_window_cloned.swap(0, Ordering::Relaxed);
+                        let total = dropped + sent;
+                        if total > 0 {
+                            let drop_ratio = dropped as f64 / total as f64;
+                            let mut fps = effective_fps_cloned.load(Ordering::Relaxed).max(1);
+                            if drop_ratio > 0.20 && fps > min_fps {
+                                fps = fps.saturating_sub(2).max(min_fps);
+                                effective_fps_cloned.store(fps, Ordering::Relaxed);
+                                warn!(
+                                    target: "lesavka_server::video",
+                                    eye = %eye_name,
+                                    fps,
+                                    drop_ratio = %format_args!("{drop_ratio:.2}"),
+                                    "🎥 adaptive eye fps ↓"
+                                );
+                            } else if dropped == 0 && drop_ratio < 0.02 && fps < target_fps {
+                                fps = (fps + 1).min(target_fps);
+                                effective_fps_cloned.store(fps, Ordering::Relaxed);
+                                info!(
+                                    target: "lesavka_server::video",
+                                    eye = %eye_name,
+                                    fps,
+                                    "🎥 adaptive eye fps ↑"
+                                );
+                            }
+                        }
+                    }
+                }
+
+                let cur_fps = effective_fps_cloned.load(Ordering::Relaxed).max(1);
+                let frame_interval_us = 1_000_000u64 / cur_fps as u64;
                 if frame_interval_us > 0 {
                     let last = last_sent_cloned.load(Ordering::Relaxed);
                     if last != 0 && pts_us.saturating_sub(last) < frame_interval_us {
                         return Ok(gst::FlowSuccess::Ok);
                     }
                     last_sent_cloned.store(pts_us, Ordering::Relaxed);
+                }
+
+                if wait_for_idr_cloned.load(Ordering::Relaxed) && !is_idr {
+                    return Ok(gst::FlowSuccess::Ok);
                 }
 
                 /* -------- ship over gRPC ----- */
@@ -253,12 +318,18 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
                 };
                 match tx.try_send(Ok(pkt)) {
                     Ok(_) => {
+                        sent_window_cloned.fetch_add(1, Ordering::Relaxed);
+                        if is_idr {
+                            wait_for_idr_cloned.store(false, Ordering::Relaxed);
+                        }
                         trace!(target:"lesavka_server::video",
                                eye = %eye,
                                size = size,
                                "🎥📤 sent");
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        dropped_window_cloned.fetch_add(1, Ordering::Relaxed);
+                        wait_for_idr_cloned.store(true, Ordering::Relaxed);
                         static DROP_CNT: std::sync::atomic::AtomicU64 =
                             std::sync::atomic::AtomicU64::new(0);
                         let c = DROP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

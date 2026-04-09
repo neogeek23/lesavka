@@ -90,6 +90,14 @@ impl CameraCapture {
         if use_mjpg_source && !output_mjpeg {
             tracing::info!("📸 using MJPG source with software encode");
         }
+        let _enc_opts = if enc == "x264enc" {
+            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 2500);
+            format!(
+                "{enc} tune=zerolatency speed-preset=veryfast bitrate={bitrate_kbit} {kf_prop}={kf_val}"
+            )
+        } else {
+            format!("{enc} {kf_prop}={kf_val}")
+        };
         if output_mjpeg {
             tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
         } else {
@@ -161,7 +169,7 @@ impl CameraCapture {
                 "{src_desc} ! \
                  image/jpeg,width={width},height={height} ! \
                  jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
-                 videoconvert ! {enc} {kf_prop}={kf_val} ! \
+                 videoconvert ! {_enc_opts} ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                  queue max-size-buffers=30 leaky=downstream ! \
                  appsink name=asink emit-signals=true max-buffers=60 drop=true"
@@ -169,7 +177,7 @@ impl CameraCapture {
         } else {
             format!(
                 "{src_desc} ! {src_caps} ! \
-                 {preenc} {enc} {kf_prop}={kf_val} ! \
+                 {preenc} {_enc_opts} ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                  queue max-size-buffers=30 leaky=downstream ! \
                  appsink name=asink emit-signals=true max-buffers=60 drop=true"

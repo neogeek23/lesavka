@@ -151,7 +151,7 @@ fi
 
 echo "==> 4b. Kernel upgrade (optional)"
 if [[ "${LESAVKA_KERNEL_UPDATE:-1}" != "0" ]]; then
-  sudo LESAVKA_KERNEL_BUILD_USER="$ORIG_USER" "$SRC_DIR/scripts/kernel/build-linux-rpi.sh"
+  sudo LESAVKA_KERNEL_BUILD_USER="$ORIG_USER" bash "$SRC_DIR/scripts/kernel/build-linux-rpi.sh"
 else
   echo "⚠️  skipping kernel upgrade (LESAVKA_KERNEL_UPDATE=0)"
 fi
@@ -208,6 +208,10 @@ Environment=RUST_BACKTRACE=1
 Environment=GST_DEBUG="*:2,alsasink:6,alsasrc:6"
 Environment=LESAVKA_UVC_CODEC=mjpeg
 Environment=LESAVKA_UVC_EXTERNAL=1
+Environment=LESAVKA_EYE_ADAPTIVE=1
+Environment=LESAVKA_EYE_MIN_FPS=12
+Environment=LESAVKA_MIC_INIT_ATTEMPTS=5
+Environment=LESAVKA_MIC_INIT_DELAY_MS=250
 Restart=always
 RestartSec=5
 StandardError=append:/tmp/lesavka-server.stderr
@@ -313,3 +317,5 @@ fi
 
 sudo systemctl restart lesavka-server
 echo "✅  lesavka-server installed and restarted..."
+echo "➡️  Status: sudo systemctl status lesavka-server --no-pager"
+echo "➡️  Logs:   sudo journalctl -u lesavka-server -f --no-pager"

@@ -338,6 +338,10 @@ impl LesavkaClientApp {
 
     /*──────────────── monitor stream ────────────────*/
     async fn video_loop(ep: Channel, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
+        let max_bitrate = std::env::var("LESAVKA_VIDEO_MAX_KBIT")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(6_000);
         for monitor_id in 0..=1 {
             let ep = ep.clone();
             let tx = tx.clone();
@@ -346,7 +350,7 @@ impl LesavkaClientApp {
                     let mut cli = RelayClient::new(ep.clone());
                     let req = MonitorRequest {
                         id: monitor_id,
-                        max_bitrate: 6_000,
+                        max_bitrate,
                     };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
@@ -449,29 +453,40 @@ impl LesavkaClientApp {
         loop {
             let mut cli = RelayClient::new(ep.clone());
             let (tx, rx) = tokio::sync::mpsc::channel::<VideoPacket>(256);
-
-            std::thread::spawn({
+            let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+            let cam_worker = std::thread::spawn({
                 let cam = cam.clone();
-                move || {
-                    while let Some(pkt) = cam.pull() {
-                        // TRACE every 120 frames only
-                        static CNT: std::sync::atomic::AtomicU64 =
-                            std::sync::atomic::AtomicU64::new(0);
-                        let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if n < 10 || n % 120 == 0 {
-                            tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
-                        }
-                        tracing::trace!("📸⬆️ sent webcam AU pts={} {} B", pkt.pts, pkt.data.len());
-                        let _ = tx.try_send(pkt);
+                move || loop {
+                    if stop_rx.try_recv().is_ok() {
+                        break;
+                    }
+                    let Some(pkt) = cam.pull() else {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
+                    // TRACE every 120 frames only
+                    static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n < 10 || n % 120 == 0 {
+                        tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
+                    }
+                    tracing::trace!("📸⬆️ sent webcam AU pts={} {} B", pkt.pts, pkt.data.len());
+                    if tx.blocking_send(pkt).is_err() {
+                        break;
                     }
                 }
             });
 
             let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
             match cli.stream_camera(Request::new(outbound)).await {
-                Ok(_) => delay = Duration::from_secs(1), // got a stream → reset
+                Ok(mut resp) => {
+                    delay = Duration::from_secs(1); // got a stream → reset
+                    while resp.get_mut().message().await.transpose().is_some() {}
+                }
                 Err(e) if e.code() == tonic::Code::Unimplemented => {
                     tracing::warn!("📸 server does not support StreamCamera – giving up");
+                    let _ = stop_tx.send(());
+                    let _ = cam_worker.join();
                     return; // stop the task completely  (#3)
                 }
                 Err(e) => {
@@ -479,6 +494,8 @@ impl LesavkaClientApp {
                     delay = next_delay(delay); // back-off      (#2)
                 }
             }
+            let _ = stop_tx.send(());
+            let _ = cam_worker.join();
             tokio::time::sleep(delay).await;
         }
     }

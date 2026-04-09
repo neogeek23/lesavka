@@ -6,7 +6,11 @@ ORIG_USER=${SUDO_USER:-$(id -un)}
 SCRIPT_DIR=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel 2>/dev/null || true)
 
-# 1. packages (Arch)
+log() {
+  printf '==> %s\n' "$*"
+}
+
+log "1. Installing base packages"
 sudo pacman -Syq --needed --noconfirm \
   git rustup protobuf gcc clang evtest base-devel \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
@@ -24,18 +28,24 @@ ensure_yay() {
     cd yay && makepkg -si --noconfirm'
 }
 
-# 1b. grpcurl (prefer repo package; fallback to AUR if needed)
+log "1b. Installing grpcurl"
 if sudo pacman -Si grpcurl >/dev/null 2>&1; then
   sudo pacman -Syq --needed --noconfirm grpcurl
 else
   ensure_yay
-  sudo -u "$ORIG_USER" yay -S --needed --noconfirm grpcurl-bin
+  if ! sudo -u "$ORIG_USER" yay -S --needed --noconfirm grpcurl-bin; then
+    log "grpcurl AUR install failed once, rebuilding yay and retrying"
+    ensure_yay
+    sudo -u "$ORIG_USER" yay -S --needed --noconfirm grpcurl-bin
+  fi
 fi
 
 # 1c. input access
+log "1c. Ensuring input group access for $ORIG_USER"
 sudo usermod -aG input "$ORIG_USER"
 
 # 2. Rust tool-chain for both root & user
+log "2. Ensuring Rust toolchain"
 sudo rustup default stable
 sudo -u "$ORIG_USER" rustup default stable
 
@@ -55,9 +65,11 @@ else
 fi
 
 # 4. build
+log "4. Building client release binary"
 sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo clean && cargo build --release"
 
 # 5. install binary
+log "5. Installing /usr/local/bin/lesavka-client"
 sudo install -Dm755 "$SRC/client/target/release/lesavka-client" /usr/local/bin/lesavka-client
 
 # 6. systemd service for system scope: /etc/systemd/system/lesavka-client.service
@@ -84,9 +96,17 @@ WantedBy=default.target
 EOF
 
 # 7. Call the *user* instance inside the caller’s session
+log "7. Reloading/starting service"
 sudo systemctl daemon-reload
 sudo systemctl enable --now lesavka-client.service
 sudo systemctl restart lesavka-client || true
 
-echo "✅ lesavka-client installed to /usr/local/bin/lesavka-client"
-echo "➡️  Run: /usr/local/bin/lesavka-client (set LESAVKA_SERVER_ADDR as needed)"
+echo
+echo "✅ lesavka-client install complete"
+echo "   Binary: /usr/local/bin/lesavka-client"
+echo "   Build source: $SRC/client/target/release/lesavka-client"
+echo "   Service: systemctl status lesavka-client --no-pager"
+echo
+echo "Fish quick start:"
+echo "  set -gx LESAVKA_SERVER_ADDR http://<server-ip>:50051"
+echo "  /usr/local/bin/lesavka-client"
