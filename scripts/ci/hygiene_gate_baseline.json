@@ -186,6 +186,10 @@
       "loc": 236,
       "clippy_warnings": 8,
       "doc_debt": 6
+    },
+    "testing/src/lib.rs": {
+      "loc": 10,
+      "doc_debt": 0
     }
   }
 }

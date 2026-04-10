@@ -10,7 +10,4 @@ pub mod layout;
 pub mod output;
 pub mod paste;
 
-#[cfg(test)]
-mod tests;
-
 pub use app::LesavkaClientApp;

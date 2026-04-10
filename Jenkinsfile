@@ -28,15 +28,19 @@ pipeline {
 
     stage('Format') {
       steps {
-        sh 'cargo fmt --all --manifest-path common/Cargo.toml -- --check'
-        sh 'cargo fmt --all --manifest-path server/Cargo.toml -- --check'
-        sh 'cargo fmt --all --manifest-path client/Cargo.toml -- --check'
+        sh 'cargo fmt --all -- --check'
       }
     }
 
     stage('Hygiene') {
       steps {
         sh 'scripts/ci/hygiene_gate.sh'
+      }
+    }
+
+    stage('Testing') {
+      steps {
+        sh 'cargo test -p lesavka_testing'
       }
     }
 

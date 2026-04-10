@@ -1,0 +1,16 @@
+[package]
+name = "lesavka_testing"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "lesavka_testing"
+path = "src/lib.rs"
+
+[dev-dependencies]
+evdev = "0.13"
+libc = "0.2"
+lesavka_client = { path = "../client" }
+lesavka_common = { path = "../common" }
+lesavka_server = { path = "../server" }

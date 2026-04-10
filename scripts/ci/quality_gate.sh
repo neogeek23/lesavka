@@ -7,6 +7,7 @@ COVERAGE_JSON="${REPORT_DIR}/coverage.json"
 SUMMARY_TXT="${REPORT_DIR}/summary.txt"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
 BASELINE_JSON="${ROOT_DIR}/scripts/ci/quality_gate_baseline.json"
+COVERAGE_CONTRACT_JSON="${ROOT_DIR}/testing/coverage_contract.json"
 PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
 
 mkdir -p "${REPORT_DIR}"
@@ -82,7 +83,7 @@ publish_metrics() {
 
 status=0
 if cargo llvm-cov --workspace --all-targets --summary-only --json --output-path "${COVERAGE_JSON}"; then
-  if python3 - "${COVERAGE_JSON}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" <<'PY'
+  if python3 - "${COVERAGE_JSON}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" <<'PY'
 import json
 import pathlib
 import sys
@@ -93,6 +94,7 @@ baseline_path = pathlib.Path(sys.argv[2])
 metrics_path = pathlib.Path(sys.argv[3])
 summary_path = pathlib.Path(sys.argv[4])
 root = pathlib.Path(sys.argv[5])
+contract_path = pathlib.Path(sys.argv[6])
 
 with coverage_path.open('r', encoding='utf-8') as fh:
     report = json.load(fh)
@@ -138,6 +140,29 @@ for path, current in current_by_path.items():
             f"{path}: line coverage fell from {baseline_entry['line_percent']:.2f}% to {current['line_percent']:.2f}%"
         )
 
+coverage_contract = {'minimum_line_percent': 95.0, 'files': []}
+if contract_path.exists():
+    with contract_path.open('r', encoding='utf-8') as fh:
+        coverage_contract = json.load(fh)
+
+contract_min = float(coverage_contract.get('minimum_line_percent', 95.0))
+contract_files = list(dict.fromkeys(coverage_contract.get('files', [])))
+contract_failures = []
+contract_files_at_target = 0
+for path in contract_files:
+    current = current_by_path.get(path)
+    if current is None:
+        contract_failures.append(f'{path}: missing from coverage report')
+        continue
+    if current['line_percent'] + 0.01 < contract_min:
+        contract_failures.append(
+            f'{path}: contract requires >= {contract_min:.2f}% line coverage, found {current["line_percent"]:.2f}%'
+        )
+    else:
+        contract_files_at_target += 1
+    if current['loc'] > 500:
+        contract_failures.append(f'{path}: contract requires <= 500 LOC, found {current["loc"]}')
+
 workspace_lines = float(coverage_totals['lines']['percent'])
 files_at_95 = sum(1 for item in files if item['line_percent'] >= 95.0)
 files_below_95 = len(files) - files_at_95
@@ -146,7 +171,7 @@ over_500 = sum(1 for item in files if item['loc'] > 500)
 metrics = []
 metrics.append('# HELP platform_quality_gate_runs_total Number of quality gate runs by result.')
 metrics.append('# TYPE platform_quality_gate_runs_total counter')
-status_label = 'ok' if not regressions and not missing_from_baseline else 'failed'
+status_label = 'ok' if not regressions and not missing_from_baseline and not contract_failures else 'failed'
 metrics.append(f'platform_quality_gate_runs_total{{suite="lesavka",status="{status_label}"}} 1')
 metrics.append('# HELP platform_quality_gate_workspace_line_coverage_percent Workspace line coverage percent.')
 metrics.append('# TYPE platform_quality_gate_workspace_line_coverage_percent gauge')
@@ -163,6 +188,17 @@ metrics.append(f'platform_quality_gate_files_below_95_total{{suite="lesavka"}} {
 metrics.append('# HELP platform_quality_gate_source_lines_over_500_total Count of tracked source files over 500 LOC.')
 metrics.append('# TYPE platform_quality_gate_source_lines_over_500_total gauge')
 metrics.append(f'platform_quality_gate_source_lines_over_500_total{{suite="lesavka"}} {over_500}')
+metrics.append('# HELP platform_quality_gate_contract_files_total Count of files covered by the strict testing coverage contract.')
+metrics.append('# TYPE platform_quality_gate_contract_files_total gauge')
+metrics.append(f'platform_quality_gate_contract_files_total{{suite="lesavka"}} {len(contract_files)}')
+metrics.append('# HELP platform_quality_gate_contract_files_at_target_total Count of strict contract files meeting the line coverage target.')
+metrics.append('# TYPE platform_quality_gate_contract_files_at_target_total gauge')
+metrics.append(f'platform_quality_gate_contract_files_at_target_total{{suite="lesavka"}} {contract_files_at_target}')
+metrics.append('# HELP platform_quality_gate_contract_files_below_target_total Count of strict contract files missing the line coverage target or LOC cap.')
+metrics.append('# TYPE platform_quality_gate_contract_files_below_target_total gauge')
+metrics.append(
+    f'platform_quality_gate_contract_files_below_target_total{{suite="lesavka"}} {len(contract_failures)}'
+)
 metrics.append('# HELP platform_quality_gate_file_line_coverage_percent Per-file line coverage percent.')
 metrics.append('# TYPE platform_quality_gate_file_line_coverage_percent gauge')
 metrics.append('# HELP platform_quality_gate_file_source_lines Per-file source line count.')
@@ -189,6 +225,7 @@ lines.append(f'source files tracked: {len(files)}')
 lines.append(f'files >= 95% line coverage: {files_at_95}')
 lines.append(f'files < 95% line coverage: {files_below_95}')
 lines.append(f'files over 500 LOC: {over_500}')
+lines.append(f'strict contract files at target: {contract_files_at_target}/{len(contract_files)} (>= {contract_min:.2f}% and <= 500 LOC)')
 lines.append('')
 lines.append('path | loc | line coverage | baseline loc | baseline coverage | status')
 lines.append('-' * 86)
@@ -208,6 +245,17 @@ for item in files:
         f"{item['path']} | {item['loc']} | {item['line_percent']:.2f}% | {baseline_loc} | {baseline_cov} | {status}"
     )
 
+if contract_files:
+    lines.append('')
+    lines.append('strict testing coverage contract')
+    lines.append('-' * 86)
+    for path in contract_files:
+        current = current_by_path.get(path)
+        if current is None:
+            lines.append(f'{path} | missing')
+        else:
+            lines.append(f'{path} | {current["loc"]} LOC | {current["line_percent"]:.2f}%')
+
 summary_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 print(summary_path.read_text(encoding='utf-8'))
@@ -215,8 +263,10 @@ print(summary_path.read_text(encoding='utf-8'))
 if missing_from_baseline:
     print('missing baseline entries:', ', '.join(missing_from_baseline), file=sys.stderr)
 
-if regressions or missing_from_baseline:
+if regressions or missing_from_baseline or contract_failures:
     for line in regressions:
+        print(line, file=sys.stderr)
+    for line in contract_failures:
         print(line, file=sys.stderr)
     raise SystemExit(1)
 PY

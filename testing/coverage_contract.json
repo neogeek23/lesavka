@@ -1,0 +1,10 @@
+{
+  "minimum_line_percent": 95.0,
+  "files": [
+    "client/src/app_support.rs",
+    "client/src/input/keymap.rs",
+    "common/src/hid.rs",
+    "common/src/paste.rs",
+    "server/src/paste.rs"
+  ]
+}

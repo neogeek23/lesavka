@@ -16,7 +16,7 @@ import json
 import pathlib
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 clippy_path = pathlib.Path(sys.argv[1])
 baseline_path = pathlib.Path(sys.argv[2])
@@ -126,6 +126,54 @@ def source_loc_counts() -> dict[str, int]:
         counts[rel] = sum(1 for _ in file.open('r', encoding='utf-8'))
     return dict(sorted(counts.items()))
 
+def integration_layout_violations() -> list[str]:
+    violations: list[str] = []
+    for file in sorted(root.rglob('*.rs')):
+        rel = repo_relative(str(file))
+        if rel is None or rel.startswith('target/') or rel.startswith('testing/'):
+            continue
+        parts = pathlib.Path(rel).parts
+        if len(parts) >= 3 and parts[1] == 'src' and parts[2] == 'tests':
+            violations.append(
+                f'{rel}: integration tests must live under testing/tests/ instead of package-local src/tests/'
+            )
+        elif len(parts) >= 2 and parts[1] == 'tests':
+            violations.append(
+                f'{rel}: integration tests must live under testing/tests/ instead of package-local tests/'
+            )
+    return violations
+
+def testing_contract_violations() -> list[str]:
+    violations: list[str] = []
+    contract_dir = root / 'testing' / 'tests'
+    if not contract_dir.exists():
+        return ['testing/tests: missing dedicated top-level integration test directory']
+
+    test_files = sorted(contract_dir.rglob('*.rs'))
+    if not test_files:
+        return ['testing/tests: no integration test files found']
+
+    filename_re = re.compile(r'^[a-z0-9_]+\.rs$')
+    required_markers = ('Scope:', 'Targets:', 'Why:')
+    for file in test_files:
+        rel = repo_relative(str(file))
+        if rel is None:
+            continue
+        loc = sum(1 for _ in file.open('r', encoding='utf-8'))
+        if loc > 500:
+            violations.append(f'{rel}: exceeds 500 LOC contract ({loc})')
+        if not filename_re.match(file.name):
+            violations.append(f'{rel}: filename must use snake_case for meaningful modularization')
+
+        text = file.read_text(encoding='utf-8')
+        header = '\n'.join(text.splitlines()[:20])
+        for marker in required_markers:
+            if marker not in header:
+                violations.append(f'{rel}: missing required module contract marker {marker}')
+        if '#[test]' not in text and '#[tokio::test]' not in text:
+            violations.append(f'{rel}: missing test entrypoints')
+    return violations
+
 current = {}
 for path, loc in source_loc_counts().items():
     current[path] = {'loc': loc}
@@ -154,6 +202,9 @@ for path, current_entry in current.items():
                 f'{path}: {key} grew from {baseline_value} to {current_value}'
             )
 
+layout_violations = integration_layout_violations()
+testing_violations = testing_contract_violations()
+
 totals = {
     'files': len(current),
     'over_500': sum(1 for entry in current.values() if int(entry.get('loc', 0)) > 500),
@@ -167,6 +218,8 @@ lines.append(f"files tracked: {totals['files']}")
 lines.append(f"files over 500 LOC: {totals['over_500']}")
 lines.append(f"clippy warnings tracked: {totals['clippy_warnings']}")
 lines.append(f"non-trivial undocumented functions tracked: {totals['doc_debt']}")
+lines.append(f'legacy integration-test layout violations: {len(layout_violations)}')
+lines.append(f'testing module contract violations: {len(testing_violations)}')
 lines.append('')
 lines.append('path | loc | clippy warnings | doc debt | baseline status')
 lines.append('-' * 78)
@@ -193,11 +246,27 @@ for path in sorted(current):
         f"{path} | {entry.get('loc', 0)} | {entry.get('clippy_warnings', 0)} | {entry.get('doc_debt', 0)} | {baseline_loc}/{baseline_clippy}/{baseline_doc} | {status}"
     )
 
+if layout_violations:
+    lines.append('')
+    lines.append('layout violations')
+    lines.append('-' * 78)
+    lines.extend(layout_violations)
+
+if testing_violations:
+    lines.append('')
+    lines.append('testing module contract violations')
+    lines.append('-' * 78)
+    lines.extend(testing_violations)
+
 summary_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 print(summary_path.read_text(encoding='utf-8'))
 
-if regressions:
+if regressions or layout_violations or testing_violations:
     for line in regressions:
+        print(line, file=sys.stderr)
+    for line in layout_violations:
+        print(line, file=sys.stderr)
+    for line in testing_violations:
         print(line, file=sys.stderr)
     raise SystemExit(1)
 PY
