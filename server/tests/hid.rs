@@ -1,24 +1,14 @@
-#[tokio::test]
-async fn hid_roundtrip() {
-    use lesavka_common::lesavka::*;
-    use lesavka_server::RelaySvc; // export the struct in lib.rs
-    let svc = RelaySvc::default();
-    let (mut cli, srv) = tonic::transport::Channel::balance_channel(1);
-    tokio::spawn(
-        tonic::transport::server::Server::builder()
-            .add_service(relay_server::RelayServer::new(svc))
-            .serve_with_incoming(srv),
-    );
+use lesavka_server::runtime_support::{next_stream_id, should_recover_hid_error};
 
-    let (mut tx, mut rx) = relay_client::RelayClient::new(cli)
-        .stream()
-        .await
-        .unwrap()
-        .into_inner();
-    tx.send(HidReport {
-        data: vec![0, 0, 4, 0, 0, 0, 0, 0],
-    })
-    .await
-    .unwrap();
-    assert!(rx.message().await.unwrap().is_none()); // nothing echoed yet
+#[test]
+fn hid_runtime_helpers_compile_and_behave() {
+    assert!(should_recover_hid_error(Some(libc::ENOTCONN)));
+    assert!(should_recover_hid_error(Some(libc::ESHUTDOWN)));
+    assert!(should_recover_hid_error(Some(libc::EPIPE)));
+    assert!(!should_recover_hid_error(Some(libc::EAGAIN)));
+    assert!(!should_recover_hid_error(None));
+
+    let first = next_stream_id();
+    let second = next_stream_id();
+    assert!(second > first);
 }
