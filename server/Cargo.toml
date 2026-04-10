@@ -30,3 +30,8 @@ base64                  = "0.22"
 
 [build-dependencies]
 prost-build             = "0.13"
+
+[dev-dependencies]
+serial_test             = { workspace = true }
+tempfile                = { workspace = true }
+temp-env                = { workspace = true }

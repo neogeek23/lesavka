@@ -13,6 +13,7 @@ pub enum CameraOutput {
 }
 
 impl CameraOutput {
+    /// Return the canonical string name for the transport.
     pub fn as_str(self) -> &'static str {
         match self {
             CameraOutput::Uvc => "uvc",
@@ -28,6 +29,7 @@ pub enum CameraCodec {
 }
 
 impl CameraCodec {
+    /// Return the canonical string name for the codec.
     pub fn as_str(self) -> &'static str {
         match self {
             CameraCodec::H264 => "h264",
@@ -54,6 +56,14 @@ pub struct CameraConfig {
 
 static LAST_CONFIG: OnceLock<RwLock<CameraConfig>> = OnceLock::new();
 
+/// Refresh the cached camera config from the current environment.
+///
+/// Inputs: none; the selector consults the current environment and local
+/// `/sys/class/drm` state.
+/// Outputs: the newly selected camera configuration, which is also stored as
+/// the last-known config for future reads.
+/// Why: callers need a single entrypoint for changing the active output mode
+/// without re-implementing the selection rules.
 pub fn update_camera_config() -> CameraConfig {
     let cfg = select_camera_config();
     let lock = LAST_CONFIG.get_or_init(|| RwLock::new(cfg.clone()));
@@ -61,6 +71,13 @@ pub fn update_camera_config() -> CameraConfig {
     cfg
 }
 
+/// Return the last selected camera configuration.
+///
+/// Inputs: none.
+/// Outputs: the cached camera configuration, or a freshly selected one when
+/// the cache has not been initialized yet.
+/// Why: call sites can read the active config without worrying about whether
+/// initialization already happened in this process.
 pub fn current_camera_config() -> CameraConfig {
     if let Some(lock) = LAST_CONFIG.get() {
         return lock.read().unwrap().clone();
@@ -201,6 +218,7 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
             .and_then(|v| v.trim().parse::<u32>().ok());
         connectors.push((name, status, id));
     }
+    connectors.sort_by(|a, b| a.0.cmp(&b.0));
 
     let matches_preferred =
         |name: &str, preferred: &str| name == preferred || name.ends_with(preferred);
@@ -212,6 +230,25 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
                     name: name.clone(),
                     id: *id,
                 });
+            }
+        }
+    }
+
+    // Keep the previously-selected connector stable when no explicit override is set.
+    // This prevents connector flapping when multiple HDMI outputs are simultaneously connected.
+    if preferred.is_none() {
+        let previous = LAST_CONFIG
+            .get()
+            .and_then(|lock| lock.read().ok())
+            .and_then(|cfg| cfg.hdmi.as_ref().map(|h| h.name.clone()));
+        if let Some(prev) = previous {
+            for (name, status, id) in &connectors {
+                if *name == prev && (!require_connected || status == "connected") {
+                    return Some(HdmiConnector {
+                        name: name.clone(),
+                        id: *id,
+                    });
+                }
             }
         }
     }
@@ -252,4 +289,37 @@ fn read_u32_from_env(key: &str) -> Option<u32> {
 
 fn read_u32_from_map(map: &HashMap<String, String>, key: &str) -> Option<u32> {
     map.get(key).and_then(|v| v.parse::<u32>().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CameraCodec, CameraOutput, current_camera_config, update_camera_config};
+    use serial_test::serial;
+    use temp_env::with_var;
+
+    #[test]
+    #[serial]
+    fn camera_config_env_override_prefers_uvc_values() {
+        with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+            with_var("LESAVKA_UVC_WIDTH", Some("800"), || {
+                with_var("LESAVKA_UVC_HEIGHT", Some("600"), || {
+                    with_var("LESAVKA_UVC_FPS", Some("24"), || {
+                        let cfg = update_camera_config();
+                        assert_eq!(cfg.output, CameraOutput::Uvc);
+                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.width, 800);
+                        assert_eq!(cfg.height, 600);
+                        assert_eq!(cfg.fps, 24);
+
+                        let cached = current_camera_config();
+                        assert_eq!(cached.output, CameraOutput::Uvc);
+                        assert_eq!(cached.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cached.width, 800);
+                        assert_eq!(cached.height, 600);
+                        assert_eq!(cached.fps, 24);
+                    });
+                });
+            });
+        });
+    }
 }

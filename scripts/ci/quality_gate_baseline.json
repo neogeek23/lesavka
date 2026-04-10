@@ -1,0 +1,141 @@
+{
+  "generated_from": "/tmp/lesavka-coverage.json",
+  "files": {
+    "client/src/app.rs": {
+      "loc": 487,
+      "line_percent": 0.0
+    },
+    "client/src/app_support.rs": {
+      "loc": 129,
+      "line_percent": 100.0
+    },
+    "client/src/handshake.rs": {
+      "loc": 155,
+      "line_percent": 40.24
+    },
+    "client/src/input/camera.rs": {
+      "loc": 311,
+      "line_percent": 0.0
+    },
+    "client/src/input/inputs.rs": {
+      "loc": 309,
+      "line_percent": 0.0
+    },
+    "client/src/input/keyboard.rs": {
+      "loc": 467,
+      "line_percent": 7.53
+    },
+    "client/src/input/keymap.rs": {
+      "loc": 196,
+      "line_percent": 33.81
+    },
+    "client/src/input/microphone.rs": {
+      "loc": 162,
+      "line_percent": 0.0
+    },
+    "client/src/input/mouse.rs": {
+      "loc": 297,
+      "line_percent": 0.0
+    },
+    "client/src/layout.rs": {
+      "loc": 78,
+      "line_percent": 0.0
+    },
+    "client/src/main.rs": {
+      "loc": 92,
+      "line_percent": 0.0
+    },
+    "client/src/output/audio.rs": {
+      "loc": 179,
+      "line_percent": 0.0
+    },
+    "client/src/output/display.rs": {
+      "loc": 81,
+      "line_percent": 35.71
+    },
+    "client/src/output/layout.rs": {
+      "loc": 155,
+      "line_percent": 98.98
+    },
+    "client/src/output/video.rs": {
+      "loc": 250,
+      "line_percent": 0.0
+    },
+    "client/src/paste.rs": {
+      "loc": 46,
+      "line_percent": 0.0
+    },
+    "common/src/bin/cli.rs": {
+      "loc": 3,
+      "line_percent": 0.0
+    },
+    "common/src/cli.rs": {
+      "loc": 22,
+      "line_percent": 100.0
+    },
+    "common/src/hid.rs": {
+      "loc": 80,
+      "line_percent": 51.67
+    },
+    "common/src/lib.rs": {
+      "loc": 22,
+      "line_percent": 0.0
+    },
+    "common/src/paste.rs": {
+      "loc": 95,
+      "line_percent": 100.0
+    },
+    "server/src/audio.rs": {
+      "loc": 340,
+      "line_percent": 0.0
+    },
+    "server/src/bin/lesavka-uvc.rs": {
+      "loc": 1035,
+      "line_percent": 0.0
+    },
+    "server/src/camera.rs": {
+      "loc": 325,
+      "line_percent": 52.68
+    },
+    "server/src/camera_runtime.rs": {
+      "loc": 179,
+      "line_percent": 38.89
+    },
+    "server/src/gadget.rs": {
+      "loc": 271,
+      "line_percent": 0.0
+    },
+    "server/src/handshake.rs": {
+      "loc": 40,
+      "line_percent": 0.0
+    },
+    "server/src/main.rs": {
+      "loc": 353,
+      "line_percent": 0.0
+    },
+    "server/src/paste.rs": {
+      "loc": 146,
+      "line_percent": 96.74
+    },
+    "server/src/runtime_support.rs": {
+      "loc": 320,
+      "line_percent": 41.36
+    },
+    "server/src/uvc_runtime.rs": {
+      "loc": 204,
+      "line_percent": 38.1
+    },
+    "server/src/video.rs": {
+      "loc": 296,
+      "line_percent": 0.0
+    },
+    "server/src/video_sinks.rs": {
+      "loc": 458,
+      "line_percent": 0.0
+    },
+    "server/src/video_support.rs": {
+      "loc": 236,
+      "line_percent": 87.3
+    }
+  }
+}

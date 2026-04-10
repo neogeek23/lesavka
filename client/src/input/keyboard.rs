@@ -22,6 +22,8 @@ pub struct KeyboardAggregator {
     paste_enabled: bool,
     paste_rpc_enabled: bool,
     paste_tx: Option<UnboundedSender<String>>,
+    paste_chord_armed: bool,
+    paste_chord_consumed: bool,
     pressed_keys: HashSet<KeyCode>,
 }
 
@@ -46,10 +48,10 @@ impl KeyboardAggregator {
             paste_enabled: std::env::var("LESAVKA_CLIPBOARD_PASTE")
                 .map(|v| v != "0")
                 .unwrap_or(true),
-            paste_rpc_enabled: std::env::var("LESAVKA_PASTE_RPC")
-                .map(|v| v != "0")
-                .unwrap_or(true),
+            paste_rpc_enabled: paste_rpc_enabled_from_env(),
             paste_tx,
+            paste_chord_armed: false,
+            paste_chord_consumed: false,
             pressed_keys: HashSet::new(),
         }
     }
@@ -96,30 +98,9 @@ impl KeyboardAggregator {
                 continue;
             }
             let code = KeyCode::new(ev.code());
+            let value = ev.value();
 
-            if self.paste_enabled
-                && ev.value() == 1
-                && code == KeyCode::KEY_V
-                && self.paste_chord_active()
-            {
-                if !self.paste_debounced() {
-                    continue;
-                }
-                // swallow Ctrl+V and inject clipboard text instead
-                self.pressed_keys.remove(&KeyCode::KEY_V);
-                self.pressed_keys.remove(&KeyCode::KEY_LEFTCTRL);
-                self.pressed_keys.remove(&KeyCode::KEY_RIGHTCTRL);
-                self.pressed_keys.remove(&KeyCode::KEY_LEFTALT);
-                self.pressed_keys.remove(&KeyCode::KEY_RIGHTALT);
-                self.send_empty_report();
-                if self.paste_rpc_enabled && self.paste_via_rpc() {
-                    continue;
-                }
-                self.paste_clipboard();
-                continue;
-            }
-
-            match ev.value() {
+            match value {
                 1 => {
                     self.pressed_keys.insert(code);
                 } // press
@@ -127,6 +108,10 @@ impl KeyboardAggregator {
                     self.pressed_keys.remove(&code);
                 } // release
                 _ => {}
+            }
+
+            if self.try_handle_paste_event(code, value) {
+                continue;
             }
 
             let report = self.build_report();
@@ -211,6 +196,76 @@ impl KeyboardAggregator {
         });
     }
 
+    fn try_handle_paste_event(&mut self, code: KeyCode, value: i32) -> bool {
+        if !self.paste_enabled {
+            return false;
+        }
+
+        // Once a paste chord is consumed, swallow any KEY_V repeats/releases
+        // until KEY_V is released to prevent leaking a literal 'v'/'V'.
+        if self.paste_chord_consumed {
+            if code == KeyCode::KEY_V {
+                if value == 0 {
+                    self.paste_chord_consumed = false;
+                    self.paste_chord_armed = false;
+                }
+                self.send_empty_report();
+                return true;
+            }
+            return false;
+        }
+
+        // If V is pressed with any paste modifier down, arm a possible paste chord.
+        // This prevents leaking Ctrl+V / Alt+V while user is completing chord order.
+        if code == KeyCode::KEY_V
+            && value == 1
+            && ((self.has_key(KeyCode::KEY_LEFTCTRL) || self.has_key(KeyCode::KEY_RIGHTCTRL))
+                || (self.has_key(KeyCode::KEY_LEFTALT) || self.has_key(KeyCode::KEY_RIGHTALT)))
+        {
+            self.paste_chord_armed = true;
+        }
+
+        if !self.paste_chord_armed {
+            return false;
+        }
+
+        if self.paste_chord_active() {
+            if !self.paste_debounced() {
+                self.send_empty_report();
+                return true;
+            }
+            self.consume_paste_chord();
+            self.paste_chord_consumed = true;
+            self.paste_chord_armed = false;
+            if self.paste_rpc_enabled && self.paste_via_rpc() {
+                return true;
+            }
+            self.paste_clipboard();
+            return true;
+        }
+
+        // Chord armed but not complete: swallow V/modifier events so no junk reaches target.
+        if code == KeyCode::KEY_V || is_paste_modifier(code) {
+            if code == KeyCode::KEY_V && value == 0 {
+                // Aborted/incomplete chord (ex: Ctrl+V only): reset state.
+                self.paste_chord_armed = false;
+            }
+            self.send_empty_report();
+            return true;
+        }
+
+        false
+    }
+
+    fn consume_paste_chord(&mut self) {
+        self.pressed_keys.remove(&KeyCode::KEY_V);
+        self.pressed_keys.remove(&KeyCode::KEY_LEFTCTRL);
+        self.pressed_keys.remove(&KeyCode::KEY_RIGHTCTRL);
+        self.pressed_keys.remove(&KeyCode::KEY_LEFTALT);
+        self.pressed_keys.remove(&KeyCode::KEY_RIGHTALT);
+        self.send_empty_report();
+    }
+
     fn paste_chord_active(&self) -> bool {
         let chord = std::env::var("LESAVKA_CLIPBOARD_CHORD")
             .unwrap_or_else(|_| "ctrl+alt+v".into())
@@ -228,7 +283,7 @@ impl KeyboardAggregator {
         let debounce_ms = std::env::var("LESAVKA_CLIPBOARD_DEBOUNCE_MS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(500);
+            .unwrap_or(250);
         if debounce_ms == 0 {
             return true;
         }
@@ -264,7 +319,7 @@ impl KeyboardAggregator {
         let delay_ms = std::env::var("LESAVKA_CLIPBOARD_DELAY_MS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(1);
+            .unwrap_or(8);
         let delay = Duration::from_millis(delay_ms);
 
         tracing::info!("📋 pasting {} chars", text.chars().count().min(max));
@@ -297,6 +352,36 @@ impl KeyboardAggregator {
         };
         tx.send(text).is_ok()
     }
+}
+
+fn paste_rpc_enabled_from_env() -> bool {
+    let rpc_enabled = std::env::var("LESAVKA_PASTE_RPC")
+        .map(|v| v != "0")
+        .unwrap_or(true);
+    let have_key = std::env::var("LESAVKA_PASTE_KEY")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    let enabled = paste_rpc_enabled(rpc_enabled, have_key);
+    if rpc_enabled && !have_key {
+        tracing::info!(
+            "📋 LESAVKA_PASTE_KEY missing; disabling paste RPC and using HID paste fallback"
+        );
+    }
+    enabled
+}
+
+fn paste_rpc_enabled(rpc_enabled: bool, have_key: bool) -> bool {
+    rpc_enabled && have_key
+}
+
+fn is_paste_modifier(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::KEY_LEFTCTRL
+            | KeyCode::KEY_RIGHTCTRL
+            | KeyCode::KEY_LEFTALT
+            | KeyCode::KEY_RIGHTALT
+    )
 }
 
 fn read_clipboard_text() -> Option<String> {
@@ -346,5 +431,37 @@ impl Drop for KeyboardAggregator {
         let _ = self.tx.send(KeyboardReport {
             data: [0; 8].into(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_paste_modifier, paste_rpc_enabled};
+    use evdev::KeyCode;
+
+    #[test]
+    fn paste_rpc_disabled_when_env_off() {
+        assert!(!paste_rpc_enabled(false, false));
+        assert!(!paste_rpc_enabled(false, true));
+    }
+
+    #[test]
+    fn paste_rpc_disabled_without_key() {
+        assert!(!paste_rpc_enabled(true, false));
+    }
+
+    #[test]
+    fn paste_rpc_enabled_with_key() {
+        assert!(paste_rpc_enabled(true, true));
+    }
+
+    #[test]
+    fn paste_modifier_recognizes_ctrl_alt_only() {
+        assert!(is_paste_modifier(KeyCode::KEY_LEFTCTRL));
+        assert!(is_paste_modifier(KeyCode::KEY_RIGHTCTRL));
+        assert!(is_paste_modifier(KeyCode::KEY_LEFTALT));
+        assert!(is_paste_modifier(KeyCode::KEY_RIGHTALT));
+        assert!(!is_paste_modifier(KeyCode::KEY_V));
+        assert!(!is_paste_modifier(KeyCode::KEY_LEFTSHIFT));
     }
 }

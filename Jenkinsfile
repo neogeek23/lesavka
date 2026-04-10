@@ -7,8 +7,8 @@ pipeline {
   }
 
   parameters {
-    booleanParam(name: 'RUN_TESTS', defaultValue: false, description: 'Run cargo tests')
     booleanParam(name: 'PUSH_IMAGES', defaultValue: true, description: 'Push images to registry')
+    string(name: 'QUALITY_GATE_PUSHGATEWAY_URL', defaultValue: '', description: 'Optional Pushgateway base URL for quality gate metrics')
     string(name: 'REGISTRY_CREDENTIALS_ID', defaultValue: 'registry-bstein-dev', description: 'Jenkins credentials id for registry.bstein.dev')
   }
 
@@ -34,26 +34,21 @@ pipeline {
       }
     }
 
-    stage('Clippy') {
+    stage('Hygiene') {
       steps {
-        sh 'cargo clippy --all-targets --manifest-path server/Cargo.toml -D warnings'
-        sh 'cargo clippy --all-targets --manifest-path client/Cargo.toml -D warnings'
+        sh 'scripts/ci/hygiene_gate.sh'
+      }
+    }
+
+    stage('Quality Gate') {
+      steps {
+        sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/quality_gate.sh'
       }
     }
 
     stage('Build Dist') {
       steps {
         sh 'scripts/ci/build-dist.sh'
-      }
-    }
-
-    stage('Tests') {
-      when {
-        expression { return params.RUN_TESTS }
-      }
-      steps {
-        sh 'cargo test --manifest-path server/Cargo.toml'
-        sh 'cargo test --manifest-path client/Cargo.toml'
       }
     }
 

@@ -13,6 +13,13 @@ pub struct MonitorInfo {
 }
 
 /// Enumerate monitors sorted by our desired priority.
+///
+/// Inputs: none; the function reads the current GTK display if one is
+/// available.
+/// Outputs: a priority-ordered monitor list, or a single fallback monitor when
+/// no display is attached.
+/// Why: window placement should still have a sane default in headless tests
+/// and on fresh boots before the desktop session has fully settled.
 pub fn enumerate_monitors() -> Vec<MonitorInfo> {
     let Some(display) = gdk::Display::default() else {
         tracing::warn!("⚠️  no GDK display - falling back to single-monitor 0,0");
@@ -58,4 +65,17 @@ pub fn enumerate_monitors() -> Vec<MonitorInfo> {
     list.sort_by_key(|m| m.is_internal);
     debug!("🖥️  sorted monitors = {:?}", list);
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enumerate_monitors;
+
+    #[test]
+    fn enumerate_monitors_returns_fallback_when_headless() {
+        let monitors = enumerate_monitors();
+        assert!(!monitors.is_empty());
+        assert!(monitors[0].geometry.width() > 0);
+        assert!(monitors[0].geometry.height() > 0);
+    }
 }

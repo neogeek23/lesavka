@@ -2,16 +2,23 @@
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
+use lesavka_common::hid::char_to_usage;
 use lesavka_common::lesavka::PasteRequest;
+use lesavka_common::paste::decode_shared_key;
 
+/// Decrypt a `PasteRequest` sent by the desktop client.
+///
+/// Inputs: the protobuf request carrying the encrypted payload and nonce.
+/// Outputs: the decoded UTF-8 clipboard text, or an error when validation or
+/// decryption fails.
+/// Why: the server must reject plaintext payloads so clipboard injection is
+/// never silently downgraded to an unencrypted transport.
 pub fn decrypt(req: &PasteRequest) -> Result<String> {
     if !req.encrypted {
         anyhow::bail!("paste request must be encrypted");
@@ -25,6 +32,14 @@ pub fn decrypt(req: &PasteRequest) -> Result<String> {
     Ok(String::from_utf8(plaintext).context("paste plaintext not UTF-8")?)
 }
 
+/// Type clipboard text into the HID keyboard gadget.
+///
+/// Inputs: the HID keyboard file handle plus the plaintext that should be
+/// injected into the remote machine.
+/// Outputs: `Ok(())` after emitting key press/release reports for every
+/// supported character up to the configured maximum.
+/// Why: paste injection must rate-limit itself so slower hosts do not drop
+/// HID reports under bursty clipboard loads.
 pub async fn type_text(kb: &Mutex<File>, text: &str) -> Result<()> {
     let max = std::env::var("LESAVKA_PASTE_MAX")
         .ok()
@@ -33,7 +48,7 @@ pub async fn type_text(kb: &Mutex<File>, text: &str) -> Result<()> {
     let delay_ms = std::env::var("LESAVKA_PASTE_DELAY_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(1);
+        .unwrap_or(8);
     let delay = std::time::Duration::from_millis(delay_ms);
 
     let mut kb = kb.lock().await;
@@ -53,80 +68,79 @@ pub async fn type_text(kb: &Mutex<File>, text: &str) -> Result<()> {
 fn load_key() -> Result<[u8; 32]> {
     let raw = std::env::var("LESAVKA_PASTE_KEY")
         .context("LESAVKA_PASTE_KEY not set (required for PasteText RPC)")?;
-    decode_key(&raw)
+    decode_shared_key(&raw)
 }
 
-fn decode_key(raw: &str) -> Result<[u8; 32]> {
-    let s = raw.trim();
-    let s = s.strip_prefix("hex:").unwrap_or(s);
-    let bytes = if s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()) {
-        hex_to_bytes(s)?
-    } else {
-        STANDARD
-            .decode(s.as_bytes())
-            .context("LESAVKA_PASTE_KEY must be 32-byte base64 or 64-char hex")?
-    };
-    if bytes.len() != 32 {
-        anyhow::bail!("LESAVKA_PASTE_KEY must decode to 32 bytes");
+#[cfg(test)]
+mod tests {
+    use super::{decrypt, type_text};
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+    use lesavka_common::lesavka::PasteRequest;
+    use serial_test::serial;
+    use temp_env::with_var;
+    use tempfile::tempdir;
+    use tokio::fs::{File, OpenOptions};
+    use tokio::io::AsyncReadExt;
+    use tokio::runtime::Runtime;
+    use tokio::sync::Mutex;
+
+    #[test]
+    #[serial]
+    fn decrypt_rejects_plaintext_requests() {
+        let req = PasteRequest {
+            nonce: vec![],
+            data: vec![],
+            encrypted: false,
+        };
+        let err = decrypt(&req).expect_err("plaintext must fail");
+        assert!(err.to_string().contains("encrypted"));
     }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&bytes);
-    Ok(out)
-}
 
-fn hex_to_bytes(s: &str) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(s.len() / 2);
-    let chars: Vec<char> = s.chars().collect();
-    for i in (0..chars.len()).step_by(2) {
-        let hi = chars[i].to_digit(16).context("hex decode failed")?;
-        let lo = chars[i + 1].to_digit(16).context("hex decode failed")?;
-        out.push(((hi << 4) | lo) as u8);
+    #[test]
+    #[serial]
+    fn decrypt_round_trips_encrypted_payload() {
+        let key = "hex:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        with_var("LESAVKA_PASTE_KEY", Some(key), || {
+            let raw_key = lesavka_common::paste::decode_shared_key(key).expect("decode key");
+            let cipher = ChaCha20Poly1305::new(Key::from_slice(&raw_key));
+            let nonce_bytes = [0x11u8; 12];
+            let nonce = Nonce::from_slice(&nonce_bytes);
+            let data = cipher
+                .encrypt(nonce, b"secret paste".as_ref())
+                .expect("encrypt");
+            let req = PasteRequest {
+                nonce: nonce_bytes.to_vec(),
+                data,
+                encrypted: true,
+            };
+            assert_eq!(decrypt(&req).expect("decrypt"), "secret paste");
+        });
     }
-    Ok(out)
-}
 
-fn char_to_usage(c: char) -> Option<(u8, u8)> {
-    let shift = 0x02; // left shift in HID modifier byte
-    match c {
-        'a'..='z' => Some((0x04 + (c as u8 - b'a'), 0)),
-        'A'..='Z' => Some((0x04 + (c as u8 - b'A'), shift)),
-        '1'..='9' => Some((0x1E + (c as u8 - b'1'), 0)),
-        '0' => Some((0x27, 0)),
-        '!' => Some((0x1E, shift)),
-        '@' => Some((0x1F, shift)),
-        '#' => Some((0x20, shift)),
-        '$' => Some((0x21, shift)),
-        '%' => Some((0x22, shift)),
-        '^' => Some((0x23, shift)),
-        '&' => Some((0x24, shift)),
-        '*' => Some((0x25, shift)),
-        '(' => Some((0x26, shift)),
-        ')' => Some((0x27, shift)),
-        '-' => Some((0x2D, 0)),
-        '_' => Some((0x2D, shift)),
-        '=' => Some((0x2E, 0)),
-        '+' => Some((0x2E, shift)),
-        '[' => Some((0x2F, 0)),
-        '{' => Some((0x2F, shift)),
-        ']' => Some((0x30, 0)),
-        '}' => Some((0x30, shift)),
-        '\\' => Some((0x31, 0)),
-        '|' => Some((0x31, shift)),
-        ';' => Some((0x33, 0)),
-        ':' => Some((0x33, shift)),
-        '\'' => Some((0x34, 0)),
-        '"' => Some((0x34, shift)),
-        '`' => Some((0x35, 0)),
-        '~' => Some((0x35, shift)),
-        ',' => Some((0x36, 0)),
-        '<' => Some((0x36, shift)),
-        '.' => Some((0x37, 0)),
-        '>' => Some((0x37, shift)),
-        '/' => Some((0x38, 0)),
-        '?' => Some((0x38, shift)),
-        ' ' => Some((0x2C, 0)),
-        '\n' | '\r' => Some((0x28, 0)),
-        '\t' => Some((0x2B, 0)),
-        _ => None,
+    #[test]
+    #[serial]
+    fn type_text_writes_reports_for_supported_chars() {
+        let rt = Runtime::new().expect("runtime");
+        with_var("LESAVKA_PASTE_DELAY_MS", Some("0"), || {
+            rt.block_on(async {
+                let dir = tempdir().expect("tempdir");
+                let path = dir.path().join("hidg0.bin");
+                let file = OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .write(true)
+                    .open(&path)
+                    .await
+                    .expect("open temp file");
+                let kb = Mutex::new(file);
+                type_text(&kb, "A!🙂").await.expect("type text");
+
+                let mut bytes = Vec::new();
+                let mut file = File::open(&path).await.expect("reopen temp file");
+                file.read_to_end(&mut bytes).await.expect("read reports");
+                assert_eq!(bytes.len(), 32);
+            });
+        });
     }
 }

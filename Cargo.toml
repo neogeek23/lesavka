@@ -1,0 +1,12 @@
+[workspace]
+members = [
+    "common",
+    "server",
+    "client",
+]
+resolver = "3"
+
+[workspace.dependencies]
+serial_test = "3.2"
+tempfile = "3.15"
+temp-env = "0.3"

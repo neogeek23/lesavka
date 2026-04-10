@@ -33,7 +33,7 @@ impl MonitorWindow {
 
         let desc = format!(
             "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
-             queue leaky=downstream ! \
+             queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
              h264parse disable-passthrough=true ! decodebin ! videoconvert ! {sink}"
         );

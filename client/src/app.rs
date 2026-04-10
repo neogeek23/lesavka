@@ -20,12 +20,8 @@ use lesavka_common::lesavka::{
 };
 
 use crate::{
-    handshake,
-    input::camera::{CameraCapture, CameraCodec, CameraConfig},
-    input::inputs::InputAggregator,
-    input::microphone::MicrophoneCapture,
-    output::audio::AudioOut,
-    output::video::MonitorWindow,
+    app_support, handshake, input::camera::CameraCapture, input::inputs::InputAggregator,
+    input::microphone::MicrophoneCapture, output::audio::AudioOut, output::video::MonitorWindow,
     paste,
 };
 
@@ -43,10 +39,9 @@ impl LesavkaClientApp {
     pub fn new() -> Result<Self> {
         let dev_mode = std::env::var("LESAVKA_DEV_MODE").is_ok();
         let headless = std::env::var("LESAVKA_HEADLESS").is_ok();
-        let server_addr = std::env::args()
-            .nth(1)
-            .or_else(|| std::env::var("LESAVKA_SERVER_ADDR").ok())
-            .unwrap_or_else(|| "http://127.0.0.1:50051".into());
+        let args = std::env::args().skip(1).collect::<Vec<_>>();
+        let env_addr = std::env::var("LESAVKA_SERVER_ADDR").ok();
+        let server_addr = app_support::resolve_server_addr(&args, env_addr.as_deref());
 
         let (kbd_tx, _) = broadcast::channel(1024);
         let (mou_tx, _) = broadcast::channel(4096);
@@ -79,27 +74,7 @@ impl LesavkaClientApp {
         info!(server = %self.server_addr, "🚦 starting handshake");
         let caps = handshake::negotiate(&self.server_addr).await;
         tracing::info!("🤝 server capabilities = {:?}", caps);
-        let camera_cfg = match (
-            caps.camera_codec.as_deref(),
-            caps.camera_width,
-            caps.camera_height,
-            caps.camera_fps,
-        ) {
-            (Some(codec), Some(width), Some(height), Some(fps)) => {
-                let codec = match codec.to_ascii_lowercase().as_str() {
-                    "mjpeg" | "mjpg" | "jpeg" => CameraCodec::Mjpeg,
-                    "h264" => CameraCodec::H264,
-                    _ => CameraCodec::H264,
-                };
-                Some(CameraConfig {
-                    codec,
-                    width,
-                    height,
-                    fps,
-                })
-            }
-            _ => None,
-        };
+        let camera_cfg = app_support::camera_config_from_caps(&caps);
 
         /*────────── persistent gRPC channels ──────────*/
         let hid_ep = Channel::from_shared(self.server_addr.clone())?
@@ -152,45 +127,55 @@ impl LesavkaClientApp {
 
         if !self.headless {
             /*────────── video rendering thread (winit) ────*/
-            let (video_tx, mut video_rx) = tokio::sync::mpsc::unbounded_channel::<VideoPacket>();
+            let video_queue = app_support::sanitize_video_queue(
+                std::env::var("LESAVKA_VIDEO_QUEUE")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok()),
+            );
+            let dump_video = std::env::var("LESAVKA_DUMP_VIDEO").is_ok();
+            let (video_tx, mut video_rx) = tokio::sync::mpsc::channel::<VideoPacket>(video_queue);
 
             std::thread::spawn(move || {
                 gtk::init().expect("GTK initialisation failed");
-                let el = EventLoopBuilder::<()>::new()
-                    .with_any_thread(true)
-                    .build()
-                    .unwrap();
-                let win0 = MonitorWindow::new(0).expect("win0");
-                let win1 = MonitorWindow::new(1).expect("win1");
+                #[allow(deprecated)]
+                {
+                    let el = EventLoopBuilder::<()>::new()
+                        .with_any_thread(true)
+                        .build()
+                        .unwrap();
+                    let win0 = MonitorWindow::new(0).expect("win0");
+                    let win1 = MonitorWindow::new(1).expect("win1");
 
-                let _ = el.run(move |_: Event<()>, _elwt| {
-                    _elwt.set_control_flow(ControlFlow::WaitUntil(
-                        std::time::Instant::now() + std::time::Duration::from_millis(16),
-                    ));
-                    static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                    static DUMP_CNT: std::sync::atomic::AtomicU32 =
-                        std::sync::atomic::AtomicU32::new(0);
-                    while let Ok(pkt) = video_rx.try_recv() {
-                        CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
-                            debug!(
-                                "🎥 received {} video packets",
-                                CNT.load(std::sync::atomic::Ordering::Relaxed)
-                            );
+                    let _ = el.run(move |_: Event<()>, _elwt| {
+                        _elwt.set_control_flow(ControlFlow::WaitUntil(
+                            std::time::Instant::now() + std::time::Duration::from_millis(16),
+                        ));
+                        static CNT: std::sync::atomic::AtomicU64 =
+                            std::sync::atomic::AtomicU64::new(0);
+                        while let Ok(pkt) = video_rx.try_recv() {
+                            CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
+                                debug!(
+                                    "🎥 received {} video packets",
+                                    CNT.load(std::sync::atomic::Ordering::Relaxed)
+                                );
+                            }
+                            if dump_video {
+                                static DUMP_CNT: std::sync::atomic::AtomicU32 =
+                                    std::sync::atomic::AtomicU32::new(0);
+                                let n = DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let eye = if pkt.id == 0 { "l" } else { "r" };
+                                let path = format!("/tmp/eye{eye}-cli-{n:05}.h264");
+                                std::fs::write(&path, &pkt.data).ok();
+                            }
+                            match pkt.id {
+                                0 => win0.push_packet(pkt),
+                                1 => win1.push_packet(pkt),
+                                _ => {}
+                            }
                         }
-                        let n = DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if n % 120 == 0 {
-                            let eye = if pkt.id == 0 { "l" } else { "r" };
-                            let path = format!("/tmp/eye{eye}-cli-{n:05}.h264");
-                            std::fs::write(&path, &pkt.data).ok();
-                        }
-                        match pkt.id {
-                            0 => win0.push_packet(pkt),
-                            1 => win1.push_packet(pkt),
-                            _ => {}
-                        }
-                    }
-                });
+                    });
+                }
             });
 
             /*────────── start video gRPC pullers ──────────*/
@@ -337,7 +322,7 @@ impl LesavkaClientApp {
     }
 
     /*──────────────── monitor stream ────────────────*/
-    async fn video_loop(ep: Channel, tx: tokio::sync::mpsc::UnboundedSender<VideoPacket>) {
+    async fn video_loop(ep: Channel, tx: tokio::sync::mpsc::Sender<VideoPacket>) {
         let max_bitrate = std::env::var("LESAVKA_VIDEO_MAX_KBIT")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
@@ -362,7 +347,7 @@ impl LesavkaClientApp {
                                             "🎥📥 cli video{monitor_id}: got {} bytes",
                                             pkt.data.len()
                                         );
-                                        if tx.send(pkt).is_err() {
+                                        if tx.send(pkt).await.is_err() {
                                             warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
                                             break;
                                         }
@@ -439,7 +424,7 @@ impl LesavkaClientApp {
                     } else {
                         debug!("❌🎤 reconnect failed: {e}");
                     }
-                    delay = next_delay(delay);
+                    delay = app_support::next_delay(delay);
                 }
             }
             let _ = stop_tx.send(());
@@ -491,19 +476,12 @@ impl LesavkaClientApp {
                 }
                 Err(e) => {
                     tracing::warn!("❌📸 connect failed: {e:?}");
-                    delay = next_delay(delay); // back-off      (#2)
+                    delay = app_support::next_delay(delay); // back-off      (#2)
                 }
             }
             let _ = stop_tx.send(());
             let _ = cam_worker.join();
             tokio::time::sleep(delay).await;
         }
-    }
-}
-
-fn next_delay(cur: std::time::Duration) -> std::time::Duration {
-    match cur.as_secs() {
-        1..=15 => cur * 2,
-        _ => std::time::Duration::from_secs(30),
     }
 }

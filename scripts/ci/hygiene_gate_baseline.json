@@ -1,0 +1,191 @@
+{
+  "generated_from": "/tmp/hygiene-clippy.json",
+  "files": {
+    "client/src/app.rs": {
+      "loc": 487,
+      "clippy_warnings": 42,
+      "doc_debt": 9
+    },
+    "client/src/app_support.rs": {
+      "loc": 129,
+      "doc_debt": 3
+    },
+    "client/src/handshake.rs": {
+      "loc": 155,
+      "doc_debt": 1
+    },
+    "client/src/input/camera.rs": {
+      "loc": 311,
+      "clippy_warnings": 40,
+      "doc_debt": 4
+    },
+    "client/src/input/inputs.rs": {
+      "loc": 309,
+      "clippy_warnings": 38,
+      "doc_debt": 3
+    },
+    "client/src/input/keyboard.rs": {
+      "loc": 467,
+      "clippy_warnings": 30,
+      "doc_debt": 13
+    },
+    "client/src/input/keymap.rs": {
+      "loc": 196,
+      "clippy_warnings": 8,
+      "doc_debt": 0
+    },
+    "client/src/input/microphone.rs": {
+      "loc": 162,
+      "clippy_warnings": 19,
+      "doc_debt": 2
+    },
+    "client/src/input/mod.rs": {
+      "loc": 8,
+      "doc_debt": 0
+    },
+    "client/src/input/mouse.rs": {
+      "loc": 297,
+      "clippy_warnings": 40,
+      "doc_debt": 8
+    },
+    "client/src/layout.rs": {
+      "loc": 78,
+      "clippy_warnings": 6,
+      "doc_debt": 0
+    },
+    "client/src/lib.rs": {
+      "loc": 16,
+      "doc_debt": 0
+    },
+    "client/src/main.rs": {
+      "loc": 92,
+      "clippy_warnings": 2,
+      "doc_debt": 2
+    },
+    "client/src/output/audio.rs": {
+      "loc": 179,
+      "clippy_warnings": 43,
+      "doc_debt": 4
+    },
+    "client/src/output/display.rs": {
+      "loc": 81,
+      "doc_debt": 0
+    },
+    "client/src/output/layout.rs": {
+      "loc": 155,
+      "clippy_warnings": 4,
+      "doc_debt": 2
+    },
+    "client/src/output/mod.rs": {
+      "loc": 6,
+      "doc_debt": 0
+    },
+    "client/src/output/video.rs": {
+      "loc": 250,
+      "clippy_warnings": 37,
+      "doc_debt": 1
+    },
+    "client/src/paste.rs": {
+      "loc": 46,
+      "clippy_warnings": 2,
+      "doc_debt": 1
+    },
+    "common/src/bin/cli.rs": {
+      "loc": 3,
+      "doc_debt": 0
+    },
+    "common/src/cli.rs": {
+      "loc": 22,
+      "doc_debt": 0
+    },
+    "common/src/hid.rs": {
+      "loc": 80,
+      "doc_debt": 2
+    },
+    "common/src/lib.rs": {
+      "loc": 22,
+      "doc_debt": 0
+    },
+    "common/src/paste.rs": {
+      "loc": 95,
+      "doc_debt": 2
+    },
+    "server/src/audio.rs": {
+      "loc": 340,
+      "clippy_warnings": 37,
+      "doc_debt": 6
+    },
+    "server/src/bin/lesavka-uvc.rs": {
+      "loc": 1035,
+      "clippy_warnings": 66,
+      "doc_debt": 25
+    },
+    "server/src/camera.rs": {
+      "loc": 325,
+      "clippy_warnings": 12,
+      "doc_debt": 8
+    },
+    "server/src/camera_runtime.rs": {
+      "loc": 179,
+      "clippy_warnings": 10,
+      "doc_debt": 3
+    },
+    "server/src/gadget.rs": {
+      "loc": 271,
+      "clippy_warnings": 30,
+      "doc_debt": 3
+    },
+    "server/src/handshake.rs": {
+      "loc": 40,
+      "clippy_warnings": 2,
+      "doc_debt": 1
+    },
+    "server/src/lib.rs": {
+      "loc": 13,
+      "doc_debt": 0
+    },
+    "server/src/main.rs": {
+      "loc": 353,
+      "clippy_warnings": 12,
+      "doc_debt": 10
+    },
+    "server/src/paste.rs": {
+      "loc": 146,
+      "clippy_warnings": 6,
+      "doc_debt": 3
+    },
+    "server/src/runtime_support.rs": {
+      "loc": 320,
+      "clippy_warnings": 14,
+      "doc_debt": 2
+    },
+    "server/src/uvc_control/model.rs": {
+      "loc": 510,
+      "doc_debt": 11
+    },
+    "server/src/uvc_control/protocol.rs": {
+      "loc": 403,
+      "doc_debt": 11
+    },
+    "server/src/uvc_runtime.rs": {
+      "loc": 204,
+      "clippy_warnings": 6,
+      "doc_debt": 1
+    },
+    "server/src/video.rs": {
+      "loc": 296,
+      "clippy_warnings": 25,
+      "doc_debt": 0
+    },
+    "server/src/video_sinks.rs": {
+      "loc": 458,
+      "clippy_warnings": 80,
+      "doc_debt": 2
+    },
+    "server/src/video_support.rs": {
+      "loc": 236,
+      "clippy_warnings": 8,
+      "doc_debt": 6
+    }
+  }
+}

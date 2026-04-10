@@ -1,8 +1,15 @@
 // client/src/input/keymap.rs
 
 use evdev::KeyCode;
+use lesavka_common::hid;
 
-/// Return Some(usage) if we have a known mapping from evdev::KeyCode -> HID usage code
+/// Return `Some(usage)` for a known `evdev::KeyCode -> HID usage` mapping.
+///
+/// Inputs: one evdev key code from the local input stack.
+/// Outputs: the matching HID usage byte when the key is part of the supported
+/// keyboard subset, or `None` when the key is intentionally unmapped.
+/// Why: the client keeps the evdev-to-HID mapping in one place so the active
+/// key set can be exercised directly by tests.
 pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
     match key {
         // --- Letters ------------------------------------------------------
@@ -122,7 +129,13 @@ pub fn keycode_to_usage(key: KeyCode) -> Option<u8> {
     }
 }
 
-/// If a key is a modifier, return the bit(s) to set in HID byte[0].
+/// Return the modifier bit(s) for HID report byte 0.
+///
+/// Inputs: one evdev key code from the local input stack.
+/// Outputs: the HID modifier mask for left/right ctrl, shift, alt, and meta
+/// keys, or `None` when the key is not a modifier.
+/// Why: modifier handling is split from the main usage map so the report
+/// encoder can keep byte 0 separate from the key-code payload.
 pub fn is_modifier(key: KeyCode) -> Option<u8> {
     match key {
         KeyCode::KEY_LEFTCTRL => Some(0x01),
@@ -137,50 +150,47 @@ pub fn is_modifier(key: KeyCode) -> Option<u8> {
     }
 }
 
-/// Map a printable character to (usage, modifiers).
-/// Modifiers currently only include Shift for uppercase/punctuation.
+/// Map a printable character to `(usage, modifiers)`.
+///
+/// Inputs: one printable character from clipboard or keyboard input.
+/// Outputs: the shared HID mapping used by both the client and the server,
+/// including the shift bit for uppercase and punctuation variants.
+/// Why: printable characters should round-trip through the shared HID helper
+/// so both crates stay aligned on the exact keyboard layout.
 pub fn char_to_usage(c: char) -> Option<(u8, u8)> {
-    let shift = 0x02; // left shift in HID modifier byte
-    match c {
-        'a'..='z' => Some((0x04 + (c as u8 - b'a'), 0)),
-        'A'..='Z' => Some((0x04 + (c as u8 - b'A'), shift)),
-        '1'..='9' => Some((0x1E + (c as u8 - b'1'), 0)),
-        '0' => Some((0x27, 0)),
-        '!' => Some((0x1E, shift)),
-        '@' => Some((0x1F, shift)),
-        '#' => Some((0x20, shift)),
-        '$' => Some((0x21, shift)),
-        '%' => Some((0x22, shift)),
-        '^' => Some((0x23, shift)),
-        '&' => Some((0x24, shift)),
-        '*' => Some((0x25, shift)),
-        '(' => Some((0x26, shift)),
-        ')' => Some((0x27, shift)),
-        '-' => Some((0x2D, 0)),
-        '_' => Some((0x2D, shift)),
-        '=' => Some((0x2E, 0)),
-        '+' => Some((0x2E, shift)),
-        '[' => Some((0x2F, 0)),
-        '{' => Some((0x2F, shift)),
-        ']' => Some((0x30, 0)),
-        '}' => Some((0x30, shift)),
-        '\\' => Some((0x31, 0)),
-        '|' => Some((0x31, shift)),
-        ';' => Some((0x33, 0)),
-        ':' => Some((0x33, shift)),
-        '\'' => Some((0x34, 0)),
-        '"' => Some((0x34, shift)),
-        '`' => Some((0x35, 0)),
-        '~' => Some((0x35, shift)),
-        ',' => Some((0x36, 0)),
-        '<' => Some((0x36, shift)),
-        '.' => Some((0x37, 0)),
-        '>' => Some((0x37, shift)),
-        '/' => Some((0x38, 0)),
-        '?' => Some((0x38, shift)),
-        ' ' => Some((0x2C, 0)),
-        '\n' | '\r' => Some((0x28, 0)),
-        '\t' => Some((0x2B, 0)),
-        _ => None,
+    hid::char_to_usage(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{char_to_usage, is_modifier, keycode_to_usage};
+    use evdev::KeyCode;
+
+    #[test]
+    fn keycode_to_usage_covers_common_keyboard_blocks() {
+        assert_eq!(keycode_to_usage(KeyCode::KEY_A), Some(0x04));
+        assert_eq!(keycode_to_usage(KeyCode::KEY_0), Some(0x27));
+        assert_eq!(keycode_to_usage(KeyCode::KEY_ENTER), Some(0x28));
+        assert_eq!(keycode_to_usage(KeyCode::KEY_F12), Some(0x45));
+        assert_eq!(keycode_to_usage(KeyCode::KEY_PAGEUP), Some(0x4B));
+        assert_eq!(keycode_to_usage(KeyCode::KEY_KP0), Some(0x62));
+        assert_eq!(keycode_to_usage(KeyCode::KEY_MENU), Some(0x65));
+    }
+
+    #[test]
+    fn is_modifier_handles_both_sides_of_each_modifier_pair() {
+        assert_eq!(is_modifier(KeyCode::KEY_LEFTCTRL), Some(0x01));
+        assert_eq!(is_modifier(KeyCode::KEY_LEFTSHIFT), Some(0x02));
+        assert_eq!(is_modifier(KeyCode::KEY_RIGHTALT), Some(0x40));
+        assert_eq!(is_modifier(KeyCode::KEY_RIGHTMETA), Some(0x80));
+        assert_eq!(is_modifier(KeyCode::KEY_A), None);
+    }
+
+    #[test]
+    fn char_to_usage_delegates_to_shared_hid_table() {
+        assert_eq!(char_to_usage('A'), Some((0x04, 0x02)));
+        assert_eq!(char_to_usage('/'), Some((0x38, 0x00)));
+        assert_eq!(char_to_usage('?'), Some((0x38, 0x02)));
+        assert_eq!(char_to_usage('\t'), Some((0x2B, 0x00)));
     }
 }

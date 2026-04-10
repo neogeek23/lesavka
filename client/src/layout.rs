@@ -25,8 +25,13 @@ fn place_window(eye: u32, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-/// Apply a layout on the **currently-focused** output.
-/// No `?` operators → the function can stay `-> ()`.
+/// Apply a layout on the currently focused output.
+///
+/// Inputs: the requested two-eye layout mode.
+/// Outputs: none; the function shells out to `swaymsg` to move and resize the
+/// active video windows in place.
+/// Why: the UI keeps layout policy in one helper so the command construction
+/// stays testable even though the actual window management is side-effectful.
 pub fn apply(layout: Layout) {
     let out = match Command::new("swaymsg")
         .args(["-t", "get_outputs", "-r"])

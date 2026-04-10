@@ -11,9 +11,14 @@ path                    = "src/lib.rs"
 [dependencies]
 tonic                   = { version = "0.13", features = ["transport"] }
 prost                   = "0.13"
+anyhow                  = "1.0"
+base64                  = "0.22"
 
 [build-dependencies]
 tonic-build             = { version = "0.13", features = ["prost"] }
+
+[dev-dependencies]
+serial_test             = { workspace = true }
 
 [[bin]]
 name                    = "lesavka-common"
