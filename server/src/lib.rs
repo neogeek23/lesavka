@@ -10,4 +10,4 @@ pub mod runtime_support;
 pub mod uvc_runtime;
 pub mod video;
 pub(crate) mod video_sinks;
-pub(crate) mod video_support;
+pub mod video_support;
