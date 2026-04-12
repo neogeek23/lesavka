@@ -12,7 +12,7 @@ spec:
     node-role.kubernetes.io/worker: "true"
   containers:
     - name: rust-ci
-      image: rust:1.82-bookworm
+      image: rust:1.87-bookworm
       command: ["cat"]
       tty: true
       volumeMounts:
