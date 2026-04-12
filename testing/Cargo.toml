@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [dev-dependencies]
 anyhow = "1.0"
 evdev = "0.13"
+futures-util = "0.3"
 libc = "0.2"
 lesavka_client = { path = "../client" }
 lesavka_common = { path = "../common" }
@@ -22,4 +23,9 @@ serial_test = { workspace = true }
 temp-env = { workspace = true }
 tempfile = { workspace = true }
 tokio = { version = "1.45", features = ["full", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-stream = "0.1"
 tonic = { version = "0.13", features = ["transport"] }
+tonic-reflection = "0.13"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "ansi"] }
