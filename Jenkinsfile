@@ -84,8 +84,12 @@ pipeline {
 
   post {
     always {
-      node {
-        archiveArtifacts artifacts: 'dist/*.tar.gz', fingerprint: true, allowEmptyArchive: true
+      script {
+        try {
+          archiveArtifacts artifacts: 'dist/*.tar.gz', fingerprint: true, allowEmptyArchive: true
+        } catch (Throwable err) {
+          echo "archive step unavailable: ${err.class.simpleName}"
+        }
       }
     }
   }
