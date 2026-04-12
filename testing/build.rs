@@ -20,6 +20,14 @@ fn main() {
         .join("client/src/input/inputs.rs")
         .canonicalize()
         .expect("canonical client inputs path");
+    let client_keyboard = workspace_dir
+        .join("client/src/input/keyboard.rs")
+        .canonicalize()
+        .expect("canonical client keyboard path");
+    let client_mouse = workspace_dir
+        .join("client/src/input/mouse.rs")
+        .canonicalize()
+        .expect("canonical client mouse path");
     let common_cli = workspace_dir
         .join("common/src/bin/cli.rs")
         .canonicalize()
@@ -40,6 +48,14 @@ fn main() {
     println!(
         "cargo:rustc-env=LESAVKA_CLIENT_INPUTS_SRC={}",
         client_inputs.display()
+    );
+    println!(
+        "cargo:rustc-env=LESAVKA_CLIENT_KEYBOARD_SRC={}",
+        client_keyboard.display()
+    );
+    println!(
+        "cargo:rustc-env=LESAVKA_CLIENT_MOUSE_SRC={}",
+        client_mouse.display()
     );
     println!(
         "cargo:rustc-env=LESAVKA_COMMON_CLI_BIN_SRC={}",
