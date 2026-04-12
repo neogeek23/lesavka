@@ -20,9 +20,10 @@ fn install_sway_stub(dir: &std::path::Path) -> std::path::PathBuf {
 set -euo pipefail
 if [[ "${1:-}" == "-t" && "${2:-}" == "get_outputs" && "${3:-}" == "-r" ]]; then
   printf '%s\n' "${LESAVKA_TEST_SWAY_OUTPUTS:-[]}"
-  exit 0
+  exit "${LESAVKA_TEST_SWAY_GET_OUTPUTS_EXIT:-0}"
 fi
 echo "$*" >> "${LESAVKA_TEST_SWAY_LOG}"
+exit "${LESAVKA_TEST_SWAY_PLACE_EXIT:-0}"
 "#,
     )
     .expect("write swaymsg stub");
@@ -51,6 +52,16 @@ fn run_apply_with_outputs(layout: Layout, outputs_json: &str) -> Option<String> 
     });
 
     fs::read_to_string(log_path).ok()
+}
+
+fn run_apply_without_swaymsg(layout: Layout) {
+    with_var(
+        "PATH",
+        Some("/definitely-missing-lesavka-test-path"),
+        || {
+            apply(layout);
+        },
+    );
 }
 
 #[test]
@@ -96,4 +107,46 @@ fn apply_skips_window_commands_when_no_output_is_focused() {
         log.trim().is_empty(),
         "expected no placement calls, got: {log}"
     );
+}
+
+#[test]
+#[serial]
+fn apply_skips_window_commands_when_outputs_shape_is_not_an_array() {
+    let log = run_apply_with_outputs(Layout::SideBySide, r#"{"focused":true}"#).unwrap_or_default();
+    assert!(
+        log.trim().is_empty(),
+        "expected no placement calls, got: {log}"
+    );
+}
+
+#[test]
+#[serial]
+fn apply_tolerates_nonzero_window_placement_exit_status() {
+    let dir = tempdir().expect("create temp dir");
+    install_sway_stub(dir.path());
+    let log_path = dir.path().join("sway.log");
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{old_path}", dir.path().display());
+    let outputs = r#"[{"focused":true,"rect":{"x":0,"y":0,"width":640,"height":360}}]"#;
+    let log_value = log_path.to_string_lossy().to_string();
+
+    with_var("PATH", Some(new_path.as_str()), || {
+        with_var("LESAVKA_TEST_SWAY_LOG", Some(log_value.as_str()), || {
+            with_var("LESAVKA_TEST_SWAY_OUTPUTS", Some(outputs), || {
+                with_var("LESAVKA_TEST_SWAY_PLACE_EXIT", Some("2"), || {
+                    apply(Layout::SideBySide);
+                });
+            });
+        });
+    });
+
+    let log = fs::read_to_string(log_path).expect("read command log");
+    assert!(log.contains(r#"[title="^Lesavka-eye-0$"]"#));
+    assert!(log.contains(r#"[title="^Lesavka-eye-1$"]"#));
+}
+
+#[test]
+#[serial]
+fn apply_handles_missing_sway_binary_without_panicking() {
+    run_apply_without_swaymsg(Layout::SideBySide);
 }

@@ -3,9 +3,12 @@
   "files": [
     "client/src/app_support.rs",
     "client/src/input/keymap.rs",
+    "client/src/layout.rs",
     "client/src/output/layout.rs",
+    "client/src/paste.rs",
     "common/src/cli.rs",
     "common/src/hid.rs",
+    "common/src/lib.rs",
     "common/src/paste.rs",
     "server/src/handshake.rs",
     "server/src/paste.rs",
