@@ -3,6 +3,7 @@ pipeline {
 
   options {
     disableConcurrentBuilds()
+    disableResume()
   }
 
   parameters {
