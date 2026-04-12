@@ -70,6 +70,7 @@ spec:
               libpango1.0-dev \
               libcairo2-dev \
               libgdk-pixbuf-2.0-dev
+              libgtk-4-dev
             rm -rf /var/lib/apt/lists/*
             rustup component add rustfmt llvm-tools-preview clippy
             if ! cargo llvm-cov --version >/dev/null 2>&1; then
