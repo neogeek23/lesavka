@@ -269,4 +269,113 @@ mod keyboard_contract {
         let pkt = rx.try_recv().expect("empty report after reset");
         assert_eq!(pkt.data, vec![0; 8]);
     }
+
+    #[test]
+    #[serial]
+    fn set_send_false_blocks_manual_empty_report() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-nosend").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (mut agg, mut rx) = new_aggregator(dev);
+        agg.set_send(false);
+        agg.send_empty_report();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    #[serial]
+    fn process_events_respects_send_toggle() {
+        let Some((mut vdev, dev)) = build_keyboard("lesavka-include-kbd-send-toggle") else {
+            return;
+        };
+        let (mut agg, mut rx) = new_aggregator(dev);
+        agg.set_send(false);
+        vdev.emit(&[evdev::InputEvent::new(
+            evdev::EventType::KEY.0,
+            evdev::KeyCode::KEY_B.0,
+            1,
+        )])
+        .expect("emit key");
+        thread::sleep(std::time::Duration::from_millis(20));
+        agg.process_events();
+        assert!(rx.try_recv().is_err(), "send-disabled aggregator should not publish reports");
+    }
+
+    #[test]
+    #[serial]
+    fn paste_chord_active_supports_ctrl_v_variant() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-ctrl-v").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (mut agg, _) = new_aggregator(dev);
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTCTRL);
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_V);
+        with_var("LESAVKA_CLIPBOARD_CHORD", Some("ctrl+v"), || {
+            assert!(agg.paste_chord_active());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn paste_debounced_rejects_rapid_repeat_with_positive_window() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-debounce").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (agg, _) = new_aggregator(dev);
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_millis() as u64;
+        LAST_PASTE_MS.store(now_ms, Ordering::Relaxed);
+        with_var("LESAVKA_CLIPBOARD_DEBOUNCE_MS", Some("9999"), || {
+            assert!(!agg.paste_debounced());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn paste_via_rpc_returns_false_without_sender() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-rpc-none").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (tx, _rx) = tokio::sync::broadcast::channel(8);
+        let agg = KeyboardAggregator::new(dev, false, tx, None);
+        assert!(!agg.paste_via_rpc());
+    }
+
+    #[test]
+    #[serial]
+    fn read_clipboard_text_returns_none_when_custom_and_fallback_tools_fail() {
+        with_var("LESAVKA_CLIPBOARD_CMD", Some("nonexistent-clipboard-command"), || {
+            with_var("PATH", Some("/tmp/definitely-missing-path"), || {
+                assert!(read_clipboard_text().is_none());
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn try_handle_paste_event_swallows_incomplete_chord_sequences() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-incomplete").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (mut agg, mut rx) = new_aggregator(dev);
+        agg.paste_enabled = true;
+        agg.paste_chord_armed = true;
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTCTRL);
+
+        assert!(agg.try_handle_paste_event(evdev::KeyCode::KEY_LEFTCTRL, 1));
+        let pkt = rx.try_recv().expect("swallow report");
+        assert_eq!(pkt.data, vec![0; 8]);
+    }
 }
