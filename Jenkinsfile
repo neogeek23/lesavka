@@ -67,6 +67,9 @@ spec:
               libgstreamer1.0-dev \
               libgstreamer-plugins-base1.0-dev \
               protobuf-compiler
+              libpango1.0-dev \
+              libcairo2-dev \
+              libgdk-pixbuf-2.0-dev
             rm -rf /var/lib/apt/lists/*
             rustup component add rustfmt llvm-tools-preview clippy
             if ! cargo llvm-cov --version >/dev/null 2>&1; then
