@@ -3,12 +3,14 @@ name = "lesavka_testing"
 version = "0.1.0"
 edition = "2024"
 publish = false
+build = "build.rs"
 
 [lib]
 name = "lesavka_testing"
 path = "src/lib.rs"
 
 [dev-dependencies]
+anyhow = "1.0"
 evdev = "0.13"
 libc = "0.2"
 lesavka_client = { path = "../client" }

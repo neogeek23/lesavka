@@ -520,21 +520,20 @@ fn handle_setup(
 }
 
 fn map_interface(raw: u8, selector: u8, interfaces: UvcInterfaces, debug: bool) -> u8 {
-    let mapped = if matches!(selector, UVC_VS_PROBE_CONTROL | UVC_VS_COMMIT_CONTROL) {
+    let mapped = if selector == UVC_VS_PROBE_CONTROL {
         interfaces.streaming
-    } else if selector == UVC_VC_REQUEST_ERROR_CODE_CONTROL {
-        interfaces.control
-    } else if raw == interfaces.streaming || raw == interfaces.control {
-        raw
+    } else if selector == UVC_VS_COMMIT_CONTROL || selector == UVC_VC_REQUEST_ERROR_CODE_CONTROL {
+        if raw == interfaces.control {
+            interfaces.control
+        } else {
+            interfaces.streaming
+        }
     } else {
         raw
     };
 
     if debug && mapped != raw {
-        eprintln!(
-            "[lesavka-uvc] remapped interface {} -> {} for selector {selector}",
-            raw, mapped
-        );
+        eprintln!("[lesavka-uvc] remapped interface {raw} -> {mapped} for selector {selector}");
     }
 
     mapped
@@ -1009,12 +1008,10 @@ const IOC_NRBITS: u8 = 8;
 const IOC_TYPEBITS: u8 = 8;
 const IOC_SIZEBITS: u8 = 14;
 const IOC_DIRBITS: u8 = 2;
-
 const IOC_NRSHIFT: u8 = 0;
 const IOC_TYPESHIFT: u8 = IOC_NRSHIFT + IOC_NRBITS;
 const IOC_SIZESHIFT: u8 = IOC_TYPESHIFT + IOC_TYPEBITS;
 const IOC_DIRSHIFT: u8 = IOC_SIZESHIFT + IOC_SIZEBITS;
-
 const IOC_READ: u8 = 2;
 const IOC_WRITE: u8 = 1;
 
