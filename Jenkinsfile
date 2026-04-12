@@ -63,7 +63,7 @@ spec:
               llvm \
               pkg-config \
               libssl-dev \
-              ca-certificates
+              ca-certificates \
               libgstreamer1.0-dev \
               libgstreamer-plugins-base1.0-dev
             rm -rf /var/lib/apt/lists/*
