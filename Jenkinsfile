@@ -66,6 +66,7 @@ spec:
               ca-certificates \
               libgstreamer1.0-dev \
               libgstreamer-plugins-base1.0-dev
+              protobuf-compiler
             rm -rf /var/lib/apt/lists/*
             rustup component add rustfmt llvm-tools-preview clippy
             if ! cargo llvm-cov --version >/dev/null 2>&1; then
