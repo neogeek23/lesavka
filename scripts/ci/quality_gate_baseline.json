@@ -23,7 +23,7 @@
     },
     "client/src/input/keyboard.rs": {
       "loc": 467,
-      "line_percent": 7.53
+      "line_percent": 7.08
     },
     "client/src/input/keymap.rs": {
       "loc": 196,
@@ -51,7 +51,7 @@
     },
     "client/src/output/display.rs": {
       "loc": 81,
-      "line_percent": 35.71
+      "line_percent": 30.00
     },
     "client/src/output/layout.rs": {
       "loc": 155,
@@ -99,7 +99,7 @@
     },
     "server/src/camera_runtime.rs": {
       "loc": 179,
-      "line_percent": 38.89
+      "line_percent": 38.54
     },
     "server/src/gadget.rs": {
       "loc": 271,
