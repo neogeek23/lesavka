@@ -111,3 +111,63 @@ fn camera_config_output_override_is_case_insensitive() {
         });
     });
 }
+
+#[test]
+#[serial]
+fn camera_config_defaults_when_uvc_dimensions_and_rate_are_missing() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+        with_var("LESAVKA_UVC_WIDTH", None::<&str>, || {
+            with_var("LESAVKA_UVC_HEIGHT", None::<&str>, || {
+                with_var("LESAVKA_UVC_FPS", None::<&str>, || {
+                    with_var("LESAVKA_UVC_INTERVAL", None::<&str>, || {
+                        let cfg = update_camera_config();
+                        assert_eq!(cfg.output, CameraOutput::Uvc);
+                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.width, 1280);
+                        assert_eq!(cfg.height, 720);
+                        assert_eq!(cfg.fps, 25);
+                    });
+                });
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn camera_config_prefers_explicit_fps_over_interval() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+        with_var("LESAVKA_UVC_WIDTH", Some("800"), || {
+            with_var("LESAVKA_UVC_HEIGHT", Some("600"), || {
+                with_var("LESAVKA_UVC_FPS", Some("48"), || {
+                    with_var("LESAVKA_UVC_INTERVAL", Some("250000"), || {
+                        let cfg = update_camera_config();
+                        assert_eq!(cfg.output, CameraOutput::Uvc);
+                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.width, 800);
+                        assert_eq!(cfg.height, 600);
+                        assert_eq!(cfg.fps, 48);
+                    });
+                });
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn camera_config_invalid_output_falls_back_to_detected_policy() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("not-a-real-mode"), || {
+        let cfg = update_camera_config();
+        match cfg.output {
+            CameraOutput::Uvc => {
+                assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                assert!(cfg.fps > 0);
+            }
+            CameraOutput::Hdmi => {
+                assert_eq!(cfg.codec, CameraCodec::H264);
+                assert_eq!(cfg.fps, 30);
+            }
+        }
+    });
+}

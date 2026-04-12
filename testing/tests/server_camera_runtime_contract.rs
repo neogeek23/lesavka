@@ -40,6 +40,33 @@ fn activate_rejects_uvc_when_disabled_and_bumps_generation() {
 }
 
 #[test]
+#[serial]
+fn activate_tracks_latest_generation_across_repeated_failures() {
+    let runtime = CameraRuntime::new();
+    let cfg = CameraConfig {
+        output: CameraOutput::Uvc,
+        codec: CameraCodec::Mjpeg,
+        width: 640,
+        height: 360,
+        fps: 30,
+        hdmi: None,
+    };
+
+    with_var("LESAVKA_DISABLE_UVC", Some("1"), || {
+        let rt = Runtime::new().expect("runtime");
+        for expected in [1_u64, 2_u64, 3_u64] {
+            let result = rt.block_on(runtime.activate(&cfg));
+            match result {
+                Ok(_) => panic!("UVC should remain disabled"),
+                Err(err) => assert_eq!(err.code(), Code::FailedPrecondition),
+            }
+            assert!(runtime.is_active(expected));
+            assert!(!runtime.is_active(expected + 1));
+        }
+    });
+}
+
+#[test]
 fn camera_cfg_eq_handles_none_and_hdmi_connector_edges() {
     let uvc_a = CameraConfig {
         output: CameraOutput::Uvc,
@@ -76,4 +103,35 @@ fn camera_cfg_eq_handles_none_and_hdmi_connector_edges() {
     let mut missing_connector = hdmi_a;
     missing_connector.hdmi = None;
     assert!(!camera_cfg_eq(&missing_connector, &hdmi_b));
+}
+
+#[test]
+fn camera_cfg_eq_rejects_output_codec_resolution_and_fps_changes() {
+    let base = CameraConfig {
+        output: CameraOutput::Uvc,
+        codec: CameraCodec::Mjpeg,
+        width: 1280,
+        height: 720,
+        fps: 25,
+        hdmi: None,
+    };
+    let mut changed = base.clone();
+    changed.output = CameraOutput::Hdmi;
+    assert!(!camera_cfg_eq(&base, &changed));
+
+    changed = base.clone();
+    changed.codec = CameraCodec::H264;
+    assert!(!camera_cfg_eq(&base, &changed));
+
+    changed = base.clone();
+    changed.width = 1920;
+    assert!(!camera_cfg_eq(&base, &changed));
+
+    changed = base.clone();
+    changed.height = 1080;
+    assert!(!camera_cfg_eq(&base, &changed));
+
+    changed = base.clone();
+    changed.fps = 30;
+    assert!(!camera_cfg_eq(&base, &changed));
 }

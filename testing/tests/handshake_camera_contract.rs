@@ -9,15 +9,22 @@
 //! contract test.
 
 use lesavka_client::handshake::{PeerCaps, negotiate};
+use lesavka_common::lesavka::{
+    Empty, HandshakeSet,
+    handshake_server::{Handshake, HandshakeServer},
+};
 use serial_test::serial;
 use std::net::TcpListener;
 use std::time::Duration;
 use temp_env::with_var;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
-use tonic::transport::Server;
+use tonic::{Request, Response, Status, transport::Server};
 
-async fn negotiate_against_local_server() -> PeerCaps {
+async fn negotiate_against_service<S>(service: S) -> PeerCaps
+where
+    S: Handshake + Send + Sync + 'static,
+{
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local handshake listener");
     let addr = listener.local_addr().expect("listener addr");
     drop(listener);
@@ -25,7 +32,7 @@ async fn negotiate_against_local_server() -> PeerCaps {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         Server::builder()
-            .add_service(lesavka_server::handshake::HandshakeSvc::server())
+            .add_service(HandshakeServer::new(service))
             .serve_with_shutdown(addr, async move {
                 let _ = shutdown_rx.await;
             })
@@ -38,6 +45,77 @@ async fn negotiate_against_local_server() -> PeerCaps {
     let _ = shutdown_tx.send(());
     let _ = server.await;
     caps
+}
+
+async fn negotiate_against_local_server() -> PeerCaps {
+    negotiate_against_service(lesavka_server::handshake::HandshakeSvc).await
+}
+
+fn assert_default_caps(caps: &PeerCaps) {
+    assert!(!caps.camera);
+    assert!(!caps.microphone);
+    assert_eq!(caps.camera_output, None);
+    assert_eq!(caps.camera_codec, None);
+    assert_eq!(caps.camera_width, None);
+    assert_eq!(caps.camera_height, None);
+    assert_eq!(caps.camera_fps, None);
+}
+
+struct UnimplementedHandshakeSvc;
+
+#[tonic::async_trait]
+impl Handshake for UnimplementedHandshakeSvc {
+    async fn get_capabilities(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<HandshakeSet>, Status> {
+        Err(Status::unimplemented("handshake disabled"))
+    }
+}
+
+struct InternalErrorHandshakeSvc;
+
+#[tonic::async_trait]
+impl Handshake for InternalErrorHandshakeSvc {
+    async fn get_capabilities(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<HandshakeSet>, Status> {
+        Err(Status::internal("boom"))
+    }
+}
+
+struct SparseHandshakeSvc;
+
+#[tonic::async_trait]
+impl Handshake for SparseHandshakeSvc {
+    async fn get_capabilities(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<HandshakeSet>, Status> {
+        Ok(Response::new(HandshakeSet {
+            camera: true,
+            microphone: false,
+            camera_output: String::new(),
+            camera_codec: String::new(),
+            camera_width: 0,
+            camera_height: 0,
+            camera_fps: 0,
+        }))
+    }
+}
+
+struct SlowHandshakeSvc;
+
+#[tonic::async_trait]
+impl Handshake for SlowHandshakeSvc {
+    async fn get_capabilities(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<HandshakeSet>, Status> {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        Ok(Response::new(HandshakeSet::default()))
+    }
 }
 
 #[test]
@@ -122,5 +200,79 @@ fn handshake_auto_mode_falls_back_to_a_valid_camera_configuration() {
             other => panic!("unexpected camera output: {other:?}"),
         }
         assert!(caps.camera);
+    });
+}
+
+#[test]
+#[serial]
+fn handshake_returns_defaults_when_server_is_unreachable() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local listener");
+    let addr = listener.local_addr().expect("listener addr");
+    drop(listener);
+
+    let rt = Runtime::new().expect("create runtime");
+    let caps = rt.block_on(negotiate(&format!("http://{addr}")));
+    assert_default_caps(&caps);
+}
+
+#[test]
+#[serial]
+fn handshake_returns_defaults_when_service_is_unimplemented() {
+    let rt = Runtime::new().expect("create runtime");
+    let caps = rt.block_on(negotiate_against_service(UnimplementedHandshakeSvc));
+    assert_default_caps(&caps);
+}
+
+#[test]
+#[serial]
+fn handshake_returns_defaults_when_service_returns_internal_error() {
+    let rt = Runtime::new().expect("create runtime");
+    let caps = rt.block_on(negotiate_against_service(InternalErrorHandshakeSvc));
+    assert_default_caps(&caps);
+}
+
+#[test]
+#[serial]
+fn handshake_maps_empty_optional_fields_to_none() {
+    let rt = Runtime::new().expect("create runtime");
+    let caps = rt.block_on(negotiate_against_service(SparseHandshakeSvc));
+    assert!(caps.camera);
+    assert!(!caps.microphone);
+    assert_eq!(caps.camera_output, None);
+    assert_eq!(caps.camera_codec, None);
+    assert_eq!(caps.camera_width, None);
+    assert_eq!(caps.camera_height, None);
+    assert_eq!(caps.camera_fps, None);
+}
+
+#[test]
+#[serial]
+fn handshake_times_out_slow_capabilities_call() {
+    let rt = Runtime::new().expect("create runtime");
+    let caps = rt.block_on(negotiate_against_service(SlowHandshakeSvc));
+    assert_default_caps(&caps);
+}
+
+#[test]
+#[serial]
+fn handshake_service_direct_call_reports_capabilities() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+        let rt = Runtime::new().expect("create runtime");
+        let response = rt.block_on(async {
+            lesavka_server::handshake::HandshakeSvc
+                .get_capabilities(Request::new(Empty {}))
+                .await
+                .expect("handshake service response")
+                .into_inner()
+        });
+        assert!(response.camera);
+        assert!(response.microphone);
+        assert_eq!(response.camera_output, "uvc");
+        assert_eq!(response.camera_codec, "mjpeg");
+        assert!(response.camera_width > 0);
+        assert!(response.camera_height > 0);
+        assert!(response.camera_fps > 0);
+
+        let _ = lesavka_server::handshake::HandshakeSvc::server();
     });
 }
