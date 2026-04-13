@@ -12,6 +12,10 @@ fn main() {
         .join("server/src/main.rs")
         .canonicalize()
         .expect("canonical server main path");
+    let server_video = workspace_dir
+        .join("server/src/video.rs")
+        .canonicalize()
+        .expect("canonical server video path");
     let client_main = workspace_dir
         .join("client/src/main.rs")
         .canonicalize()
@@ -33,6 +37,7 @@ fn main() {
         .canonicalize()
         .expect("canonical common cli bin path");
 
+
     println!(
         "cargo:rustc-env=LESAVKA_SERVER_UVC_BIN_SRC={}",
         server_uvc.display()
@@ -40,6 +45,10 @@ fn main() {
     println!(
         "cargo:rustc-env=LESAVKA_SERVER_MAIN_SRC={}",
         server_main.display()
+    );
+    println!(
+        "cargo:rustc-env=LESAVKA_SERVER_VIDEO_SRC={}",
+        server_video.display()
     );
     println!(
         "cargo:rustc-env=LESAVKA_CLIENT_MAIN_SRC={}",

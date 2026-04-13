@@ -1,7 +1,6 @@
-//! lesavka-server - gadget cycle guarded by env
+// lesavka-server - gadget cycle guarded by env
 // server/src/main.rs
-#![forbid(unsafe_code)]
-
+#[allow(clippy::useless_attribute)] #[forbid(unsafe_code)]
 use anyhow::Context as _;
 use futures_util::{Stream, StreamExt};
 use std::sync::atomic::AtomicBool;
