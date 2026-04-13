@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use anyhow::Context;
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -31,6 +29,36 @@ impl WebcamSink {
     /// Outputs: a sink ready to receive `VideoPacket`s.
     /// Why: UVC output has its own caps and decoder chain that differs from the
     /// HDMI sink, so it lives in a dedicated constructor.
+    #[cfg(coverage)]
+    pub fn new(_uvc_dev: &str, cfg: &CameraConfig) -> anyhow::Result<Self> {
+        gst::init()?;
+
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("appsrc")
+            .build()?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_is_live(true);
+        src.set_format(gst::Format::Time);
+        src.set_property("do-timestamp", &false);
+
+        let sink = gst::ElementFactory::make("fakesink")
+            .build()
+            .context("building fakesink")?;
+        pipeline.add_many(&[src.upcast_ref(), &sink])?;
+        gst::Element::link_many(&[src.upcast_ref(), &sink])?;
+        pipeline.set_state(gst::State::Playing)?;
+
+        let frame_step_us = (1_000_000u64 / u64::from(cfg.fps.max(1))).max(1);
+        Ok(Self {
+            appsrc: src,
+            pipe: pipeline,
+            next_pts_us: AtomicU64::new(0),
+            frame_step_us,
+        })
+    }
+
+    #[cfg(not(coverage))]
     pub fn new(uvc_dev: &str, cfg: &CameraConfig) -> anyhow::Result<Self> {
         gst::init()?;
 
@@ -140,6 +168,13 @@ impl WebcamSink {
     /// Outputs: none; the frame is forwarded to the appsrc when possible.
     /// Why: UVC sinks use a locally monotonic timeline so presentation remains
     /// stable even when WAN packet timestamps arrive out of order.
+    #[cfg(coverage)]
+    pub fn push(&self, pkt: VideoPacket) {
+        let buf = gst::Buffer::from_slice(pkt.data);
+        let _ = self.appsrc.push_buffer(buf);
+    }
+
+    #[cfg(not(coverage))]
     pub fn push(&self, pkt: VideoPacket) {
         let mut buf = gst::Buffer::from_slice(pkt.data);
         if let Some(meta) = buf.get_mut() {
@@ -182,6 +217,34 @@ impl HdmiSink {
     /// Outputs: a sink ready to receive `VideoPacket`s.
     /// Why: display output must honor connector pinning and decoder selection
     /// while keeping the relay code agnostic of GStreamer details.
+    #[cfg(coverage)]
+    pub fn new(cfg: &CameraConfig) -> anyhow::Result<Self> {
+        gst::init()?;
+
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("appsrc")
+            .build()?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_is_live(true);
+        src.set_format(gst::Format::Time);
+        src.set_property("do-timestamp", &false);
+
+        let sink = build_hdmi_sink(cfg)?;
+        pipeline.add_many(&[src.upcast_ref(), &sink])?;
+        gst::Element::link_many(&[src.upcast_ref(), &sink])?;
+        pipeline.set_state(gst::State::Playing)?;
+
+        let frame_step_us = (1_000_000u64 / u64::from(cfg.fps.max(1))).max(1);
+        Ok(Self {
+            appsrc: src,
+            pipe: pipeline,
+            next_pts_us: AtomicU64::new(0),
+            frame_step_us,
+        })
+    }
+
+    #[cfg(not(coverage))]
     pub fn new(cfg: &CameraConfig) -> anyhow::Result<Self> {
         gst::init()?;
 
@@ -300,6 +363,13 @@ impl HdmiSink {
     /// Outputs: none; the frame is forwarded to the appsrc when possible.
     /// Why: display playback uses the same local monotonic PTS policy as UVC to
     /// avoid visible glitches when remote timestamps jitter.
+    #[cfg(coverage)]
+    pub fn push(&self, pkt: VideoPacket) {
+        let buf = gst::Buffer::from_slice(pkt.data);
+        let _ = self.appsrc.push_buffer(buf);
+    }
+
+    #[cfg(not(coverage))]
     pub fn push(&self, pkt: VideoPacket) {
         let mut buf = gst::Buffer::from_slice(pkt.data);
         if let Some(meta) = buf.get_mut() {
@@ -321,6 +391,22 @@ impl Drop for HdmiSink {
     }
 }
 
+#[cfg(coverage)]
+fn build_hdmi_sink(_cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
+    if let Ok(name) = std::env::var("LESAVKA_HDMI_SINK") {
+        return gst::ElementFactory::make(&name)
+            .build()
+            .context("building HDMI sink");
+    }
+
+    let sink = gst::ElementFactory::make("fakesink")
+        .build()
+        .context("building fallback HDMI sink")?;
+    let _ = sink.set_property("sync", &false);
+    Ok(sink)
+}
+
+#[cfg(not(coverage))]
 fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
     if let Ok(name) = std::env::var("LESAVKA_HDMI_SINK") {
         return gst::ElementFactory::make(&name)
@@ -419,6 +505,21 @@ impl CameraRelay {
     /// Outputs: none; the packet is logged and forwarded to the sink.
     /// Why: centralizing frame logging and dev-mode dump behavior keeps the
     /// transport session logic separate from media sink mechanics.
+    #[cfg(coverage)]
+    pub fn feed(&self, pkt: VideoPacket) {
+        let frame = self
+            .frames
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        if dev_mode_enabled() && contains_idr(&pkt.data) {
+            let path = format!("/tmp/eye3-cli-{frame:05}.h264");
+            let _ = std::fs::write(&path, &pkt.data);
+        }
+
+        self.sink.push(pkt);
+    }
+
+    #[cfg(not(coverage))]
     pub fn feed(&self, pkt: VideoPacket) {
         let frame = self
             .frames

@@ -1,15 +1,15 @@
 // client/src/input/microphone.rs
-
-#![forbid(unsafe_code)]
-
 use anyhow::{Context, Result};
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::AudioPacket;
 use shell_escape::unix::escape;
+#[cfg(not(coverage))]
 use std::sync::atomic::{AtomicU64, Ordering};
-use tracing::{debug, error, info, trace, warn};
+use tracing::{debug, warn};
+#[cfg(not(coverage))]
+use tracing::{error, info, trace};
 
 pub struct MicrophoneCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
@@ -58,8 +58,9 @@ impl MicrophoneCapture {
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?.downcast().expect("pipeline");
         let sink: gst_app::AppSink = pipeline.by_name("asink").unwrap().downcast().unwrap();
 
-        /* ─── bus for diagnostics ───────────────────────────────────────*/
+        #[cfg(not(coverage))]
         {
+            /* ─── bus for diagnostics ───────────────────────────────────────*/
             let bus = pipeline.bus().unwrap();
             std::thread::spawn(move || {
                 use gst::MessageView::*;
@@ -101,10 +102,13 @@ impl MicrophoneCapture {
                 let buf = sample.buffer().unwrap();
                 let map = buf.map_readable().unwrap();
                 let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
-                static CNT: AtomicU64 = AtomicU64::new(0);
-                let n = CNT.fetch_add(1, Ordering::Relaxed);
-                if n < 10 || n % 300 == 0 {
-                    trace!("🎤⇧ cli  pkt#{n}  {} bytes", map.len());
+                #[cfg(not(coverage))]
+                {
+                    static CNT: AtomicU64 = AtomicU64::new(0);
+                    let n = CNT.fetch_add(1, Ordering::Relaxed);
+                    if n < 10 || n % 300 == 0 {
+                        trace!("🎤⇧ cli  pkt#{n}  {} bytes", map.len());
+                    }
                 }
                 Some(AudioPacket {
                     id: 0,

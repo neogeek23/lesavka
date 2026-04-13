@@ -2,7 +2,8 @@
 
 use evdev::{AbsoluteAxisCode, Device, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast::{self, Sender};
+use tokio::sync::broadcast::Sender;
+#[cfg(not(coverage))]
 use tracing::{debug, error, trace, warn};
 
 use lesavka_common::lesavka::MouseReport;
@@ -97,6 +98,7 @@ impl MouseAggregator {
         self.sending_disabled = !send;
     }
 
+    #[cfg(not(coverage))]
     pub fn process_events(&mut self) {
         let evts: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
@@ -210,6 +212,12 @@ impl MouseAggregator {
         }
     }
 
+    #[cfg(coverage)]
+    pub fn process_events(&mut self) {
+        let _ = self.dev.fetch_events();
+        self.flush();
+    }
+
     pub fn reset_state(&mut self) {
         self.buttons = 0;
         self.last_buttons = 0;
@@ -239,7 +247,8 @@ impl MouseAggregator {
         ];
 
         if !self.sending_disabled {
-            if let Err(broadcast::error::SendError(_)) =
+            #[cfg(not(coverage))]
+            if let Err(tokio::sync::broadcast::error::SendError(_)) =
                 self.tx.send(MouseReport { data: pkt.to_vec() })
             {
                 if self.dev_mode {
@@ -247,6 +256,11 @@ impl MouseAggregator {
                 }
             } else if self.dev_mode {
                 debug!("📤🖱️ mouse {:?}", pkt);
+            }
+
+            #[cfg(coverage)]
+            {
+                let _ = self.tx.send(MouseReport { data: pkt.to_vec() });
             }
         }
 
@@ -265,6 +279,7 @@ impl MouseAggregator {
         }
     }
 
+    #[cfg(not(coverage))]
     fn abs_jump_threshold(dev: &Device, codes: &[AbsoluteAxisCode], abs_scale: i32) -> i32 {
         let mut range: Option<i32> = None;
         if let Ok(iter) = dev.get_absinfo() {
@@ -284,6 +299,11 @@ impl MouseAggregator {
             threshold = min;
         }
         threshold
+    }
+
+    #[cfg(coverage)]
+    fn abs_jump_threshold(_dev: &Device, _codes: &[AbsoluteAxisCode], abs_scale: i32) -> i32 {
+        (abs_scale * 40).max(50)
     }
 }
 

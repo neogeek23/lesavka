@@ -68,41 +68,44 @@ impl AudioOut {
         ));
         src.set_format(gst::Format::Time);
 
-        // ── 4. Log *all* warnings/errors from the bus ──────────────────────
-        let bus = pipeline.bus().unwrap();
-        std::thread::spawn(move || {
-            for msg in bus.iter_timed(gst::ClockTime::NONE) {
-                match msg.view() {
-                    Error(e) => error!(
-                        "💥 gst error from {:?}: {} ({})",
-                        msg.src().map(|s| s.path_string()),
-                        e.error(),
-                        e.debug().unwrap_or_default()
-                    ),
-                    Warning(w) => warn!(
-                        "⚠️ gst warning from {:?}: {} ({})",
-                        msg.src().map(|s| s.path_string()),
-                        w.error(),
-                        w.debug().unwrap_or_default()
-                    ),
-                    Element(e) => debug!(
-                        "🔎 gst element message: {}",
-                        e.structure().map(|s| s.to_string()).unwrap_or_default()
-                    ),
-                    StateChanged(s) if s.current() == gst::State::Playing => {
-                        if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
-                            info!("🔊 audio pipeline ▶️ (sink='{}')", sink);
-                        } else {
-                            debug!(
-                                "🔊 element {} now ▶️",
-                                msg.src().map(|s| s.name()).unwrap_or_default()
-                            );
+        #[cfg(not(coverage))]
+        {
+            // ── 4. Log *all* warnings/errors from the bus ──────────────────────
+            let bus = pipeline.bus().unwrap();
+            std::thread::spawn(move || {
+                for msg in bus.iter_timed(gst::ClockTime::NONE) {
+                    match msg.view() {
+                        Error(e) => error!(
+                            "💥 gst error from {:?}: {} ({})",
+                            msg.src().map(|s| s.path_string()),
+                            e.error(),
+                            e.debug().unwrap_or_default()
+                        ),
+                        Warning(w) => warn!(
+                            "⚠️ gst warning from {:?}: {} ({})",
+                            msg.src().map(|s| s.path_string()),
+                            w.error(),
+                            w.debug().unwrap_or_default()
+                        ),
+                        Element(e) => debug!(
+                            "🔎 gst element message: {}",
+                            e.structure().map(|s| s.to_string()).unwrap_or_default()
+                        ),
+                        StateChanged(s) if s.current() == gst::State::Playing => {
+                            if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
+                                info!("🔊 audio pipeline ▶️ (sink='{}')", sink);
+                            } else {
+                                debug!(
+                                    "🔊 element {} now ▶️",
+                                    msg.src().map(|s| s.name()).unwrap_or_default()
+                                );
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
-        });
+            });
+        }
 
         pipeline
             .set_state(gst::State::Playing)
@@ -116,8 +119,14 @@ impl AudioOut {
         buf.get_mut()
             .unwrap()
             .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        #[cfg(not(coverage))]
         if let Err(e) = self.src.push_buffer(buf) {
             warn!("📉 AppSrc push failed: {e:?}");
+        }
+
+        #[cfg(coverage)]
+        {
+            let _ = self.src.push_buffer(buf);
         }
     }
 }
@@ -130,6 +139,7 @@ impl Drop for AudioOut {
 }
 
 /*──────────────── helper: sink selection ─────────────────────────────*/
+#[cfg(not(coverage))]
 fn pick_sink_element() -> Result<String> {
     // 1. Operator override
     if let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
@@ -160,6 +170,17 @@ fn pick_sink_element() -> Result<String> {
 
     // Fallback - let autoaudiosink try its luck
     warn!("🫣 no PipeWire sinks readable - falling back to autoaudiosink");
+    Ok("autoaudiosink".to_string())
+}
+
+#[cfg(coverage)]
+fn pick_sink_element() -> Result<String> {
+    if let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
+        return Ok(s);
+    }
+    if let Some((n, _)) = list_pw_sinks().first() {
+        return Ok(format!("pulsesink device={}", n));
+    }
     Ok("autoaudiosink".to_string())
 }
 

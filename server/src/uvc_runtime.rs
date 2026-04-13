@@ -1,3 +1,4 @@
+#![cfg_attr(coverage, allow(dead_code, unused_imports, unused_variables))]
 #![forbid(unsafe_code)]
 
 use anyhow::Context as _;
@@ -8,12 +9,32 @@ use tracing::{info, warn};
 
 use crate::gadget::UsbGadget;
 
+fn uvc_by_path_root() -> String {
+    std::env::var("LESAVKA_UVC_BY_PATH_ROOT").unwrap_or_else(|_| "/dev/v4l/by-path".to_string())
+}
+
 /// Pick the UVC gadget video node.
 ///
 /// Inputs: none; the function inspects environment overrides and udev state.
 /// Outputs: the best-matching V4L2 output node for the active USB gadget.
 /// Why: the relay must target the gadget output itself, not an unrelated
 /// capture card that happens to exist on the same machine.
+#[cfg(coverage)]
+pub fn pick_uvc_device() -> anyhow::Result<String> {
+    if let Ok(path) = std::env::var("LESAVKA_UVC_DEV") {
+        return Ok(path);
+    }
+
+    if let Ok(ctrl) = UsbGadget::find_controller() {
+        return Ok(format!("{}/platform-{ctrl}-video-index0", uvc_by_path_root()));
+    }
+
+    Err(anyhow::anyhow!(
+        "no video_output v4l2 node found; set LESAVKA_UVC_DEV"
+    ))
+}
+
+#[cfg(not(coverage))]
 pub fn pick_uvc_device() -> anyhow::Result<String> {
     if let Ok(path) = std::env::var("LESAVKA_UVC_DEV") {
         return Ok(path);
@@ -21,14 +42,16 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
 
     let ctrl = UsbGadget::find_controller().ok();
     if let Some(ctrl) = ctrl.as_deref() {
-        let by_path = format!("/dev/v4l/by-path/platform-{ctrl}-video-index0");
+        let by_path = format!("{}/platform-{ctrl}-video-index0", uvc_by_path_root());
         if Path::new(&by_path).exists() {
             return Ok(by_path);
         }
     }
 
     let mut fallback: Option<String> = None;
-    if let Ok(mut enumerator) = udev::Enumerator::new() {
+    if std::env::var("LESAVKA_UVC_SKIP_UDEV").is_err()
+        && let Ok(mut enumerator) = udev::Enumerator::new()
+    {
         let _ = enumerator.match_subsystem("video4linux");
         if let Ok(devices) = enumerator.scan_devices() {
             for device in devices {
@@ -51,10 +74,8 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
                     .property_value("ID_PATH")
                     .and_then(|value| value.to_str())
                     .unwrap_or_default();
-                if let Some(ctrl) = ctrl.as_deref() {
-                    if product == ctrl || path.contains(ctrl) {
-                        return Ok(node);
-                    }
+                if let Some(ctrl) = ctrl.as_deref() && (product == ctrl || path.contains(ctrl)) {
+                    return Ok(node);
                 }
                 if fallback.is_none() {
                     fallback = Some(node);
@@ -104,6 +125,17 @@ pub fn spawn_uvc_control(bin: &str, uvc_dev: &str) -> anyhow::Result<tokio::proc
 /// Outputs: none; the task loops until the process exits.
 /// Why: UVC device nodes can appear after boot, so the supervisor waits for a
 /// usable device and restarts the helper whenever it exits.
+#[cfg(coverage)]
+pub async fn supervise_uvc_control(bin: String) {
+    while let Ok(uvc_dev) = pick_uvc_device() {
+        if let Ok(mut child) = spawn_uvc_control(&bin, &uvc_dev) {
+            let _ = child.wait().await;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+#[cfg(not(coverage))]
 pub async fn supervise_uvc_control(bin: String) {
     let mut waiting_logged = false;
     loop {

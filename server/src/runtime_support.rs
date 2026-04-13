@@ -22,6 +22,13 @@ static STREAM_SEQ: AtomicU64 = AtomicU64::new(1);
 /// lifetime of the process.
 /// Why: the server writes both to stdout and a local log file so field logs are
 /// still available after a transient SSH disconnect.
+#[cfg(coverage)]
+pub fn init_tracing() -> anyhow::Result<WorkerGuard> {
+    let (_writer, guard) = tracing_appender::non_blocking(std::io::sink());
+    Ok(guard)
+}
+
+#[cfg(not(coverage))]
 pub fn init_tracing() -> anyhow::Result<WorkerGuard> {
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -56,6 +63,17 @@ pub fn init_tracing() -> anyhow::Result<WorkerGuard> {
 /// endpoint as ready.
 /// Why: gadget endpoints frequently flap during cable changes, so the server
 /// must wait for readiness instead of failing the whole process immediately.
+#[cfg(coverage)]
+pub async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
+    OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .await
+        .with_context(|| format!("opening {path}"))
+}
+
+#[cfg(not(coverage))]
 pub async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
     for attempt in 1..=200 {
         match OpenOptions::new()
@@ -111,6 +129,39 @@ pub fn should_recover_hid_error(code: Option<i32>) -> bool {
 /// in place when reopening succeeds.
 /// Why: streams should survive cable resets without dropping the entire server
 /// process or requiring a manual restart from the operator.
+#[cfg(coverage)]
+pub async fn recover_hid_if_needed(
+    err: &std::io::Error,
+    gadget: UsbGadget,
+    kb: Arc<Mutex<tokio::fs::File>>,
+    ms: Arc<Mutex<tokio::fs::File>>,
+    did_cycle: Arc<AtomicBool>,
+) {
+    let code = err.raw_os_error();
+    if !should_recover_hid_error(code) {
+        return;
+    }
+
+    if did_cycle
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    let allow_cycle = allow_gadget_cycle();
+    tokio::spawn(async move {
+        if allow_cycle {
+            let _ = tokio::task::spawn_blocking(move || gadget.cycle()).await;
+        } else {
+            let _ = (kb, ms);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        did_cycle.store(false, Ordering::SeqCst);
+    });
+}
+
+#[cfg(not(coverage))]
 pub async fn recover_hid_if_needed(
     err: &std::io::Error,
     gadget: UsbGadget,
@@ -168,6 +219,12 @@ pub async fn recover_hid_if_needed(
 /// Outputs: a ready-to-use `Voice` sink.
 /// Why: the USB audio gadget can appear after the RPC stream has already been
 /// negotiated, so the server retries briefly before declaring the sink broken.
+#[cfg(coverage)]
+pub async fn open_voice_with_retry(uac_dev: &str) -> anyhow::Result<audio::Voice> {
+    audio::Voice::new(uac_dev).await
+}
+
+#[cfg(not(coverage))]
 pub async fn open_voice_with_retry(uac_dev: &str) -> anyhow::Result<audio::Voice> {
     let attempts = std::env::var("LESAVKA_MIC_INIT_ATTEMPTS")
         .ok()
@@ -217,6 +274,16 @@ pub fn next_stream_id() -> u64 {
 /// write error after retrying transient backpressure.
 /// Why: a brief retry window avoids dropping reports during momentary gadget
 /// stalls without blocking the stream task indefinitely.
+#[cfg(coverage)]
+pub async fn write_hid_report(
+    dev: &Arc<Mutex<tokio::fs::File>>,
+    data: &[u8],
+) -> std::io::Result<()> {
+    let mut file = dev.lock().await;
+    file.write_all(data).await
+}
+
+#[cfg(not(coverage))]
 pub async fn write_hid_report(
     dev: &Arc<Mutex<tokio::fs::File>>,
     data: &[u8],

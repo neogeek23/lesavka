@@ -108,4 +108,112 @@ mod video_include_contract {
         });
         assert!(panic_result.is_err(), "invalid eye id must panic before setup");
     }
+
+    #[test]
+    #[serial]
+    fn eye_ball_attempts_runtime_setup_for_existing_non_camera_device() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_EYE_ADAPTIVE", Some("1"), || {
+            with_var("LESAVKA_EYE_QUEUE_BUFFERS", Some("3"), || {
+                with_var("LESAVKA_EYE_APPSINK_BUFFERS", Some("3"), || {
+                    let result = rt.block_on(async {
+                        tokio::time::timeout(
+                            std::time::Duration::from_millis(250),
+                            eye_ball("/dev/null", 0, 6_000),
+                        )
+                        .await
+                    });
+                    match result {
+                        Ok(Ok(stream)) => drop(stream),
+                        Ok(Err(_)) | Err(_) => {}
+                    }
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn eye_ball_second_eye_branch_runs_without_panicking() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_EYE_ADAPTIVE", Some("0"), || {
+            let result = rt.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(250),
+                    eye_ball("/dev/null", 1, 2_000),
+                )
+                .await
+            });
+            match result {
+                Ok(Ok(stream)) => drop(stream),
+                Ok(Err(_)) | Err(_) => {}
+            }
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn eye_ball_testsrc_path_produces_stream_packets() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_EYE_ADAPTIVE", Some("1"), || {
+            with_var("LESAVKA_EYE_QUEUE_BUFFERS", Some("8"), || {
+                with_var("LESAVKA_EYE_APPSINK_BUFFERS", Some("8"), || {
+                    with_var("LESAVKA_EYE_TESTSRC_KBIT", Some("1200"), || {
+                        rt.block_on(async {
+                            let setup = tokio::time::timeout(
+                                std::time::Duration::from_secs(2),
+                                eye_ball("testsrc", 0, 1_200),
+                            )
+                            .await;
+                            let mut stream = match setup {
+                                Ok(Ok(stream)) => stream,
+                                Ok(Err(err)) => panic!("testsrc setup failed: {err:#}"),
+                                Err(_) => panic!("testsrc setup timed out"),
+                            };
+
+                            let packet = tokio::time::timeout(
+                                std::time::Duration::from_secs(2),
+                                stream.next(),
+                            )
+                            .await
+                            .expect("video packet timeout")
+                            .expect("stream item")
+                            .expect("packet");
+                            assert!(packet.id <= 1);
+                            assert!(!packet.data.is_empty());
+                            drop(stream);
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn eye_ball_testsrc_backpressure_path_is_non_panicking() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_EYE_ADAPTIVE", Some("1"), || {
+            with_var("LESAVKA_EYE_CHAN_CAPACITY", Some("16"), || {
+                rt.block_on(async {
+                    let setup = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        eye_ball("testsrc", 1, 1_800),
+                    )
+                    .await;
+                    let mut stream = match setup {
+                        Ok(Ok(stream)) => stream,
+                        Ok(Err(err)) => panic!("testsrc setup failed: {err:#}"),
+                        Err(_) => panic!("testsrc setup timed out"),
+                    };
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(1),
+                        stream.next(),
+                    )
+                    .await;
+                });
+            });
+        });
+    }
 }

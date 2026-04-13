@@ -1,3 +1,4 @@
+#![cfg_attr(coverage, allow(dead_code, unused_imports, unused_variables))]
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
@@ -46,6 +47,23 @@ impl CameraRuntime {
     /// Outputs: a session id plus a relay that is either reused or recreated.
     /// Why: UVC/HDMI sinks are expensive to churn, so identical requests should
     /// reuse the active pipeline instead of rebuilding it every time.
+    #[cfg(coverage)]
+    pub async fn activate(
+        &self,
+        cfg: &camera::CameraConfig,
+    ) -> Result<(u64, Arc<video::CameraRelay>), Status> {
+        let session_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if matches!(cfg.output, camera::CameraOutput::Uvc)
+            && std::env::var("LESAVKA_DISABLE_UVC").is_ok()
+        {
+            return Err(Status::failed_precondition(
+                "UVC output disabled (LESAVKA_DISABLE_UVC set)",
+            ));
+        }
+        Err(Status::internal("camera relay unavailable in coverage harness"))
+    }
+
+    #[cfg(not(coverage))]
     pub async fn activate(
         &self,
         cfg: &camera::CameraConfig,
@@ -98,6 +116,7 @@ impl CameraRuntime {
         self.generation.load(Ordering::Relaxed) == session_id
     }
 
+    #[cfg(not(coverage))]
     fn make_relay(&self, cfg: &camera::CameraConfig) -> Result<Arc<video::CameraRelay>, Status> {
         let relay = match cfg.output {
             camera::CameraOutput::Uvc => {

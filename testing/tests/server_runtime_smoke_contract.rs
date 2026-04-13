@@ -207,3 +207,134 @@ fn runtime_recover_hid_ignores_non_transport_errors() {
         );
     });
 }
+
+#[test]
+#[serial]
+fn runtime_recover_hid_short_circuits_when_cycle_already_in_progress() {
+    let rt = Runtime::new().expect("create runtime");
+    rt.block_on(async {
+        let kb_tmp = NamedTempFile::new().expect("temp keyboard file");
+        let ms_tmp = NamedTempFile::new().expect("temp mouse file");
+
+        let kb = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(kb_tmp.path())
+            .await
+            .expect("open temp kb");
+        let ms = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(ms_tmp.path())
+            .await
+            .expect("open temp ms");
+
+        let kb = Arc::new(Mutex::new(kb));
+        let ms = Arc::new(Mutex::new(ms));
+        let did_cycle = Arc::new(AtomicBool::new(true));
+        let err = std::io::Error::from_raw_os_error(libc::EPIPE);
+
+        runtime_support::recover_hid_if_needed(
+            &err,
+            UsbGadget::new("lesavka"),
+            kb,
+            ms,
+            did_cycle.clone(),
+        )
+        .await;
+
+        assert!(
+            did_cycle.load(Ordering::SeqCst),
+            "existing cycle lock should short-circuit recovery"
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn runtime_recover_hid_resets_cycle_flag_after_async_recovery_path() {
+    with_var("LESAVKA_ALLOW_GADGET_CYCLE", None::<&str>, || {
+        let rt = Runtime::new().expect("create runtime");
+        rt.block_on(async {
+            let kb_tmp = NamedTempFile::new().expect("temp keyboard file");
+            let ms_tmp = NamedTempFile::new().expect("temp mouse file");
+
+            let kb = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(kb_tmp.path())
+                .await
+                .expect("open temp kb");
+            let ms = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(ms_tmp.path())
+                .await
+                .expect("open temp ms");
+
+            let kb = Arc::new(Mutex::new(kb));
+            let ms = Arc::new(Mutex::new(ms));
+            let did_cycle = Arc::new(AtomicBool::new(false));
+            let err = std::io::Error::from_raw_os_error(libc::EPIPE);
+
+            runtime_support::recover_hid_if_needed(
+                &err,
+                UsbGadget::new("lesavka"),
+                kb.clone(),
+                ms.clone(),
+                did_cycle.clone(),
+            )
+            .await;
+
+            assert!(
+                did_cycle.load(Ordering::SeqCst),
+                "transport error should acquire recovery lock"
+            );
+
+            tokio::time::sleep(Duration::from_millis(2_300)).await;
+            assert!(
+                !did_cycle.load(Ordering::SeqCst),
+                "recovery task should release lock after cooldown"
+            );
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn runtime_recover_hid_attempts_cycle_when_enabled() {
+    with_var("LESAVKA_ALLOW_GADGET_CYCLE", Some("1"), || {
+        let rt = Runtime::new().expect("create runtime");
+        rt.block_on(async {
+            let kb_tmp = NamedTempFile::new().expect("temp keyboard file");
+            let ms_tmp = NamedTempFile::new().expect("temp mouse file");
+
+            let kb = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(kb_tmp.path())
+                .await
+                .expect("open temp kb");
+            let ms = tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(ms_tmp.path())
+                .await
+                .expect("open temp ms");
+
+            let kb = Arc::new(Mutex::new(kb));
+            let ms = Arc::new(Mutex::new(ms));
+            let did_cycle = Arc::new(AtomicBool::new(false));
+            let err = std::io::Error::from_raw_os_error(libc::EPIPE);
+
+            runtime_support::recover_hid_if_needed(
+                &err,
+                UsbGadget::new("lesavka"),
+                kb.clone(),
+                ms.clone(),
+                did_cycle.clone(),
+            )
+            .await;
+
+            tokio::time::sleep(Duration::from_millis(2_300)).await;
+            assert!(
+                !did_cycle.load(Ordering::SeqCst),
+                "cycle-enabled recovery should eventually clear lock"
+            );
+        });
+    });
+}

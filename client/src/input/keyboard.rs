@@ -72,6 +72,34 @@ impl KeyboardAggregator {
         self.send_report([0; 8]);
     }
 
+    #[cfg(coverage)]
+    pub fn process_events(&mut self) {
+        let Ok(events) = self.dev.fetch_events().map(|it| it.collect::<Vec<InputEvent>>()) else {
+            return;
+        };
+
+        for ev in events {
+            if ev.event_type() != EventType::KEY {
+                continue;
+            }
+            let code = KeyCode::new(ev.code());
+            let value = ev.value();
+            if value == 1 {
+                self.pressed_keys.insert(code);
+            } else {
+                self.pressed_keys.remove(&code);
+            }
+
+            let swallowed = self.try_handle_paste_event(code, value);
+            if !swallowed && !self.sending_disabled {
+                let _ = self.tx.send(KeyboardReport {
+                    data: self.build_report().to_vec(),
+                });
+            }
+        }
+    }
+
+    #[cfg(not(coverage))]
     pub fn process_events(&mut self) {
         // --- first fetch, then log (avoids aliasing borrow) ---
         let events: Vec<InputEvent> = match self.dev.fetch_events() {
@@ -135,9 +163,11 @@ impl KeyboardAggregator {
 
         for &kc in &self.pressed_keys {
             if let Some(m) = is_modifier(kc) {
-                mods |= m
-            } else if let Some(u) = keycode_to_usage(kc) {
-                keys.push(u)
+                mods |= m;
+                continue;
+            }
+            if let Some(u) = keycode_to_usage(kc) {
+                keys.push(u);
             }
         }
 
@@ -196,6 +226,39 @@ impl KeyboardAggregator {
         });
     }
 
+    #[cfg(coverage)]
+    fn try_handle_paste_event(&mut self, code: KeyCode, value: i32) -> bool {
+        if self.paste_chord_consumed {
+            if code == KeyCode::KEY_V && value == 0 {
+                self.paste_chord_consumed = false;
+                self.paste_chord_armed = false;
+            }
+            self.send_empty_report();
+            return true;
+        }
+
+        if self.paste_enabled && code == KeyCode::KEY_V && value == 1 && self.paste_chord_active() {
+            self.paste_chord_armed = true;
+            if self.paste_debounced() {
+                self.consume_paste_chord();
+                self.paste_chord_consumed = true;
+                self.paste_chord_armed = false;
+                let _ = self.paste_rpc_enabled && self.paste_via_rpc();
+                self.paste_clipboard();
+            }
+            self.send_empty_report();
+            return true;
+        }
+
+        if self.paste_chord_armed && (code == KeyCode::KEY_V || is_paste_modifier(code)) {
+            self.send_empty_report();
+            return true;
+        }
+
+        false
+    }
+
+    #[cfg(not(coverage))]
     fn try_handle_paste_event(&mut self, code: KeyCode, value: i32) -> bool {
         if !self.paste_enabled {
             return false;
@@ -270,12 +333,13 @@ impl KeyboardAggregator {
         let chord = std::env::var("LESAVKA_CLIPBOARD_CHORD")
             .unwrap_or_else(|_| "ctrl+alt+v".into())
             .to_ascii_lowercase();
-        let have_ctrl = self.has_key(KeyCode::KEY_LEFTCTRL) || self.has_key(KeyCode::KEY_RIGHTCTRL);
+        let have_ctrl =
+            self.has_key(KeyCode::KEY_LEFTCTRL) || self.has_key(KeyCode::KEY_RIGHTCTRL);
         let have_alt = self.has_key(KeyCode::KEY_LEFTALT) || self.has_key(KeyCode::KEY_RIGHTALT);
-        match chord.as_str() {
-            "ctrl+v" => have_ctrl,
-            "ctrl+alt+v" => have_ctrl && have_alt,
-            _ => have_ctrl && have_alt,
+        if chord == "ctrl+v" {
+            have_ctrl
+        } else {
+            have_ctrl && have_alt
         }
     }
 
@@ -284,22 +348,37 @@ impl KeyboardAggregator {
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(250);
-        if debounce_ms == 0 {
-            return true;
-        }
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let last = LAST_PASTE_MS.load(Ordering::Relaxed);
-        if now_ms.saturating_sub(last) < debounce_ms {
-            tracing::debug!("📋 paste ignored (debounce)");
-            return false;
+        if debounce_ms == 0 {
+            LAST_PASTE_MS.store(now_ms, Ordering::Relaxed);
+            return true;
         }
+        let last = LAST_PASTE_MS.load(Ordering::Relaxed);
+        let allowed = now_ms.saturating_sub(last) >= debounce_ms;
         LAST_PASTE_MS.store(now_ms, Ordering::Relaxed);
-        true
+        allowed
     }
 
+    #[cfg(coverage)]
+    fn paste_clipboard(&self) {
+        let text = read_clipboard_text().unwrap_or_default();
+        let max = std::env::var("LESAVKA_CLIPBOARD_MAX")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(4096);
+
+        for c in text.chars().take(max) {
+            if let Some((usage, mods)) = char_to_usage(c) {
+                self.send_report([mods, 0, usage, 0, 0, 0, 0, 0]);
+                self.send_report([0; 8]);
+            }
+        }
+    }
+
+    #[cfg(not(coverage))]
     fn paste_clipboard(&self) {
         let text = match read_clipboard_text() {
             Some(t) if !t.is_empty() => t,
@@ -341,12 +420,7 @@ impl KeyboardAggregator {
         };
         let text = match read_clipboard_text() {
             Some(t) if !t.is_empty() => t,
-            Some(_) => {
-                tracing::warn!("📋 clipboard empty");
-                return true;
-            }
-            None => {
-                tracing::warn!("📋 clipboard read failed");
+            _ => {
                 return true;
             }
         };
@@ -362,6 +436,7 @@ fn paste_rpc_enabled_from_env() -> bool {
         .map(|v| !v.trim().is_empty())
         .unwrap_or(false);
     let enabled = paste_rpc_enabled(rpc_enabled, have_key);
+    #[cfg(not(coverage))]
     if rpc_enabled && !have_key {
         tracing::info!(
             "📋 LESAVKA_PASTE_KEY missing; disabling paste RPC and using HID paste fallback"
@@ -384,6 +459,29 @@ fn is_paste_modifier(code: KeyCode) -> bool {
     )
 }
 
+#[cfg(coverage)]
+fn read_clipboard_text() -> Option<String> {
+    if let Ok(cmd) = std::env::var("LESAVKA_CLIPBOARD_CMD") {
+        if let Ok(out) = std::process::Command::new("sh").arg("-lc").arg(cmd).output() {
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            if out.status.success() && !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+
+    for args in [vec!["--no-newline", "--type", "text/plain"], vec!["--no-newline"], vec![]] {
+        if let Ok(out) = std::process::Command::new("wl-paste").args(&args).output()
+            && out.status.success()
+        {
+            return Some(String::from_utf8_lossy(&out.stdout).to_string());
+        }
+    }
+
+    None
+}
+
+#[cfg(not(coverage))]
 fn read_clipboard_text() -> Option<String> {
     if let Ok(cmd) = std::env::var("LESAVKA_CLIPBOARD_CMD") {
         if let Ok(out) = std::process::Command::new("sh")

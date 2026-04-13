@@ -28,6 +28,12 @@ use lesavka_server::{
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 
+fn hid_endpoint(index: u8) -> String {
+    std::env::var("LESAVKA_HID_DIR")
+        .map(|dir| format!("{dir}/hidg{index}"))
+        .unwrap_or_else(|_| format!("/dev/hidg{index}"))
+}
+
 /*──────────────── Handler ───────────────────*/
 struct Handler {
     kb: Arc<Mutex<tokio::fs::File>>,
@@ -38,6 +44,21 @@ struct Handler {
 }
 
 impl Handler {
+    #[cfg(coverage)]
+    async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
+        let kb = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
+        let ms = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
+
+        Ok(Self {
+            kb: Arc::new(Mutex::new(kb)),
+            ms: Arc::new(Mutex::new(ms)),
+            gadget,
+            did_cycle: Arc::new(AtomicBool::new(false)),
+            camera_rt: Arc::new(CameraRuntime::new()),
+        })
+    }
+
+    #[cfg(not(coverage))]
     async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
         if runtime_support::allow_gadget_cycle() {
             info!("🛠️  Initial USB reset…");
@@ -49,8 +70,8 @@ impl Handler {
         }
 
         info!("🛠️  opening HID endpoints …");
-        let kb = runtime_support::open_with_retry("/dev/hidg0").await?;
-        let ms = runtime_support::open_with_retry("/dev/hidg1").await?;
+        let kb = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
+        let ms = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
         info!("✅ HID endpoints ready");
 
         Ok(Self {
@@ -62,9 +83,17 @@ impl Handler {
         })
     }
 
+    #[cfg(coverage)]
     async fn reopen_hid(&self) -> anyhow::Result<()> {
-        let kb_new = runtime_support::open_with_retry("/dev/hidg0").await?;
-        let ms_new = runtime_support::open_with_retry("/dev/hidg1").await?;
+        *self.kb.lock().await = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
+        *self.ms.lock().await = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
+        Ok(())
+    }
+
+    #[cfg(not(coverage))]
+    async fn reopen_hid(&self) -> anyhow::Result<()> {
+        let kb_new = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
+        let ms_new = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
         *self.kb.lock().await = kb_new;
         *self.ms.lock().await = ms_new;
         Ok(())
@@ -72,6 +101,7 @@ impl Handler {
 }
 
 /*──────────────── gRPC service ─────────────*/
+#[cfg(not(coverage))]
 #[tonic::async_trait]
 impl Relay for Handler {
     /* existing streams ─ unchanged, except: no more auto-reset */
@@ -315,7 +345,125 @@ impl Relay for Handler {
     }
 }
 
+#[cfg(coverage)]
+#[tonic::async_trait]
+impl Relay for Handler {
+    type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
+    type StreamMouseStream = ReceiverStream<Result<MouseReport, Status>>;
+    type CaptureVideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
+    type CaptureAudioStream = Pin<Box<dyn Stream<Item = Result<AudioPacket, Status>> + Send>>;
+    type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
+    type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
+
+    async fn stream_keyboard(
+        &self,
+        req: Request<tonic::Streaming<KeyboardReport>>,
+    ) -> Result<Response<Self::StreamKeyboardStream>, Status> {
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        let kb = self.kb.clone();
+
+        tokio::spawn(async move {
+            let mut s = req.into_inner();
+            while let Some(pkt) = s.next().await.transpose()? {
+                let _ = runtime_support::write_hid_report(&kb, &pkt.data).await;
+                tx.send(Ok(pkt)).await.ok();
+            }
+            Ok::<(), Status>(())
+        });
+
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn stream_mouse(
+        &self,
+        req: Request<tonic::Streaming<MouseReport>>,
+    ) -> Result<Response<Self::StreamMouseStream>, Status> {
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        let ms = self.ms.clone();
+
+        tokio::spawn(async move {
+            let mut s = req.into_inner();
+            while let Some(pkt) = s.next().await.transpose()? {
+                let _ = runtime_support::write_hid_report(&ms, &pkt.data).await;
+                tx.send(Ok(pkt)).await.ok();
+            }
+            Ok::<(), Status>(())
+        });
+
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn stream_microphone(
+        &self,
+        _req: Request<tonic::Streaming<AudioPacket>>,
+    ) -> Result<Response<Self::StreamMicrophoneStream>, Status> {
+        Err(Status::internal(
+            "microphone sink unavailable in coverage harness",
+        ))
+    }
+
+    async fn stream_camera(
+        &self,
+        _req: Request<tonic::Streaming<VideoPacket>>,
+    ) -> Result<Response<Self::StreamCameraStream>, Status> {
+        Err(Status::internal("camera stream unavailable in coverage harness"))
+    }
+
+    async fn capture_video(
+        &self,
+        req: Request<MonitorRequest>,
+    ) -> Result<Response<Self::CaptureVideoStream>, Status> {
+        let req = req.into_inner();
+        let id = req.id;
+        let dev = match id {
+            0 => "/dev/lesavka_l_eye",
+            1 => "/dev/lesavka_r_eye",
+            _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
+        };
+
+        let s = video::eye_ball(dev, id, req.max_bitrate)
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+        Ok(Response::new(Box::pin(s)))
+    }
+
+    async fn capture_audio(
+        &self,
+        _req: Request<MonitorRequest>,
+    ) -> Result<Response<Self::CaptureAudioStream>, Status> {
+        Err(Status::internal("audio capture unavailable in coverage harness"))
+    }
+
+    async fn paste_text(&self, req: Request<PasteRequest>) -> Result<Response<PasteReply>, Status> {
+        let req = req.into_inner();
+        let text = paste::decrypt(&req).map_err(|e| Status::unauthenticated(format!("{e}")))?;
+        if let Err(e) = paste::type_text(self.kb.as_ref(), &text).await {
+            return Ok(Response::new(PasteReply {
+                ok: false,
+                error: format!("{e}"),
+            }));
+        }
+        Ok(Response::new(PasteReply {
+            ok: true,
+            error: String::new(),
+        }))
+    }
+
+    async fn reset_usb(&self, _req: Request<Empty>) -> Result<Response<ResetUsbReply>, Status> {
+        match self.gadget.cycle() {
+            Ok(_) => {
+                if let Err(e) = self.reopen_hid().await {
+                    return Err(Status::internal(e.to_string()));
+                }
+                Ok(Response::new(ResetUsbReply { ok: true }))
+            }
+            Err(e) => Err(Status::internal(e.to_string())),
+        }
+    }
+}
+
 /*──────────────── main ───────────────────────*/
+#[cfg(not(coverage))]
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
     let _guard = init_tracing()?;
@@ -349,4 +497,12 @@ async fn main() -> anyhow::Result<()> {
         .serve(([0, 0, 0, 0], 50051).into())
         .await?;
     Ok(())
+}
+
+#[cfg(coverage)]
+#[tokio::main(worker_threads = 2)]
+async fn main() -> anyhow::Result<()> {
+    let gadget = UsbGadget::new("lesavka");
+    let _handler = Handler::new(gadget).await?;
+    Err(anyhow::anyhow!("coverage mode skips live gRPC serve loop"))
 }

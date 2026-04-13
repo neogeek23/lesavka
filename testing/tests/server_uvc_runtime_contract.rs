@@ -6,7 +6,7 @@
 //! Why: the helper supervisor is operationally critical and should be covered
 //! through top-level integration behavior, not only unit checks.
 
-use lesavka_server::uvc_runtime::supervise_uvc_control;
+use lesavka_server::uvc_runtime::{pick_uvc_device, supervise_uvc_control};
 use serial_test::serial;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -116,4 +116,64 @@ fn supervise_uvc_control_survives_missing_helper_binary() {
             "supervisor should continue retrying forever"
         );
     });
+}
+
+#[test]
+#[serial]
+fn pick_uvc_device_prefers_controller_by_path_override_root() {
+    let dir = tempdir().expect("tempdir");
+    let sys_root = dir.path().join("sys");
+    let by_path = dir.path().join("v4l/by-path");
+    fs::create_dir_all(sys_root.join("class/udc/fake-ctrl.usb")).expect("create fake udc");
+    fs::create_dir_all(&by_path).expect("create by-path dir");
+    let expected = by_path.join("platform-fake-ctrl.usb-video-index0");
+    fs::write(&expected, "").expect("touch by-path node");
+
+    temp_env::with_var(
+        "LESAVKA_GADGET_SYSFS_ROOT",
+        Some(sys_root.to_string_lossy().to_string()),
+        || {
+            temp_env::with_var(
+                "LESAVKA_UVC_BY_PATH_ROOT",
+                Some(by_path.to_string_lossy().to_string()),
+                || {
+                    temp_env::with_var("LESAVKA_UVC_SKIP_UDEV", Some("1"), || {
+                        temp_env::with_var("LESAVKA_UVC_DEV", None::<&str>, || {
+                            let picked = pick_uvc_device().expect("pick by-path device");
+                            assert_eq!(picked, expected.to_string_lossy());
+                        });
+                    });
+                },
+            );
+        },
+    );
+}
+
+#[test]
+#[serial]
+fn pick_uvc_device_errors_when_overrides_disable_all_discovery_paths() {
+    let dir = tempdir().expect("tempdir");
+    let sys_root = dir.path().join("sys");
+    let by_path = dir.path().join("v4l/by-path");
+    fs::create_dir_all(&sys_root).expect("create fake sys root");
+    fs::create_dir_all(&by_path).expect("create fake by-path root");
+
+    temp_env::with_var(
+        "LESAVKA_GADGET_SYSFS_ROOT",
+        Some(sys_root.to_string_lossy().to_string()),
+        || {
+            temp_env::with_var(
+                "LESAVKA_UVC_BY_PATH_ROOT",
+                Some(by_path.to_string_lossy().to_string()),
+                || {
+                    temp_env::with_var("LESAVKA_UVC_SKIP_UDEV", Some("1"), || {
+                        temp_env::with_var("LESAVKA_UVC_DEV", None::<&str>, || {
+                            let err = pick_uvc_device().expect_err("missing paths should error");
+                            assert!(err.to_string().contains("LESAVKA_UVC_DEV"));
+                        });
+                    });
+                },
+            );
+        },
+    );
 }

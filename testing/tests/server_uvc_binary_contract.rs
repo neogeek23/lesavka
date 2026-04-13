@@ -40,6 +40,48 @@ mod uvc_binary {
     }
 
     #[test]
+    #[serial]
+    fn uvc_config_from_env_applies_payload_caps_and_interval_defaults() {
+        with_var("LESAVKA_UVC_WIDTH", Some("640"), || {
+            with_var("LESAVKA_UVC_HEIGHT", Some("480"), || {
+                with_var("LESAVKA_UVC_FPS", Some("30"), || {
+                    with_var("LESAVKA_UVC_INTERVAL", Some("0"), || {
+                        with_var("LESAVKA_UVC_MAXPAYLOAD_LIMIT", Some("300"), || {
+                            with_var("LESAVKA_UVC_MAXPACKET", Some("4096"), || {
+                                with_var("LESAVKA_UVC_BULK", Some("1"), || {
+                                    let cfg = UvcConfig::from_env();
+                                    assert_eq!(cfg.width, 640);
+                                    assert_eq!(cfg.height, 480);
+                                    assert_eq!(cfg.fps, 30);
+                                    assert_eq!(cfg.interval, 10_000_000 / 30);
+                                    assert!(cfg.max_packet <= 300);
+                                    assert!(cfg.max_packet <= 512);
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn uvc_config_from_env_keeps_explicit_interval_and_non_bulk_cap() {
+        with_var("LESAVKA_UVC_INTERVAL", Some("200000"), || {
+            with_var("LESAVKA_UVC_MAXPAYLOAD_LIMIT", Some("1500"), || {
+                with_var("LESAVKA_UVC_MAXPACKET", Some("1200"), || {
+                    with_var("LESAVKA_UVC_BULK", None::<&str>, || {
+                        let cfg = UvcConfig::from_env();
+                        assert_eq!(cfg.interval, 200_000);
+                        assert_eq!(cfg.max_packet, 1024);
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
     fn build_streaming_control_populates_core_fields_for_11_and_15_byte_profiles() {
         let cfg = sample_cfg();
         let ctrl_11 = build_streaming_control(&cfg, STREAM_CTRL_SIZE_11);
@@ -270,6 +312,33 @@ mod uvc_binary {
     }
 
     #[test]
+    fn interface_helpers_and_configfs_snapshot_are_stable_without_sysfs() {
+        let tmp = NamedTempFile::new().expect("tmp");
+        fs::write(tmp.path(), "7\n").expect("write");
+        assert_eq!(read_interface(tmp.path().to_str().expect("path")), Some(7));
+        fs::write(tmp.path(), "bad\n").expect("write bad");
+        assert_eq!(read_interface(tmp.path().to_str().expect("path")), None);
+
+        let interfaces = load_interfaces();
+        assert_eq!(interfaces.control, UVC_STRING_CONTROL_IDX);
+        assert_eq!(interfaces.streaming, UVC_STRING_STREAMING_IDX);
+
+        assert!(read_configfs_snapshot().is_none());
+
+        let mut state = UvcState::new(sample_cfg());
+        state.cfg_snapshot = Some(ConfigfsSnapshot {
+            width: 640,
+            height: 480,
+            default_interval: 333_333,
+            frame_interval: 333_333,
+            maxpacket: 1024,
+            maxburst: 0,
+        });
+        log_configfs_snapshot(&mut state, "contract");
+        assert!(state.cfg_snapshot.is_some());
+    }
+
+    #[test]
     fn io_helpers_read_values_and_fifo_minimums() {
         let tmp = NamedTempFile::new().expect("tmp");
         fs::write(tmp.path(), "123\n").expect("write");
@@ -344,4 +413,5 @@ mod uvc_binary {
         handle_setup(-1, 0, &mut state, &mut pending, interfaces, req, false);
         assert!(pending.is_none());
     }
+
 }

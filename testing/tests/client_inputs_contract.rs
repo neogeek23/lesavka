@@ -136,6 +136,27 @@ mod inputs_contract {
         Some((vdev, dev))
     }
 
+    fn build_mouse_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
+        let mut keys = AttributeSet::<evdev::KeyCode>::new();
+        keys.insert(evdev::KeyCode::BTN_LEFT);
+        let mut rel = AttributeSet::<evdev::RelativeAxisCode>::new();
+        rel.insert(evdev::RelativeAxisCode::REL_X);
+        rel.insert(evdev::RelativeAxisCode::REL_Y);
+
+        let mut vdev = VirtualDevice::builder()
+            .ok()?
+            .name(name)
+            .with_keys(&keys)
+            .ok()?
+            .with_relative_axes(&rel)
+            .ok()?
+            .build()
+            .ok()?;
+
+        let dev = open_virtual_device(&mut vdev)?;
+        Some((vdev, dev))
+    }
+
     fn new_aggregator() -> InputAggregator {
         let (kbd_tx, _) = tokio::sync::broadcast::channel(32);
         let (mou_tx, _) = tokio::sync::broadcast::channel(32);
@@ -227,6 +248,25 @@ mod inputs_contract {
         assert!(agg.pending_keys.contains(&evdev::KeyCode::KEY_A));
     }
 
+    #[test]
+    #[serial]
+    fn init_grabs_virtual_keyboard_and_mouse_when_available() {
+        let Some((_kbd_vdev, _kbd_dev)) = build_keyboard_pair("lesavka-input-init-kbd") else {
+            return;
+        };
+        let Some((_mouse_vdev, _mouse_dev)) = build_mouse_pair("lesavka-input-init-mouse") else {
+            return;
+        };
+
+        let mut agg = new_aggregator();
+        let result = agg.init();
+        assert!(result.is_ok(), "init should succeed with virtual input devices");
+        assert!(
+            !agg.keyboards.is_empty() || !agg.mice.is_empty(),
+            "init should discover at least one virtual input device"
+        );
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn run_returns_once_pending_kill_chord_is_released() {
         let mut agg = new_aggregator();
@@ -236,5 +276,75 @@ mod inputs_contract {
         assert!(result.is_ok(), "run should resolve instead of looping forever");
         assert!(result.expect("timeout result").is_ok());
         assert!(agg.released);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn run_releases_pending_kill_when_captured_keys_are_not_pressed() {
+        let mut agg = new_aggregator();
+        agg.pending_kill = true;
+        agg.pending_keys.insert(evdev::KeyCode::KEY_A);
+
+        let result = tokio::time::timeout(Duration::from_millis(200), agg.run()).await;
+        assert!(result.is_ok(), "run should resolve when pending keys are released");
+        assert!(result.expect("timeout result").is_ok());
+        assert!(agg.released);
+    }
+
+    #[test]
+    #[serial]
+    fn toggle_grab_updates_attached_keyboard_and_mouse_modes() {
+        let Some((_kbd_vdev, kbd_dev)) = build_keyboard_pair("lesavka-input-toggle-kbd") else {
+            return;
+        };
+        let Some((_mouse_vdev, mouse_dev)) = build_mouse_pair("lesavka-input-toggle-mouse") else {
+            return;
+        };
+
+        let (kbd_tx, _) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+
+        let keyboard = KeyboardAggregator::new(kbd_dev, false, kbd_tx.clone(), None);
+        let mouse = MouseAggregator::new(mouse_dev, false, mou_tx.clone());
+
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.keyboards.push(keyboard);
+        agg.mice.push(mouse);
+
+        agg.toggle_grab();
+        assert!(agg.pending_release, "toggle should enter pending-release mode");
+        assert!(!agg.released);
+
+        agg.released = true;
+        agg.pending_release = false;
+        agg.toggle_grab();
+        assert!(!agg.pending_release, "remote-control toggle clears pending-release");
+        assert!(!agg.released, "remote-control toggle restores grabbed mode");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial]
+    async fn run_pending_release_branch_resets_attached_devices() {
+        let Some((_kbd_vdev, kbd_dev)) = build_keyboard_pair("lesavka-input-run-release-kbd") else {
+            return;
+        };
+        let Some((_mouse_vdev, mouse_dev)) = build_mouse_pair("lesavka-input-run-release-mouse")
+        else {
+            return;
+        };
+
+        let (kbd_tx, _) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let keyboard = KeyboardAggregator::new(kbd_dev, false, kbd_tx.clone(), None);
+        let mouse = MouseAggregator::new(mouse_dev, false, mou_tx.clone());
+
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.keyboards.push(keyboard);
+        agg.mice.push(mouse);
+        agg.pending_release = true;
+
+        let result = tokio::time::timeout(Duration::from_millis(120), agg.run()).await;
+        assert!(result.is_err(), "run should continue looping after release handling");
+        assert!(agg.released, "pending-release flow should mark local control as released");
+        assert!(!agg.pending_release, "pending-release flow should clear pending flag");
     }
 }

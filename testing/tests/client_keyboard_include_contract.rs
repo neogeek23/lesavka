@@ -15,8 +15,32 @@ mod keyboard_contract {
     include!(env!("LESAVKA_CLIENT_KEYBOARD_SRC"));
 
     use serial_test::serial;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
     use std::thread;
     use temp_env::with_var;
+    use tempfile::tempdir;
+
+    fn write_executable(dir: &Path, name: &str, body: &str) {
+        let path = dir.join(name);
+        fs::write(&path, body).expect("write script");
+        let mut perms = fs::metadata(&path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).expect("chmod");
+    }
+
+    fn with_fake_path_command(name: &str, script_body: &str, f: impl FnOnce()) {
+        let dir = tempdir().expect("tempdir");
+        write_executable(dir.path(), name, script_body);
+        let prior = std::env::var("PATH").unwrap_or_default();
+        let merged = if prior.is_empty() {
+            dir.path().display().to_string()
+        } else {
+            format!("{}:{prior}", dir.path().display())
+        };
+        with_var("PATH", Some(merged), f);
+    }
 
     fn open_virtual_device(vdev: &mut evdev::uinput::VirtualDevice) -> Option<evdev::Device> {
         for _ in 0..40 {
@@ -359,6 +383,75 @@ mod keyboard_contract {
                 assert!(read_clipboard_text().is_none());
             });
         });
+    }
+
+    #[test]
+    #[serial]
+    fn read_clipboard_text_handles_empty_custom_command_output() {
+        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf ''"), || {
+            with_var("PATH", Some("/tmp/definitely-missing-path"), || {
+                assert!(read_clipboard_text().is_none());
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn read_clipboard_text_handles_failing_custom_command() {
+        with_var("LESAVKA_CLIPBOARD_CMD", Some("echo boom >&2; exit 1"), || {
+            with_var("PATH", Some("/tmp/definitely-missing-path"), || {
+                assert!(read_clipboard_text().is_none());
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn read_clipboard_text_uses_fallback_tool_when_available() {
+        let wl_paste = r#"#!/usr/bin/env sh
+printf 'fallback-clipboard'
+"#;
+        with_var("LESAVKA_CLIPBOARD_CMD", None::<&str>, || {
+            with_fake_path_command("wl-paste", wl_paste, || {
+                let text = read_clipboard_text().expect("fallback clipboard text");
+                assert_eq!(text, "fallback-clipboard");
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn paste_via_rpc_returns_true_for_empty_clipboard_payload() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-rpc-empty").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (paste_tx, mut paste_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (kbd_tx, _rx) = tokio::sync::broadcast::channel(8);
+        let agg = KeyboardAggregator::new(dev, false, kbd_tx, Some(paste_tx));
+        let wl_paste_empty = r#"#!/usr/bin/env sh
+exit 0
+"#;
+        with_var("LESAVKA_CLIPBOARD_CMD", None::<&str>, || {
+            with_fake_path_command("wl-paste", wl_paste_empty, || {
+                assert!(agg.paste_via_rpc(), "empty clipboard should still consume the chord");
+                assert!(paste_rx.try_recv().is_err(), "empty clipboard should not enqueue payload");
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn set_grab_path_is_non_panicking() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-grab").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (mut agg, _) = new_aggregator(dev);
+        agg.set_grab(false);
+        agg.set_grab(true);
     }
 
     #[test]

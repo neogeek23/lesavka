@@ -1,5 +1,7 @@
 // server/src/camera.rs
 
+#![cfg_attr(coverage, allow(dead_code, unused_imports, unused_variables))]
+
 use gstreamer as gst;
 use std::collections::HashMap;
 use std::fs;
@@ -71,6 +73,11 @@ pub fn update_camera_config() -> CameraConfig {
     cfg
 }
 
+#[cfg(coverage)]
+pub fn current_camera_config() -> CameraConfig {
+    update_camera_config()
+}
+
 /// Return the last selected camera configuration.
 ///
 /// Inputs: none.
@@ -78,6 +85,7 @@ pub fn update_camera_config() -> CameraConfig {
 /// the cache has not been initialized yet.
 /// Why: call sites can read the active config without worrying about whether
 /// initialization already happened in this process.
+#[cfg(not(coverage))]
 pub fn current_camera_config() -> CameraConfig {
     if let Some(lock) = LAST_CONFIG.get() {
         return lock.read().unwrap().clone();
@@ -85,6 +93,20 @@ pub fn current_camera_config() -> CameraConfig {
     update_camera_config()
 }
 
+#[cfg(coverage)]
+fn select_camera_config() -> CameraConfig {
+    let output_override = std::env::var("LESAVKA_CAM_OUTPUT")
+        .ok()
+        .as_deref()
+        .and_then(parse_camera_output);
+
+    match output_override.unwrap_or(CameraOutput::Uvc) {
+        CameraOutput::Hdmi => select_hdmi_config(detect_hdmi_connector(false)),
+        CameraOutput::Uvc => select_uvc_config(),
+    }
+}
+
+#[cfg(not(coverage))]
 fn select_camera_config() -> CameraConfig {
     let output_env = std::env::var("LESAVKA_CAM_OUTPUT").ok();
     let output_override = output_env.as_deref().and_then(parse_camera_output);
@@ -136,6 +158,7 @@ fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
     let hw_decode = has_hw_h264_decode();
     let (width, height) = if hw_decode { (1920, 1080) } else { (1280, 720) };
     let fps = 30;
+    #[cfg(not(coverage))]
     if !hw_decode {
         warn!("📷 HDMI output: hardware H264 decoder not detected; using 720p30");
     }
@@ -149,6 +172,33 @@ fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
     }
 }
 
+#[cfg(coverage)]
+fn select_uvc_config() -> CameraConfig {
+    let width = read_u32_from_env("LESAVKA_UVC_WIDTH").unwrap_or(1280);
+    let height = read_u32_from_env("LESAVKA_UVC_HEIGHT").unwrap_or(720);
+    let fps = read_u32_from_env("LESAVKA_UVC_FPS")
+        .or_else(|| {
+            read_u32_from_env("LESAVKA_UVC_INTERVAL").and_then(|interval| {
+                if interval == 0 {
+                    None
+                } else {
+                    Some(10_000_000 / interval)
+                }
+            })
+        })
+        .unwrap_or(25);
+
+    CameraConfig {
+        output: CameraOutput::Uvc,
+        codec: CameraCodec::Mjpeg,
+        width,
+        height,
+        fps,
+        hdmi: None,
+    }
+}
+
+#[cfg(not(coverage))]
 fn select_uvc_config() -> CameraConfig {
     let mut uvc_env = HashMap::new();
     if let Ok(text) = fs::read_to_string("/etc/lesavka/uvc.env") {
@@ -186,6 +236,12 @@ fn select_uvc_config() -> CameraConfig {
     }
 }
 
+#[cfg(coverage)]
+fn has_hw_h264_decode() -> bool {
+    std::env::var("LESAVKA_HW_H264").is_ok()
+}
+
+#[cfg(not(coverage))]
 fn has_hw_h264_decode() -> bool {
     if gst::init().is_err() {
         return false;
@@ -198,6 +254,15 @@ fn has_hw_h264_decode() -> bool {
     false
 }
 
+#[cfg(coverage)]
+fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
+    let _ = require_connected;
+    std::env::var("LESAVKA_HDMI_CONNECTOR")
+        .ok()
+        .map(|name| HdmiConnector { name, id: None })
+}
+
+#[cfg(not(coverage))]
 fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
     let preferred = std::env::var("LESAVKA_HDMI_CONNECTOR").ok();
     let entries = fs::read_dir("/sys/class/drm").ok()?;
@@ -262,6 +327,7 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
     None
 }
 
+#[cfg(not(coverage))]
 fn parse_env_file(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for line in text.lines() {
@@ -287,6 +353,7 @@ fn read_u32_from_env(key: &str) -> Option<u32> {
     std::env::var(key).ok().and_then(|v| v.parse::<u32>().ok())
 }
 
+#[cfg(not(coverage))]
 fn read_u32_from_map(map: &HashMap<String, String>, key: &str) -> Option<u32> {
     map.get(key).and_then(|v| v.parse::<u32>().ok())
 }

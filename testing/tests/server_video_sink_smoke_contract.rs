@@ -82,3 +82,43 @@ fn camera_relay_uvc_constructor_is_stable_for_missing_device() {
         Err(err) => assert!(!err.to_string().trim().is_empty()),
     }
 }
+
+#[test]
+#[serial]
+fn webcam_sink_h264_constructor_path_is_stable() {
+    let cfg = hdmi_config(CameraCodec::H264);
+    match WebcamSink::new("/dev/video-definitely-missing", &cfg) {
+        Ok(sink) => sink.push(VideoPacket {
+            id: 3,
+            pts: 55,
+            data: vec![0, 0, 0, 1, 0x65],
+        }),
+        Err(err) => assert!(!err.to_string().trim().is_empty()),
+    }
+}
+
+#[test]
+#[serial]
+fn hdmi_sink_mjpeg_constructor_path_is_stable() {
+    with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+        let cfg = hdmi_config(CameraCodec::Mjpeg);
+        match HdmiSink::new(&cfg) {
+            Ok(sink) => sink.push(VideoPacket {
+                id: 4,
+                pts: 99,
+                data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+            }),
+            Err(err) => assert!(!err.to_string().trim().is_empty()),
+        }
+    });
+}
+
+#[test]
+#[serial]
+fn hdmi_sink_override_with_invalid_element_returns_error() {
+    with_var("LESAVKA_HDMI_SINK", Some("definitely-not-a-real-gst-element"), || {
+        let cfg = hdmi_config(CameraCodec::H264);
+        let result = HdmiSink::new(&cfg);
+        assert!(result.is_err(), "invalid sink override should fail construction");
+    });
+}

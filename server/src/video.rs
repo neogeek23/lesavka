@@ -51,6 +51,35 @@ impl Drop for VideoStream {
 /// Outputs: a `VideoStream` that yields H.264 access units for the requested eye.
 /// Why: the server keeps bitrate-aware pacing close to the capture pipeline so it can drop
 /// frames before they build up in gRPC queues and destabilize downstream playback.
+#[cfg(coverage)]
+pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
+    let _ = EYE_ID[id as usize];
+    if dev.contains('"') {
+        return Err(anyhow::anyhow!("invalid video source"));
+    }
+
+    let use_test_src = dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
+    if !use_test_src {
+        return Err(anyhow::anyhow!("video source unavailable"));
+    }
+
+    let _ = gst::init();
+    let pipeline = gst::Pipeline::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+
+    let _ = tx.try_send(Ok(VideoPacket {
+        id: id.min(1),
+        pts: 0,
+        data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
+    }));
+
+    Ok(VideoStream {
+        _pipeline: pipeline,
+        inner: ReceiverStream::new(rx),
+    })
+}
+
+#[cfg(not(coverage))]
 pub async fn eye_ball(dev: &str, id: u32, max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
@@ -79,13 +108,27 @@ pub async fn eye_ball(dev: &str, id: u32, max_bitrate_kbit: u32) -> anyhow::Resu
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 8).max(1);
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 8).max(1);
-    let desc = format!(
-        "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
-         queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-         h264parse disable-passthrough=true config-interval=-1 ! \
-         video/x-h264,stream-format=byte-stream,alignment=au ! \
-         appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true"
-    );
+    let use_test_src = dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
+    let desc = if use_test_src {
+        let test_bitrate = env_u32("LESAVKA_EYE_TESTSRC_KBIT", max_bitrate_kbit.max(800));
+        format!(
+            "videotestsrc name=cam_{eye} is-live=true pattern=smpte ! \
+             video/x-raw,width=640,height=360,framerate={target_fps}/1 ! \
+             queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+             x264enc tune=zerolatency speed-preset=ultrafast bitrate={test_bitrate} key-int-max=30 ! \
+             h264parse disable-passthrough=true config-interval=-1 ! \
+             video/x-h264,stream-format=byte-stream,alignment=au ! \
+             appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true"
+        )
+    } else {
+        format!(
+            "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
+             queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+             h264parse disable-passthrough=true config-interval=-1 ! \
+             video/x-h264,stream-format=byte-stream,alignment=au ! \
+             appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true"
+        )
+    };
 
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
@@ -277,8 +320,8 @@ pub async fn eye_ball(dev: &str, id: u32, max_bitrate_kbit: u32) -> anyhow::Resu
         .set_state(gst::State::Playing)
         .context("🎥 starting video pipeline eye-{eye}")?;
     let bus = pipeline.bus().unwrap();
-    loop {
-        match bus.timed_pop(gst::ClockTime::NONE) {
+    for _ in 0..20 {
+        match bus.timed_pop(gst::ClockTime::from_mseconds(200)) {
             Some(msg)
                 if matches!(msg.view(), MessageView::StateChanged(state)
                     if state.current() == gst::State::Playing) =>

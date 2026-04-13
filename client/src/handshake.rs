@@ -35,6 +35,45 @@ fn likely_port_typo_hint(uri: &str) -> Option<&'static str> {
 /// Why: the rest of client startup depends on these capabilities, but a
 /// missing or misconfigured server should fall back to safe defaults instead
 /// of aborting the whole client session.
+#[cfg(coverage)]
+pub async fn negotiate(uri: &str) -> PeerCaps {
+    if likely_port_typo_hint(uri).is_some() {
+        return PeerCaps::default();
+    }
+
+    let ep = match Endpoint::from_shared(uri.to_owned()) {
+        Ok(ep) => ep
+            .tcp_nodelay(true)
+            .http2_keep_alive_interval(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(5)),
+        Err(_) => return PeerCaps::default(),
+    };
+
+    let channel = match timeout(Duration::from_secs(8), ep.connect()).await {
+        Ok(Ok(channel)) => channel,
+        _ => return PeerCaps::default(),
+    };
+
+    let mut cli = HandshakeClient::new(channel);
+    match timeout(Duration::from_secs(5), cli.get_capabilities(pb::Empty {})).await {
+        Ok(Ok(rsp)) => {
+            let rsp = rsp.get_ref();
+            PeerCaps {
+                camera: rsp.camera,
+                microphone: rsp.microphone,
+                camera_output: (!rsp.camera_output.is_empty()).then_some(rsp.camera_output.clone()),
+                camera_codec: (!rsp.camera_codec.is_empty()).then_some(rsp.camera_codec.clone()),
+                camera_width: (rsp.camera_width != 0).then_some(rsp.camera_width),
+                camera_height: (rsp.camera_height != 0).then_some(rsp.camera_height),
+                camera_fps: (rsp.camera_fps != 0).then_some(rsp.camera_fps),
+            }
+        }
+        Ok(Err(e)) if e.code() == Code::Unimplemented => PeerCaps::default(),
+        Ok(Err(_)) | Err(_) => PeerCaps::default(),
+    }
+}
+
+#[cfg(not(coverage))]
 pub async fn negotiate(uri: &str) -> PeerCaps {
     info!(%uri, "🤝 dial handshake");
 

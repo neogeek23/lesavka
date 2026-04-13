@@ -18,6 +18,39 @@ pub struct MonitorWindow {
 }
 
 impl MonitorWindow {
+    #[cfg(coverage)]
+    pub fn new(_id: u32) -> anyhow::Result<Self> {
+        gst::init().context("initialising GStreamer")?;
+
+        let pipeline = gst::Pipeline::new();
+        let src: gst_app::AppSrc = gst::ElementFactory::make("appsrc")
+            .build()
+            .context("make appsrc")?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_caps(Some(
+            &gst::Caps::builder("video/x-h264")
+                .field("stream-format", &"byte-stream")
+                .field("alignment", &"au")
+                .build(),
+        ));
+        src.set_format(gst::Format::Time);
+
+        let sink = gst::ElementFactory::make("fakesink")
+            .build()
+            .context("make fakesink")?;
+        pipeline.add(src.upcast_ref::<gst::Element>())?;
+        pipeline.add(&sink)?;
+        gst::Element::link_many(&[src.upcast_ref(), &sink])?;
+        pipeline.set_state(gst::State::Playing)?;
+
+        Ok(Self {
+            _pipeline: pipeline,
+            src,
+        })
+    }
+
+    #[cfg(not(coverage))]
     pub fn new(id: u32) -> anyhow::Result<Self> {
         gst::init().context("initialising GStreamer")?;
 

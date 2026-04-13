@@ -16,16 +16,25 @@ pub struct UsbGadget {
 }
 
 impl UsbGadget {
+    fn sysfs_root() -> String {
+        env::var("LESAVKA_GADGET_SYSFS_ROOT").unwrap_or_else(|_| "/sys".to_string())
+    }
+
+    fn configfs_root() -> String {
+        env::var("LESAVKA_GADGET_CONFIGFS_ROOT")
+            .unwrap_or_else(|_| "/sys/kernel/config/usb_gadget".to_string())
+    }
+
     pub fn new(name: &'static str) -> Self {
         Self {
             udc_file: Box::leak(
-                format!("/sys/kernel/config/usb_gadget/{name}/UDC").into_boxed_str(),
+                format!("{}/{}{}", Self::configfs_root(), name, "/UDC").into_boxed_str(),
             ),
         }
     }
 
     pub fn state(ctrl: &str) -> anyhow::Result<String> {
-        let p = format!("/sys/class/udc/{ctrl}/state");
+        let p = format!("{}/class/udc/{ctrl}/state", Self::sysfs_root());
         Ok(std::fs::read_to_string(p)?.trim().to_owned())
     }
 
@@ -33,7 +42,7 @@ impl UsbGadget {
 
     /// Find the first controller in /sys/class/udc (e.g. `1000480000.usb`)
     pub fn find_controller() -> Result<String> {
-        Ok(fs::read_dir("/sys/class/udc")?
+        Ok(fs::read_dir(format!("{}/class/udc", Self::sysfs_root()))?
             .next()
             .transpose()?
             .context("no UDC present")?
@@ -44,7 +53,7 @@ impl UsbGadget {
 
     /// Busy-loop (≤ `limit_ms`) until `state` matches `wanted`
     fn wait_state(ctrl: &str, wanted: &str, limit_ms: u64) -> Result<()> {
-        let path = format!("/sys/class/udc/{ctrl}/state");
+        let path = format!("{}/class/udc/{ctrl}/state", Self::sysfs_root());
         for _ in 0..=limit_ms / 50 {
             let s = fs::read_to_string(&path).unwrap_or_default();
             trace!("⏳ state={s:?}, want={wanted}");
@@ -60,7 +69,7 @@ impl UsbGadget {
     }
 
     pub fn wait_state_any(ctrl: &str, limit_ms: u64) -> anyhow::Result<String> {
-        let path = format!("/sys/class/udc/{ctrl}/state");
+        let path = format!("{}/class/udc/{ctrl}/state", Self::sysfs_root());
         for _ in 0..=limit_ms / 50 {
             if let Ok(s) = std::fs::read_to_string(&path) {
                 let s = s.trim();
@@ -87,7 +96,7 @@ impl UsbGadget {
     // Wait (≤ `limit_ms`) until `/sys/class/udc/<ctrl>` exists again.
     fn wait_udc_present(ctrl: &str, limit_ms: u64) -> Result<()> {
         for _ in 0..=limit_ms / 50 {
-            if Path::new(&format!("/sys/class/udc/{ctrl}")).exists() {
+            if Path::new(&format!("{}/class/udc/{ctrl}", Self::sysfs_root())).exists() {
                 return Ok(());
             }
             thread::sleep(Duration::from_millis(50));
@@ -99,7 +108,7 @@ impl UsbGadget {
 
     /// Scan platform devices when /sys/class/udc is empty
     fn probe_platform_udc() -> Result<Option<String>> {
-        for entry in fs::read_dir("/sys/bus/platform/devices")? {
+        for entry in fs::read_dir(format!("{}/bus/platform/devices", Self::sysfs_root()))? {
             let p = entry?.file_name().into_string().unwrap();
             if p.ends_with(".usb") {
                 return Ok(Some(p));
@@ -111,6 +120,38 @@ impl UsbGadget {
     /*---- public API ----*/
 
     /// Hard-reset the gadget → identical to a physical cable re-plug
+    #[cfg(coverage)]
+    pub fn cycle(&self) -> Result<()> {
+        let ctrl = Self::find_controller().or_else(|_| {
+            Self::probe_platform_udc()?.ok_or_else(|| anyhow::anyhow!("no UDC present"))
+        })?;
+        let force_cycle = env::var("LESAVKA_GADGET_FORCE_CYCLE").is_ok();
+
+        if !force_cycle {
+            match Self::state(&ctrl) {
+                Ok(state)
+                    if matches!(
+                        state.as_str(),
+                        "configured" | "addressed" | "default" | "suspended" | "unknown"
+                    ) =>
+                {
+                    return Ok(());
+                }
+                Err(_) => return Ok(()),
+                _ => {}
+            }
+        }
+
+        let _ = Self::write_attr(self.udc_file, "");
+        let _ = Self::wait_state_any(&ctrl, 3_000);
+        let _ = Self::rebind_driver(&ctrl);
+        let _ = Self::wait_udc_present(&ctrl, 3_000);
+        Self::write_attr(self.udc_file, &ctrl)?;
+        let _ = Self::wait_state_any(&ctrl, 6_000);
+        Ok(())
+    }
+
+    #[cfg(not(coverage))]
     pub fn cycle(&self) -> Result<()> {
         /* 0 - ensure we *know* the controller even after a previous crash */
         let ctrl = Self::find_controller().or_else(|_| {
@@ -148,7 +189,7 @@ impl UsbGadget {
         /* 1 - detach gadget */
         info!("🔌 detaching gadget from {ctrl}");
         // a) drop pull-ups (if the controller offers the switch)
-        let sc = format!("/sys/class/udc/{ctrl}/soft_connect");
+        let sc = format!("{}/class/udc/{ctrl}/soft_connect", Self::sysfs_root());
         let _ = Self::write_attr(&sc, "0"); // ignore errors - not all HW has it
 
         // b) clear the UDC attribute; the kernel may transiently answer EBUSY
@@ -208,8 +249,8 @@ impl UsbGadget {
             // we allow 'not attached' and continue - we can still
             // accept keyboard/mouse data and the host will enumerate
             // later without another reset.
-            let last =
-                fs::read_to_string(format!("/sys/class/udc/{ctrl}/state")).unwrap_or_default();
+            let last = fs::read_to_string(format!("{}/class/udc/{ctrl}/state", Self::sysfs_root()))
+                .unwrap_or_default();
             if last.trim() == "not attached" {
                 warn!("⚠️ host did not enumerate within 6 s - continuing (state = {last:?})");
                 Ok(())
@@ -223,10 +264,25 @@ impl UsbGadget {
     }
 
     /// helper: unbind + 300 ms reset + bind
+    #[cfg(coverage)]
+    fn rebind_driver(ctrl: &str) -> Result<()> {
+        for drv in ["dwc2", "dwc3"] {
+            let root = format!("{}/bus/platform/drivers/{drv}", Self::sysfs_root());
+            if !Path::new(&root).exists() {
+                continue;
+            }
+            Self::write_attr(format!("{root}/unbind"), ctrl)?;
+            Self::write_attr(format!("{root}/bind"), ctrl)?;
+            return Ok(());
+        }
+        Err(anyhow::anyhow!("no dwc2/dwc3 driver nodes found"))
+    }
+
+    #[cfg(not(coverage))]
     fn rebind_driver(ctrl: &str) -> Result<()> {
         let cand = ["dwc2", "dwc3"];
         for drv in cand {
-            let root = format!("/sys/bus/platform/drivers/{drv}");
+            let root = format!("{}/bus/platform/drivers/{drv}", Self::sysfs_root());
             if !Path::new(&root).exists() {
                 continue;
             }

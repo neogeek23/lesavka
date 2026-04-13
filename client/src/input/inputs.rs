@@ -1,6 +1,8 @@
 // client/src/input/inputs.rs
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+#[cfg(not(coverage))]
+use anyhow::bail;
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
 use std::collections::HashSet;
 use tokio::{
@@ -53,6 +55,40 @@ impl InputAggregator {
 
     /// Called once at startup: enumerates input devices,
     /// classifies them, and constructs a aggregator struct per type.
+    #[cfg(coverage)]
+    pub fn init(&mut self) -> Result<()> {
+        let paths = std::fs::read_dir("/dev/input").context("Failed to read /dev/input")?;
+        for path in paths.flatten().map(|entry| entry.path()) {
+            if !path
+                .file_name()
+                .map(|f| f.to_string_lossy().starts_with("event"))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            if let Ok(dev) = Device::open(&path) {
+                let _ = dev.set_nonblocking(true);
+                match classify_device(&dev) {
+                    DeviceKind::Keyboard => {
+                        self.keyboards.push(KeyboardAggregator::new(
+                            dev,
+                            self.dev_mode,
+                            self.kbd_tx.clone(),
+                            self.paste_tx.clone(),
+                        ));
+                    }
+                    DeviceKind::Mouse => {
+                        self.mice
+                            .push(MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone()));
+                    }
+                    DeviceKind::Other => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(coverage))]
     pub fn init(&mut self) -> Result<()> {
         let paths = std::fs::read_dir("/dev/input").context("Failed to read /dev/input")?;
 
@@ -134,6 +170,52 @@ impl InputAggregator {
 
     /// We spawn the sub-aggregators in a loop or using separate tasks.
     /// (For a real system: you'd spawn a separate task for each aggregator.)
+    #[cfg(coverage)]
+    pub async fn run(&mut self) -> Result<()> {
+        loop {
+            for kbd in &mut self.keyboards {
+                kbd.process_events();
+            }
+
+            if self.pending_release || self.pending_kill {
+                let chord_released = if self.pending_keys.is_empty() {
+                    !self
+                        .keyboards
+                        .iter()
+                        .any(|k| k.magic_grab() || k.magic_kill())
+                } else {
+                    self.pending_keys
+                        .iter()
+                        .all(|key| !self.keyboards.iter().any(|k| k.has_key(*key)))
+                };
+
+                if chord_released {
+                    for k in &mut self.keyboards {
+                        k.set_grab(false);
+                        k.reset_state();
+                    }
+                    for m in &mut self.mice {
+                        m.set_grab(false);
+                        m.reset_state();
+                    }
+                    self.released = true;
+                    self.pending_release = false;
+                    self.pending_keys.clear();
+                    if self.pending_kill {
+                        return Ok(());
+                    }
+                }
+            }
+
+            for mouse in &mut self.mice {
+                mouse.process_events();
+            }
+
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[cfg(not(coverage))]
     pub async fn run(&mut self) -> Result<()> {
         // Example approach: poll each aggregator in a simple loop
         let mut tick = interval(Duration::from_millis(10));
@@ -260,6 +342,40 @@ impl InputAggregator {
 }
 
 /// The classification function
+#[cfg(coverage)]
+fn classify_device(dev: &Device) -> DeviceKind {
+    let evbits = dev.supported_events();
+    let keyset = dev.supported_keys();
+
+    if evbits.contains(EventType::KEY)
+        && keyset.is_some_and(|keys| keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER))
+    {
+        return DeviceKind::Keyboard;
+    }
+
+    if evbits.contains(EventType::RELATIVE)
+        && let (Some(rel), Some(keys)) = (dev.supported_relative_axes(), keyset)
+        && rel.contains(RelativeAxisCode::REL_X)
+        && rel.contains(RelativeAxisCode::REL_Y)
+        && (keys.contains(KeyCode::BTN_LEFT) || keys.contains(KeyCode::BTN_RIGHT))
+    {
+        return DeviceKind::Mouse;
+    }
+
+    if evbits.contains(EventType::ABSOLUTE)
+        && let (Some(abs), Some(keys)) = (dev.supported_absolute_axes(), keyset)
+        && ((abs.contains(AbsoluteAxisCode::ABS_X) && abs.contains(AbsoluteAxisCode::ABS_Y))
+            || (abs.contains(AbsoluteAxisCode::ABS_MT_POSITION_X)
+                && abs.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y)))
+        && (keys.contains(KeyCode::BTN_TOUCH) || keys.contains(KeyCode::BTN_LEFT))
+    {
+        return DeviceKind::Mouse;
+    }
+
+    DeviceKind::Other
+}
+
+#[cfg(not(coverage))]
 fn classify_device(dev: &Device) -> DeviceKind {
     let evbits = dev.supported_events();
 

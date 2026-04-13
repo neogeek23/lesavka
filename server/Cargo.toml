@@ -2,10 +2,17 @@
 name                    = "lesavka-server"
 path                    = "src/main.rs"
 
+[[bin]]
+name                    = "lesavka-uvc"
+path                    = "src/bin/lesavka-uvc.rs"
+test                    = false
+bench                   = false
+
 [package]
 name                    = "lesavka_server"
 version                 = "0.6.0"
 edition                 = "2024"
+autobins                = false
 
 [dependencies]
 tokio                   = { version = "1.45", features = ["full", "fs"] }
