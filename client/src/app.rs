@@ -19,10 +19,11 @@ use lesavka_common::lesavka::{
     relay_client::RelayClient,
 };
 
+#[cfg(not(coverage))]
+use crate::output::video::{MonitorWindow, UnifiedMonitorWindow};
 use crate::{
     app_support, handshake, input::camera::CameraCapture, input::inputs::InputAggregator,
-    input::microphone::MicrophoneCapture, output::audio::AudioOut, output::video::MonitorWindow,
-    paste,
+    input::microphone::MicrophoneCapture, output::audio::AudioOut, paste,
 };
 
 pub struct LesavkaClientApp {
@@ -146,9 +147,11 @@ impl LesavkaClientApp {
             let view_mode = std::env::var("LESAVKA_VIEW_MODE")
                 .unwrap_or_else(|_| "breakout".to_string())
                 .to_ascii_lowercase();
-            if view_mode == "unified" {
-                info!("🪟 unified view selected; using breakout rendering fallback in this iteration");
-            }
+            let unified_view = view_mode == "unified";
+            info!(
+                "🪟 video layout selected: {}",
+                if unified_view { "unified" } else { "breakout" }
+            );
 
             /*────────── video rendering thread (winit) ────*/
             let video_queue = app_support::sanitize_video_queue(
@@ -167,11 +170,24 @@ impl LesavkaClientApp {
                         .with_any_thread(true)
                         .build()
                         .unwrap();
-                    let win0 = MonitorWindow::new(0).expect("win0");
-                    let win1 = MonitorWindow::new(1).expect("win1");
+                    enum Renderer {
+                        Unified(UnifiedMonitorWindow),
+                        Breakout {
+                            left: MonitorWindow,
+                            right: MonitorWindow,
+                        },
+                    }
+                    let renderer = if unified_view {
+                        Renderer::Unified(UnifiedMonitorWindow::new().expect("unified-window"))
+                    } else {
+                        Renderer::Breakout {
+                            left: MonitorWindow::new(0).expect("win0"),
+                            right: MonitorWindow::new(1).expect("win1"),
+                        }
+                    };
 
-                    let _ = el.run(move |_: Event<()>, _elwt| {
-                        _elwt.set_control_flow(ControlFlow::WaitUntil(
+                    let _ = el.run(move |_: Event<()>, elwt| {
+                        elwt.set_control_flow(ControlFlow::WaitUntil(
                             std::time::Instant::now() + std::time::Duration::from_millis(16),
                         ));
                         static CNT: std::sync::atomic::AtomicU64 =
@@ -192,10 +208,13 @@ impl LesavkaClientApp {
                                 let path = format!("/tmp/eye{eye}-cli-{n:05}.h264");
                                 std::fs::write(&path, &pkt.data).ok();
                             }
-                            match pkt.id {
-                                0 => win0.push_packet(pkt),
-                                1 => win1.push_packet(pkt),
-                                _ => {}
+                            match &renderer {
+                                Renderer::Unified(window) => window.push_packet(pkt),
+                                Renderer::Breakout { left, right } => match pkt.id {
+                                    0 => left.push_packet(pkt),
+                                    1 => right.push_packet(pkt),
+                                    _ => {}
+                                },
                             }
                         }
                     });
@@ -515,5 +534,4 @@ impl LesavkaClientApp {
             tokio::time::sleep(delay).await;
         }
     }
-
 }

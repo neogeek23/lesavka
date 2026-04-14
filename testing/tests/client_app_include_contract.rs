@@ -165,9 +165,18 @@ mod output {
         use lesavka_common::lesavka::VideoPacket;
 
         pub struct MonitorWindow;
+        pub struct UnifiedMonitorWindow;
 
         impl MonitorWindow {
             pub fn new(_id: u32) -> anyhow::Result<Self> {
+                Ok(Self)
+            }
+
+            pub fn push_packet(&self, _pkt: VideoPacket) {}
+        }
+
+        impl UnifiedMonitorWindow {
+            pub fn new() -> anyhow::Result<Self> {
                 Ok(Self)
             }
 
@@ -249,5 +258,4 @@ mod tests {
             });
         });
     }
-
 }

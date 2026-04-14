@@ -220,4 +220,57 @@ exit 0
         };
         drop(window);
     }
+
+    #[test]
+    fn unified_monitor_window_constructor_and_push_are_stable() {
+        match UnifiedMonitorWindow::new() {
+            Ok(window) => {
+                window.push_packet(VideoPacket {
+                    id: 0,
+                    pts: 100,
+                    data: vec![0, 0, 0, 1, 0x65],
+                });
+                window.push_packet(VideoPacket {
+                    id: 1,
+                    pts: 101,
+                    data: vec![0, 0, 0, 1, 0x67],
+                });
+            }
+            Err(err) => {
+                assert!(
+                    !err.to_string().trim().is_empty(),
+                    "unified constructor returned an empty error"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unified_drop_is_safe_for_manually_built_window() {
+        gst::init().ok();
+        let pipeline = gst::Pipeline::new();
+        let left_src = gst::ElementFactory::make("appsrc")
+            .build()
+            .expect("left appsrc")
+            .downcast::<gst_app::AppSrc>()
+            .expect("downcast left appsrc");
+        let right_src = gst::ElementFactory::make("appsrc")
+            .build()
+            .expect("right appsrc")
+            .downcast::<gst_app::AppSrc>()
+            .expect("downcast right appsrc");
+        pipeline
+            .add(left_src.upcast_ref::<gst::Element>())
+            .expect("add left appsrc");
+        pipeline
+            .add(right_src.upcast_ref::<gst::Element>())
+            .expect("add right appsrc");
+
+        let window = UnifiedMonitorWindow {
+            _pipeline: pipeline,
+            left_src,
+            right_src,
+        };
+        drop(window);
+    }
 }

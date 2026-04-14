@@ -3,7 +3,7 @@
     "client/src/app.rs": {
       "clippy_warnings": 42,
       "doc_debt": 10,
-      "loc": 519
+      "loc": 537
     },
     "client/src/app_support.rs": {
       "clippy_warnings": 0,
@@ -111,9 +111,9 @@
       "loc": 6
     },
     "client/src/output/video.rs": {
-      "clippy_warnings": 37,
+      "clippy_warnings": 36,
       "doc_debt": 2,
-      "loc": 283
+      "loc": 492
     },
     "client/src/paste.rs": {
       "clippy_warnings": 2,

@@ -152,7 +152,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             root.append(&probe_hint);
 
             let note = gtk::Label::new(Some(
-                "Unified mode currently tracks state/config. Full in-client unified renderer is next.",
+                "Unified mode renders both streams side-by-side in one window. Breakout mode keeps dedicated per-eye windows.",
             ));
             note.set_wrap(true);
             note.set_halign(gtk::Align::Start);

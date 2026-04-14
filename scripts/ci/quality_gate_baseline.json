@@ -2,7 +2,7 @@
   "files": {
     "client/src/app.rs": {
       "line_percent": 95.1219512195122,
-      "loc": 519
+      "loc": 537
     },
     "client/src/app_support.rs": {
       "line_percent": 100.0,
@@ -77,8 +77,8 @@
       "loc": 155
     },
     "client/src/output/video.rs": {
-      "line_percent": 95.23809523809523,
-      "loc": 283
+      "line_percent": 96.11650485436894,
+      "loc": 492
     },
     "client/src/paste.rs": {
       "line_percent": 96.29629629629629,
