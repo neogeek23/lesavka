@@ -388,7 +388,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         });
     }
 
-    let _ = app.run();
+    let _ = app.run_with_args::<&str>(&[]);
     Ok(())
 }
 
