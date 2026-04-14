@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow};
 use {
     super::devices::DeviceCatalog,
     super::diagnostics::quality_probe_command,
+    super::preview::LauncherPreview,
     super::runtime_env_vars,
     super::state::{InputRouting, LauncherState, ViewMode},
     crate::paste,
@@ -47,9 +48,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let window = gtk::ApplicationWindow::builder()
                 .application(app)
                 .title("Lesavka Launcher")
-                .default_width(680)
-                .default_height(520)
+                .default_width(980)
+                .default_height(860)
                 .build();
+
+            let scroll = gtk::ScrolledWindow::new();
+            scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
 
             let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
             root.set_margin_start(14);
@@ -62,10 +66,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             heading.set_halign(gtk::Align::Start);
             root.append(&heading);
 
-            let status_label = gtk::Label::new(Some("Idle"));
+            let status_label = gtk::Label::new(Some("Idle - preview warming up"));
             status_label.set_halign(gtk::Align::Start);
             status_label.set_selectable(true);
             root.append(&status_label);
+
+            let preview_frame = gtk::Frame::new(Some("Live Preview"));
+            let preview_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let (left_preview, left_picture, left_status) = build_preview_pane("Display 1");
+            let (right_preview, right_picture, right_status) = build_preview_pane("Display 2");
+            preview_row.append(&left_preview);
+            preview_row.append(&right_preview);
+            preview_frame.set_child(Some(&preview_row));
+            root.append(&preview_frame);
 
             let server_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let server_label = gtk::Label::new(Some("Server"));
@@ -82,7 +95,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             controls.set_column_spacing(8);
             root.append(&controls);
 
-            let routing_label = gtk::Label::new(Some("Remote input capture"));
+            let routing_label = gtk::Label::new(Some("Start in remote control"));
             routing_label.set_halign(gtk::Align::Start);
             controls.attach(&routing_label, 0, 0, 1, 1);
 
@@ -90,7 +103,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             routing_switch.set_active(matches!(state.borrow().routing, InputRouting::Remote));
             controls.attach(&routing_switch, 1, 0, 1, 1);
 
-            let view_label = gtk::Label::new(Some("View mode"));
+            let view_label = gtk::Label::new(Some("Preview mode"));
             view_label.set_halign(gtk::Align::Start);
             controls.attach(&view_label, 0, 1, 1, 1);
 
@@ -160,7 +173,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let button_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             root.append(&button_row);
 
-            let start_button = gtk::Button::with_label("Start Session");
+            let start_button = gtk::Button::with_label("Start Relay");
             let stop_button = gtk::Button::with_label("End Relay");
             let view_toggle_button = gtk::Button::with_label("");
             let input_toggle_button = gtk::Button::with_label("");
@@ -178,11 +191,23 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             root.append(&probe_hint);
 
             let note = gtk::Label::new(Some(
-                "Unified mode renders both streams side-by-side in one window. Use Pop Out Windows to split back into full windows. Input swap key defaults to Pause and can be changed.",
+                "The live preview stays in this launcher by default so you can watch both displays before handing control over. Start Relay keeps the preview here in unified mode, Pop Out Windows switches back to external video windows, and Use Remote Inputs hands keyboard and mouse to the remote side.",
             ));
             note.set_wrap(true);
             note.set_halign(gtk::Align::Start);
             root.append(&note);
+
+            match LauncherPreview::new(server_addr.as_ref().to_string()) {
+                Ok(preview) => {
+                    preview.install_on_picture(0, &left_picture, &left_status);
+                    preview.install_on_picture(1, &right_picture, &right_status);
+                }
+                Err(err) => {
+                    let msg = format!("Preview unavailable: {err}");
+                    left_status.set_text(&msg);
+                    right_status.set_text(&msg);
+                }
+            }
 
             {
                 let state = Rc::clone(&state);
@@ -369,7 +394,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 });
             }
 
-            window.set_child(Some(&root));
+            scroll.set_child(Some(&root));
+            window.set_child(Some(&scroll));
             window.present();
         });
     }
@@ -552,6 +578,30 @@ fn sync_toggle_button_labels(
         InputRouting::Remote => "Use Local Inputs",
         InputRouting::Local => "Use Remote Inputs",
     });
+}
+
+#[cfg(not(coverage))]
+fn build_preview_pane(title: &str) -> (gtk::Box, gtk::Picture, gtk::Label) {
+    let pane = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    pane.set_hexpand(true);
+    pane.set_vexpand(true);
+
+    let label = gtk::Label::new(Some(title));
+    label.set_halign(gtk::Align::Start);
+    pane.append(&label);
+
+    let picture = gtk::Picture::new();
+    picture.set_hexpand(true);
+    picture.set_vexpand(true);
+    picture.set_can_shrink(true);
+    picture.set_size_request(440, 248);
+    pane.append(&picture);
+
+    let status = gtk::Label::new(Some("Waiting for stream..."));
+    status.set_halign(gtk::Align::Start);
+    pane.append(&status);
+
+    (pane, picture, status)
 }
 
 #[cfg(all(test, coverage))]

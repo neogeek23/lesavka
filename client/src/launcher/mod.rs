@@ -2,11 +2,14 @@ pub mod devices;
 pub mod diagnostics;
 pub mod state;
 
+#[cfg(not(coverage))]
+mod preview;
 mod ui;
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
+use crate::app_support::DEFAULT_SERVER_ADDR;
 
 pub use diagnostics::{DiagnosticsLog, PerformanceSample, SnapshotReport, quality_probe_command};
 pub use state::{DeviceSelection, InputRouting, LauncherState, ViewMode};
@@ -35,6 +38,9 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         "LESAVKA_VIEW_MODE".to_string(),
         state.view_mode.as_env().to_string(),
     );
+    if matches!(state.view_mode, ViewMode::Unified) {
+        envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
+    }
     if let Some(camera) = state.devices.camera.as_ref() {
         envs.insert("LESAVKA_CAM_SOURCE".to_string(), camera.clone());
     }
@@ -57,7 +63,7 @@ fn resolve_server_addr(args: &[String]) -> String {
         .find(|arg| !arg.starts_with("--"))
         .cloned()
         .or_else(|| std::env::var("LESAVKA_SERVER_ADDR").ok())
-        .unwrap_or_else(|| "http://127.0.0.1:50051".to_string())
+        .unwrap_or_else(|| DEFAULT_SERVER_ADDR.to_string())
 }
 
 #[cfg(test)]
@@ -81,7 +87,7 @@ mod tests {
         assert_eq!(resolve_server_addr(&args), "http://from-arg:50051");
 
         let args = vec!["--launcher".to_string()];
-        assert!(resolve_server_addr(&args).starts_with("http://"));
+        assert_eq!(resolve_server_addr(&args), DEFAULT_SERVER_ADDR);
     }
 
     #[test]
@@ -96,6 +102,10 @@ mod tests {
         let envs = runtime_env_vars(&state);
         assert_eq!(envs.get("LESAVKA_CAPTURE_REMOTE"), Some(&"0".to_string()));
         assert_eq!(envs.get("LESAVKA_VIEW_MODE"), Some(&"unified".to_string()));
+        assert_eq!(
+            envs.get("LESAVKA_DISABLE_VIDEO_RENDER"),
+            Some(&"1".to_string())
+        );
         assert_eq!(envs.get("LESAVKA_CAM_SOURCE"), Some(&"/dev/video0".to_string()));
         assert_eq!(
             envs.get("LESAVKA_MIC_SOURCE"),
@@ -105,6 +115,15 @@ mod tests {
             envs.get("LESAVKA_AUDIO_SINK"),
             Some(&"alsa_output.test".to_string())
         );
+    }
+
+    #[test]
+    fn runtime_env_vars_do_not_disable_breakout_video_windows() {
+        let mut state = LauncherState::new();
+        state.set_view_mode(ViewMode::Breakout);
+
+        let envs = runtime_env_vars(&state);
+        assert!(!envs.contains_key("LESAVKA_DISABLE_VIDEO_RENDER"));
     }
 
     #[test]

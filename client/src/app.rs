@@ -148,82 +148,93 @@ impl LesavkaClientApp {
                 .unwrap_or_else(|_| "breakout".to_string())
                 .to_ascii_lowercase();
             let unified_view = view_mode == "unified";
+            let disable_video_render = std::env::var("LESAVKA_DISABLE_VIDEO_RENDER")
+                .map(|value| value.trim() != "0")
+                .unwrap_or(false);
             info!(
                 "🪟 video layout selected: {}",
                 if unified_view { "unified" } else { "breakout" }
             );
 
-            /*────────── video rendering thread (winit) ────*/
-            let video_queue = app_support::sanitize_video_queue(
-                std::env::var("LESAVKA_VIDEO_QUEUE")
-                    .ok()
-                    .and_then(|v| v.parse::<usize>().ok()),
-            );
-            let dump_video = std::env::var("LESAVKA_DUMP_VIDEO").is_ok();
-            let (video_tx, mut video_rx) = tokio::sync::mpsc::channel::<VideoPacket>(video_queue);
+            if disable_video_render {
+                info!("🪟 launcher preview active; skipping standalone client video windows");
+            } else {
+                /*────────── video rendering thread (winit) ────*/
+                let video_queue = app_support::sanitize_video_queue(
+                    std::env::var("LESAVKA_VIDEO_QUEUE")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok()),
+                );
+                let dump_video = std::env::var("LESAVKA_DUMP_VIDEO").is_ok();
+                let (video_tx, mut video_rx) =
+                    tokio::sync::mpsc::channel::<VideoPacket>(video_queue);
 
-            std::thread::spawn(move || {
-                gtk::init().expect("GTK initialisation failed");
-                #[allow(deprecated)]
-                {
-                    let el = EventLoopBuilder::<()>::new()
-                        .with_any_thread(true)
-                        .build()
-                        .unwrap();
-                    enum Renderer {
-                        Unified(UnifiedMonitorWindow),
-                        Breakout {
-                            left: MonitorWindow,
-                            right: MonitorWindow,
-                        },
+                std::thread::spawn(move || {
+                    gtk::init().expect("GTK initialisation failed");
+                    #[allow(deprecated)]
+                    {
+                        let el = EventLoopBuilder::<()>::new()
+                            .with_any_thread(true)
+                            .build()
+                            .unwrap();
+                        enum Renderer {
+                            Unified(UnifiedMonitorWindow),
+                            Breakout {
+                                left: MonitorWindow,
+                                right: MonitorWindow,
+                            },
+                        }
+                        let renderer = if unified_view {
+                            Renderer::Unified(
+                                UnifiedMonitorWindow::new().expect("unified-window")
+                            )
+                        } else {
+                            Renderer::Breakout {
+                                left: MonitorWindow::new(0).expect("win0"),
+                                right: MonitorWindow::new(1).expect("win1"),
+                            }
+                        };
+
+                        let _ = el.run(move |_: Event<()>, elwt| {
+                            elwt.set_control_flow(ControlFlow::WaitUntil(
+                                std::time::Instant::now() + std::time::Duration::from_millis(16),
+                            ));
+                            static CNT: std::sync::atomic::AtomicU64 =
+                                std::sync::atomic::AtomicU64::new(0);
+                            while let Ok(pkt) = video_rx.try_recv() {
+                                CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
+                                    debug!(
+                                        "🎥 received {} video packets",
+                                        CNT.load(std::sync::atomic::Ordering::Relaxed)
+                                    );
+                                }
+                                if dump_video {
+                                    static DUMP_CNT: std::sync::atomic::AtomicU32 =
+                                        std::sync::atomic::AtomicU32::new(0);
+                                    let n =
+                                        DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    let eye = if pkt.id == 0 { "l" } else { "r" };
+                                    let path = format!("/tmp/eye{eye}-cli-{n:05}.h264");
+                                    std::fs::write(&path, &pkt.data).ok();
+                                }
+                                match &renderer {
+                                    Renderer::Unified(window) => window.push_packet(pkt),
+                                    Renderer::Breakout { left, right } => match pkt.id {
+                                        0 => left.push_packet(pkt),
+                                        1 => right.push_packet(pkt),
+                                        _ => {}
+                                    },
+                                }
+                            }
+                        });
                     }
-                    let renderer = if unified_view {
-                        Renderer::Unified(UnifiedMonitorWindow::new().expect("unified-window"))
-                    } else {
-                        Renderer::Breakout {
-                            left: MonitorWindow::new(0).expect("win0"),
-                            right: MonitorWindow::new(1).expect("win1"),
-                        }
-                    };
+                });
 
-                    let _ = el.run(move |_: Event<()>, elwt| {
-                        elwt.set_control_flow(ControlFlow::WaitUntil(
-                            std::time::Instant::now() + std::time::Duration::from_millis(16),
-                        ));
-                        static CNT: std::sync::atomic::AtomicU64 =
-                            std::sync::atomic::AtomicU64::new(0);
-                        while let Ok(pkt) = video_rx.try_recv() {
-                            CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if CNT.load(std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
-                                debug!(
-                                    "🎥 received {} video packets",
-                                    CNT.load(std::sync::atomic::Ordering::Relaxed)
-                                );
-                            }
-                            if dump_video {
-                                static DUMP_CNT: std::sync::atomic::AtomicU32 =
-                                    std::sync::atomic::AtomicU32::new(0);
-                                let n = DUMP_CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                let eye = if pkt.id == 0 { "l" } else { "r" };
-                                let path = format!("/tmp/eye{eye}-cli-{n:05}.h264");
-                                std::fs::write(&path, &pkt.data).ok();
-                            }
-                            match &renderer {
-                                Renderer::Unified(window) => window.push_packet(pkt),
-                                Renderer::Breakout { left, right } => match pkt.id {
-                                    0 => left.push_packet(pkt),
-                                    1 => right.push_packet(pkt),
-                                    _ => {}
-                                },
-                            }
-                        }
-                    });
-                }
-            });
-
-            /*────────── start video gRPC pullers ──────────*/
-            let ep_video = vid_ep.clone();
-            tokio::spawn(Self::video_loop(ep_video, video_tx));
+                /*────────── start video gRPC pullers ──────────*/
+                let ep_video = vid_ep.clone();
+                tokio::spawn(Self::video_loop(ep_video, video_tx));
+            }
 
             /*────────── audio renderer & puller ───────────*/
             let audio_out = AudioOut::new()?;
@@ -373,7 +384,7 @@ impl LesavkaClientApp {
         let max_bitrate = std::env::var("LESAVKA_VIDEO_MAX_KBIT")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(4_000);
+            .unwrap_or(6_000);
         for monitor_id in 0..=1 {
             let ep = ep.clone();
             let tx = tx.clone();

@@ -3,7 +3,7 @@
     "client/src/app.rs": {
       "clippy_warnings": 42,
       "doc_debt": 10,
-      "loc": 537
+      "loc": 548
     },
     "client/src/app_support.rs": {
       "clippy_warnings": 0,
@@ -65,15 +65,20 @@
       "doc_debt": 4,
       "loc": 176
     },
+    "client/src/launcher/preview.rs": {
+      "clippy_warnings": 20,
+      "doc_debt": 7,
+      "loc": 258
+    },
     "client/src/launcher/state.rs": {
       "clippy_warnings": 8,
       "doc_debt": 9,
       "loc": 234
     },
     "client/src/launcher/ui.rs": {
-      "clippy_warnings": 6,
-      "doc_debt": 6,
-      "loc": 565
+      "clippy_warnings": 8,
+      "doc_debt": 7,
+      "loc": 615
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,

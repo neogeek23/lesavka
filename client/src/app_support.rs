@@ -5,6 +5,8 @@ use std::time::Duration;
 use crate::handshake::PeerCaps;
 use crate::input::camera::{CameraCodec, CameraConfig};
 
+pub const DEFAULT_SERVER_ADDR: &str = "http://38.28.125.112:50051";
+
 #[must_use]
 /// Resolve the server address from `--server`, positional args, env, or default.
 pub fn resolve_server_addr(args: &[String], env_addr: Option<&str>) -> String {
@@ -14,7 +16,7 @@ pub fn resolve_server_addr(args: &[String], env_addr: Option<&str>) -> String {
         })
         .or_else(|| args.iter().find(|arg| !arg.starts_with("--")).cloned())
         .or_else(|| env_addr.map(ToOwned::to_owned))
-        .unwrap_or_else(|| "http://127.0.0.1:50051".to_string())
+        .unwrap_or_else(|| DEFAULT_SERVER_ADDR.to_string())
 }
 
 #[must_use]
@@ -54,7 +56,10 @@ fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
 
 #[cfg(test)]
 mod tests {
-    use super::{camera_config_from_caps, next_delay, resolve_server_addr, sanitize_video_queue};
+    use super::{
+        DEFAULT_SERVER_ADDR, camera_config_from_caps, next_delay, resolve_server_addr,
+        sanitize_video_queue,
+    };
     use crate::handshake::PeerCaps;
     use crate::input::camera::CameraCodec;
     use std::time::Duration;
@@ -81,7 +86,7 @@ mod tests {
             "http://env:2"
         );
         assert_eq!(resolve_server_addr(&[], Some("http://env:2")), "http://env:2");
-        assert_eq!(resolve_server_addr(&[], None), "http://127.0.0.1:50051");
+        assert_eq!(resolve_server_addr(&[], None), DEFAULT_SERVER_ADDR);
     }
 
     #[test]

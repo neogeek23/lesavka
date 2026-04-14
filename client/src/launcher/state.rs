@@ -51,8 +51,8 @@ pub struct LauncherState {
 impl Default for LauncherState {
     fn default() -> Self {
         Self {
-            routing: InputRouting::Remote,
-            view_mode: ViewMode::Breakout,
+            routing: InputRouting::Local,
+            view_mode: ViewMode::Unified,
             devices: DeviceSelection::default(),
             remote_active: false,
             notes: Vec::new(),
@@ -160,10 +160,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_pick_remote_breakout_and_inactive_session() {
+    fn defaults_pick_local_unified_and_inactive_session() {
         let state = LauncherState::new();
-        assert_eq!(state.routing, InputRouting::Remote);
-        assert_eq!(state.view_mode, ViewMode::Breakout);
+        assert_eq!(state.routing, InputRouting::Local);
+        assert_eq!(state.view_mode, ViewMode::Unified);
         assert!(!state.remote_active);
         assert!(state.devices.camera.is_none());
         assert!(state.devices.microphone.is_none());
