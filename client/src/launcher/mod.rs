@@ -25,7 +25,28 @@ fn should_run_launcher(args: &[String]) -> bool {
     if args.iter().any(|arg| arg == "--no-launcher") {
         return false;
     }
-    args.iter().any(|arg| arg == "--launcher") || args.is_empty()
+    if args.iter().any(|arg| arg == "--launcher") {
+        return true;
+    }
+    !has_direct_server_arg(args)
+}
+
+/// Detects legacy positional direct-connect invocation (`lesavka-client <url>`).
+fn has_direct_server_arg(args: &[String]) -> bool {
+    let mut idx = 0usize;
+    while idx < args.len() {
+        let arg = &args[idx];
+        if arg == "--server" {
+            idx = idx.saturating_add(2);
+            continue;
+        }
+        if arg.starts_with("--") {
+            idx += 1;
+            continue;
+        }
+        return true;
+    }
+    false
 }
 
 pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
@@ -145,5 +166,11 @@ mod tests {
     fn should_run_launcher_respects_direct_server_args() {
         let args = vec!["http://server:50051".to_string()];
         assert!(!should_run_launcher(&args));
+    }
+
+    #[test]
+    fn should_run_launcher_with_server_flag() {
+        let args = vec!["--server".to_string(), "http://server:50051".to_string()];
+        assert!(should_run_launcher(&args));
     }
 }
