@@ -21,9 +21,9 @@
       "loc": 368
     },
     "client/src/input/inputs.rs": {
-      "clippy_warnings": 40,
-      "doc_debt": 9,
-      "loc": 539
+      "clippy_warnings": 42,
+      "doc_debt": 11,
+      "loc": 550
     },
     "client/src/input/keyboard.rs": {
       "clippy_warnings": 24,
@@ -71,9 +71,9 @@
       "loc": 234
     },
     "client/src/launcher/ui.rs": {
-      "clippy_warnings": 4,
-      "doc_debt": 4,
-      "loc": 507
+      "clippy_warnings": 6,
+      "doc_debt": 6,
+      "loc": 565
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,

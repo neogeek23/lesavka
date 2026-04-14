@@ -18,7 +18,7 @@
     },
     "client/src/input/inputs.rs": {
       "line_percent": 97.0059880239521,
-      "loc": 539
+      "loc": 550
     },
     "client/src/input/keyboard.rs": {
       "line_percent": 95.27559055118111,
@@ -54,7 +54,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 507
+      "loc": 565
     },
     "client/src/layout.rs": {
       "line_percent": 97.72727272727273,

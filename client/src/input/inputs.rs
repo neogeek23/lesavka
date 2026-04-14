@@ -75,8 +75,6 @@ impl InputAggregator {
         }
     }
 
-    /// Called once at startup: enumerates input devices,
-    /// classifies them, and constructs a aggregator struct per type.
     #[cfg(coverage)]
     pub fn init(&mut self) -> Result<()> {
         let paths = std::fs::read_dir("/dev/input").context("Failed to read /dev/input")?;
@@ -130,7 +128,6 @@ impl InputAggregator {
             let entry = entry?;
             let path = entry.path();
 
-            // skip anything that isn't "event*"
             if !path
                 .file_name()
                 .map_or(false, |f| f.to_string_lossy().starts_with("event"))
@@ -138,7 +135,6 @@ impl InputAggregator {
                 continue;
             }
 
-            // ─── open the event node read-write *without* unsafe ──────────
             let mut dev = match Device::open(&path) {
                 Ok(d) => d,
                 Err(e) => {
@@ -147,7 +143,6 @@ impl InputAggregator {
                 }
             };
 
-            // non-blocking so fetch_events never stalls the whole loop
             dev.set_nonblocking(true)
                 .with_context(|| format!("set_non_blocking {:?}", path))?;
 
@@ -220,8 +215,6 @@ impl InputAggregator {
         Ok(())
     }
 
-    /// We spawn the sub-aggregators in a loop or using separate tasks.
-    /// (For a real system: you'd spawn a separate task for each aggregator.)
     #[cfg(coverage)]
     pub async fn run(&mut self) -> Result<()> {
         loop {
@@ -332,6 +325,9 @@ impl InputAggregator {
                         m.reset_state();
                     }
                     self.released = true;
+                    if !self.pending_kill {
+                        focus_launcher_on_local_if_enabled();
+                    }
                     if self.pending_kill {
                         return Ok(());
                     }
@@ -359,7 +355,6 @@ impl InputAggregator {
             tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
         }
         if self.released {
-            // switching to remote control
             for k in &mut self.keyboards {
                 k.reset_state();
                 k.set_send(true);
@@ -373,7 +368,6 @@ impl InputAggregator {
             self.released = false;
             self.pending_release = false;
         } else {
-            // switching to local control: stop sending, keep grab until chord released
             for k in &mut self.keyboards {
                 k.send_empty_report();
                 k.set_send(false);
@@ -396,13 +390,11 @@ impl InputAggregator {
         }
     }
 
-    /// Returns whether the configured quick-toggle key is currently pressed.
     fn quick_toggle_active(&self) -> bool {
         self.quick_toggle_key
             .is_some_and(|key| self.keyboards.iter().any(|kbd| kbd.has_key(key)))
     }
 
-    /// Applies rising-edge + debounce semantics before switching input mode.
     fn observe_quick_toggle(&mut self, quick_toggle_now: bool) {
         if quick_toggle_now && !self.quick_toggle_down {
             let now = Instant::now();
@@ -508,11 +500,11 @@ enum DeviceKind {
     Other,
 }
 
-/// Resolves the quick-toggle key from env, defaulting to Scroll Lock.
+/// Resolves the quick-toggle key from env, defaulting to Pause/Break.
 fn quick_toggle_key_from_env() -> Option<KeyCode> {
     match std::env::var("LESAVKA_INPUT_TOGGLE_KEY") {
         Ok(raw) => parse_quick_toggle_key(&raw),
-        Err(_) => Some(KeyCode::KEY_SCROLLLOCK),
+        Err(_) => Some(KeyCode::KEY_PAUSE),
     }
 }
 
@@ -521,11 +513,15 @@ fn parse_quick_toggle_key(raw: &str) -> Option<KeyCode> {
     let normalized = raw.trim().to_ascii_lowercase();
     match normalized.as_str() {
         "" | "off" | "none" | "disabled" => None,
+        "scrolllock" | "scroll_lock" | "scroll-lock" => Some(KeyCode::KEY_SCROLLLOCK),
+        "sysrq" | "sysreq" | "prtsc" | "printscreen" | "print_screen" | "print-screen" => {
+            Some(KeyCode::KEY_SYSRQ)
+        }
         "pause" | "pausebreak" | "pause_break" | "pause-break" => Some(KeyCode::KEY_PAUSE),
         "f12" => Some(KeyCode::KEY_F12),
         "f11" => Some(KeyCode::KEY_F11),
         "f10" => Some(KeyCode::KEY_F10),
-        _ => Some(KeyCode::KEY_SCROLLLOCK),
+        _ => Some(KeyCode::KEY_PAUSE),
     }
 }
 
@@ -536,4 +532,19 @@ fn quick_toggle_debounce_from_env() -> Duration {
         .and_then(|raw| raw.parse::<u64>().ok())
         .unwrap_or(350);
     Duration::from_millis(millis.max(50))
+}
+
+#[cfg(not(coverage))]
+fn focus_launcher_on_local_if_enabled() {
+    if std::env::var("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL")
+        .map(|raw| raw.trim() == "0")
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let title = std::env::var("LESAVKA_LAUNCHER_WINDOW_TITLE")
+        .unwrap_or_else(|_| "Lesavka Launcher".to_string());
+    let _ = std::process::Command::new("wmctrl")
+        .args(["-a", &title])
+        .status();
 }

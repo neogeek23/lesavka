@@ -384,12 +384,16 @@ mod inputs_contract {
             parse_quick_toggle_key("pause"),
             Some(evdev::KeyCode::KEY_PAUSE)
         );
+        assert_eq!(
+            parse_quick_toggle_key("sysrq"),
+            Some(evdev::KeyCode::KEY_SYSRQ)
+        );
         assert_eq!(parse_quick_toggle_key("f12"), Some(evdev::KeyCode::KEY_F12));
         assert_eq!(parse_quick_toggle_key("off"), None);
         assert_eq!(parse_quick_toggle_key("none"), None);
         assert_eq!(
             parse_quick_toggle_key("definitely-unknown"),
-            Some(evdev::KeyCode::KEY_SCROLLLOCK)
+            Some(evdev::KeyCode::KEY_PAUSE)
         );
     }
 
@@ -397,10 +401,7 @@ mod inputs_contract {
     #[serial]
     fn quick_toggle_key_env_defaults_and_respects_explicit_disable() {
         with_var("LESAVKA_INPUT_TOGGLE_KEY", None::<&str>, || {
-            assert_eq!(
-                quick_toggle_key_from_env(),
-                Some(evdev::KeyCode::KEY_SCROLLLOCK)
-            );
+            assert_eq!(quick_toggle_key_from_env(), Some(evdev::KeyCode::KEY_PAUSE));
         });
         with_var("LESAVKA_INPUT_TOGGLE_KEY", Some("off"), || {
             assert_eq!(quick_toggle_key_from_env(), None);
@@ -414,19 +415,13 @@ mod inputs_contract {
     #[serial]
     fn quick_toggle_debounce_env_uses_defaults_and_applies_safety_floor() {
         with_var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS", None::<&str>, || {
-            assert_eq!(
-                quick_toggle_debounce_from_env(),
-                Duration::from_millis(350)
-            );
+            assert_eq!(quick_toggle_debounce_from_env(), Duration::from_millis(350));
         });
         with_var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS", Some("20"), || {
             assert_eq!(quick_toggle_debounce_from_env(), Duration::from_millis(50));
         });
         with_var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS", Some("900"), || {
-            assert_eq!(
-                quick_toggle_debounce_from_env(),
-                Duration::from_millis(900)
-            );
+            assert_eq!(quick_toggle_debounce_from_env(), Duration::from_millis(900));
         });
     }
 
