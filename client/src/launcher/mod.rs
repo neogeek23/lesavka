@@ -12,12 +12,20 @@ pub use diagnostics::{DiagnosticsLog, PerformanceSample, SnapshotReport, quality
 pub use state::{DeviceSelection, InputRouting, LauncherState, ViewMode};
 
 pub fn maybe_run_launcher(args: &[String]) -> Result<bool> {
-    if args.iter().any(|arg| arg == "--launcher") {
+    if should_run_launcher(args) {
         let server_addr = resolve_server_addr(args);
         ui::run_gui_launcher(server_addr)?;
         return Ok(true);
     }
     Ok(false)
+}
+
+/// Decides when to present the GUI launcher instead of direct session startup.
+fn should_run_launcher(args: &[String]) -> bool {
+    if args.iter().any(|arg| arg == "--no-launcher") {
+        return false;
+    }
+    args.iter().any(|arg| arg == "--launcher") || args.is_empty()
 }
 
 pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
@@ -106,5 +114,36 @@ mod tests {
     fn maybe_run_launcher_returns_false_without_launcher_flag() {
         let args = vec!["http://server:50051".to_string()];
         assert!(!maybe_run_launcher(&args).expect("launcher check"));
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    fn maybe_run_launcher_returns_true_with_launcher_flag() {
+        let args = vec!["--launcher".to_string()];
+        assert!(maybe_run_launcher(&args).expect("launcher should run"));
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    fn maybe_run_launcher_defaults_to_launcher_for_empty_args() {
+        let args: Vec<String> = vec![];
+        assert!(maybe_run_launcher(&args).expect("launcher should run"));
+    }
+
+    #[test]
+    fn should_run_launcher_defaults_true_for_empty_args() {
+        assert!(should_run_launcher(&[]));
+    }
+
+    #[test]
+    fn should_run_launcher_honors_explicit_opt_out() {
+        let args = vec!["--no-launcher".to_string()];
+        assert!(!should_run_launcher(&args));
+    }
+
+    #[test]
+    fn should_run_launcher_respects_direct_server_args() {
+        let args = vec!["http://server:50051".to_string()];
+        assert!(!should_run_launcher(&args));
     }
 }

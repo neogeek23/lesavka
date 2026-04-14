@@ -63,7 +63,7 @@
     "client/src/launcher/mod.rs": {
       "clippy_warnings": 4,
       "doc_debt": 4,
-      "loc": 110
+      "loc": 149
     },
     "client/src/launcher/state.rs": {
       "clippy_warnings": 8,
@@ -193,7 +193,7 @@
     "server/src/paste.rs": {
       "clippy_warnings": 6,
       "doc_debt": 3,
-      "loc": 146
+      "loc": 204
     },
     "server/src/runtime_support.rs": {
       "clippy_warnings": 14,

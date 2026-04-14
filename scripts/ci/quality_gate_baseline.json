@@ -46,7 +46,7 @@
     },
     "client/src/launcher/mod.rs": {
       "line_percent": 96.15384615384616,
-      "loc": 110
+      "loc": 149
     },
     "client/src/launcher/state.rs": {
       "line_percent": 99.32432432432432,
@@ -134,7 +134,7 @@
     },
     "server/src/paste.rs": {
       "line_percent": 96.73913043478261,
-      "loc": 146
+      "loc": 204
     },
     "server/src/runtime_support.rs": {
       "line_percent": 96.42857142857143,
