@@ -39,6 +39,9 @@ impl LesavkaClientApp {
     pub fn new() -> Result<Self> {
         let dev_mode = std::env::var("LESAVKA_DEV_MODE").is_ok();
         let headless = std::env::var("LESAVKA_HEADLESS").is_ok();
+        let capture_remote_boot = std::env::var("LESAVKA_CAPTURE_REMOTE")
+            .map(|value| value != "0")
+            .unwrap_or(true);
         let args = std::env::args().skip(1).collect::<Vec<_>>();
         let env_addr = std::env::var("LESAVKA_SERVER_ADDR").ok();
         let server_addr = app_support::resolve_server_addr(&args, env_addr.as_deref());
@@ -50,11 +53,12 @@ impl LesavkaClientApp {
         let agg = if headless {
             None
         } else {
-            Some(InputAggregator::new(
+            Some(InputAggregator::new_with_capture_mode(
                 dev_mode,
                 kbd_tx.clone(),
                 mou_tx.clone(),
                 Some(paste_tx),
+                capture_remote_boot,
             ))
         };
 
@@ -139,6 +143,13 @@ impl LesavkaClientApp {
         };
 
         if !self.headless {
+            let view_mode = std::env::var("LESAVKA_VIEW_MODE")
+                .unwrap_or_else(|_| "breakout".to_string())
+                .to_ascii_lowercase();
+            if view_mode == "unified" {
+                info!("🪟 unified view selected; using breakout rendering fallback in this iteration");
+            }
+
             /*────────── video rendering thread (winit) ────*/
             let video_queue = app_support::sanitize_video_queue(
                 std::env::var("LESAVKA_VIDEO_QUEUE")

@@ -1,8 +1,8 @@
 {
   "files": {
     "client/src/app.rs": {
-      "line_percent": 97.22222222222221,
-      "loc": 508
+      "line_percent": 95.1219512195122,
+      "loc": 519
     },
     "client/src/app_support.rs": {
       "line_percent": 100.0,
@@ -17,8 +17,8 @@
       "loc": 368
     },
     "client/src/input/inputs.rs": {
-      "line_percent": 98.02631578947368,
-      "loc": 425
+      "line_percent": 97.0059880239521,
+      "loc": 467
     },
     "client/src/input/keyboard.rs": {
       "line_percent": 95.27559055118111,
@@ -36,13 +36,33 @@
       "line_percent": 97.32142857142857,
       "loc": 317
     },
+    "client/src/launcher/devices.rs": {
+      "line_percent": 98.09523809523807,
+      "loc": 154
+    },
+    "client/src/launcher/diagnostics.rs": {
+      "line_percent": 97.11538461538461,
+      "loc": 172
+    },
+    "client/src/launcher/mod.rs": {
+      "line_percent": 96.15384615384616,
+      "loc": 110
+    },
+    "client/src/launcher/state.rs": {
+      "line_percent": 99.32432432432432,
+      "loc": 234
+    },
+    "client/src/launcher/ui.rs": {
+      "line_percent": 100.0,
+      "loc": 332
+    },
     "client/src/layout.rs": {
       "line_percent": 97.72727272727273,
       "loc": 78
     },
     "client/src/main.rs": {
-      "line_percent": 96.7741935483871,
-      "loc": 86
+      "line_percent": 96.90721649484536,
+      "loc": 93
     },
     "client/src/output/audio.rs": {
       "line_percent": 98.59154929577466,

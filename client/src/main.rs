@@ -4,7 +4,7 @@ use tracing_appender::non_blocking;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
 #[cfg(not(test))]
-use lesavka_client::LesavkaClientApp;
+use lesavka_client::{LesavkaClientApp, launcher};
 fn ensure_runtime_dir() {
     if env::var_os("XDG_RUNTIME_DIR").is_none() {
         let msg = "Error: $XDG_RUNTIME_DIR is not set. \
@@ -22,6 +22,9 @@ fn ensure_runtime_dir() {
 #[forbid(unsafe_code)]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    #[cfg(not(test))]
+    let args = env::args().skip(1).collect::<Vec<_>>();
+
     let headless = env::var("LESAVKA_HEADLESS").is_ok();
     if !headless {
         ensure_runtime_dir();
@@ -80,6 +83,10 @@ async fn main() -> Result<()> {
     }
     #[cfg(not(test))]
     {
+        if env::var("LESAVKA_LAUNCHER_CHILD").is_err() && launcher::maybe_run_launcher(&args)? {
+            return Ok(());
+        }
+
         let mut app = LesavkaClientApp::new()?;
         app.run().await
     }

@@ -29,6 +29,7 @@ pub struct InputAggregator {
     paste_tx: Option<UnboundedSender<String>>,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
+    capture_remote_boot: bool,
 }
 
 impl InputAggregator {
@@ -38,11 +39,21 @@ impl InputAggregator {
         mou_tx: Sender<MouseReport>,
         paste_tx: Option<UnboundedSender<String>>,
     ) -> Self {
+        Self::new_with_capture_mode(dev_mode, kbd_tx, mou_tx, paste_tx, true)
+    }
+
+    pub fn new_with_capture_mode(
+        dev_mode: bool,
+        kbd_tx: Sender<KeyboardReport>,
+        mou_tx: Sender<MouseReport>,
+        paste_tx: Option<UnboundedSender<String>>,
+        capture_remote_boot: bool,
+    ) -> Self {
         Self {
             kbd_tx,
             mou_tx,
             dev_mode,
-            released: false,
+            released: !capture_remote_boot,
             magic_active: false,
             pending_release: false,
             pending_kill: false,
@@ -50,6 +61,7 @@ impl InputAggregator {
             paste_tx,
             keyboards: Vec::new(),
             mice: Vec::new(),
+            capture_remote_boot,
         }
     }
 
@@ -70,16 +82,26 @@ impl InputAggregator {
                 let _ = dev.set_nonblocking(true);
                 match classify_device(&dev) {
                     DeviceKind::Keyboard => {
-                        self.keyboards.push(KeyboardAggregator::new(
+                        let mut aggregator = KeyboardAggregator::new(
                             dev,
                             self.dev_mode,
                             self.kbd_tx.clone(),
                             self.paste_tx.clone(),
-                        ));
+                        );
+                        aggregator.set_send(self.capture_remote_boot);
+                        if !self.capture_remote_boot {
+                            aggregator.set_grab(false);
+                        }
+                        self.keyboards.push(aggregator);
                     }
                     DeviceKind::Mouse => {
-                        self.mice
-                            .push(MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone()));
+                        let mut aggregator =
+                            MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
+                        aggregator.set_send(self.capture_remote_boot);
+                        if !self.capture_remote_boot {
+                            aggregator.set_grab(false);
+                        }
+                        self.mice.push(aggregator);
                     }
                     DeviceKind::Other => {}
                 }
@@ -121,32 +143,52 @@ impl InputAggregator {
 
             match classify_device(&dev) {
                 DeviceKind::Keyboard => {
-                    dev.grab()
-                        .with_context(|| format!("grabbing keyboard {path:?}"))?;
-                    info!(
-                        "🤏🖱️ Grabbed keyboard {:?}",
-                        dev.name().unwrap_or("UNKNOWN")
-                    );
+                    if self.capture_remote_boot {
+                        dev.grab()
+                            .with_context(|| format!("grabbing keyboard {path:?}"))?;
+                        info!(
+                            "🤏🖱️ Grabbed keyboard {:?}",
+                            dev.name().unwrap_or("UNKNOWN")
+                        );
+                    } else {
+                        info!(
+                            "⌨️ local-input boot mode; keyboard left ungrabbed {:?}",
+                            dev.name().unwrap_or("UNKNOWN")
+                        );
+                    }
 
-                    // pass dev_mode to aggregator
-                    // let kbd_agg = KeyboardAggregator::new(dev, self.dev_mode);
-                    let kbd_agg = KeyboardAggregator::new(
+                    let mut kbd_agg = KeyboardAggregator::new(
                         dev,
                         self.dev_mode,
                         self.kbd_tx.clone(),
                         self.paste_tx.clone(),
                     );
+                    kbd_agg.set_send(self.capture_remote_boot);
+                    if !self.capture_remote_boot {
+                        kbd_agg.set_grab(false);
+                    }
                     self.keyboards.push(kbd_agg);
                     found_any = true;
                     continue;
                 }
                 DeviceKind::Mouse => {
-                    dev.grab()
-                        .with_context(|| format!("grabbing mouse {path:?}"))?;
-                    info!("🤏⌨️ Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
+                    if self.capture_remote_boot {
+                        dev.grab()
+                            .with_context(|| format!("grabbing mouse {path:?}"))?;
+                        info!("🤏⌨️ Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
+                    } else {
+                        info!(
+                            "🖱️ local-input boot mode; mouse left ungrabbed {:?}",
+                            dev.name().unwrap_or("UNKNOWN")
+                        );
+                    }
 
-                    // let mouse_agg = MouseAggregator::new(dev);
-                    let mouse_agg = MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
+                    let mut mouse_agg =
+                        MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
+                    mouse_agg.set_send(self.capture_remote_boot);
+                    if !self.capture_remote_boot {
+                        mouse_agg.set_grab(false);
+                    }
                     self.mice.push(mouse_agg);
                     found_any = true;
                     continue;

@@ -6,6 +6,7 @@ pub mod app;
 mod app_support;
 pub mod handshake;
 pub mod input;
+pub mod launcher;
 pub mod layout;
 pub mod output;
 pub mod paste;

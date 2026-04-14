@@ -123,6 +123,16 @@ mod input {
                 }
             }
 
+            pub fn new_with_capture_mode(
+                dev_mode: bool,
+                kbd_tx: Sender<KeyboardReport>,
+                mou_tx: Sender<MouseReport>,
+                paste_tx: Option<UnboundedSender<String>>,
+                _capture_remote_boot: bool,
+            ) -> Self {
+                Self::new(dev_mode, kbd_tx, mou_tx, paste_tx)
+            }
+
             pub fn init(&mut self) -> anyhow::Result<()> {
                 Ok(())
             }

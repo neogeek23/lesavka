@@ -3,7 +3,7 @@
     "client/src/app.rs": {
       "clippy_warnings": 42,
       "doc_debt": 10,
-      "loc": 508
+      "loc": 519
     },
     "client/src/app_support.rs": {
       "clippy_warnings": 0,
@@ -21,9 +21,9 @@
       "loc": 368
     },
     "client/src/input/inputs.rs": {
-      "clippy_warnings": 38,
+      "clippy_warnings": 40,
       "doc_debt": 9,
-      "loc": 425
+      "loc": 467
     },
     "client/src/input/keyboard.rs": {
       "clippy_warnings": 24,
@@ -50,6 +50,31 @@
       "doc_debt": 8,
       "loc": 317
     },
+    "client/src/launcher/devices.rs": {
+      "clippy_warnings": 6,
+      "doc_debt": 3,
+      "loc": 154
+    },
+    "client/src/launcher/diagnostics.rs": {
+      "clippy_warnings": 17,
+      "doc_debt": 3,
+      "loc": 172
+    },
+    "client/src/launcher/mod.rs": {
+      "clippy_warnings": 4,
+      "doc_debt": 4,
+      "loc": 110
+    },
+    "client/src/launcher/state.rs": {
+      "clippy_warnings": 8,
+      "doc_debt": 9,
+      "loc": 234
+    },
+    "client/src/launcher/ui.rs": {
+      "clippy_warnings": 4,
+      "doc_debt": 4,
+      "loc": 332
+    },
     "client/src/layout.rs": {
       "clippy_warnings": 6,
       "doc_debt": 0,
@@ -58,12 +83,12 @@
     "client/src/lib.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 13
+      "loc": 14
     },
     "client/src/main.rs": {
       "clippy_warnings": 2,
       "doc_debt": 2,
-      "loc": 86
+      "loc": 93
     },
     "client/src/output/audio.rs": {
       "clippy_warnings": 43,
