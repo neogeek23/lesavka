@@ -48,6 +48,22 @@ mod audio_include_contract {
 
     #[test]
     #[serial]
+    fn pick_sink_element_wraps_bare_device_override_for_pulsesink() {
+        with_var(
+            "LESAVKA_AUDIO_SINK",
+            Some("alsa_output.pci-0000_00_1f.3.analog-stereo"),
+            || {
+                let sink = pick_sink_element().expect("device sink");
+                assert_eq!(
+                    sink,
+                    "pulsesink device=\"alsa_output.pci-0000_00_1f.3.analog-stereo\""
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[serial]
     fn pick_sink_element_uses_default_sink_from_pactl_info() {
         let script = r#"#!/usr/bin/env sh
 if [ "$1" = "info" ]; then
@@ -70,7 +86,7 @@ exit 0
                 let sink = pick_sink_element().expect("pick sink");
                 assert_eq!(
                     sink,
-                    "pulsesink device=alsa_output.usb-DAC_1234-00.analog-stereo"
+                    "pulsesink device=\"alsa_output.usb-DAC_1234-00.analog-stereo\""
                 );
             });
         });
