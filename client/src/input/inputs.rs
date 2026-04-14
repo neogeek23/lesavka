@@ -1,10 +1,11 @@
 // client/src/input/inputs.rs
 
-use anyhow::{Context, Result};
 #[cfg(not(coverage))]
 use anyhow::bail;
+use anyhow::{Context, Result};
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
 use std::collections::HashSet;
+use std::time::Instant;
 use tokio::{
     sync::broadcast::Sender,
     time::{Duration, interval},
@@ -30,6 +31,10 @@ pub struct InputAggregator {
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
     capture_remote_boot: bool,
+    quick_toggle_key: Option<KeyCode>,
+    quick_toggle_down: bool,
+    quick_toggle_debounce: Duration,
+    last_quick_toggle_at: Option<Instant>,
 }
 
 impl InputAggregator {
@@ -49,6 +54,7 @@ impl InputAggregator {
         paste_tx: Option<UnboundedSender<String>>,
         capture_remote_boot: bool,
     ) -> Self {
+        let quick_toggle_key = quick_toggle_key_from_env();
         Self {
             kbd_tx,
             mou_tx,
@@ -62,6 +68,10 @@ impl InputAggregator {
             keyboards: Vec::new(),
             mice: Vec::new(),
             capture_remote_boot,
+            quick_toggle_key,
+            quick_toggle_down: false,
+            quick_toggle_debounce: quick_toggle_debounce_from_env(),
+            last_quick_toggle_at: None,
         }
     }
 
@@ -218,6 +228,8 @@ impl InputAggregator {
             for kbd in &mut self.keyboards {
                 kbd.process_events();
             }
+            let quick_toggle_now = self.quick_toggle_active();
+            self.observe_quick_toggle(quick_toggle_now);
 
             if self.pending_release || self.pending_kill {
                 let chord_released = if self.pending_keys.is_empty() {
@@ -268,6 +280,8 @@ impl InputAggregator {
                 kbd.process_events();
                 want_kill |= kbd.magic_kill();
             }
+            let quick_toggle_now = self.quick_toggle_active();
+            self.observe_quick_toggle(quick_toggle_now);
             let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
             let magic_left = self.keyboards.iter().any(|k| k.magic_left());
             let magic_right = self.keyboards.iter().any(|k| k.magic_right());
@@ -381,6 +395,33 @@ impl InputAggregator {
             }
         }
     }
+
+    /// Returns whether the configured quick-toggle key is currently pressed.
+    fn quick_toggle_active(&self) -> bool {
+        self.quick_toggle_key
+            .is_some_and(|key| self.keyboards.iter().any(|kbd| kbd.has_key(key)))
+    }
+
+    /// Applies rising-edge + debounce semantics before switching input mode.
+    fn observe_quick_toggle(&mut self, quick_toggle_now: bool) {
+        if quick_toggle_now && !self.quick_toggle_down {
+            let now = Instant::now();
+            let debounced = self
+                .last_quick_toggle_at
+                .is_none_or(|last| now.duration_since(last) >= self.quick_toggle_debounce);
+            if debounced {
+                if let Some(key) = self.quick_toggle_key {
+                    info!(
+                        "🎛️ quick-toggle {:?} engaged for smooth local/remote handoff",
+                        key
+                    );
+                }
+                self.toggle_grab();
+                self.last_quick_toggle_at = Some(now);
+            }
+        }
+        self.quick_toggle_down = quick_toggle_now;
+    }
 }
 
 /// The classification function
@@ -390,7 +431,8 @@ fn classify_device(dev: &Device) -> DeviceKind {
     let keyset = dev.supported_keys();
 
     if evbits.contains(EventType::KEY)
-        && keyset.is_some_and(|keys| keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER))
+        && keyset
+            .is_some_and(|keys| keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER))
     {
         return DeviceKind::Keyboard;
     }
@@ -464,4 +506,34 @@ enum DeviceKind {
     Keyboard,
     Mouse,
     Other,
+}
+
+/// Resolves the quick-toggle key from env, defaulting to Scroll Lock.
+fn quick_toggle_key_from_env() -> Option<KeyCode> {
+    match std::env::var("LESAVKA_INPUT_TOGGLE_KEY") {
+        Ok(raw) => parse_quick_toggle_key(&raw),
+        Err(_) => Some(KeyCode::KEY_SCROLLLOCK),
+    }
+}
+
+/// Parses a launcher/operator key alias into an evdev key code.
+fn parse_quick_toggle_key(raw: &str) -> Option<KeyCode> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "" | "off" | "none" | "disabled" => None,
+        "pause" | "pausebreak" | "pause_break" | "pause-break" => Some(KeyCode::KEY_PAUSE),
+        "f12" => Some(KeyCode::KEY_F12),
+        "f11" => Some(KeyCode::KEY_F11),
+        "f10" => Some(KeyCode::KEY_F10),
+        _ => Some(KeyCode::KEY_SCROLLLOCK),
+    }
+}
+
+/// Reads debounce window from env, with a safety floor to avoid rapid flapping.
+fn quick_toggle_debounce_from_env() -> Duration {
+    let millis = std::env::var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(350);
+    Duration::from_millis(millis.max(50))
 }

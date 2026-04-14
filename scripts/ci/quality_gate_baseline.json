@@ -18,7 +18,7 @@
     },
     "client/src/input/inputs.rs": {
       "line_percent": 97.0059880239521,
-      "loc": 467
+      "loc": 539
     },
     "client/src/input/keyboard.rs": {
       "line_percent": 95.27559055118111,
@@ -54,7 +54,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 332
+      "loc": 507
     },
     "client/src/layout.rs": {
       "line_percent": 97.72727272727273,
@@ -78,7 +78,7 @@
     },
     "client/src/output/video.rs": {
       "line_percent": 96.11650485436894,
-      "loc": 492
+      "loc": 499
     },
     "client/src/paste.rs": {
       "line_percent": 96.29629629629629,

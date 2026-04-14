@@ -26,6 +26,7 @@ mod inputs_contract {
     use evdev::uinput::VirtualDevice;
     use serial_test::serial;
     use std::thread;
+    use temp_env::with_var;
 
     fn open_virtual_device(vdev: &mut VirtualDevice) -> Option<evdev::Device> {
         for _ in 0..40 {
@@ -260,7 +261,10 @@ mod inputs_contract {
 
         let mut agg = new_aggregator();
         let result = agg.init();
-        assert!(result.is_ok(), "init should succeed with virtual input devices");
+        assert!(
+            result.is_ok(),
+            "init should succeed with virtual input devices"
+        );
         assert!(
             !agg.keyboards.is_empty() || !agg.mice.is_empty(),
             "init should discover at least one virtual input device"
@@ -273,7 +277,10 @@ mod inputs_contract {
         agg.pending_kill = true;
 
         let result = tokio::time::timeout(Duration::from_millis(200), agg.run()).await;
-        assert!(result.is_ok(), "run should resolve instead of looping forever");
+        assert!(
+            result.is_ok(),
+            "run should resolve instead of looping forever"
+        );
         assert!(result.expect("timeout result").is_ok());
         assert!(agg.released);
     }
@@ -285,7 +292,10 @@ mod inputs_contract {
         agg.pending_keys.insert(evdev::KeyCode::KEY_A);
 
         let result = tokio::time::timeout(Duration::from_millis(200), agg.run()).await;
-        assert!(result.is_ok(), "run should resolve when pending keys are released");
+        assert!(
+            result.is_ok(),
+            "run should resolve when pending keys are released"
+        );
         assert!(result.expect("timeout result").is_ok());
         assert!(agg.released);
     }
@@ -311,20 +321,27 @@ mod inputs_contract {
         agg.mice.push(mouse);
 
         agg.toggle_grab();
-        assert!(agg.pending_release, "toggle should enter pending-release mode");
+        assert!(
+            agg.pending_release,
+            "toggle should enter pending-release mode"
+        );
         assert!(!agg.released);
 
         agg.released = true;
         agg.pending_release = false;
         agg.toggle_grab();
-        assert!(!agg.pending_release, "remote-control toggle clears pending-release");
+        assert!(
+            !agg.pending_release,
+            "remote-control toggle clears pending-release"
+        );
         assert!(!agg.released, "remote-control toggle restores grabbed mode");
     }
 
     #[tokio::test(flavor = "current_thread")]
     #[serial]
     async fn run_pending_release_branch_resets_attached_devices() {
-        let Some((_kbd_vdev, kbd_dev)) = build_keyboard_pair("lesavka-input-run-release-kbd") else {
+        let Some((_kbd_vdev, kbd_dev)) = build_keyboard_pair("lesavka-input-run-release-kbd")
+        else {
             return;
         };
         let Some((_mouse_vdev, mouse_dev)) = build_mouse_pair("lesavka-input-run-release-mouse")
@@ -343,8 +360,125 @@ mod inputs_contract {
         agg.pending_release = true;
 
         let result = tokio::time::timeout(Duration::from_millis(120), agg.run()).await;
-        assert!(result.is_err(), "run should continue looping after release handling");
-        assert!(agg.released, "pending-release flow should mark local control as released");
-        assert!(!agg.pending_release, "pending-release flow should clear pending flag");
+        assert!(
+            result.is_err(),
+            "run should continue looping after release handling"
+        );
+        assert!(
+            agg.released,
+            "pending-release flow should mark local control as released"
+        );
+        assert!(
+            !agg.pending_release,
+            "pending-release flow should clear pending flag"
+        );
+    }
+
+    #[test]
+    fn quick_toggle_key_parser_handles_supported_aliases_and_disable_switch() {
+        assert_eq!(
+            parse_quick_toggle_key("scrolllock"),
+            Some(evdev::KeyCode::KEY_SCROLLLOCK)
+        );
+        assert_eq!(
+            parse_quick_toggle_key("pause"),
+            Some(evdev::KeyCode::KEY_PAUSE)
+        );
+        assert_eq!(parse_quick_toggle_key("f12"), Some(evdev::KeyCode::KEY_F12));
+        assert_eq!(parse_quick_toggle_key("off"), None);
+        assert_eq!(parse_quick_toggle_key("none"), None);
+        assert_eq!(
+            parse_quick_toggle_key("definitely-unknown"),
+            Some(evdev::KeyCode::KEY_SCROLLLOCK)
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn quick_toggle_key_env_defaults_and_respects_explicit_disable() {
+        with_var("LESAVKA_INPUT_TOGGLE_KEY", None::<&str>, || {
+            assert_eq!(
+                quick_toggle_key_from_env(),
+                Some(evdev::KeyCode::KEY_SCROLLLOCK)
+            );
+        });
+        with_var("LESAVKA_INPUT_TOGGLE_KEY", Some("off"), || {
+            assert_eq!(quick_toggle_key_from_env(), None);
+        });
+        with_var("LESAVKA_INPUT_TOGGLE_KEY", Some("f11"), || {
+            assert_eq!(quick_toggle_key_from_env(), Some(evdev::KeyCode::KEY_F11));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn quick_toggle_debounce_env_uses_defaults_and_applies_safety_floor() {
+        with_var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS", None::<&str>, || {
+            assert_eq!(
+                quick_toggle_debounce_from_env(),
+                Duration::from_millis(350)
+            );
+        });
+        with_var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS", Some("20"), || {
+            assert_eq!(quick_toggle_debounce_from_env(), Duration::from_millis(50));
+        });
+        with_var("LESAVKA_INPUT_TOGGLE_DEBOUNCE_MS", Some("900"), || {
+            assert_eq!(
+                quick_toggle_debounce_from_env(),
+                Duration::from_millis(900)
+            );
+        });
+    }
+
+    #[test]
+    fn observe_quick_toggle_uses_rising_edge_to_avoid_repeat_toggling() {
+        let mut agg = new_aggregator();
+        agg.quick_toggle_debounce = Duration::from_millis(0);
+
+        agg.observe_quick_toggle(true);
+        assert!(
+            agg.pending_release,
+            "first quick-toggle should switch from remote to local pending-release mode"
+        );
+        assert!(!agg.released);
+
+        agg.observe_quick_toggle(true);
+        assert!(
+            agg.pending_release,
+            "holding the quick-toggle key should not retrigger mode switching"
+        );
+
+        agg.released = true;
+        agg.pending_release = false;
+        agg.observe_quick_toggle(false);
+        agg.observe_quick_toggle(true);
+        assert!(
+            !agg.released,
+            "second rising edge should return to remote mode"
+        );
+        assert!(
+            !agg.pending_release,
+            "remote-mode transition should clear pending release state"
+        );
+    }
+
+    #[test]
+    fn observe_quick_toggle_honors_debounce_window() {
+        let mut agg = new_aggregator();
+        agg.quick_toggle_debounce = Duration::from_secs(60);
+
+        agg.released = true;
+        agg.pending_release = false;
+        agg.observe_quick_toggle(true);
+        assert!(!agg.released, "first edge should switch to remote");
+
+        agg.released = true;
+        agg.pending_release = false;
+        agg.observe_quick_toggle(false);
+        agg.observe_quick_toggle(true);
+        assert!(
+            agg.released,
+            "second edge inside debounce window should be ignored"
+        );
     }
 }

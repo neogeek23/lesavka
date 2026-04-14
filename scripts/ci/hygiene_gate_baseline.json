@@ -23,7 +23,7 @@
     "client/src/input/inputs.rs": {
       "clippy_warnings": 40,
       "doc_debt": 9,
-      "loc": 467
+      "loc": 539
     },
     "client/src/input/keyboard.rs": {
       "clippy_warnings": 24,
@@ -73,7 +73,7 @@
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 4,
       "doc_debt": 4,
-      "loc": 332
+      "loc": 507
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,
@@ -113,7 +113,7 @@
     "client/src/output/video.rs": {
       "clippy_warnings": 36,
       "doc_debt": 2,
-      "loc": 492
+      "loc": 499
     },
     "client/src/paste.rs": {
       "clippy_warnings": 2,

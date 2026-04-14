@@ -3,7 +3,9 @@ use anyhow::Result;
 #[cfg(not(coverage))]
 use {
     super::devices::DeviceCatalog,
-    super::diagnostics::{DiagnosticsLog, PerformanceSample, SnapshotReport, quality_probe_command},
+    super::diagnostics::{
+        DiagnosticsLog, PerformanceSample, SnapshotReport, quality_probe_command,
+    },
     super::runtime_env_vars,
     super::state::{InputRouting, LauncherState, ViewMode},
     gtk::prelude::*,
@@ -141,10 +143,15 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             let start_button = gtk::Button::with_label("Start Session");
             let stop_button = gtk::Button::with_label("Stop Session");
+            let view_toggle_button = gtk::Button::with_label("");
+            let input_toggle_button = gtk::Button::with_label("");
             let snapshot_button = gtk::Button::with_label("Save Snapshot");
             button_row.append(&start_button);
             button_row.append(&stop_button);
+            button_row.append(&view_toggle_button);
+            button_row.append(&input_toggle_button);
             button_row.append(&snapshot_button);
+            sync_toggle_button_labels(&state.borrow(), &view_toggle_button, &input_toggle_button);
 
             let probe_hint = gtk::Label::new(Some(quality_probe_command()));
             probe_hint.set_halign(gtk::Align::Start);
@@ -152,7 +159,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             root.append(&probe_hint);
 
             let note = gtk::Label::new(Some(
-                "Unified mode renders both streams side-by-side in one window. Breakout mode keeps dedicated per-eye windows.",
+                "Unified mode renders both streams side-by-side in one window. Use Pop Out Windows to split back into full windows. Quick input toggle key defaults to Scroll Lock.",
             ));
             note.set_wrap(true);
             note.set_halign(gtk::Align::Start);
@@ -169,6 +176,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let microphone_combo = microphone_combo.clone();
                 let speaker_combo = speaker_combo.clone();
                 let server_addr = Rc::clone(&server_addr);
+                let view_toggle_button = view_toggle_button.clone();
+                let input_toggle_button = input_toggle_button.clone();
 
                 start_button.connect_clicked(move |_| {
                     {
@@ -188,6 +197,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         state.select_microphone(selected_combo_value(&microphone_combo));
                         state.select_speaker(selected_combo_value(&speaker_combo));
                     }
+                    sync_toggle_button_labels(
+                        &state.borrow(),
+                        &view_toggle_button,
+                        &input_toggle_button,
+                    );
 
                     if child_proc.borrow().is_some() {
                         status_label.set_text("Session already running");
@@ -196,13 +210,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
                     let spawn_result = {
                         let mut state = state.borrow_mut();
-                        let _ = state.start_remote();
-                        spawn_client_process(server_addr.as_ref(), &state)
+                        launch_or_restart_client(&child_proc, server_addr.as_ref(), &mut state)
                     };
 
                     match spawn_result {
-                        Ok(child) => {
-                            *child_proc.borrow_mut() = Some(child);
+                        Ok(()) => {
                             diagnostics.borrow_mut().record(PerformanceSample {
                                 rtt_ms: 0.0,
                                 input_latency_ms: 0.0,
@@ -226,12 +238,117 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let child_proc = Rc::clone(&child_proc);
                 let status_label = status_label.clone();
                 stop_button.connect_clicked(move |_| {
-                    if let Some(mut child) = child_proc.borrow_mut().take() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
+                    stop_child_process(&child_proc);
                     let _ = state.borrow_mut().stop_remote();
                     status_label.set_text("Stopped");
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let child_proc = Rc::clone(&child_proc);
+                let diagnostics = Rc::clone(&diagnostics);
+                let status_label = status_label.clone();
+                let view_combo = view_combo.clone();
+                let input_toggle_button = input_toggle_button.clone();
+                let view_toggle_button = view_toggle_button.clone();
+                let server_addr = Rc::clone(&server_addr);
+                let view_toggle_button_handle = view_toggle_button.clone();
+                view_toggle_button_handle.connect_clicked(move |_| {
+                    {
+                        let mut state = state.borrow_mut();
+                        let next = next_view_mode(state.view_mode);
+                        state.set_view_mode(next);
+                        let _ = view_combo.set_active_id(Some(state.view_mode.as_env()));
+                    }
+                    sync_toggle_button_labels(
+                        &state.borrow(),
+                        &view_toggle_button,
+                        &input_toggle_button,
+                    );
+
+                    if child_proc.borrow().is_some() {
+                        let spawn_result = {
+                            let mut state = state.borrow_mut();
+                            launch_or_restart_client(&child_proc, server_addr.as_ref(), &mut state)
+                        };
+                        match spawn_result {
+                            Ok(()) => {
+                                diagnostics.borrow_mut().record(PerformanceSample {
+                                    rtt_ms: 0.0,
+                                    input_latency_ms: 0.0,
+                                    left_fps: 0.0,
+                                    right_fps: 0.0,
+                                    dropped_frames: 0,
+                                    queue_depth: 0,
+                                });
+                                status_label.set_text(&format!(
+                                    "View switched live: {}",
+                                    state.borrow().status_line()
+                                ));
+                            }
+                            Err(err) => {
+                                let _ = state.borrow_mut().stop_remote();
+                                status_label.set_text(&format!("View switch failed: {err}"));
+                            }
+                        }
+                    } else {
+                        status_label.set_text(&format!("View ready: {}", state.borrow().status_line()));
+                    }
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let child_proc = Rc::clone(&child_proc);
+                let diagnostics = Rc::clone(&diagnostics);
+                let status_label = status_label.clone();
+                let routing_switch = routing_switch.clone();
+                let input_toggle_button = input_toggle_button.clone();
+                let view_toggle_button = view_toggle_button.clone();
+                let server_addr = Rc::clone(&server_addr);
+                let input_toggle_button_handle = input_toggle_button.clone();
+                input_toggle_button_handle.connect_clicked(move |_| {
+                    {
+                        let mut state = state.borrow_mut();
+                        let next = next_input_routing(state.routing);
+                        state.set_routing(next);
+                        routing_switch.set_active(matches!(state.routing, InputRouting::Remote));
+                    }
+                    sync_toggle_button_labels(
+                        &state.borrow(),
+                        &view_toggle_button,
+                        &input_toggle_button,
+                    );
+
+                    if child_proc.borrow().is_some() {
+                        let spawn_result = {
+                            let mut state = state.borrow_mut();
+                            launch_or_restart_client(&child_proc, server_addr.as_ref(), &mut state)
+                        };
+                        match spawn_result {
+                            Ok(()) => {
+                                diagnostics.borrow_mut().record(PerformanceSample {
+                                    rtt_ms: 0.0,
+                                    input_latency_ms: 0.0,
+                                    left_fps: 0.0,
+                                    right_fps: 0.0,
+                                    dropped_frames: 0,
+                                    queue_depth: 0,
+                                });
+                                status_label.set_text(&format!(
+                                    "Input mode switched live: {}",
+                                    state.borrow().status_line()
+                                ));
+                            }
+                            Err(err) => {
+                                let _ = state.borrow_mut().stop_remote();
+                                status_label.set_text(&format!("Input switch failed: {err}"));
+                            }
+                        }
+                    } else {
+                        status_label.set_text(&format!("Input ready: {}", state.borrow().status_line()));
+                    }
                 });
             }
 
@@ -311,6 +428,64 @@ fn spawn_client_process(server_addr: &str, state: &LauncherState) -> Result<Chil
         command.env(key, value);
     }
     Ok(command.spawn()?)
+}
+
+#[cfg(not(coverage))]
+/// Stops and reaps the launcher child process when one is running.
+fn stop_child_process(child_proc: &Rc<RefCell<Option<Child>>>) {
+    if let Some(mut child) = child_proc.borrow_mut().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[cfg(not(coverage))]
+/// Restarts the launcher child process with the current launcher state.
+fn launch_or_restart_client(
+    child_proc: &Rc<RefCell<Option<Child>>>,
+    server_addr: &str,
+    state: &mut LauncherState,
+) -> Result<()> {
+    stop_child_process(child_proc);
+    let _ = state.start_remote();
+    let child = spawn_client_process(server_addr, state)?;
+    *child_proc.borrow_mut() = Some(child);
+    Ok(())
+}
+
+#[cfg(not(coverage))]
+/// Flips between unified preview and breakout windows.
+fn next_view_mode(mode: ViewMode) -> ViewMode {
+    match mode {
+        ViewMode::Unified => ViewMode::Breakout,
+        ViewMode::Breakout => ViewMode::Unified,
+    }
+}
+
+#[cfg(not(coverage))]
+/// Flips between remote input capture and local input passthrough.
+fn next_input_routing(routing: InputRouting) -> InputRouting {
+    match routing {
+        InputRouting::Remote => InputRouting::Local,
+        InputRouting::Local => InputRouting::Remote,
+    }
+}
+
+#[cfg(not(coverage))]
+/// Keeps toggle buttons aligned with the launcher's current state.
+fn sync_toggle_button_labels(
+    state: &LauncherState,
+    view_toggle_button: &gtk::Button,
+    input_toggle_button: &gtk::Button,
+) {
+    view_toggle_button.set_label(match state.view_mode {
+        ViewMode::Unified => "Pop Out Windows",
+        ViewMode::Breakout => "Merge Windows",
+    });
+    input_toggle_button.set_label(match state.routing {
+        InputRouting::Remote => "Use Local Inputs",
+        InputRouting::Local => "Use Remote Inputs",
+    });
 }
 
 #[cfg(not(coverage))]

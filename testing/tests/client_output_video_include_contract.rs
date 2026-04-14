@@ -267,7 +267,7 @@ exit 0
             .expect("add right appsrc");
 
         let window = UnifiedMonitorWindow {
-            _pipeline: pipeline,
+            pipeline,
             left_src,
             right_src,
         };

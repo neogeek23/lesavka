@@ -1,4 +1,5 @@
 // client/src/output/video.rs
+use crate::output::{display, layout};
 use anyhow::Context;
 use gstreamer as gst;
 use gstreamer::prelude::{Cast, ElementExt, GstBinExt, ObjectExt};
@@ -8,13 +9,12 @@ use gstreamer_video::prelude::VideoOverlayExt;
 use lesavka_common::lesavka::VideoPacket;
 use std::process::Command;
 use tracing::{debug, error, info, warn};
-use crate::output::{display, layout};
 pub struct MonitorWindow {
     _pipeline: gst::Pipeline,
     src: gst_app::AppSrc,
 }
 pub struct UnifiedMonitorWindow {
-    _pipeline: gst::Pipeline,
+    pipeline: gst::Pipeline,
     left_src: gst_app::AppSrc,
     right_src: gst_app::AppSrc,
 }
@@ -331,7 +331,7 @@ impl UnifiedMonitorWindow {
         gst::Element::link_many(&[right_src.upcast_ref(), &right_sink])?;
         pipeline.set_state(gst::State::Playing)?;
         Ok(Self {
-            _pipeline: pipeline,
+            pipeline,
             left_src,
             right_src,
         })
@@ -460,7 +460,7 @@ impl UnifiedMonitorWindow {
         pipeline.set_state(gst::State::Playing)?;
 
         Ok(Self {
-            _pipeline: pipeline,
+            pipeline,
             left_src,
             right_src,
         })
@@ -488,5 +488,12 @@ impl UnifiedMonitorWindow {
             .unwrap()
             .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
         let _ = src.push_buffer(buf);
+    }
+}
+
+#[allow(clippy::all)]
+impl Drop for UnifiedMonitorWindow {
+    fn drop(&mut self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
     }
 }
