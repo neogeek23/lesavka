@@ -1,20 +1,22 @@
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 
 #[cfg(not(coverage))]
 use {
+    super::clipboard::send_clipboard_to_remote,
     super::devices::DeviceCatalog,
     super::diagnostics::quality_probe_command,
+    super::launcher_focus_signal_path,
     super::preview::LauncherPreview,
     super::runtime_env_vars,
     super::state::{InputRouting, LauncherState, ViewMode},
-    crate::paste,
+    super::LAUNCHER_FOCUS_SIGNAL_ENV,
     gtk::prelude::*,
-    lesavka_common::lesavka::relay_client::RelayClient,
+    gtk::glib,
     std::cell::RefCell,
+    std::path::Path,
     std::process::{Child, Command},
     std::rc::Rc,
-    tokio::runtime::Builder as RuntimeBuilder,
-    tonic::{Request, transport::Channel},
+    std::time::Duration,
 };
 
 #[cfg(not(coverage))]
@@ -27,6 +29,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
     state.borrow_mut().apply_catalog_defaults(&catalog);
     let child_proc = Rc::new(RefCell::new(None::<Child>));
     let server_addr = Rc::new(server_addr);
+    let focus_signal_path = Rc::new(launcher_focus_signal_path());
+    let _ = std::fs::remove_file(focus_signal_path.as_path());
 
     {
         let child_proc = Rc::clone(&child_proc);
@@ -43,6 +47,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         let state = Rc::clone(&state);
         let child_proc = Rc::clone(&child_proc);
         let server_addr = Rc::clone(&server_addr);
+        let focus_signal_path = Rc::clone(&focus_signal_path);
 
         app.connect_activate(move |app| {
             let window = gtk::ApplicationWindow::builder()
@@ -191,27 +196,83 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             root.append(&probe_hint);
 
             let note = gtk::Label::new(Some(
-                "The live preview stays in this launcher by default so you can watch both displays before handing control over. Start Relay keeps the preview here in unified mode, Pop Out Windows switches back to external video windows, and Use Remote Inputs hands keyboard and mouse to the remote side.",
+                "The live preview stays in this launcher by default so you can watch both displays before handing control over. Start Relay now starts in remote control by default, Pop Out Windows pauses the preview and moves you back to the external video windows, and pressing the swap key returns local control and re-focuses this launcher.",
             ));
             note.set_wrap(true);
             note.set_halign(gtk::Align::Start);
             root.append(&note);
 
-            match LauncherPreview::new(server_addr.as_ref().to_string()) {
+            let preview = match LauncherPreview::new(server_addr.as_ref().to_string()) {
                 Ok(preview) => {
+                    let preview = Rc::new(preview);
                     preview.install_on_picture(0, &left_picture, &left_status);
                     preview.install_on_picture(1, &right_picture, &right_status);
+                    Some(preview)
                 }
                 Err(err) => {
                     let msg = format!("Preview unavailable: {err}");
                     left_status.set_text(&msg);
                     right_status.set_text(&msg);
+                    None
                 }
+            };
+            sync_preview_runtime_state(
+                &window,
+                &preview_frame,
+                preview.as_deref(),
+                &state.borrow(),
+                child_proc.borrow().is_some(),
+            );
+
+            {
+                let window = window.clone();
+                let preview_frame = preview_frame.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let focus_signal_path = Rc::clone(&focus_signal_path);
+                let routing_switch = routing_switch.clone();
+                let view_toggle_button = view_toggle_button.clone();
+                let input_toggle_button = input_toggle_button.clone();
+                let last_focus_marker =
+                    Rc::new(RefCell::new(focus_signal_marker(focus_signal_path.as_path())));
+                let last_focus_marker_handle = Rc::clone(&last_focus_marker);
+                let status_label = status_label.clone();
+                let state = Rc::clone(&state);
+                let preview = preview.clone();
+                glib::timeout_add_local(Duration::from_millis(200), move || {
+                    let next_marker = focus_signal_marker(focus_signal_path.as_path());
+                    let mut last_marker = last_focus_marker_handle.borrow_mut();
+                    if next_marker > *last_marker {
+                        *last_marker = next_marker;
+                        {
+                            let mut state = state.borrow_mut();
+                            state.set_routing(InputRouting::Local);
+                            routing_switch.set_active(false);
+                            sync_toggle_button_labels(
+                                &state,
+                                &view_toggle_button,
+                                &input_toggle_button,
+                            );
+                        }
+                        sync_preview_runtime_state(
+                            &window,
+                            &preview_frame,
+                            preview.as_deref(),
+                            &state.borrow(),
+                            child_proc.borrow().is_some(),
+                        );
+                        status_label.set_text("Local control restored - launcher focused");
+                        window.present();
+                    }
+                    glib::ControlFlow::Continue
+                });
             }
 
             {
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
+                let window = window.clone();
+                let preview_frame = preview_frame.clone();
+                let preview = preview.clone();
                 let status_label = status_label.clone();
                 let routing_switch = routing_switch.clone();
                 let view_combo = view_combo.clone();
@@ -259,12 +320,32 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         &server_entry,
                         server_addr.as_ref(),
                         &toggle_key_combo,
+                        preview.as_deref(),
                     );
 
                     match spawn_result {
-                        Ok(()) => status_label.set_text(&format!("Started: {}", state.borrow().status_line())),
+                        Ok(()) => {
+                            sync_preview_runtime_state(
+                                &window,
+                                &preview_frame,
+                                preview.as_deref(),
+                                &state.borrow(),
+                                child_proc.borrow().is_some(),
+                            );
+                            if matches!(state.borrow().view_mode, ViewMode::Breakout) {
+                                queue_breakout_window_surface(&window);
+                            }
+                            status_label.set_text(&format!("Started: {}", state.borrow().status_line()));
+                        }
                         Err(err) => {
                             let _ = state.borrow_mut().stop_remote();
+                            sync_preview_runtime_state(
+                                &window,
+                                &preview_frame,
+                                preview.as_deref(),
+                                &state.borrow(),
+                                child_proc.borrow().is_some(),
+                            );
                             status_label.set_text(&format!("Start failed: {err}"));
                         }
                     }
@@ -274,10 +355,20 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             {
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
+                let window = window.clone();
+                let preview_frame = preview_frame.clone();
+                let preview = preview.clone();
                 let status_label = status_label.clone();
                 stop_button.connect_clicked(move |_| {
                     stop_child_process(&child_proc);
                     let _ = state.borrow_mut().stop_remote();
+                    sync_preview_runtime_state(
+                        &window,
+                        &preview_frame,
+                        preview.as_deref(),
+                        &state.borrow(),
+                        child_proc.borrow().is_some(),
+                    );
                     status_label.set_text("Relay ended");
                 });
             }
@@ -285,6 +376,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             {
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
+                let window = window.clone();
+                let preview_frame = preview_frame.clone();
+                let preview = preview.clone();
                 let status_label = status_label.clone();
                 let view_combo = view_combo.clone();
                 let input_toggle_button = input_toggle_button.clone();
@@ -313,16 +407,43 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             &server_entry,
                             server_addr.as_ref(),
                             &toggle_key_combo,
+                            preview.as_deref(),
                         );
                         match spawn_result {
-                            Ok(()) => status_label
-                                .set_text(&format!("View switched live: {}", state.borrow().status_line())),
+                            Ok(()) => {
+                                sync_preview_runtime_state(
+                                    &window,
+                                    &preview_frame,
+                                    preview.as_deref(),
+                                    &state.borrow(),
+                                    child_proc.borrow().is_some(),
+                                );
+                                if matches!(state.borrow().view_mode, ViewMode::Breakout) {
+                                    queue_breakout_window_surface(&window);
+                                }
+                                status_label
+                                    .set_text(&format!("View switched live: {}", state.borrow().status_line()));
+                            }
                             Err(err) => {
                                 let _ = state.borrow_mut().stop_remote();
+                                sync_preview_runtime_state(
+                                    &window,
+                                    &preview_frame,
+                                    preview.as_deref(),
+                                    &state.borrow(),
+                                    child_proc.borrow().is_some(),
+                                );
                                 status_label.set_text(&format!("View switch failed: {err}"));
                             }
                         }
                     } else {
+                        sync_preview_runtime_state(
+                            &window,
+                            &preview_frame,
+                            preview.as_deref(),
+                            &state.borrow(),
+                            child_proc.borrow().is_some(),
+                        );
                         status_label.set_text(&format!("View ready: {}", state.borrow().status_line()));
                     }
                 });
@@ -331,6 +452,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             {
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
+                let window = window.clone();
+                let preview_frame = preview_frame.clone();
+                let preview = preview.clone();
                 let status_label = status_label.clone();
                 let routing_switch = routing_switch.clone();
                 let input_toggle_button = input_toggle_button.clone();
@@ -359,18 +483,45 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             &server_entry,
                             server_addr.as_ref(),
                             &toggle_key_combo,
+                            preview.as_deref(),
                         );
                         match spawn_result {
-                            Ok(()) => status_label.set_text(&format!(
-                                "Input mode switched live: {}",
-                                state.borrow().status_line()
-                            )),
+                            Ok(()) => {
+                                sync_preview_runtime_state(
+                                    &window,
+                                    &preview_frame,
+                                    preview.as_deref(),
+                                    &state.borrow(),
+                                    child_proc.borrow().is_some(),
+                                );
+                                if matches!(state.borrow().view_mode, ViewMode::Breakout) {
+                                    queue_breakout_window_surface(&window);
+                                }
+                                status_label.set_text(&format!(
+                                    "Input mode switched live: {}",
+                                    state.borrow().status_line()
+                                ));
+                            }
                             Err(err) => {
                                 let _ = state.borrow_mut().stop_remote();
+                                sync_preview_runtime_state(
+                                    &window,
+                                    &preview_frame,
+                                    preview.as_deref(),
+                                    &state.borrow(),
+                                    child_proc.borrow().is_some(),
+                                );
                                 status_label.set_text(&format!("Input switch failed: {err}"));
                             }
                         }
                     } else {
+                        sync_preview_runtime_state(
+                            &window,
+                            &preview_frame,
+                            preview.as_deref(),
+                            &state.borrow(),
+                            child_proc.borrow().is_some(),
+                        );
                         status_label.set_text(&format!("Input ready: {}", state.borrow().status_line()));
                     }
                 });
@@ -383,14 +534,36 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let server_addr = Rc::clone(&server_addr);
                 clipboard_button.connect_clicked(move |_| {
                     if child_proc.borrow().is_none() {
-                        status_label.set_text("Start Session before sending clipboard");
+                    status_label.set_text("Start Relay before sending clipboard");
                         return;
                     }
                     let server_addr = selected_server_addr(&server_entry, server_addr.as_ref());
-                    match send_clipboard_to_remote(&server_addr) {
-                        Ok(()) => status_label.set_text("Clipboard delivered to remote"),
-                        Err(err) => status_label.set_text(&format!("Clipboard send failed: {err}")),
-                    }
+                    status_label.set_text("Sending clipboard to remote...");
+                    let (result_tx, result_rx) = std::sync::mpsc::channel::<String>();
+                    std::thread::spawn(move || {
+                        let message = match send_clipboard_to_remote(&server_addr) {
+                            Ok(mode) => mode,
+                            Err(err) => format!("Clipboard send failed: {err}"),
+                        };
+                        let _ = result_tx.send(message);
+                    });
+
+                    let status_label = status_label.clone();
+                    glib::timeout_add_local(Duration::from_millis(100), move || {
+                        match result_rx.try_recv() {
+                            Ok(message) => {
+                                status_label.set_text(&message);
+                                glib::ControlFlow::Break
+                            }
+                            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                                glib::ControlFlow::Continue
+                            }
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                status_label.set_text("Clipboard send failed: launcher worker exited");
+                                glib::ControlFlow::Break
+                            }
+                        }
+                    });
                 });
             }
 
@@ -449,49 +622,58 @@ fn relaunch_with_settings(
     server_entry: &gtk::Entry,
     server_fallback: &str,
     toggle_key_combo: &gtk::ComboBoxText,
+    preview: Option<&LauncherPreview>,
 ) -> Result<()> {
     let server_addr = selected_server_addr(server_entry, server_fallback);
     let input_toggle_key = selected_toggle_key(toggle_key_combo);
     let mut state = state.borrow_mut();
+    if matches!(state.view_mode, ViewMode::Breakout) {
+        if let Some(preview) = preview {
+            preview.set_enabled(false);
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    } else if let Some(preview) = preview {
+        preview.set_enabled(true);
+    }
     launch_or_restart_client(child_proc, &server_addr, &mut state, &input_toggle_key)
 }
 
 #[cfg(not(coverage))]
-/// Reads local clipboard text and sends it to the remote server's paste RPC.
-fn send_clipboard_to_remote(server_addr: &str) -> Result<()> {
-    let text = read_clipboard_text().ok_or_else(|| anyhow!("clipboard is empty or unavailable"))?;
-    let req = paste::build_paste_request(&text)?;
-    let rt = RuntimeBuilder::new_current_thread().enable_all().build()?;
-    rt.block_on(async {
-        let channel = Channel::from_shared(server_addr.to_string())?
-            .connect()
-            .await?;
-        let mut cli = RelayClient::new(channel);
-        let reply = cli.paste_text(Request::new(req)).await?;
-        if reply.get_ref().ok {
-            Ok(())
-        } else {
-            Err(anyhow!("server rejected paste: {}", reply.get_ref().error))
-        }
-    })
+#[cfg(not(coverage))]
+fn focus_signal_marker(path: &Path) -> u128 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default()
 }
 
 #[cfg(not(coverage))]
-fn read_clipboard_text() -> Option<String> {
-    if let Ok(out) = Command::new("sh")
-        .arg("-lc")
-        .arg(std::env::var("LESAVKA_CLIPBOARD_CMD").unwrap_or_else(
-            |_| "wl-paste --no-newline --type text/plain || xclip -selection clipboard -o || xsel -b -o".to_string(),
-        ))
-        .output()
-        && out.status.success()
-    {
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
-        if !text.is_empty() {
-            return Some(text);
-        }
+fn sync_preview_runtime_state(
+    window: &gtk::ApplicationWindow,
+    preview_frame: &gtk::Frame,
+    preview: Option<&LauncherPreview>,
+    state: &LauncherState,
+    child_running: bool,
+) {
+    let breakout_active = child_running && matches!(state.view_mode, ViewMode::Breakout);
+    preview_frame.set_visible(!breakout_active);
+    if let Some(preview) = preview {
+        preview.set_enabled(!breakout_active);
     }
-    None
+    if !breakout_active {
+        window.present();
+    }
+}
+
+#[cfg(not(coverage))]
+fn queue_breakout_window_surface(window: &gtk::ApplicationWindow) {
+    let window = window.clone();
+    glib::timeout_add_local(Duration::from_millis(350), move || {
+        window.minimize();
+        glib::ControlFlow::Break
+    });
 }
 
 #[cfg(not(coverage))]
@@ -515,6 +697,7 @@ fn spawn_client_process(
     command.env("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key);
     command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher");
     command.env("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1");
+    command.env(LAUNCHER_FOCUS_SIGNAL_ENV, launcher_focus_signal_path());
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }

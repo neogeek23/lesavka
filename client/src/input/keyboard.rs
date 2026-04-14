@@ -12,7 +12,8 @@ use tracing::{debug, error, trace};
 
 use lesavka_common::lesavka::KeyboardReport;
 
-use super::keymap::{char_to_usage, is_modifier, keycode_to_usage};
+use super::keymap::{is_modifier, keycode_to_usage};
+use lesavka_common::hid::append_char_reports;
 
 pub struct KeyboardAggregator {
     dev: Device,
@@ -371,9 +372,11 @@ impl KeyboardAggregator {
             .unwrap_or(4096);
 
         for c in text.chars().take(max) {
-            if let Some((usage, mods)) = char_to_usage(c) {
-                self.send_report([mods, 0, usage, 0, 0, 0, 0, 0]);
-                self.send_report([0; 8]);
+            let mut reports = Vec::with_capacity(4);
+            if append_char_reports(&mut reports, c) {
+                for report in reports {
+                    self.send_report(report);
+                }
             }
         }
     }
@@ -404,11 +407,13 @@ impl KeyboardAggregator {
         tracing::info!("📋 pasting {} chars", text.chars().count().min(max));
 
         for c in text.chars().take(max) {
-            if let Some((usage, mods)) = char_to_usage(c) {
-                self.send_report([mods, 0, usage, 0, 0, 0, 0, 0]);
-                self.send_report([0; 8]);
-                if delay_ms > 0 {
-                    std::thread::sleep(delay);
+            let mut reports = Vec::with_capacity(4);
+            if append_char_reports(&mut reports, c) {
+                for report in reports {
+                    self.send_report(report);
+                    if delay_ms > 0 {
+                        std::thread::sleep(delay);
+                    }
                 }
             }
         }

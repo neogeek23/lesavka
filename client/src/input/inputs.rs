@@ -542,6 +542,18 @@ fn focus_launcher_on_local_if_enabled() {
     {
         return;
     }
+    let focus_signal_path = std::env::var("LESAVKA_LAUNCHER_FOCUS_SIGNAL")
+        .unwrap_or_else(|_| "/tmp/lesavka-launcher-focus.signal".to_string());
+    let _ = std::fs::write(
+        focus_signal_path,
+        format!(
+            "{}\n",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default()
+        ),
+    );
     let title = std::env::var("LESAVKA_LAUNCHER_WINDOW_TITLE")
         .unwrap_or_else(|_| "Lesavka Launcher".to_string());
     let _ = std::process::Command::new("wmctrl")

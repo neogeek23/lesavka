@@ -18,6 +18,72 @@ pub struct UnifiedMonitorWindow {
     left_src: gst_app::AppSrc,
     right_src: gst_app::AppSrc,
 }
+
+#[cfg(not(coverage))]
+fn spawn_wmctrl_placement(id: u32, rect: layout::Rect) {
+    let x = rect.x;
+    let y = rect.y;
+    let w = rect.w;
+    let h = rect.h;
+    std::thread::spawn(move || {
+        for attempt in 1..=12 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let Some(window_id) = nth_lesavka_window_id(id as usize) else {
+                tracing::debug!("⌛ wmctrl: eye-{id} not mapped yet (attempt {attempt})");
+                continue;
+            };
+            let _ = Command::new("wmctrl")
+                .args([
+                    "-i",
+                    "-r",
+                    &window_id,
+                    "-b",
+                    "remove,maximized_vert,maximized_horz",
+                ])
+                .status();
+            let status = Command::new("wmctrl")
+                .args(["-i", "-r", &window_id, "-e", &format!("0,{x},{y},{w},{h}")])
+                .status();
+            match status {
+                Ok(st) if st.success() => {
+                    tracing::info!("✅ wmctrl placed eye-{id} via {window_id} (attempt {attempt})");
+                    break;
+                }
+                _ => tracing::debug!("⌛ wmctrl: eye-{id} not ready for placement (attempt {attempt})"),
+            }
+        }
+    });
+}
+
+#[cfg(not(coverage))]
+fn nth_lesavka_window_id(index: usize) -> Option<String> {
+    let out = Command::new("wmctrl").args(["-lp"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut windows = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let id = parts.next()?.to_string();
+            let _desktop = parts.next()?;
+            let _pid = parts.next()?;
+            let _host = parts.next()?;
+            let title = parts.collect::<Vec<_>>().join(" ");
+            if title == "lesavka-client" || title.starts_with("Lesavka-eye-") {
+                Some(id)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    windows.sort();
+    windows.dedup();
+    if windows.len() < 2 {
+        return None;
+    }
+    windows.get(index).cloned()
+}
 #[allow(clippy::all)]
 impl MonitorWindow {
     #[cfg(coverage)]
@@ -101,122 +167,102 @@ impl MonitorWindow {
             if sink_elem.find_property("window-title").is_some() {
                 let _ = sink_elem.set_property("window-title", &format!("Lesavka-eye-{id}"));
             }
-            if let Ok(overlay) = sink_elem.dynamic_cast::<VideoOverlay>() {
-                if let Some(r) = rects.get(id as usize) {
+            if let Some(r) = rects.get(id as usize) {
+                if let Ok(overlay) = sink_elem.dynamic_cast::<VideoOverlay>() {
                     // 1. Tell glimagesink how to crop the texture in its own window
                     let _ = overlay.set_render_rectangle(0, 0, r.w, r.h);
                     debug!(
                         "🔲 eye-{id} → render_rectangle({}, {}, {}, {})",
                         0, 0, r.w, r.h
                     );
+                }
 
-                    // 2. **Compositor-level** placement (Wayland only)
-                    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                        use std::process::{Command, ExitStatus};
-                        use std::sync::Arc;
-                        use std::thread;
-                        use std::time::Duration;
+                // 2. **Compositor-level** placement (Wayland only)
+                if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                    use std::process::{Command, ExitStatus};
+                    use std::sync::Arc;
+                    use std::thread;
+                    use std::time::Duration;
 
-                        // A small helper struct so the two branches return the same type
-                        struct Placer {
-                            name: &'static str,
-                            run: Arc<dyn Fn(&str) -> std::io::Result<ExitStatus> + Send + Sync>,
-                        }
+                    // A small helper struct so the two branches return the same type
+                    struct Placer {
+                        name: &'static str,
+                        run: Arc<dyn Fn(&str) -> std::io::Result<ExitStatus> + Send + Sync>,
+                    }
 
-                        let placer = if Command::new("swaymsg")
-                            .arg("-t")
-                            .arg("get_tree")
-                            .output()
-                            .is_ok()
-                        {
-                            Placer {
-                                name: "swaymsg",
-                                run: Arc::new(|cmd| Command::new("swaymsg").arg(cmd).status()),
-                            }
-                        } else if Command::new("hyprctl").arg("version").output().is_ok() {
-                            Placer {
-                                name: "hyprctl",
-                                run: Arc::new(|cmd| {
-                                    Command::new("hyprctl")
-                                        .args(["dispatch", "exec", cmd])
-                                        .status()
-                                }),
-                            }
-                        } else {
-                            Placer {
-                                name: "noop",
-                                run: Arc::new(|_| {
-                                    Err(std::io::Error::new(
-                                        std::io::ErrorKind::Other,
-                                        "no swaymsg/hyprctl found",
-                                    ))
-                                }),
-                            }
+                    let placer = if Command::new("swaymsg")
+                        .arg("-t")
+                        .arg("get_tree")
+                        .output()
+                        .map(|out| out.status.success())
+                        .unwrap_or(false)
+                    {
+                        Some(Placer {
+                            name: "swaymsg",
+                            run: Arc::new(|cmd| Command::new("swaymsg").arg(cmd).status()),
+                        })
+                    } else if Command::new("hyprctl")
+                        .arg("version")
+                        .output()
+                        .map(|out| out.status.success())
+                        .unwrap_or(false)
+                    {
+                        Some(Placer {
+                            name: "hyprctl",
+                            run: Arc::new(|cmd| {
+                                Command::new("hyprctl")
+                                    .args(["dispatch", "exec", cmd])
+                                    .status()
+                            }),
+                        })
+                    } else if std::env::var_os("DISPLAY").is_some()
+                        && Command::new("wmctrl").arg("-m").output().is_ok()
+                    {
+                        spawn_wmctrl_placement(id, *r);
+                        None
+                    } else {
+                        None
+                    };
+
+                    if let Some(placer) = placer {
+                        let cmd = match placer.name {
+                            // Criteria string that works for i3-/sway-compatible IPC
+                            "swaymsg" | "hyprctl" => format!(
+                                r#"[title="^Lesavka-eye-{id}$"] \
+                                   resize set {w} {h}; \
+                                   move absolute position {x} {y}"#,
+                                w = r.w,
+                                h = r.h,
+                                x = r.x,
+                                y = r.y,
+                            ),
+                            _ => String::new(),
                         };
 
-                        if placer.name != "noop" {
-                            let cmd = match placer.name {
-                                // Criteria string that works for i3-/sway-compatible IPC
-                                "swaymsg" | "hyprctl" => format!(
-                                    r#"[title="^Lesavka-eye-{id}$"] \
-                                       resize set {w} {h}; \
-                                       move absolute position {x} {y}"#,
-                                    w = r.w,
-                                    h = r.h,
-                                    x = r.x,
-                                    y = r.y,
-                                ),
-                                _ => String::new(),
-                            };
-
-                            // Retry in a detached thread - avoids blocking GStreamer
-                            let placename = placer.name;
-                            let runner = placer.run.clone();
-                            thread::spawn(move || {
-                                for attempt in 1..=10 {
-                                    thread::sleep(Duration::from_millis(300));
-                                    match runner(&cmd) {
-                                        Ok(st) if st.success() => {
-                                            tracing::info!(
-                                                "✅ {placename}: placed eye-{id} (attempt {attempt})"
-                                            );
-                                            break;
-                                        }
-                                        _ => tracing::debug!(
-                                            "⌛ {placename}: eye-{id} not mapped yet (attempt {attempt})"
-                                        ),
-                                    }
-                                }
-                            });
-                        }
-                    }
-                    // 3. X11 / Xwayland placement via wmctrl
-                    else if std::env::var_os("DISPLAY").is_some() {
-                        let title = format!("Lesavka-eye-{id}");
-                        let w = r.w;
-                        let h = r.h;
-                        let x = r.x;
-                        let y = r.y;
-                        std::thread::spawn(move || {
+                        // Retry in a detached thread - avoids blocking GStreamer
+                        let placename = placer.name;
+                        let runner = placer.run.clone();
+                        thread::spawn(move || {
                             for attempt in 1..=10 {
-                                std::thread::sleep(std::time::Duration::from_millis(300));
-                                let status = Command::new("wmctrl")
-                                    .args(["-r", &title, "-e", &format!("0,{x},{y},{w},{h}")])
-                                    .status();
-                                match status {
+                                thread::sleep(Duration::from_millis(300));
+                                match runner(&cmd) {
                                     Ok(st) if st.success() => {
                                         tracing::info!(
-                                            "✅ wmctrl placed eye-{id} (attempt {attempt})"
+                                            "✅ {placename}: placed eye-{id} (attempt {attempt})"
                                         );
                                         break;
                                     }
                                     _ => tracing::debug!(
-                                        "⌛ wmctrl: eye-{id} not mapped yet (attempt {attempt})"
+                                        "⌛ {placename}: eye-{id} not mapped yet (attempt {attempt})"
                                     ),
                                 }
                             }
                         });
                     }
+                }
+                // 3. X11 / Xwayland placement via wmctrl
+                else if std::env::var_os("DISPLAY").is_some() {
+                    spawn_wmctrl_placement(id, *r);
                 }
             }
         }

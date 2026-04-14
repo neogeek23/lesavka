@@ -286,14 +286,41 @@ mod keyboard_contract {
             return;
         };
         let (mut agg, mut rx) = new_aggregator(dev);
-
         agg.pressed_keys.insert(evdev::KeyCode::KEY_A);
         agg.reset_state();
         assert!(agg.pressed_keys.is_empty());
         let pkt = rx.try_recv().expect("empty report after reset");
         assert_eq!(pkt.data, vec![0; 8]);
     }
-
+    #[test]
+    #[serial]
+    fn reset_state_when_idle_still_emits_an_empty_report() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-reset-idle").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (mut agg, mut rx) = new_aggregator(dev);
+        agg.reset_state();
+        let pkt = rx.try_recv().expect("idle reset should still publish empty report");
+        assert_eq!(pkt.data, vec![0; 8]);
+    }
+    #[test]
+    #[serial]
+    fn pressed_keys_snapshot_returns_the_current_keyset() {
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-snapshot").map(|(_, dev)| dev))
+        else {
+            return;
+        };
+        let (mut agg, _) = new_aggregator(dev);
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_A);
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTCTRL);
+        let snapshot = agg.pressed_keys_snapshot();
+        assert!(snapshot.contains(&evdev::KeyCode::KEY_A));
+        assert!(snapshot.contains(&evdev::KeyCode::KEY_LEFTCTRL));
+        assert_eq!(snapshot.len(), 2);
+    }
     #[test]
     #[serial]
     fn set_send_false_blocks_manual_empty_report() {
@@ -307,7 +334,6 @@ mod keyboard_contract {
         agg.send_empty_report();
         assert!(rx.try_recv().is_err());
     }
-
     #[test]
     #[serial]
     fn process_events_respects_send_toggle() {
@@ -326,7 +352,6 @@ mod keyboard_contract {
         agg.process_events();
         assert!(rx.try_recv().is_err(), "send-disabled aggregator should not publish reports");
     }
-
     #[test]
     #[serial]
     fn paste_chord_active_supports_ctrl_v_variant() {

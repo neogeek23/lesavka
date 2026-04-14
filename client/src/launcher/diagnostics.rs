@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(report.selected_speaker.as_deref(), Some("alsa_output.usb"));
         assert_eq!(report.recent_samples.len(), 1);
         assert_eq!(report.notes, vec!["first note".to_string()]);
-        assert!(report.status.contains("mode=local"));
+        assert!(report.status.contains("mode=remote"));
     }
 
     #[test]

@@ -11,6 +11,8 @@ use gtk::{gdk, glib};
 #[cfg(not(coverage))]
 use lesavka_common::lesavka::{MonitorRequest, VideoPacket, relay_client::RelayClient};
 #[cfg(not(coverage))]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(coverage))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(coverage))]
 use std::time::Duration;
@@ -51,31 +53,45 @@ impl LauncherPreview {
             feed.install_on_picture(picture, status_label);
         }
     }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        for feed in &self.feeds {
+            feed.set_enabled(enabled);
+        }
+    }
 }
 
 #[cfg(not(coverage))]
 struct PreviewFeed {
     latest: Arc<Mutex<Option<PreviewFrame>>>,
+    enabled: Arc<AtomicBool>,
 }
 
 #[cfg(not(coverage))]
 impl PreviewFeed {
     fn spawn(server_addr: String, monitor_id: u32) -> Result<Self> {
         let latest = Arc::new(Mutex::new(None));
+        let enabled = Arc::new(AtomicBool::new(true));
         let store = Arc::clone(&latest);
+        let enabled_flag = Arc::clone(&enabled);
         std::thread::spawn(move || {
-            if let Err(err) = run_preview_feed(server_addr, monitor_id, store) {
+            if let Err(err) = run_preview_feed(server_addr, monitor_id, store, enabled_flag) {
                 warn!(monitor_id, ?err, "launcher preview feed exited");
             }
         });
-        Ok(Self { latest })
+        Ok(Self { latest, enabled })
     }
 
     fn install_on_picture(&self, picture: &gtk::Picture, status_label: &gtk::Label) {
         let picture = picture.clone();
         let status_label = status_label.clone();
         let latest = Arc::clone(&self.latest);
+        let enabled = Arc::clone(&self.enabled);
         glib::timeout_add_local(Duration::from_millis(120), move || {
+            if !enabled.load(Ordering::Relaxed) {
+                status_label.set_text("Paused for pop-out windows");
+                return glib::ControlFlow::Continue;
+            }
             let next = latest.lock().ok().and_then(|mut slot| slot.take());
             if let Some(frame) = next {
                 let bytes = glib::Bytes::from_owned(frame.rgba);
@@ -92,6 +108,15 @@ impl PreviewFeed {
             glib::ControlFlow::Continue
         });
     }
+
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+        if !enabled {
+            if let Ok(mut slot) = self.latest.lock() {
+                *slot = None;
+            }
+        }
+    }
 }
 
 #[cfg(not(coverage))]
@@ -107,6 +132,7 @@ fn run_preview_feed(
     server_addr: String,
     monitor_id: u32,
     latest: Arc<Mutex<Option<PreviewFrame>>>,
+    enabled: Arc<AtomicBool>,
 ) -> Result<()> {
     let (pipeline, appsrc, appsink) = build_preview_pipeline()?;
     pipeline
@@ -136,6 +162,10 @@ fn run_preview_feed(
 
     let _ = rt.block_on(async move {
         loop {
+            if !enabled.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                continue;
+            }
             let channel = match Channel::from_shared(server_addr.clone()) {
                 Ok(endpoint) => match endpoint.tcp_nodelay(true).connect().await {
                     Ok(channel) => channel,
@@ -160,6 +190,9 @@ fn run_preview_feed(
                 Ok(mut stream) => {
                     debug!(monitor_id, "launcher preview connected");
                     while let Some(item) = stream.get_mut().message().await.transpose() {
+                        if !enabled.load(Ordering::Relaxed) {
+                            break;
+                        }
                         match item {
                             Ok(pkt) => push_preview_packet(&appsrc, pkt),
                             Err(err) => {

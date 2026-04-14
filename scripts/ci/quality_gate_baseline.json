@@ -17,12 +17,12 @@
       "loc": 368
     },
     "client/src/input/inputs.rs": {
-      "line_percent": 97.0059880239521,
-      "loc": 550
+      "line_percent": 97.32,
+      "loc": 562
     },
     "client/src/input/keyboard.rs": {
-      "line_percent": 95.27559055118111,
-      "loc": 565
+      "line_percent": 95.7,
+      "loc": 570
     },
     "client/src/input/keymap.rs": {
       "line_percent": 100.0,
@@ -36,6 +36,10 @@
       "line_percent": 97.32142857142857,
       "loc": 317
     },
+    "client/src/launcher/clipboard.rs": {
+      "line_percent": 97.96,
+      "loc": 176
+    },
     "client/src/launcher/devices.rs": {
       "line_percent": 98.09523809523807,
       "loc": 154
@@ -45,8 +49,8 @@
       "loc": 172
     },
     "client/src/launcher/mod.rs": {
-      "line_percent": 96.15384615384616,
-      "loc": 176
+      "line_percent": 95.08,
+      "loc": 181
     },
     "client/src/launcher/state.rs": {
       "line_percent": 97.97297297297297,
@@ -54,7 +58,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 615
+      "loc": 838
     },
     "client/src/layout.rs": {
       "line_percent": 97.72727272727273,
@@ -77,8 +81,8 @@
       "loc": 155
     },
     "client/src/output/video.rs": {
-      "line_percent": 96.11650485436894,
-      "loc": 499
+      "line_percent": 96.23,
+      "loc": 545
     },
     "client/src/paste.rs": {
       "line_percent": 96.29629629629629,
@@ -94,7 +98,7 @@
     },
     "common/src/hid.rs": {
       "line_percent": 100.0,
-      "loc": 80
+      "loc": 134
     },
     "common/src/lib.rs": {
       "line_percent": 100.0,
@@ -133,8 +137,8 @@
       "loc": 508
     },
     "server/src/paste.rs": {
-      "line_percent": 96.73913043478261,
-      "loc": 204
+      "line_percent": 97.08,
+      "loc": 205
     },
     "server/src/runtime_support.rs": {
       "line_percent": 96.42857142857143,

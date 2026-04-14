@@ -8,7 +8,7 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
-use lesavka_common::hid::char_to_usage;
+use lesavka_common::hid::{append_char_reports, char_to_usage};
 use lesavka_common::lesavka::PasteRequest;
 use lesavka_common::paste::decode_shared_key;
 
@@ -60,12 +60,13 @@ pub async fn type_text(kb: &Mutex<File>, text: &str) -> Result<()> {
 
     let mut kb = kb.lock().await;
     for c in text.chars().take(max) {
-        if let Some((usage, mods)) = char_to_usage(c) {
-            let report = [mods, 0, usage, 0, 0, 0, 0, 0];
-            kb.write_all(&report).await?;
-            kb.write_all(&[0u8; 8]).await?;
-            if delay_ms > 0 {
-                tokio::time::sleep(delay).await;
+        let mut reports = Vec::with_capacity(4);
+        if append_char_reports(&mut reports, c) {
+            for report in reports {
+                kb.write_all(&report).await?;
+                if delay_ms > 0 {
+                    tokio::time::sleep(delay).await;
+                }
             }
         }
     }
@@ -166,7 +167,7 @@ mod tests {
                 let mut bytes = Vec::new();
                 let mut file = File::open(&path).await.expect("reopen temp file");
                 file.read_to_end(&mut bytes).await.expect("read reports");
-                assert_eq!(bytes.len(), 48);
+                assert_eq!(bytes.len(), 96);
             });
         });
     }

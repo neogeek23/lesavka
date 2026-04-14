@@ -2,17 +2,21 @@ pub mod devices;
 pub mod diagnostics;
 pub mod state;
 
+mod clipboard;
 #[cfg(not(coverage))]
 mod preview;
 mod ui;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use anyhow::Result;
 use crate::app_support::DEFAULT_SERVER_ADDR;
 
 pub use diagnostics::{DiagnosticsLog, PerformanceSample, SnapshotReport, quality_probe_command};
 pub use state::{DeviceSelection, InputRouting, LauncherState, ViewMode};
+
+pub const LAUNCHER_FOCUS_SIGNAL_ENV: &str = "LESAVKA_LAUNCHER_FOCUS_SIGNAL";
+pub const DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH: &str = "/tmp/lesavka-launcher-focus.signal";
 
 pub fn maybe_run_launcher(args: &[String]) -> Result<bool> {
     if should_run_launcher(args) {
@@ -51,6 +55,12 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         envs.insert("LESAVKA_AUDIO_SINK".to_string(), speaker.clone());
     }
     envs
+}
+
+pub fn launcher_focus_signal_path() -> PathBuf {
+    std::env::var(LAUNCHER_FOCUS_SIGNAL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH))
 }
 
 fn resolve_server_addr(args: &[String]) -> String {
