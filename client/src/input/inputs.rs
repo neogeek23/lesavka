@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
 use std::collections::HashSet;
 use std::time::Instant;
+#[cfg(not(coverage))]
+use std::path::{Path, PathBuf};
 use tokio::{
     sync::broadcast::Sender,
     time::{Duration, interval},
@@ -35,6 +37,14 @@ pub struct InputAggregator {
     quick_toggle_down: bool,
     quick_toggle_debounce: Duration,
     last_quick_toggle_at: Option<Instant>,
+    #[cfg(not(coverage))]
+    routing_control_path: Option<PathBuf>,
+    #[cfg(not(coverage))]
+    routing_control_marker: u128,
+    #[cfg(not(coverage))]
+    routing_state_path: Option<PathBuf>,
+    #[cfg(not(coverage))]
+    published_remote_capture: Option<bool>,
 }
 
 impl InputAggregator {
@@ -55,6 +65,10 @@ impl InputAggregator {
         capture_remote_boot: bool,
     ) -> Self {
         let quick_toggle_key = quick_toggle_key_from_env();
+        #[cfg(not(coverage))]
+        let routing_control_path = launcher_routing_path_from_env("LESAVKA_LAUNCHER_INPUT_CONTROL");
+        #[cfg(not(coverage))]
+        let routing_state_path = launcher_routing_path_from_env("LESAVKA_LAUNCHER_INPUT_STATE");
         Self {
             kbd_tx,
             mou_tx,
@@ -72,6 +86,17 @@ impl InputAggregator {
             quick_toggle_down: false,
             quick_toggle_debounce: quick_toggle_debounce_from_env(),
             last_quick_toggle_at: None,
+            #[cfg(not(coverage))]
+            routing_control_marker: routing_control_path
+                .as_deref()
+                .map(path_marker)
+                .unwrap_or_default(),
+            #[cfg(not(coverage))]
+            routing_control_path,
+            #[cfg(not(coverage))]
+            routing_state_path,
+            #[cfg(not(coverage))]
+            published_remote_capture: None,
         }
     }
 
@@ -267,12 +292,14 @@ impl InputAggregator {
         // Example approach: poll each aggregator in a simple loop
         let mut tick = interval(Duration::from_millis(10));
         let mut current = Layout::SideBySide;
+        self.publish_routing_state_if_changed();
         loop {
             let mut want_kill = false;
             for kbd in &mut self.keyboards {
                 kbd.process_events();
                 want_kill |= kbd.magic_kill();
             }
+            self.poll_launcher_routing_request();
             let quick_toggle_now = self.quick_toggle_active();
             self.observe_quick_toggle(quick_toggle_now);
             let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
@@ -328,6 +355,7 @@ impl InputAggregator {
                     if !self.pending_kill {
                         focus_launcher_on_local_if_enabled();
                     }
+                    self.publish_routing_state_if_changed();
                     if self.pending_kill {
                         return Ok(());
                     }
@@ -355,30 +383,40 @@ impl InputAggregator {
             tracing::info!("🧙  magic chord - freeing devices 🪄 EXPELLIARMUS!!! 🔓🕊️");
         }
         if self.released {
-            for k in &mut self.keyboards {
-                k.reset_state();
-                k.set_send(true);
-                k.set_grab(true);
-            }
-            for m in &mut self.mice {
-                m.reset_state();
-                m.set_send(true);
-                m.set_grab(true);
-            }
-            self.released = false;
-            self.pending_release = false;
+            self.enable_remote_capture();
+            #[cfg(not(coverage))]
+            self.publish_routing_state_if_changed();
         } else {
-            for k in &mut self.keyboards {
-                k.send_empty_report();
-                k.set_send(false);
-            }
-            for m in &mut self.mice {
-                m.reset_state();
-                m.set_send(false);
-            }
-            self.pending_release = true;
-            self.capture_pending_keys();
+            self.begin_local_release();
         }
+    }
+
+    fn enable_remote_capture(&mut self) {
+        for k in &mut self.keyboards {
+            k.reset_state();
+            k.set_send(true);
+            k.set_grab(true);
+        }
+        for m in &mut self.mice {
+            m.reset_state();
+            m.set_send(true);
+            m.set_grab(true);
+        }
+        self.released = false;
+        self.pending_release = false;
+    }
+
+    fn begin_local_release(&mut self) {
+        for k in &mut self.keyboards {
+            k.send_empty_report();
+            k.set_send(false);
+        }
+        for m in &mut self.mice {
+            m.reset_state();
+            m.set_send(false);
+        }
+        self.pending_release = true;
+        self.capture_pending_keys();
     }
 
     fn capture_pending_keys(&mut self) {
@@ -413,6 +451,47 @@ impl InputAggregator {
             }
         }
         self.quick_toggle_down = quick_toggle_now;
+    }
+
+    #[cfg(not(coverage))]
+    fn poll_launcher_routing_request(&mut self) {
+        let Some(path) = self.routing_control_path.as_deref() else {
+            return;
+        };
+        let marker = path_marker(path);
+        if marker <= self.routing_control_marker {
+            return;
+        }
+        self.routing_control_marker = marker;
+        let Some(remote_capture) = read_launcher_routing_request(path) else {
+            return;
+        };
+        if self.pending_release || self.pending_kill || remote_capture == !self.released {
+            return;
+        }
+        if remote_capture {
+            info!("🎛️ launcher requested remote input capture");
+            self.enable_remote_capture();
+            self.publish_routing_state_if_changed();
+        } else {
+            info!("🎛️ launcher requested local input capture");
+            self.begin_local_release();
+        }
+    }
+
+    #[cfg(not(coverage))]
+    fn publish_routing_state_if_changed(&mut self) {
+        let remote_capture = !self.released;
+        if self.published_remote_capture == Some(remote_capture) {
+            return;
+        }
+        if let Some(path) = self.routing_state_path.as_deref() {
+            let _ = std::fs::write(
+                path,
+                if remote_capture { "remote\n" } else { "local\n" },
+            );
+        }
+        self.published_remote_capture = Some(remote_capture);
     }
 }
 
@@ -559,4 +638,32 @@ fn focus_launcher_on_local_if_enabled() {
     let _ = std::process::Command::new("wmctrl")
         .args(["-a", &title])
         .status();
+}
+
+#[cfg(not(coverage))]
+fn launcher_routing_path_from_env(key: &str) -> Option<PathBuf> {
+    std::env::var(key)
+        .ok()
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+#[cfg(not(coverage))]
+fn read_launcher_routing_request(path: &Path) -> Option<bool> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "remote" => Some(true),
+        "local" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(not(coverage))]
+fn path_marker(path: &Path) -> u128 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default()
 }

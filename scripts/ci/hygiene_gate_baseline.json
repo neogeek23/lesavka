@@ -22,8 +22,8 @@
     },
     "client/src/input/inputs.rs": {
       "clippy_warnings": 42,
-      "doc_debt": 11,
-      "loc": 562
+      "doc_debt": 16,
+      "loc": 669
     },
     "client/src/input/keyboard.rs": {
       "clippy_warnings": 24,
@@ -71,19 +71,19 @@
       "loc": 182
     },
     "client/src/launcher/preview.rs": {
-      "clippy_warnings": 22,
-      "doc_debt": 9,
-      "loc": 291
+      "clippy_warnings": 20,
+      "doc_debt": 6,
+      "loc": 293
     },
     "client/src/launcher/state.rs": {
-      "clippy_warnings": 8,
-      "doc_debt": 9,
-      "loc": 234
+      "clippy_warnings": 14,
+      "doc_debt": 13,
+      "loc": 306
     },
     "client/src/launcher/ui.rs": {
-      "clippy_warnings": 8,
-      "doc_debt": 8,
-      "loc": 838
+      "clippy_warnings": 18,
+      "doc_debt": 15,
+      "loc": 996
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,

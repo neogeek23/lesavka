@@ -32,6 +32,21 @@ impl ViewMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DisplaySurface {
+    Preview,
+    Window,
+}
+
+impl DisplaySurface {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Window => "window",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeviceSelection {
     pub camera: Option<String>,
@@ -43,6 +58,7 @@ pub struct DeviceSelection {
 pub struct LauncherState {
     pub routing: InputRouting,
     pub view_mode: ViewMode,
+    pub displays: [DisplaySurface; 2],
     pub devices: DeviceSelection,
     pub remote_active: bool,
     pub notes: Vec<String>,
@@ -53,6 +69,7 @@ impl Default for LauncherState {
         Self {
             routing: InputRouting::Remote,
             view_mode: ViewMode::Unified,
+            displays: [DisplaySurface::Preview, DisplaySurface::Preview],
             devices: DeviceSelection::default(),
             remote_active: false,
             notes: Vec::new(),
@@ -71,6 +88,39 @@ impl LauncherState {
 
     pub fn set_view_mode(&mut self, view_mode: ViewMode) {
         self.view_mode = view_mode;
+        self.displays = match view_mode {
+            ViewMode::Unified => [DisplaySurface::Preview, DisplaySurface::Preview],
+            ViewMode::Breakout => [DisplaySurface::Window, DisplaySurface::Window],
+        };
+    }
+
+    pub fn display_surface(&self, monitor_id: usize) -> DisplaySurface {
+        self.displays
+            .get(monitor_id)
+            .copied()
+            .unwrap_or(DisplaySurface::Preview)
+    }
+
+    pub fn set_display_surface(&mut self, monitor_id: usize, surface: DisplaySurface) {
+        if let Some(slot) = self.displays.get_mut(monitor_id) {
+            *slot = surface;
+            self.view_mode = if self
+                .displays
+                .iter()
+                .any(|display| matches!(display, DisplaySurface::Window))
+            {
+                ViewMode::Breakout
+            } else {
+                ViewMode::Unified
+            };
+        }
+    }
+
+    pub fn breakout_count(&self) -> usize {
+        self.displays
+            .iter()
+            .filter(|surface| matches!(surface, DisplaySurface::Window))
+            .count()
     }
 
     pub fn select_camera(&mut self, camera: Option<String>) {
@@ -119,7 +169,7 @@ impl LauncherState {
 
     pub fn status_line(&self) -> String {
         format!(
-            "mode={} view={} active={} camera={} mic={} speaker={}",
+            "mode={} view={} active={} d1={} d2={} camera={} mic={} speaker={}",
             match self.routing {
                 InputRouting::Local => "local",
                 InputRouting::Remote => "remote",
@@ -129,6 +179,8 @@ impl LauncherState {
                 ViewMode::Breakout => "breakout",
             },
             self.remote_active,
+            self.displays[0].label(),
+            self.displays[1].label(),
             self.devices.camera.as_deref().unwrap_or("auto"),
             self.devices.microphone.as_deref().unwrap_or("auto"),
             self.devices.speaker.as_deref().unwrap_or("auto"),
@@ -164,10 +216,28 @@ mod tests {
         let state = LauncherState::new();
         assert_eq!(state.routing, InputRouting::Remote);
         assert_eq!(state.view_mode, ViewMode::Unified);
+        assert_eq!(state.display_surface(0), DisplaySurface::Preview);
+        assert_eq!(state.display_surface(1), DisplaySurface::Preview);
         assert!(!state.remote_active);
         assert!(state.devices.camera.is_none());
         assert!(state.devices.microphone.is_none());
         assert!(state.devices.speaker.is_none());
+    }
+
+    #[test]
+    fn display_surface_updates_global_view_summary() {
+        let mut state = LauncherState::new();
+        state.set_display_surface(1, DisplaySurface::Window);
+        assert_eq!(state.view_mode, ViewMode::Breakout);
+        assert_eq!(state.breakout_count(), 1);
+
+        state.set_display_surface(1, DisplaySurface::Preview);
+        assert_eq!(state.view_mode, ViewMode::Unified);
+        assert_eq!(state.breakout_count(), 0);
+
+        state.set_view_mode(ViewMode::Breakout);
+        assert_eq!(state.display_surface(0), DisplaySurface::Window);
+        assert_eq!(state.display_surface(1), DisplaySurface::Window);
     }
 
     #[test]
@@ -227,6 +297,8 @@ mod tests {
         assert!(status.contains("mode=local"));
         assert!(status.contains("view=unified"));
         assert!(status.contains("active=true"));
+        assert!(status.contains("d1=preview"));
+        assert!(status.contains("d2=preview"));
         assert!(status.contains("camera=/dev/video0"));
         assert!(status.contains("mic=alsa_input.usb"));
         assert!(status.contains("speaker=alsa_output.usb"));
