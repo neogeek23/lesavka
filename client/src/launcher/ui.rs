@@ -15,13 +15,12 @@ use {
         open_popout_window, path_marker, read_input_routing_state, reap_exited_child,
         refresh_launcher_ui, refresh_test_buttons, routing_name, selected_combo_value,
         selected_server_addr, selected_toggle_key, spawn_client_process, stop_child_process,
-        update_test_action_result, write_input_routing_request,
+        update_test_action_result, write_input_routing_request, RelayChild,
     },
     gtk::glib,
     gtk::prelude::*,
     lesavka_common::lesavka::CapturePowerCommand,
     std::cell::{Cell, RefCell},
-    std::process::Child,
     std::rc::Rc,
     std::time::Duration,
 };
@@ -64,7 +63,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
     let catalog = Rc::new(DeviceCatalog::discover());
     let state = Rc::new(RefCell::new(LauncherState::new()));
     state.borrow_mut().apply_catalog_defaults(&catalog);
-    let child_proc = Rc::new(RefCell::new(None::<Child>));
+    let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
     let tests = Rc::new(RefCell::new(DeviceTestController::new()));
     let server_addr = Rc::new(server_addr);
     let focus_signal_path = Rc::new(launcher_focus_signal_path());

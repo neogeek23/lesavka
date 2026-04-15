@@ -103,7 +103,7 @@
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 10,
       "doc_debt": 20,
-      "loc": 661
+      "loc": 670
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,

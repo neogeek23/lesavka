@@ -1,9 +1,9 @@
 use anyhow::Result;
+use gtk::gio;
 use gtk::{glib, prelude::*};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
-    process::{Child, Command},
     rc::Rc,
 };
 
@@ -21,6 +21,8 @@ pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
 pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
 pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.control";
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
+
+pub type RelayChild = gio::Subprocess;
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
@@ -146,7 +148,7 @@ pub fn open_popout_window(
     app: &gtk::Application,
     preview: &LauncherPreview,
     state: &Rc<RefCell<LauncherState>>,
-    child_proc: &Rc<RefCell<Option<Child>>>,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
     popouts: &Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>,
     widgets: &LauncherWidgets,
     monitor_id: usize,
@@ -243,7 +245,7 @@ pub fn open_popout_window(
 
 pub fn dock_display_to_preview(
     state: &Rc<RefCell<LauncherState>>,
-    child_proc: &Rc<RefCell<Option<Child>>>,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
     popouts: &Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>,
     widgets: &LauncherWidgets,
     monitor_id: usize,
@@ -561,42 +563,49 @@ pub fn spawn_client_process(
     input_toggle_key: &str,
     input_control_path: &Path,
     input_state_path: &Path,
-) -> Result<Child> {
+) -> Result<RelayChild> {
     let exe = std::env::current_exe()?;
-    let mut command = Command::new(exe);
-    command.env("LESAVKA_LAUNCHER_CHILD", "1");
-    command.env("LESAVKA_SERVER_ADDR", server_addr);
-    command.env("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key);
-    command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher");
-    command.env("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1");
-    command.env(LAUNCHER_FOCUS_SIGNAL_ENV, launcher_focus_signal_path());
-    command.env(INPUT_CONTROL_ENV, input_control_path);
-    command.env(INPUT_STATE_ENV, input_state_path);
-    command.env("LESAVKA_DISABLE_VIDEO_RENDER", "1");
-    command.env("LESAVKA_CLIPBOARD_PASTE", "0");
+    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
+    launcher.setenv("LESAVKA_LAUNCHER_CHILD", "1", true);
+    launcher.setenv("LESAVKA_SERVER_ADDR", server_addr, true);
+    launcher.setenv("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key, true);
+    launcher.setenv("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher", true);
+    launcher.setenv("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1", true);
+    launcher.setenv(
+        LAUNCHER_FOCUS_SIGNAL_ENV,
+        launcher_focus_signal_path(),
+        true,
+    );
+    launcher.setenv(INPUT_CONTROL_ENV, input_control_path, true);
+    launcher.setenv(INPUT_STATE_ENV, input_state_path, true);
+    launcher.setenv("LESAVKA_DISABLE_VIDEO_RENDER", "1", true);
+    launcher.setenv("LESAVKA_CLIPBOARD_PASTE", "0", true);
     for (key, value) in runtime_env_vars(state) {
-        command.env(key, value);
+        launcher.setenv(key, value, true);
     }
-    Ok(command.spawn()?)
+    let argv = [exe.as_os_str(), std::ffi::OsStr::new("--no-launcher")];
+    Ok(launcher.spawn(&argv)?)
 }
 
-pub fn stop_child_process(child_proc: &Rc<RefCell<Option<Child>>>) {
-    if let Some(mut child) = child_proc.borrow_mut().take() {
-        let _ = child.kill();
-        let _ = child.wait();
+pub fn stop_child_process(child_proc: &Rc<RefCell<Option<RelayChild>>>) {
+    if let Some(child) = child_proc.borrow_mut().take()
+        && !child.has_exited()
+    {
+        child.force_exit();
     }
 }
 
-pub fn reap_exited_child(child_proc: &Rc<RefCell<Option<Child>>>) -> bool {
+pub fn reap_exited_child(child_proc: &Rc<RefCell<Option<RelayChild>>>) -> bool {
     let mut slot = child_proc.borrow_mut();
     match slot.as_mut() {
-        Some(child) => match child.try_wait() {
-            Ok(Some(_)) => {
+        Some(child) => {
+            if child.has_exited() {
                 *slot = None;
                 false
+            } else {
+                true
             }
-            Ok(None) | Err(_) => true,
-        },
+        }
         None => false,
     }
 }

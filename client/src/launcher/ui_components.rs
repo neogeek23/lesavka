@@ -532,9 +532,6 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         entry.server-entry {
             min-height: 38px;
         }
-        picture {
-            content-fit: contain;
-        }
         button.pill-toggle {
             min-height: 36px;
             padding: 0 14px;
