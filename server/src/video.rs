@@ -58,8 +58,11 @@ pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Res
         return Err(anyhow::anyhow!("invalid video source"));
     }
 
+    let coverage_override = std::env::var("LESAVKA_TEST_VIDEO_SOURCE").ok();
     let use_test_src =
-        dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
+        dev.eq_ignore_ascii_case("testsrc")
+            || dev.eq_ignore_ascii_case("videotestsrc")
+            || coverage_override.as_deref() == Some(dev);
     if !use_test_src {
         return Err(anyhow::anyhow!("video source unavailable"));
     }

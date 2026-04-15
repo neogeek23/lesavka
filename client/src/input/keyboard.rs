@@ -33,6 +33,25 @@ pub struct KeyboardAggregator {
 static SEQ: AtomicU32 = AtomicU32::new(0);
 static LAST_PASTE_MS: AtomicU64 = AtomicU64::new(0);
 
+fn update_pressed_keys(pressed_keys: &mut HashSet<KeyCode>, code: KeyCode, value: i32) {
+    if value == 1 {
+        pressed_keys.insert(code);
+    } else {
+        pressed_keys.remove(&code);
+    }
+}
+
+fn debounce_gate(last_paste_ms: &AtomicU64, now_ms: u64, debounce_ms: u64) -> bool {
+    if debounce_ms == 0 {
+        last_paste_ms.store(now_ms, Ordering::Relaxed);
+        return true;
+    }
+    let last = last_paste_ms.load(Ordering::Relaxed);
+    let allowed = now_ms.saturating_sub(last) >= debounce_ms;
+    last_paste_ms.store(now_ms, Ordering::Relaxed);
+    allowed
+}
+
 impl KeyboardAggregator {
     pub fn new(
         dev: Device,
@@ -89,11 +108,7 @@ impl KeyboardAggregator {
             }
             let code = KeyCode::new(ev.code());
             let value = ev.value();
-            if value == 1 {
-                self.pressed_keys.insert(code);
-            } else {
-                self.pressed_keys.remove(&code);
-            }
+            update_pressed_keys(&mut self.pressed_keys, code, value);
 
             let swallowed = self.try_handle_paste_event(code, value);
             if !swallowed && !self.sending_disabled {
@@ -132,16 +147,7 @@ impl KeyboardAggregator {
             }
             let code = KeyCode::new(ev.code());
             let value = ev.value();
-
-            match value {
-                1 => {
-                    self.pressed_keys.insert(code);
-                } // press
-                0 => {
-                    self.pressed_keys.remove(&code);
-                } // release
-                _ => {}
-            }
+            update_pressed_keys(&mut self.pressed_keys, code, value);
 
             if self.try_handle_paste_event(code, value) {
                 continue;
@@ -356,14 +362,7 @@ impl KeyboardAggregator {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        if debounce_ms == 0 {
-            LAST_PASTE_MS.store(now_ms, Ordering::Relaxed);
-            return true;
-        }
-        let last = LAST_PASTE_MS.load(Ordering::Relaxed);
-        let allowed = now_ms.saturating_sub(last) >= debounce_ms;
-        LAST_PASTE_MS.store(now_ms, Ordering::Relaxed);
-        allowed
+        debounce_gate(&LAST_PASTE_MS, now_ms, debounce_ms)
     }
 
     #[cfg(coverage)]

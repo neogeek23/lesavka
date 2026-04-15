@@ -67,6 +67,33 @@ fn activate_tracks_latest_generation_across_repeated_failures() {
 }
 
 #[test]
+#[cfg(coverage)]
+fn activate_non_uvc_returns_internal_error_in_coverage_harness() {
+    let runtime = CameraRuntime::new();
+    let cfg = CameraConfig {
+        output: CameraOutput::Hdmi,
+        codec: CameraCodec::H264,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        hdmi: Some(HdmiConnector {
+            name: String::from("HDMI-A-1"),
+            id: Some(1),
+        }),
+    };
+
+    let rt = Runtime::new().expect("runtime");
+    let result = rt.block_on(runtime.activate(&cfg));
+    match result {
+        Ok(_) => panic!("coverage harness should not create a real relay"),
+        Err(err) => assert_eq!(err.code(), Code::Internal),
+    }
+
+    assert!(runtime.is_active(1));
+    assert!(!runtime.is_active(2));
+}
+
+#[test]
 fn camera_cfg_eq_handles_none_and_hdmi_connector_edges() {
     let uvc_a = CameraConfig {
         output: CameraOutput::Uvc,

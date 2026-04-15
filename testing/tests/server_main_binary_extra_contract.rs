@@ -10,7 +10,9 @@
 mod server_main_binary_extra {
     include!(env!("LESAVKA_SERVER_MAIN_SRC"));
 
+    use futures_util::stream;
     use lesavka_common::lesavka::relay_client::RelayClient;
+    use std::path::Path;
     use serial_test::serial;
     use temp_env::with_var;
     use tempfile::tempdir;
@@ -26,6 +28,32 @@ mod server_main_binary_extra {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
         panic!("failed to connect to local tonic server");
+    }
+
+    fn write_file(path: &Path, content: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent");
+        }
+        std::fs::write(path, content).expect("write file");
+    }
+
+    fn with_fake_gadget_roots(sys_root: &Path, cfg_root: &Path, f: impl FnOnce()) {
+        let sys_root = sys_root.to_string_lossy().to_string();
+        let cfg_root = cfg_root.to_string_lossy().to_string();
+        with_var("LESAVKA_GADGET_SYSFS_ROOT", Some(sys_root), || {
+            with_var("LESAVKA_GADGET_CONFIGFS_ROOT", Some(cfg_root), f);
+        });
+    }
+
+    fn build_fake_gadget_tree(base: &Path, ctrl: &str, gadget_name: &str, state: &str) {
+        write_file(
+            &base.join(format!("sys/class/udc/{ctrl}/state")),
+            &format!("{state}\n"),
+        );
+        write_file(
+            &base.join(format!("cfg/{gadget_name}/UDC")),
+            &format!("{ctrl}\n"),
+        );
     }
 
     fn build_handler_for_tests_with_modes(
@@ -390,6 +418,81 @@ mod server_main_binary_extra {
             }
 
             server.abort();
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn reset_usb_succeeds_with_fake_cycle_and_override_hid_paths() {
+        let dir = tempdir().expect("tempdir");
+        let hid_dir = dir.path().join("hid");
+        std::fs::create_dir_all(&hid_dir).expect("create hid dir");
+        std::fs::write(hid_dir.join("hidg0"), "").expect("create hidg0");
+        std::fs::write(hid_dir.join("hidg1"), "").expect("create hidg1");
+        build_fake_gadget_tree(dir.path(), "fake-ctrl.usb", "lesavka", "configured");
+
+        with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(hid_dir.to_string_lossy().to_string()),
+                || {
+                    let kb = tokio::fs::File::from_std(
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(hid_dir.join("hidg0"))
+                            .expect("open hidg0"),
+                    );
+                    let ms = tokio::fs::File::from_std(
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(hid_dir.join("hidg1"))
+                            .expect("open hidg1"),
+                    );
+                    let handler = Handler {
+                        kb: std::sync::Arc::new(tokio::sync::Mutex::new(kb)),
+                        ms: std::sync::Arc::new(tokio::sync::Mutex::new(ms)),
+                        gadget: UsbGadget::new("lesavka"),
+                        did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                        camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+                        capture_power: CapturePowerManager::new(),
+                    };
+                    let rt = tokio::runtime::Runtime::new().expect("runtime");
+                    let reply = rt
+                        .block_on(async { handler.reset_usb(tonic::Request::new(Empty {})).await })
+                        .expect("reset usb should succeed on fake gadget tree")
+                        .into_inner();
+                    assert!(reply.ok);
+                },
+            );
+        });
+    }
+
+    #[test]
+    fn guarded_video_stream_forwards_inner_packets() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        rt.block_on(async {
+            let lease = CapturePowerManager::new().acquire().await;
+            let packet = VideoPacket {
+                id: 2,
+                pts: 42,
+                data: vec![9, 8, 7],
+            };
+            let mut guarded = GuardedVideoStream {
+                inner: stream::iter(vec![Ok(packet.clone())]),
+                _lease: lease,
+            };
+
+            let observed = guarded
+                .next()
+                .await
+                .expect("guarded stream item")
+                .expect("packet");
+            assert_eq!(observed.id, packet.id);
+            assert_eq!(observed.pts, packet.pts);
+            assert_eq!(observed.data, packet.data);
+            assert!(guarded.next().await.is_none());
         });
     }
 }

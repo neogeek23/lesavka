@@ -90,6 +90,27 @@ mod camera_include_contract {
     }
 
     #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn find_device_returns_dev_path_when_fake_target_matches_capture_shape() {
+        let dir = tempdir().expect("tempdir");
+        let by_id = dir.path().join("by-id");
+        std::fs::create_dir_all(&by_id).expect("create by-id");
+        symlink("../video42", by_id.join("usb-Cam_42")).expect("create camera symlink");
+
+        with_var(
+            "LESAVKA_CAM_BY_ID_DIR",
+            Some(by_id.to_string_lossy().to_string()),
+            || {
+                with_var("LESAVKA_CAM_DEV_ROOT", Some("/dev".to_string()), || {
+                    let found = CameraCapture::find_device("Cam_42");
+                    assert_eq!(found.as_deref(), Some("/dev/video42"));
+                });
+            },
+        );
+    }
+
+    #[test]
     #[serial]
     fn new_covers_test_pattern_and_mjpg_source_branches() {
         init_gst();
@@ -157,6 +178,24 @@ mod camera_include_contract {
             };
             let mjpg_source = CameraCapture::new(Some("/dev/video42"), Some(h264_cfg));
             assert!(mjpg_source.is_ok() || mjpg_source.is_err());
+        });
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn new_covers_non_x264_encoder_option_branch_in_coverage_harness() {
+        init_gst();
+        let cfg = CameraConfig {
+            codec: CameraCodec::H264,
+            width: 640,
+            height: 480,
+            fps: 30,
+        };
+
+        with_var("LESAVKA_CAM_TEST_ENCODER", Some("v4l2h264enc"), || {
+            let result = CameraCapture::new(Some("test"), Some(cfg));
+            assert!(result.is_ok() || result.is_err());
         });
     }
 

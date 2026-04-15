@@ -1,249 +1,274 @@
 {
   "files": {
     "client/src/app.rs": {
+      "loc": 546,
       "clippy_warnings": 42,
-      "doc_debt": 10,
-      "loc": 548
+      "doc_debt": 10
     },
     "client/src/app_support.rs": {
+      "loc": 128,
       "clippy_warnings": 0,
-      "doc_debt": 3,
-      "loc": 129
+      "doc_debt": 3
     },
     "client/src/handshake.rs": {
+      "loc": 194,
       "clippy_warnings": 0,
-      "doc_debt": 3,
-      "loc": 194
+      "doc_debt": 3
     },
     "client/src/input/camera.rs": {
+      "loc": 372,
       "clippy_warnings": 38,
-      "doc_debt": 6,
-      "loc": 368
+      "doc_debt": 7
     },
     "client/src/input/inputs.rs": {
+      "loc": 673,
       "clippy_warnings": 42,
-      "doc_debt": 16,
-      "loc": 669
+      "doc_debt": 16
     },
     "client/src/input/keyboard.rs": {
+      "loc": 580,
       "clippy_warnings": 24,
-      "doc_debt": 17,
-      "loc": 570
+      "doc_debt": 18
     },
     "client/src/input/keymap.rs": {
+      "loc": 196,
       "clippy_warnings": 8,
-      "doc_debt": 0,
-      "loc": 196
+      "doc_debt": 0
     },
     "client/src/input/microphone.rs": {
+      "loc": 166,
       "clippy_warnings": 17,
-      "doc_debt": 2,
-      "loc": 166
+      "doc_debt": 2
     },
     "client/src/input/mod.rs": {
+      "loc": 8,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 8
+      "doc_debt": 0
     },
     "client/src/input/mouse.rs": {
+      "loc": 317,
       "clippy_warnings": 40,
-      "doc_debt": 8,
-      "loc": 317
+      "doc_debt": 8
     },
     "client/src/launcher/clipboard.rs": {
+      "loc": 177,
       "clippy_warnings": 2,
-      "doc_debt": 1,
-      "loc": 176
+      "doc_debt": 1
+    },
+    "client/src/launcher/device_test.rs": {
+      "loc": 155,
+      "clippy_warnings": 8,
+      "doc_debt": 7
     },
     "client/src/launcher/devices.rs": {
+      "loc": 158,
       "clippy_warnings": 6,
-      "doc_debt": 3,
-      "loc": 154
+      "doc_debt": 3
     },
     "client/src/launcher/diagnostics.rs": {
+      "loc": 175,
       "clippy_warnings": 17,
-      "doc_debt": 3,
-      "loc": 172
+      "doc_debt": 3
     },
     "client/src/launcher/mod.rs": {
+      "loc": 195,
       "clippy_warnings": 6,
-      "doc_debt": 4,
-      "loc": 182
+      "doc_debt": 4
+    },
+    "client/src/launcher/power.rs": {
+      "loc": 61,
+      "clippy_warnings": 0,
+      "doc_debt": 0
     },
     "client/src/launcher/preview.rs": {
+      "loc": 293,
       "clippy_warnings": 20,
-      "doc_debt": 6,
-      "loc": 293
+      "doc_debt": 6
     },
     "client/src/launcher/state.rs": {
+      "loc": 360,
       "clippy_warnings": 14,
-      "doc_debt": 13,
-      "loc": 306
+      "doc_debt": 15
     },
     "client/src/launcher/ui.rs": {
-      "clippy_warnings": 18,
-      "doc_debt": 15,
-      "loc": 996
+      "loc": 574,
+      "clippy_warnings": 4,
+      "doc_debt": 1
+    },
+    "client/src/launcher/ui_components.rs": {
+      "loc": 531,
+      "clippy_warnings": 8,
+      "doc_debt": 4
+    },
+    "client/src/launcher/ui_runtime.rs": {
+      "loc": 439,
+      "clippy_warnings": 10,
+      "doc_debt": 18
     },
     "client/src/layout.rs": {
+      "loc": 78,
       "clippy_warnings": 6,
-      "doc_debt": 0,
-      "loc": 78
+      "doc_debt": 0
     },
     "client/src/lib.rs": {
+      "loc": 14,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 14
+      "doc_debt": 0
     },
     "client/src/main.rs": {
+      "loc": 96,
       "clippy_warnings": 2,
-      "doc_debt": 2,
-      "loc": 93
+      "doc_debt": 2
     },
     "client/src/output/audio.rs": {
-      "clippy_warnings": 43,
-      "doc_debt": 5,
-      "loc": 200
+      "loc": 195,
+      "clippy_warnings": 37,
+      "doc_debt": 5
     },
     "client/src/output/display.rs": {
+      "loc": 81,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 81
+      "doc_debt": 0
     },
     "client/src/output/layout.rs": {
+      "loc": 155,
       "clippy_warnings": 4,
-      "doc_debt": 2,
-      "loc": 155
+      "doc_debt": 2
     },
     "client/src/output/mod.rs": {
+      "loc": 6,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 6
+      "doc_debt": 0
     },
     "client/src/output/video.rs": {
+      "loc": 547,
       "clippy_warnings": 36,
-      "doc_debt": 4,
-      "loc": 545
+      "doc_debt": 4
     },
     "client/src/paste.rs": {
+      "loc": 46,
       "clippy_warnings": 2,
-      "doc_debt": 1,
-      "loc": 46
+      "doc_debt": 1
     },
     "common/src/bin/cli.rs": {
+      "loc": 3,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 3
+      "doc_debt": 0
     },
     "common/src/cli.rs": {
+      "loc": 22,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 22
+      "doc_debt": 0
     },
     "common/src/hid.rs": {
+      "loc": 134,
       "clippy_warnings": 0,
-      "doc_debt": 2,
-      "loc": 134
+      "doc_debt": 2
     },
     "common/src/lib.rs": {
+      "loc": 22,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 22
+      "doc_debt": 0
     },
     "common/src/paste.rs": {
+      "loc": 95,
       "clippy_warnings": 0,
-      "doc_debt": 2,
-      "loc": 95
+      "doc_debt": 2
     },
     "server/src/audio.rs": {
+      "loc": 386,
       "clippy_warnings": 37,
-      "doc_debt": 7,
-      "loc": 386
+      "doc_debt": 7
     },
     "server/src/bin/lesavka-uvc.real.inc": {
+      "loc": 0,
       "clippy_warnings": 31,
-      "doc_debt": 0,
-      "loc": 0
+      "doc_debt": 0
     },
     "server/src/bin/lesavka-uvc.rs": {
+      "loc": 710,
       "clippy_warnings": 0,
-      "doc_debt": 17,
-      "loc": 700
+      "doc_debt": 17
     },
     "server/src/camera.rs": {
+      "loc": 392,
       "clippy_warnings": 12,
-      "doc_debt": 11,
-      "loc": 392
+      "doc_debt": 11
     },
     "server/src/camera_runtime.rs": {
+      "loc": 200,
       "clippy_warnings": 10,
-      "doc_debt": 5,
-      "loc": 198
+      "doc_debt": 5
+    },
+    "server/src/capture_power.rs": {
+      "loc": 295,
+      "clippy_warnings": 8,
+      "doc_debt": 7
     },
     "server/src/gadget.rs": {
+      "loc": 327,
       "clippy_warnings": 30,
-      "doc_debt": 7,
-      "loc": 327
+      "doc_debt": 7
     },
     "server/src/handshake.rs": {
+      "loc": 40,
       "clippy_warnings": 2,
-      "doc_debt": 1,
-      "loc": 40
+      "doc_debt": 1
     },
     "server/src/lib.rs": {
+      "loc": 14,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 13
+      "doc_debt": 0
     },
     "server/src/main.rs": {
-      "clippy_warnings": 14,
-      "doc_debt": 15,
-      "loc": 508
+      "loc": 565,
+      "clippy_warnings": 10,
+      "doc_debt": 12
     },
     "server/src/paste.rs": {
+      "loc": 207,
       "clippy_warnings": 6,
-      "doc_debt": 3,
-      "loc": 205
+      "doc_debt": 3
     },
     "server/src/runtime_support.rs": {
+      "loc": 387,
       "clippy_warnings": 14,
-      "doc_debt": 8,
-      "loc": 387
+      "doc_debt": 8
     },
     "server/src/uvc_control/model.rs": {
+      "loc": 510,
       "clippy_warnings": 0,
-      "doc_debt": 11,
-      "loc": 510
+      "doc_debt": 11
     },
     "server/src/uvc_control/protocol.rs": {
+      "loc": 403,
       "clippy_warnings": 0,
-      "doc_debt": 11,
-      "loc": 403
+      "doc_debt": 11
     },
     "server/src/uvc_runtime.rs": {
+      "loc": 241,
       "clippy_warnings": 4,
-      "doc_debt": 5,
-      "loc": 236
+      "doc_debt": 5
     },
     "server/src/video.rs": {
+      "loc": 344,
       "clippy_warnings": 25,
-      "doc_debt": 2,
-      "loc": 339
+      "doc_debt": 2
     },
     "server/src/video_sinks.rs": {
+      "loc": 559,
       "clippy_warnings": 78,
-      "doc_debt": 11,
-      "loc": 559
+      "doc_debt": 11
     },
     "server/src/video_support.rs": {
+      "loc": 236,
       "clippy_warnings": 8,
-      "doc_debt": 6,
-      "loc": 236
+      "doc_debt": 6
     },
     "testing/src/lib.rs": {
+      "loc": 10,
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 10
+      "doc_debt": 0
     }
   }
 }

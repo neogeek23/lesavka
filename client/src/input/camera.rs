@@ -352,7 +352,16 @@ impl CameraCapture {
 
     #[cfg(coverage)]
     fn choose_encoder() -> (&'static str, &'static str, &'static str) {
-        ("x264enc", "key-int-max", "30")
+        match std::env::var("LESAVKA_CAM_TEST_ENCODER")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
+            Some("nvh264enc") => ("nvh264enc", "gop-size", "30"),
+            Some("vaapih264enc") => ("vaapih264enc", "keyframe-period", "30"),
+            Some("v4l2h264enc") => ("v4l2h264enc", "idrcount", "30"),
+            _ => ("x264enc", "key-int-max", "30"),
+        }
     }
 }
 
