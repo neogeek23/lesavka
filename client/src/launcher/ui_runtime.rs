@@ -52,7 +52,21 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .power_detail
         .set_text(&capture_power_detail(&state.capture_power));
+    widgets
+        .launch_plan_title
+        .set_text(&launch_plan_title(state, child_running));
+    widgets
+        .launch_plan_summary
+        .set_text(&launch_plan_summary(state));
+    widgets
+        .launch_plan_detail
+        .set_text(&launch_plan_detail(state, child_running));
 
+    widgets.start_button.set_label(if child_running {
+        "Relay Running"
+    } else {
+        "Start Relay"
+    });
     widgets.start_button.set_sensitive(!child_running);
     widgets.stop_button.set_sensitive(child_running);
     widgets.clipboard_button.set_sensitive(child_running);
@@ -71,6 +85,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets.power_off_button.set_sensitive(
         power_available && !matches!(state.capture_power.mode.as_str(), "forced-off"),
     );
+    sync_power_mode_button_styles(widgets, state.capture_power.mode.as_str());
 
     for monitor_id in 0..2 {
         refresh_display_pane(
@@ -81,27 +96,32 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
 }
 
 pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestController) {
-    widgets
-        .camera_test_button
-        .set_label(if tests.is_running(DeviceTestKind::Camera) {
-            "Stop Preview"
-        } else {
-            "Start Preview"
-        });
+    let camera_running = tests.is_running(DeviceTestKind::Camera);
+    let microphone_running = tests.is_running(DeviceTestKind::Microphone);
+    let speaker_running = tests.is_running(DeviceTestKind::Speaker);
+
+    widgets.camera_test_button.set_label(if camera_running {
+        "Stop Preview"
+    } else {
+        "Start Preview"
+    });
     widgets
         .microphone_test_button
-        .set_label(if tests.is_running(DeviceTestKind::Microphone) {
+        .set_label(if microphone_running {
             "Stop Monitor"
         } else {
             "Monitor Mic"
         });
-    widgets
-        .speaker_test_button
-        .set_label(if tests.is_running(DeviceTestKind::Speaker) {
-            "Stop Tone"
-        } else {
-            "Play Tone"
-        });
+    widgets.speaker_test_button.set_label(if speaker_running {
+        "Stop Tone"
+    } else {
+        "Play Tone"
+    });
+    widgets.local_test_detail.set_text(&local_test_detail(
+        camera_running,
+        microphone_running,
+        speaker_running,
+    ));
 }
 
 pub fn update_test_action_result(
@@ -140,7 +160,7 @@ pub fn open_popout_window(
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title(&format!(
+        .title(format!(
             "Lesavka {}",
             widgets.display_panes[monitor_id].title
         ))
@@ -310,6 +330,137 @@ pub fn capture_power_detail(power: &CapturePowerStatus) -> String {
     }
 }
 
+/// Highlights the currently active capture mode so it reads like a segmented control.
+fn sync_power_mode_button_styles(widgets: &LauncherWidgets, mode: &str) {
+    for button in [
+        &widgets.power_auto_button,
+        &widgets.power_on_button,
+        &widgets.power_off_button,
+    ] {
+        button.remove_css_class("pill-toggle-active");
+    }
+    match mode {
+        "forced-on" => widgets.power_on_button.add_css_class("pill-toggle-active"),
+        "forced-off" => widgets.power_off_button.add_css_class("pill-toggle-active"),
+        _ => widgets
+            .power_auto_button
+            .add_css_class("pill-toggle-active"),
+    }
+}
+
+/// Summarizes the current staging state as a short operator-facing heading.
+fn launch_plan_title(state: &LauncherState, child_running: bool) -> String {
+    if child_running || state.remote_active {
+        return match state.capture_power.mode.as_str() {
+            "forced-off" => "Relay live, but capture is intentionally dark.".to_string(),
+            "forced-on" => "Relay live with capture held awake.".to_string(),
+            _ => "Relay live with automatic capture management.".to_string(),
+        };
+    }
+
+    match state.capture_power.mode.as_str() {
+        "forced-off" => "Staging mode is holding capture off.".to_string(),
+        "forced-on" => "Capture is pre-warmed for staging.".to_string(),
+        _ => "Stage locally, then start the relay.".to_string(),
+    }
+}
+
+/// Shows the exact devices the next relay launch will inherit.
+fn launch_plan_summary(state: &LauncherState) -> String {
+    format!(
+        "Camera: {}\nMicrophone: {}\nSpeaker: {}",
+        selected_device_label(state.devices.camera.as_deref()),
+        selected_device_label(state.devices.microphone.as_deref()),
+        selected_device_label(state.devices.speaker.as_deref())
+    )
+}
+
+/// Explains the consequence of the current capture and session state.
+fn launch_plan_detail(state: &LauncherState, child_running: bool) -> String {
+    if child_running || state.remote_active {
+        return match state.capture_power.mode.as_str() {
+            "forced-off" => format!(
+                "Inputs are routed to {}. Return capture to Auto or Force On when you want the remote eyes and session video to wake up.",
+                capitalize(routing_name(state.routing))
+            ),
+            "forced-on" => format!(
+                "Inputs are routed to {}. The relay host is keeping the capture feeds up even without preview demand.",
+                capitalize(routing_name(state.routing))
+            ),
+            _ => format!(
+                "Inputs are routed to {}. Live eye previews and session demand will wake capture automatically as needed.",
+                capitalize(routing_name(state.routing))
+            ),
+        };
+    }
+
+    if !state.capture_power.available {
+        return format!(
+            "Capture power status from {} is unavailable right now. You can still stage devices locally before you try the relay host again.",
+            state.capture_power.unit
+        );
+    }
+
+    match state.capture_power.mode.as_str() {
+        "forced-off" => {
+            "Remote eye previews and the next relay session will stay dark until you return to Auto or Force On."
+                .to_string()
+        }
+        "forced-on" => {
+            "The relay host is already holding capture awake, which is useful for preflight framing checks before the session starts."
+                .to_string()
+        }
+        _ => {
+            "Automatic capture mode wakes the remote feeds only while eye previews or the live relay session actually need them."
+                .to_string()
+        }
+    }
+}
+
+/// Reports which local staging checks are active right now.
+fn local_test_detail(
+    camera_running: bool,
+    microphone_running: bool,
+    speaker_running: bool,
+) -> String {
+    let mut active = Vec::new();
+    if camera_running {
+        active.push("camera preview");
+    }
+    if microphone_running {
+        active.push("mic monitor");
+    }
+    if speaker_running {
+        active.push("speaker tone");
+    }
+
+    if active.is_empty() {
+        "Local checks are idle. Use Start Preview, Monitor Mic, or Play Tone before you launch."
+            .to_string()
+    } else {
+        format!(
+            "Local checks running: {}. Stop them whenever staging is complete.",
+            active.join(", ")
+        )
+    }
+}
+
+/// Formats a selected device for the launch-plan summary.
+fn selected_device_label(value: Option<&str>) -> String {
+    value
+        .map(compact_device_name)
+        .unwrap_or_else(|| "auto".to_string())
+}
+
+/// Prefer the basename for `/dev/...` entries while keeping Pulse names intact.
+fn compact_device_name(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return "auto".to_string();
+    }
+    trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+}
+
 pub fn capitalize(value: &str) -> String {
     let mut chars = value.chars();
     match chars.next() {
@@ -453,5 +604,57 @@ pub fn next_input_routing(routing: InputRouting) -> InputRouting {
     match routing {
         InputRouting::Remote => InputRouting::Local,
         InputRouting::Local => InputRouting::Remote,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_plan_summary_compacts_selected_devices() {
+        let mut state = LauncherState::new();
+        state.select_camera(Some(
+            "/dev/v4l/by-id/usb-Logitech_C920-video-index0".to_string(),
+        ));
+        state.select_microphone(Some("alsa_input.usb-focusrite".to_string()));
+        state.select_speaker(Some("alsa_output.studio".to_string()));
+
+        let summary = launch_plan_summary(&state);
+        assert!(summary.contains("usb-Logitech_C920-video-index0"));
+        assert!(summary.contains("alsa_input.usb-focusrite"));
+        assert!(summary.contains("alsa_output.studio"));
+        assert!(!summary.contains("/dev/v4l/by-id/"));
+    }
+
+    #[test]
+    fn launch_plan_detail_calls_out_forced_off_sessions() {
+        let mut state = LauncherState::new();
+        state.set_capture_power(CapturePowerStatus {
+            available: true,
+            enabled: false,
+            unit: "relay.service".to_string(),
+            detail: "inactive/dead".to_string(),
+            active_leases: 0,
+            mode: "forced-off".to_string(),
+        });
+        state.start_remote();
+
+        let detail = launch_plan_detail(&state, true);
+        assert!(detail.contains("Return capture to Auto or Force On"));
+    }
+
+    #[test]
+    fn local_test_detail_mentions_idle_and_running_modes() {
+        assert!(local_test_detail(false, false, false).contains("idle"));
+        let running = local_test_detail(true, true, false);
+        assert!(running.contains("camera preview"));
+        assert!(running.contains("mic monitor"));
+    }
+
+    #[test]
+    fn compact_device_name_prefers_basename_when_available() {
+        assert_eq!(compact_device_name("/dev/video0"), "video0");
+        assert_eq!(compact_device_name("alsa_input.usb"), "alsa_input.usb");
     }
 }

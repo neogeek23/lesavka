@@ -3,7 +3,7 @@ use anyhow::Result;
 #[cfg(not(coverage))]
 use {
     super::clipboard::send_clipboard_to_remote,
-    super::device_test::DeviceTestController,
+    super::device_test::{DeviceTestController, DeviceTestKind},
     super::devices::DeviceCatalog,
     super::diagnostics::quality_probe_command,
     super::launcher_focus_signal_path,
@@ -121,11 +121,18 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let camera_combo_read = camera_combo.clone();
                 camera_combo.connect_changed(move |_| {
                     let selected = selected_combo_value(&camera_combo_read);
+                    let preview_was_running =
+                        tests.borrow_mut().is_running(DeviceTestKind::Camera);
                     state.borrow_mut().select_camera(selected.clone());
                     if let Err(err) = tests.borrow_mut().set_camera_selection(selected.as_deref()) {
                         widgets
                             .status_label
                             .set_text(&format!("Camera preview update failed: {err}"));
+                    } else if preview_was_running {
+                        widgets.status_label.set_text(&format!(
+                            "Local camera preview switched to {}.",
+                            selected.as_deref().unwrap_or("auto")
+                        ));
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
@@ -136,13 +143,20 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let microphone_combo = microphone_combo.clone();
                 let microphone_combo_read = microphone_combo.clone();
                 microphone_combo.connect_changed(move |_| {
                     state
                         .borrow_mut()
                         .select_microphone(selected_combo_value(&microphone_combo_read));
+                    if tests.borrow_mut().is_running(DeviceTestKind::Microphone) {
+                        widgets.status_label.set_text(
+                            "Microphone selection changed. Restart Monitor Mic to audition the new input.",
+                        );
+                    }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
 
@@ -150,13 +164,23 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let speaker_combo = speaker_combo.clone();
                 let speaker_combo_read = speaker_combo.clone();
                 speaker_combo.connect_changed(move |_| {
                     state
                         .borrow_mut()
                         .select_speaker(selected_combo_value(&speaker_combo_read));
+                    let speaker_running = tests.borrow_mut().is_running(DeviceTestKind::Speaker);
+                    let microphone_running =
+                        tests.borrow_mut().is_running(DeviceTestKind::Microphone);
+                    if speaker_running || microphone_running {
+                        widgets.status_label.set_text(
+                            "Speaker selection changed. Restart the local audio tests to hear the new output.",
+                        );
+                    }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
 
@@ -203,10 +227,23 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         Ok(child) => {
                             *child_proc.borrow_mut() = Some(child);
                             let _ = state.borrow_mut().start_remote();
-                            widgets_handle.status_label.set_text(&format!(
-                                "Relay started. Inputs are routed to {}.",
-                                routing_name(state.borrow().routing)
-                            ));
+                            let routing = routing_name(state.borrow().routing);
+                            let power_mode = state.borrow().capture_power.mode.clone();
+                            let message = match power_mode.as_str() {
+                                "forced-off" => format!(
+                                    "Relay started with inputs routed to {}, but capture is forced off. Return capture to Auto or Force On when you want remote video.",
+                                    routing
+                                ),
+                                "forced-on" => format!(
+                                    "Relay started with inputs routed to {}. Capture is being held awake for staging.",
+                                    routing
+                                ),
+                                _ => format!(
+                                    "Relay started with inputs routed to {}. Capture will wake automatically for previews and live session demand.",
+                                    routing
+                                ),
+                            };
+                            widgets_handle.status_label.set_text(&message);
                         }
                         Err(err) => {
                             widgets_handle
@@ -231,7 +268,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 stop_button.connect_clicked(move |_| {
                     stop_child_process(&child_proc);
                     let _ = state.borrow_mut().stop_remote();
-                    widgets_handle.status_label.set_text("Relay stopped.");
+                    widgets_handle
+                        .status_label
+                        .set_text("Relay stopped. Local staging remains available.");
                     refresh_launcher_ui(&widgets_handle, &state.borrow(), false);
                 });
             }
@@ -351,8 +390,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         &widgets_handle,
                         &mut tests.borrow_mut(),
                         result,
-                        "Camera preview started inside the launcher.",
-                        "Camera preview stopped.",
+                        "Camera preview started inside the launcher. This stays local until you start the relay.",
+                        "Camera preview stopped. The selected camera stays staged for the next launch.",
                     );
                 });
             }
@@ -374,7 +413,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         &widgets_handle,
                         &mut tests.borrow_mut(),
                         result,
-                        "Microphone monitor started.",
+                        "Microphone monitor started locally through the selected speaker.",
                         "Microphone monitor stopped.",
                     );
                 });
@@ -394,7 +433,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         &widgets_handle,
                         &mut tests.borrow_mut(),
                         result,
-                        "Speaker test tone started.",
+                        "Speaker tone started locally.",
                         "Speaker test tone stopped.",
                     );
                 });
@@ -547,7 +586,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let child_running = reap_exited_child(&child_proc);
                     if !child_running && state.borrow().remote_active {
                         let _ = state.borrow_mut().stop_remote();
-                        widgets.status_label.set_text("Relay ended.");
+                        widgets
+                            .status_label
+                            .set_text("Relay ended. Local staging remains available.");
                     }
 
                     let next_state_marker = path_marker(input_state_path.as_path());
@@ -593,9 +634,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 let mode = power.mode.clone();
                                 state.borrow_mut().set_capture_power(power);
                                 widgets.status_label.set_text(match mode.as_str() {
-                                    "forced-on" => "Capture feeds forced on.",
-                                    "forced-off" => "Capture feeds forced off.",
-                                    _ => "Capture feeds returned to automatic mode.",
+                                    "forced-on" => "Capture feeds forced on. Remote eyes stay awake even if previews or the relay stop.",
+                                    "forced-off" => "Capture feeds forced off. Remote eye previews and session video stay dark until you switch back.",
+                                    _ => "Capture feeds returned to automatic mode. Live previews and relay demand will wake them as needed.",
                                 });
                             }
                             PowerMessage::Command(Err(err)) => {

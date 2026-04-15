@@ -39,6 +39,10 @@ pub struct LauncherWidgets {
     pub status_label: gtk::Label,
     pub summary: SummaryWidgets,
     pub power_detail: gtk::Label,
+    pub launch_plan_title: gtk::Label,
+    pub launch_plan_summary: gtk::Label,
+    pub launch_plan_detail: gtk::Label,
+    pub local_test_detail: gtk::Label,
     pub display_panes: [DisplayPaneWidgets; 2],
     pub start_button: gtk::Button,
     pub stop_button: gtk::Button,
@@ -151,8 +155,14 @@ pub fn build_launcher_view(
     ));
     let start_button = gtk::Button::with_label("Start Relay");
     start_button.add_css_class("suggested-action");
+    start_button.set_tooltip_text(Some(
+        "Launch the relay using the staged devices and current input routing.",
+    ));
     let stop_button = gtk::Button::with_label("Stop Relay");
     stop_button.add_css_class("destructive-action");
+    stop_button.set_tooltip_text(Some(
+        "Stop the live relay session. Local staging and previews stay available.",
+    ));
     server_row.append(&server_entry);
     server_row.append(&start_button);
     server_row.append(&stop_button);
@@ -225,7 +235,7 @@ pub fn build_launcher_view(
 
     let (devices_panel, devices_body) = build_panel("Device Staging");
     let devices_intro = gtk::Label::new(Some(
-        "Lock in the exact local camera, microphone, and speaker you want before you launch the relay.",
+        "Choose the exact local camera, microphone, and speaker the next relay launch should inherit.",
     ));
     devices_intro.add_css_class("dim-label");
     devices_intro.set_wrap(true);
@@ -320,6 +330,37 @@ pub fn build_launcher_view(
     devices_body.append(&preview_shell);
     sidebar.append(&devices_panel);
 
+    let (plan_panel, plan_body) = build_panel("Launch Plan");
+    let launch_plan_title = gtk::Label::new(Some("Stage locally, then start the relay."));
+    launch_plan_title.add_css_class("title-4");
+    launch_plan_title.set_halign(gtk::Align::Start);
+    launch_plan_title.set_wrap(true);
+    let launch_plan_summary =
+        gtk::Label::new(Some("Camera: auto\nMicrophone: auto\nSpeaker: auto"));
+    launch_plan_summary.add_css_class("launch-plan-summary");
+    launch_plan_summary.set_halign(gtk::Align::Start);
+    launch_plan_summary.set_xalign(0.0);
+    launch_plan_summary.set_wrap(true);
+    let local_test_detail = gtk::Label::new(Some(
+        "Local checks are idle. Use Start Preview, Monitor Mic, or Play Tone before you launch.",
+    ));
+    local_test_detail.add_css_class("dim-label");
+    local_test_detail.set_halign(gtk::Align::Start);
+    local_test_detail.set_xalign(0.0);
+    local_test_detail.set_wrap(true);
+    let launch_plan_detail = gtk::Label::new(Some(
+        "Automatic capture mode will wake the remote feeds when previews or the live relay ask for them.",
+    ));
+    launch_plan_detail.add_css_class("dim-label");
+    launch_plan_detail.set_halign(gtk::Align::Start);
+    launch_plan_detail.set_xalign(0.0);
+    launch_plan_detail.set_wrap(true);
+    plan_body.append(&launch_plan_title);
+    plan_body.append(&launch_plan_summary);
+    plan_body.append(&local_test_detail);
+    plan_body.append(&launch_plan_detail);
+    sidebar.append(&plan_panel);
+
     let (actions_panel, actions_body) = build_panel("Remote Actions");
     let actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let clipboard_button = gtk::Button::with_label("Send Clipboard");
@@ -336,11 +377,18 @@ pub fn build_launcher_view(
     sidebar.append(&actions_panel);
 
     let stage_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let stage_title = gtk::Label::new(Some("Remote Eyes"));
+    let stage_title = gtk::Label::new(Some("Remote Eye Feeds"));
     stage_title.add_css_class("title-4");
     stage_title.set_halign(gtk::Align::Start);
     stage_header.append(&stage_title);
+    let stage_note = gtk::Label::new(Some(
+        "These are the live server-side eye feeds. In Auto mode, open eye previews and active relay sessions count as capture demand.",
+    ));
+    stage_note.add_css_class("dim-label");
+    stage_note.set_wrap(true);
+    stage_note.set_xalign(0.0);
     stage.append(&stage_header);
+    stage.append(&stage_note);
 
     let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     display_row.set_hexpand(true);
@@ -387,6 +435,10 @@ pub fn build_launcher_view(
             shortcut_value,
         },
         power_detail,
+        launch_plan_title,
+        launch_plan_summary,
+        launch_plan_detail,
+        local_test_detail,
         display_panes: [left_pane.clone(), right_pane.clone()],
         start_button: start_button.clone(),
         stop_button: stop_button.clone(),
@@ -482,12 +534,24 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         label.status-line {
             opacity: 0.88;
         }
+        label.launch-plan-summary {
+            font-family: monospace;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 14px;
+            padding: 12px;
+        }
         entry.server-entry {
             min-height: 38px;
         }
         button.pill-toggle {
             min-height: 36px;
             padding: 0 14px;
+        }
+        button.pill-toggle-active {
+            background: rgba(91, 179, 162, 0.2);
+            border-color: rgba(91, 179, 162, 0.45);
+            font-weight: 700;
         }
         "#,
     );

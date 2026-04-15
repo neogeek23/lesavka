@@ -21,22 +21,12 @@ pub enum DeviceTestKind {
     Speaker,
 }
 
+#[derive(Default)]
 pub struct DeviceTestController {
     camera: Option<LocalCameraPreview>,
     selected_camera: Option<String>,
     microphone: Option<Child>,
     speaker: Option<Child>,
-}
-
-impl Default for DeviceTestController {
-    fn default() -> Self {
-        Self {
-            camera: None,
-            selected_camera: None,
-            microphone: None,
-            speaker: None,
-        }
-    }
 }
 
 impl DeviceTestController {
@@ -227,7 +217,9 @@ impl LocalCameraPreview {
         }
 
         self.set_status(match self.selected_device.as_deref() {
-            Some(camera) => format!("Selected {camera}. Click Start Preview to verify it here."),
+            Some(camera) => format!(
+                "Selected {camera}. Start Preview to confirm framing here before you launch the relay."
+            ),
             None => CAMERA_PREVIEW_IDLE.to_string(),
         });
         Ok(())
@@ -255,7 +247,7 @@ impl LocalCameraPreview {
         let running = Arc::clone(&self.running);
         let token = generation.fetch_add(1, Ordering::AcqRel) + 1;
         running.store(true, Ordering::Release);
-        self.set_status(format!("Starting preview for {selected}..."));
+        self.set_status(format!("Starting local preview for {selected}..."));
 
         std::thread::spawn(move || {
             if let Err(err) = run_camera_preview_feed(
@@ -266,12 +258,11 @@ impl LocalCameraPreview {
                 status_text.clone(),
                 generation.clone(),
                 running.clone(),
-            ) {
-                if generation.load(Ordering::Acquire) == token {
-                    running.store(false, Ordering::Release);
-                    if let Ok(mut status) = status_text.lock() {
-                        *status = format!("Camera preview failed: {err}");
-                    }
+            ) && generation.load(Ordering::Acquire) == token
+            {
+                running.store(false, Ordering::Release);
+                if let Ok(mut status) = status_text.lock() {
+                    *status = format!("Camera preview failed: {err}");
                 }
             }
         });
@@ -285,7 +276,9 @@ impl LocalCameraPreview {
             *latest = None;
         }
         self.set_status(match self.selected_device.as_deref() {
-            Some(camera) => format!("Preview stopped. {camera} is still selected."),
+            Some(camera) => {
+                format!("Local preview stopped. {camera} stays selected for the next relay launch.")
+            }
             None => CAMERA_PREVIEW_IDLE.to_string(),
         });
     }
@@ -327,16 +320,15 @@ fn run_camera_preview_feed(
         .context("starting in-launcher camera preview pipeline")?;
 
     if let Ok(mut status) = status_text.lock() {
-        *status = format!("Previewing {selected} locally.");
+        *status = format!("Local preview live for {selected}.");
     }
 
     while running.load(Ordering::Acquire) && generation.load(Ordering::Acquire) == token {
-        if let Some(sample) = appsink.try_pull_sample(gst::ClockTime::from_mseconds(250)) {
-            if let Some(frame) = sample_to_frame(&sample) {
-                if let Ok(mut slot) = latest.lock() {
-                    *slot = Some(frame);
-                }
-            }
+        if let Some(sample) = appsink.try_pull_sample(gst::ClockTime::from_mseconds(250))
+            && let Some(frame) = sample_to_frame(&sample)
+            && let Ok(mut slot) = latest.lock()
+        {
+            *slot = Some(frame);
         }
     }
 
@@ -363,9 +355,9 @@ fn build_camera_preview_pipeline(device: &str) -> Result<(gst::Pipeline, gst_app
         .expect("camera preview appsink");
     appsink.set_caps(Some(
         &gst::Caps::builder("video/x-raw")
-            .field("format", &"RGBA")
-            .field("width", &CAMERA_PREVIEW_WIDTH)
-            .field("height", &CAMERA_PREVIEW_HEIGHT)
+            .field("format", "RGBA")
+            .field("width", CAMERA_PREVIEW_WIDTH)
+            .field("height", CAMERA_PREVIEW_HEIGHT)
             .build(),
     ));
     Ok((pipeline, appsink))
