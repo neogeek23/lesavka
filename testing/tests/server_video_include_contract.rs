@@ -46,6 +46,8 @@ mod video_include_contract {
 
         let mut stream = VideoStream {
             _pipeline: gst::Pipeline::new(),
+            #[cfg(not(coverage))]
+            _bus_watch: None,
             inner: ReceiverStream::new(rx),
         };
 
@@ -66,6 +68,8 @@ mod video_include_contract {
         let (_tx, rx) = tokio::sync::mpsc::channel(1);
         let stream = VideoStream {
             _pipeline: gst::Pipeline::new(),
+            #[cfg(not(coverage))]
+            _bus_watch: None,
             inner: ReceiverStream::new(rx),
         };
         drop(stream);
@@ -207,6 +211,41 @@ mod video_include_contract {
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
                         .await;
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn wait_for_eye_device_accepts_existing_character_device() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_EYE_DEVICE_WAIT_MS", Some("50"), || {
+            rt.block_on(async {
+                wait_for_eye_device("/dev/null", "l")
+                    .await
+                    .expect("/dev/null should be ready");
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn wait_for_eye_device_times_out_for_missing_path() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("lesavka-eye-missing");
+        with_var("LESAVKA_EYE_DEVICE_WAIT_MS", Some("50"), || {
+            with_var("LESAVKA_EYE_DEVICE_POLL_MS", Some("25"), || {
+                rt.block_on(async {
+                    let err = wait_for_eye_device(
+                        missing.to_str().expect("utf8 path"),
+                        "r",
+                    )
+                    .await
+                    .expect_err("missing eye device should time out");
+                    let rendered = format!("{err:#}");
+                    assert!(rendered.contains("was not ready within 50 ms"));
                 });
             });
         });
