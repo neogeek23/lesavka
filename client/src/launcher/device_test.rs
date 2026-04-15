@@ -337,14 +337,7 @@ fn run_camera_preview_feed(
 }
 
 fn build_camera_preview_pipeline(device: &str) -> Result<(gst::Pipeline, gst_app::AppSink)> {
-    let device = gst_quote(device);
-    let desc = format!(
-        "v4l2src device=\"{device}\" do-timestamp=true ! \
-         video/x-raw,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},framerate=30/1 ! \
-         videoconvert ! videoscale ! \
-         video/x-raw,format=RGBA,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},pixel-aspect-ratio=1/1 ! \
-         appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true"
-    );
+    let desc = camera_preview_pipeline_desc(device);
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
         .expect("camera preview pipeline");
@@ -361,6 +354,16 @@ fn build_camera_preview_pipeline(device: &str) -> Result<(gst::Pipeline, gst_app
             .build(),
     ));
     Ok((pipeline, appsink))
+}
+
+fn camera_preview_pipeline_desc(device: &str) -> String {
+    let device = gst_quote(device);
+    format!(
+        "v4l2src device=\"{device}\" do-timestamp=true ! \
+         videoconvert ! videoscale ! videorate ! \
+         video/x-raw,format=RGBA,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},framerate=30/1,pixel-aspect-ratio=1/1 ! \
+         appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true"
+    )
 }
 
 fn sample_to_frame(sample: &gst::Sample) -> Option<PreviewFrame> {
@@ -422,7 +425,7 @@ fn quote(value: impl Into<String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_camera_selection, resolve_camera_device};
+    use super::{camera_preview_pipeline_desc, normalize_camera_selection, resolve_camera_device};
 
     #[test]
     fn resolve_camera_device_accepts_explicit_paths_and_catalog_names() {
@@ -442,5 +445,13 @@ mod tests {
             normalize_camera_selection(Some("usb-Logitech_C920-video-index0")),
             Some("usb-Logitech_C920-video-index0".to_string())
         );
+    }
+
+    #[test]
+    fn camera_preview_pipeline_scales_after_source_instead_of_pinning_raw_source_caps() {
+        let desc = camera_preview_pipeline_desc("/dev/video0");
+        assert!(desc.contains("v4l2src device=\"/dev/video0\""));
+        assert!(desc.contains("videoconvert ! videoscale ! videorate !"));
+        assert!(!desc.contains("v4l2src device=\"/dev/video0\" do-timestamp=true ! video/x-raw,"));
     }
 }

@@ -58,7 +58,7 @@
     "client/src/launcher/device_test.rs": {
       "clippy_warnings": 22,
       "doc_debt": 20,
-      "loc": 446
+      "loc": 457
     },
     "client/src/launcher/devices.rs": {
       "clippy_warnings": 6,
@@ -98,7 +98,7 @@
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 8,
       "doc_debt": 4,
-      "loc": 679
+      "loc": 689
     },
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 10,
