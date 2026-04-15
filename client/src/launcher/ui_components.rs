@@ -4,7 +4,7 @@ use gtk::prelude::*;
 
 use super::{
     devices::DeviceCatalog,
-    preview::{LauncherPreview, PreviewBinding},
+    preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::LauncherState,
 };
 
@@ -403,10 +403,18 @@ pub fn build_launcher_view(
     let mut left_pane = left_pane;
     let mut right_pane = right_pane;
     if let Some(preview) = preview.as_ref() {
-        left_pane.preview_binding =
-            preview.install_on_picture(0, &left_pane.picture, &left_pane.stream_status);
-        right_pane.preview_binding =
-            preview.install_on_picture(1, &right_pane.picture, &right_pane.stream_status);
+        left_pane.preview_binding = preview.install_on_picture(
+            0,
+            PreviewSurface::Inline,
+            &left_pane.picture,
+            &left_pane.stream_status,
+        );
+        right_pane.preview_binding = preview.install_on_picture(
+            1,
+            PreviewSurface::Inline,
+            &right_pane.picture,
+            &right_pane.stream_status,
+        );
     } else {
         left_pane.stream_status.set_text("Preview unavailable");
         right_pane.stream_status.set_text("Preview unavailable");

@@ -8,10 +8,12 @@ use std::{
 };
 
 use super::{
+    LAUNCHER_CLIPBOARD_CONTROL_ENV,
     LAUNCHER_FOCUS_SIGNAL_ENV,
     device_test::{DeviceTestController, DeviceTestKind},
+    launcher_clipboard_control_path,
     launcher_focus_signal_path,
-    preview::LauncherPreview,
+    preview::{LauncherPreview, PreviewSurface},
     runtime_env_vars,
     state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
     ui_components::{DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
@@ -159,7 +161,11 @@ pub fn open_popout_window(
     widgets: &LauncherWidgets,
     monitor_id: usize,
 ) {
-    if popouts.borrow()[monitor_id].is_some() {
+    let already_open = {
+        let popouts = popouts.borrow();
+        popouts[monitor_id].is_some()
+    };
+    if already_open {
         return;
     }
 
@@ -201,7 +207,12 @@ pub fn open_popout_window(
     root.append(&stream_status);
 
     let binding = preview
-        .install_on_picture(monitor_id, &picture, &stream_status)
+        .install_on_picture(
+            monitor_id,
+            PreviewSurface::Window,
+            &picture,
+            &stream_status,
+        )
         .expect("preview binding for popout");
 
     window.set_child(Some(&root));
@@ -224,13 +235,16 @@ pub fn open_popout_window(
             {
                 preview_binding.set_enabled(true);
             }
-            state_handle
-                .borrow_mut()
-                .set_display_surface(monitor_id, DisplaySurface::Preview);
+            {
+                let mut state = state_handle.borrow_mut();
+                state.set_display_surface(monitor_id, DisplaySurface::Preview);
+            }
+            let child_running = child_proc_handle.borrow().is_some();
+            let state_snapshot = state_handle.borrow().clone();
             refresh_launcher_ui(
                 &widgets_handle,
-                &state_handle.borrow(),
-                child_proc_handle.borrow().is_some(),
+                &state_snapshot,
+                child_running,
             );
         } else {
             close_binding.close();
@@ -238,14 +252,20 @@ pub fn open_popout_window(
         glib::Propagation::Proceed
     });
 
-    state
-        .borrow_mut()
-        .set_display_surface(monitor_id, DisplaySurface::Window);
-    popouts.borrow_mut()[monitor_id] = Some(PopoutWindowHandle {
-        window: window.clone(),
-        binding,
-    });
-    refresh_launcher_ui(widgets, &state.borrow(), child_proc.borrow().is_some());
+    {
+        let mut state = state.borrow_mut();
+        state.set_display_surface(monitor_id, DisplaySurface::Window);
+    }
+    {
+        let mut popouts = popouts.borrow_mut();
+        popouts[monitor_id] = Some(PopoutWindowHandle {
+            window: window.clone(),
+            binding,
+        });
+    }
+    let child_running = child_proc.borrow().is_some();
+    let state_snapshot = state.borrow().clone();
+    refresh_launcher_ui(widgets, &state_snapshot, child_running);
     window.present();
 }
 
@@ -267,10 +287,13 @@ pub fn dock_display_to_preview(
     if let Some(binding) = widgets.display_panes[monitor_id].preview_binding.as_ref() {
         binding.set_enabled(true);
     }
-    state
-        .borrow_mut()
-        .set_display_surface(monitor_id, DisplaySurface::Preview);
-    refresh_launcher_ui(widgets, &state.borrow(), child_proc.borrow().is_some());
+    {
+        let mut state = state.borrow_mut();
+        state.set_display_surface(monitor_id, DisplaySurface::Preview);
+    }
+    let child_running = child_proc.borrow().is_some();
+    let state_snapshot = state.borrow().clone();
+    refresh_launcher_ui(widgets, &state_snapshot, child_running);
 }
 
 pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) {
@@ -512,6 +535,19 @@ pub fn input_state_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_INPUT_STATE_PATH))
 }
 
+pub fn write_clipboard_control_request(path: &Path) -> Result<()> {
+    std::fs::write(
+        path,
+        format!(
+            "{}\n",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis()
+        ),
+    )?;
+    Ok(())
+}
+
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
     std::fs::write(path, format!("{}\n", routing_name(routing)))?;
     Ok(())
@@ -639,10 +675,14 @@ pub fn spawn_client_process(
     command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher");
     command.env("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1");
     command.env(LAUNCHER_FOCUS_SIGNAL_ENV, launcher_focus_signal_path());
+    command.env(
+        LAUNCHER_CLIPBOARD_CONTROL_ENV,
+        launcher_clipboard_control_path(),
+    );
     command.env(INPUT_CONTROL_ENV, input_control_path);
     command.env(INPUT_STATE_ENV, input_state_path);
     command.env("LESAVKA_DISABLE_VIDEO_RENDER", "1");
-    command.env("LESAVKA_CLIPBOARD_PASTE", "0");
+    command.env("LESAVKA_CLIPBOARD_PASTE", "1");
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }
