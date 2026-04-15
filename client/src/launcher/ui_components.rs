@@ -42,7 +42,9 @@ pub struct LauncherWidgets {
     pub display_panes: [DisplayPaneWidgets; 2],
     pub start_button: gtk::Button,
     pub stop_button: gtk::Button,
-    pub power_button: gtk::Button,
+    pub power_auto_button: gtk::Button,
+    pub power_on_button: gtk::Button,
+    pub power_off_button: gtk::Button,
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
     pub probe_button: gtk::Button,
@@ -52,12 +54,19 @@ pub struct LauncherWidgets {
     pub speaker_test_button: gtk::Button,
 }
 
+#[derive(Clone)]
+pub struct DeviceStageWidgets {
+    pub camera_preview: gtk::Picture,
+    pub camera_status: gtk::Label,
+}
+
 pub struct LauncherView {
     pub window: gtk::ApplicationWindow,
     pub server_entry: gtk::Entry,
     pub camera_combo: gtk::ComboBoxText,
     pub microphone_combo: gtk::ComboBoxText,
     pub speaker_combo: gtk::ComboBoxText,
+    pub device_stage: DeviceStageWidgets,
     pub widgets: LauncherWidgets,
     pub preview: Option<Rc<LauncherPreview>>,
     pub popouts: Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>,
@@ -131,7 +140,7 @@ pub fn build_launcher_view(
     stage.set_vexpand(true);
     content.append(&stage);
 
-    let (connection_panel, connection_body) = build_panel("Connection");
+    let (connection_panel, connection_body) = build_panel("Session");
     let server_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let server_entry = gtk::Entry::new();
     server_entry.add_css_class("server-entry");
@@ -149,18 +158,39 @@ pub fn build_launcher_view(
     server_row.append(&stop_button);
     connection_body.append(&server_row);
 
+    let power_intro = gtk::Label::new(Some(
+        "Capture power can stay automatic or be forced on/off while you stage a session.",
+    ));
+    power_intro.add_css_class("dim-label");
+    power_intro.set_wrap(true);
+    power_intro.set_xalign(0.0);
+    connection_body.append(&power_intro);
+
     let power_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let power_button = gtk::Button::with_label("Power Up Feeds");
-    power_button.set_tooltip_text(Some(
-        "Turns the relay.service-backed capture power on or off from the launcher.",
+    let power_auto_button = gtk::Button::with_label("Auto");
+    power_auto_button.add_css_class("pill-toggle");
+    power_auto_button.set_tooltip_text(Some(
+        "Automatic mode follows the active remote preview and relay stream leases.",
+    ));
+    let power_on_button = gtk::Button::with_label("Force On");
+    power_on_button.add_css_class("pill-toggle");
+    power_on_button.set_tooltip_text(Some(
+        "Keep the capture feeds powered even when no preview or session stream is active.",
+    ));
+    let power_off_button = gtk::Button::with_label("Force Off");
+    power_off_button.add_css_class("pill-toggle");
+    power_off_button.set_tooltip_text(Some(
+        "Hold the capture feeds down even if previews or clients ask for them.",
     ));
     let power_detail = gtk::Label::new(Some("Capture power status is loading..."));
     power_detail.add_css_class("dim-label");
     power_detail.set_wrap(true);
     power_detail.set_xalign(0.0);
-    power_row.append(&power_button);
-    power_row.append(&power_detail);
+    power_row.append(&power_auto_button);
+    power_row.append(&power_on_button);
+    power_row.append(&power_off_button);
     connection_body.append(&power_row);
+    connection_body.append(&power_detail);
     sidebar.append(&connection_panel);
 
     let (routing_panel, routing_body) = build_panel("Input Routing");
@@ -193,7 +223,14 @@ pub fn build_launcher_view(
     routing_body.append(&swap_row);
     sidebar.append(&routing_panel);
 
-    let (devices_panel, devices_body) = build_panel("Devices");
+    let (devices_panel, devices_body) = build_panel("Device Staging");
+    let devices_intro = gtk::Label::new(Some(
+        "Lock in the exact local camera, microphone, and speaker you want before you launch the relay.",
+    ));
+    devices_intro.add_css_class("dim-label");
+    devices_intro.set_wrap(true);
+    devices_intro.set_xalign(0.0);
+    devices_body.append(&devices_intro);
     let devices_grid = gtk::Grid::new();
     devices_grid.set_row_spacing(8);
     devices_grid.set_column_spacing(8);
@@ -205,7 +242,7 @@ pub fn build_launcher_view(
         camera_combo.append(Some(camera), camera);
     }
     super::ui_runtime::set_combo_active_text(&camera_combo, state.devices.camera.as_deref());
-    let camera_test_button = gtk::Button::with_label("Test");
+    let camera_test_button = gtk::Button::with_label("Start Preview");
     camera_test_button.set_tooltip_text(Some(
         "Open a local preview for the selected webcam so you can confirm the right source.",
     ));
@@ -226,7 +263,7 @@ pub fn build_launcher_view(
         &microphone_combo,
         state.devices.microphone.as_deref(),
     );
-    let microphone_test_button = gtk::Button::with_label("Test");
+    let microphone_test_button = gtk::Button::with_label("Monitor Mic");
     microphone_test_button.set_tooltip_text(Some(
         "Monitor the selected microphone through the selected speaker until you stop the test.",
     ));
@@ -244,7 +281,7 @@ pub fn build_launcher_view(
         speaker_combo.append(Some(speaker), speaker);
     }
     super::ui_runtime::set_combo_active_text(&speaker_combo, state.devices.speaker.as_deref());
-    let speaker_test_button = gtk::Button::with_label("Test");
+    let speaker_test_button = gtk::Button::with_label("Play Tone");
     speaker_test_button.set_tooltip_text(Some(
         "Play a short continuous tone through the selected speaker until you stop the test.",
     ));
@@ -255,6 +292,32 @@ pub fn build_launcher_view(
         &speaker_combo,
         &speaker_test_button,
     );
+
+    let preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    preview_shell.add_css_class("camera-preview-shell");
+    let preview_heading = gtk::Label::new(Some("Selected Camera Preview"));
+    preview_heading.add_css_class("panel-title");
+    preview_heading.set_halign(gtk::Align::Start);
+    let preview_note = gtk::Label::new(Some(
+        "Use this to verify the chosen webcam in-place. Audio device tests still stay local.",
+    ));
+    preview_note.add_css_class("dim-label");
+    preview_note.set_wrap(true);
+    preview_note.set_xalign(0.0);
+    let camera_preview = gtk::Picture::new();
+    camera_preview.set_can_shrink(true);
+    camera_preview.set_hexpand(true);
+    camera_preview.set_size_request(360, 202);
+    camera_preview.add_css_class("camera-preview-frame");
+    let camera_status = gtk::Label::new(Some("Select a camera and click Start Preview."));
+    camera_status.add_css_class("dim-label");
+    camera_status.set_wrap(true);
+    camera_status.set_xalign(0.0);
+    preview_shell.append(&preview_heading);
+    preview_shell.append(&preview_note);
+    preview_shell.append(&camera_preview);
+    preview_shell.append(&camera_status);
+    devices_body.append(&preview_shell);
     sidebar.append(&devices_panel);
 
     let (actions_panel, actions_body) = build_panel("Remote Actions");
@@ -327,7 +390,9 @@ pub fn build_launcher_view(
         display_panes: [left_pane.clone(), right_pane.clone()],
         start_button: start_button.clone(),
         stop_button: stop_button.clone(),
-        power_button: power_button.clone(),
+        power_auto_button: power_auto_button.clone(),
+        power_on_button: power_on_button.clone(),
+        power_off_button: power_off_button.clone(),
         input_toggle_button: input_toggle_button.clone(),
         clipboard_button: clipboard_button.clone(),
         probe_button: probe_button.clone(),
@@ -346,6 +411,10 @@ pub fn build_launcher_view(
         camera_combo,
         microphone_combo,
         speaker_combo,
+        device_stage: DeviceStageWidgets {
+            camera_preview,
+            camera_status,
+        },
         widgets,
         preview,
         popouts,
@@ -399,11 +468,26 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             border-radius: 16px;
             padding: 24px;
         }
+        box.camera-preview-shell {
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 14px;
+        }
+        picture.camera-preview-frame {
+            background: rgba(0, 0, 0, 0.28);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            border-radius: 14px;
+        }
         label.status-line {
             opacity: 0.88;
         }
         entry.server-entry {
             min-height: 38px;
+        }
+        button.pill-toggle {
+            min-height: 36px;
+            padding: 0 14px;
         }
         "#,
     );

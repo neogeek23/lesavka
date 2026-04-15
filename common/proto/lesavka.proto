@@ -25,8 +25,15 @@ message CapturePowerState {
   uint32 active_leases = 5;
   string mode = 6;
 }
+enum CapturePowerCommand {
+  CAPTURE_POWER_COMMAND_UNSPECIFIED = 0;
+  CAPTURE_POWER_COMMAND_AUTO = 1;
+  CAPTURE_POWER_COMMAND_FORCE_ON = 2;
+  CAPTURE_POWER_COMMAND_FORCE_OFF = 3;
+}
 message SetCapturePowerRequest {
   bool enabled = 1;
+  CapturePowerCommand command = 2;
 }
 
 message HandshakeSet  {

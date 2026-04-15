@@ -87,6 +87,18 @@ impl CapturePowerManager {
         self.snapshot().await
     }
 
+    pub async fn set_auto(&self) -> Result<CapturePowerState> {
+        let unit = self.unit.to_string();
+        let desired = {
+            let mut inner = self.inner.lock().await;
+            inner.manual_override = None;
+            desired_state(&inner)
+        };
+
+        sync_unit_state(unit.as_str(), desired).await?;
+        self.snapshot().await
+    }
+
     pub async fn snapshot(&self) -> Result<CapturePowerState> {
         let (active_leases, manual_override) = {
             let inner = self.inner.lock().await;
@@ -109,23 +121,34 @@ impl CapturePowerManager {
     }
 
     async fn release_one(&self) {
-        let (desired, unit, leases) = {
+        let (desired, unit, leases, manual_override) = {
             let mut inner = self.inner.lock().await;
             inner.active_leases = inner.active_leases.saturating_sub(1);
-            if inner.active_leases == 0 {
-                inner.manual_override = None;
-            }
             (
                 desired_state(&inner),
                 self.unit.to_string(),
                 inner.active_leases,
+                inner.manual_override,
             )
         };
 
         if let Err(err) = sync_unit_state(unit.as_str(), desired).await {
-            warn!(unit = %unit, leases, desired, ?err, "capture power sync failed on release");
+            warn!(
+                unit = %unit,
+                leases,
+                desired,
+                ?manual_override,
+                ?err,
+                "capture power sync failed on release"
+            );
         } else {
-            info!(unit = %unit, leases, desired, "capture power synced");
+            info!(
+                unit = %unit,
+                leases,
+                desired,
+                ?manual_override,
+                "capture power synced"
+            );
         }
     }
 }
@@ -254,6 +277,17 @@ impl CapturePowerManager {
         })
     }
 
+    pub async fn set_auto(&self) -> anyhow::Result<CapturePowerState> {
+        Ok(CapturePowerState {
+            available: true,
+            enabled: false,
+            unit: "relay.service".to_string(),
+            detail: "inactive/dead".to_string(),
+            active_leases: 0,
+            mode: "auto".to_string(),
+        })
+    }
+
     pub async fn snapshot(&self) -> anyhow::Result<CapturePowerState> {
         Ok(CapturePowerState {
             available: true,
@@ -291,5 +325,14 @@ mod tests {
         let off = manager.set_manual(false).await.expect("off");
         assert!(!off.enabled);
         assert_eq!(off.mode, "forced-off");
+    }
+
+    #[tokio::test]
+    async fn coverage_stub_returns_to_auto_mode() {
+        let manager = CapturePowerManager::new();
+        let state = manager.set_auto().await.expect("auto");
+        assert!(state.available);
+        assert!(!state.enabled);
+        assert_eq!(state.mode, "auto");
     }
 }

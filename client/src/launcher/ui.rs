@@ -7,7 +7,7 @@ use {
     super::devices::DeviceCatalog,
     super::diagnostics::quality_probe_command,
     super::launcher_focus_signal_path,
-    super::power::{fetch_capture_power, set_capture_power},
+    super::power::{fetch_capture_power, set_capture_power_mode},
     super::state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
     super::ui_components::build_launcher_view,
     super::ui_runtime::{
@@ -19,6 +19,7 @@ use {
     },
     gtk::glib,
     gtk::prelude::*,
+    lesavka_common::lesavka::CapturePowerCommand,
     std::cell::{Cell, RefCell},
     std::process::Child,
     std::rc::Rc,
@@ -85,6 +86,25 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let preview = view.preview.clone();
             let popouts = Rc::clone(&view.popouts);
 
+            {
+                let mut tests = tests.borrow_mut();
+                if let Err(err) = tests.bind_camera_preview(
+                    &view.device_stage.camera_preview,
+                    &view.device_stage.camera_status,
+                ) {
+                    widgets
+                        .status_label
+                        .set_text(&format!("Camera preview setup failed: {err}"));
+                }
+                if let Err(err) =
+                    tests.set_camera_selection(state.borrow().devices.camera.as_deref())
+                {
+                    widgets
+                        .status_label
+                        .set_text(&format!("Camera staging setup failed: {err}"));
+                }
+            }
+
             refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
             refresh_test_buttons(&widgets, &mut tests.borrow_mut());
 
@@ -96,13 +116,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let camera_combo = camera_combo.clone();
                 let camera_combo_read = camera_combo.clone();
                 camera_combo.connect_changed(move |_| {
-                    state
-                        .borrow_mut()
-                        .select_camera(selected_combo_value(&camera_combo_read));
+                    let selected = selected_combo_value(&camera_combo_read);
+                    state.borrow_mut().select_camera(selected.clone());
+                    if let Err(err) = tests.borrow_mut().set_camera_selection(selected.as_deref()) {
+                        widgets
+                            .status_label
+                            .set_text(&format!("Camera preview update failed: {err}"));
+                    }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
 
@@ -315,15 +341,18 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let camera_test_button = widgets.camera_test_button.clone();
                 let widgets_handle = widgets.clone();
                 camera_test_button.connect_clicked(move |_| {
-                    let result = tests
-                        .borrow_mut()
-                        .toggle_camera(selected_combo_value(&camera_combo).as_deref());
+                    let selected = selected_combo_value(&camera_combo);
+                    let result = {
+                        let mut tests = tests.borrow_mut();
+                        let _ = tests.set_camera_selection(selected.as_deref());
+                        tests.toggle_camera()
+                    };
                     update_test_action_result(
                         &widgets_handle,
                         &mut tests.borrow_mut(),
                         result,
-                        "Camera test started.",
-                        "Camera test stopped.",
+                        "Camera preview started inside the launcher.",
+                        "Camera preview stopped.",
                     );
                 });
             }
@@ -373,27 +402,78 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             {
                 let widgets = widgets.clone();
-                let state = Rc::clone(&state);
                 let server_entry = server_entry.clone();
                 let server_addr_fallback = Rc::clone(&server_addr);
                 let power_tx = power_tx.clone();
                 let power_request_in_flight = Rc::clone(&power_request_in_flight);
-                widgets.power_button.connect_clicked(move |_| {
+                let power_auto_button = widgets.power_auto_button.clone();
+                let widgets_handle = widgets.clone();
+                power_auto_button.connect_clicked(move |_| {
                     if power_request_in_flight.replace(true) {
                         return;
                     }
-                    let target = !state.borrow().capture_power.enabled;
                     let server_addr =
                         selected_server_addr(&server_entry, server_addr_fallback.as_ref());
-                    widgets.status_label.set_text(if target {
-                        "Powering up remote capture feeds..."
-                    } else {
-                        "Powering down remote capture feeds..."
-                    });
+                    widgets_handle
+                        .status_label
+                        .set_text("Returning capture feeds to automatic mode...");
                     let tx = power_tx.clone();
                     std::thread::spawn(move || {
                         let result =
-                            set_capture_power(&server_addr, target).map_err(|err| err.to_string());
+                            set_capture_power_mode(&server_addr, CapturePowerCommand::Auto)
+                                .map_err(|err| err.to_string());
+                        let _ = tx.send(PowerMessage::Command(result));
+                    });
+                });
+            }
+
+            {
+                let server_entry = server_entry.clone();
+                let server_addr_fallback = Rc::clone(&server_addr);
+                let power_tx = power_tx.clone();
+                let power_request_in_flight = Rc::clone(&power_request_in_flight);
+                let power_on_button = widgets.power_on_button.clone();
+                let widgets_handle = widgets.clone();
+                power_on_button.connect_clicked(move |_| {
+                    if power_request_in_flight.replace(true) {
+                        return;
+                    }
+                    let server_addr =
+                        selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                    widgets_handle
+                        .status_label
+                        .set_text("Forcing capture feeds on for staging...");
+                    let tx = power_tx.clone();
+                    std::thread::spawn(move || {
+                        let result =
+                            set_capture_power_mode(&server_addr, CapturePowerCommand::ForceOn)
+                                .map_err(|err| err.to_string());
+                        let _ = tx.send(PowerMessage::Command(result));
+                    });
+                });
+            }
+
+            {
+                let server_entry = server_entry.clone();
+                let server_addr_fallback = Rc::clone(&server_addr);
+                let power_tx = power_tx.clone();
+                let power_request_in_flight = Rc::clone(&power_request_in_flight);
+                let power_off_button = widgets.power_off_button.clone();
+                let widgets_handle = widgets.clone();
+                power_off_button.connect_clicked(move |_| {
+                    if power_request_in_flight.replace(true) {
+                        return;
+                    }
+                    let server_addr =
+                        selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                    widgets_handle
+                        .status_label
+                        .set_text("Forcing capture feeds off for staging...");
+                    let tx = power_tx.clone();
+                    std::thread::spawn(move || {
+                        let result =
+                            set_capture_power_mode(&server_addr, CapturePowerCommand::ForceOff)
+                                .map_err(|err| err.to_string());
                         let _ = tx.send(PowerMessage::Command(result));
                     });
                 });
@@ -510,12 +590,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 });
                             }
                             PowerMessage::Command(Ok(power)) => {
-                                let enabled = power.enabled;
+                                let mode = power.mode.clone();
                                 state.borrow_mut().set_capture_power(power);
-                                widgets.status_label.set_text(if enabled {
-                                    "Capture feeds powered up."
-                                } else {
-                                    "Capture feeds powered down."
+                                widgets.status_label.set_text(match mode.as_str() {
+                                    "forced-on" => "Capture feeds forced on.",
+                                    "forced-off" => "Capture feeds forced off.",
+                                    _ => "Capture feeds returned to automatic mode.",
                                 });
                             }
                             PowerMessage::Command(Err(err)) => {

@@ -114,25 +114,29 @@ mod server_main_rpc {
     fn capture_video_returns_guarded_stream_when_coverage_source_is_overridden() {
         let (_dir, handler) = build_handler_for_tests();
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_TEST_VIDEO_SOURCE", Some("/dev/lesavka_l_eye"), || {
-            let mut stream = rt
-                .block_on(async {
-                    handler
-                        .capture_video(tonic::Request::new(MonitorRequest {
-                            id: 0,
-                            max_bitrate: 3_000,
-                        }))
-                        .await
-                })
-                .expect("coverage video stream should succeed")
-                .into_inner();
-            let packet = rt
-                .block_on(async { stream.next().await })
-                .expect("stream item")
-                .expect("packet");
-            assert_eq!(packet.id, 0);
-            assert!(!packet.data.is_empty());
-        });
+        with_var(
+            "LESAVKA_TEST_VIDEO_SOURCE",
+            Some("/dev/lesavka_l_eye"),
+            || {
+                let mut stream = rt
+                    .block_on(async {
+                        handler
+                            .capture_video(tonic::Request::new(MonitorRequest {
+                                id: 0,
+                                max_bitrate: 3_000,
+                            }))
+                            .await
+                    })
+                    .expect("coverage video stream should succeed")
+                    .into_inner();
+                let packet = rt
+                    .block_on(async { stream.next().await })
+                    .expect("stream item")
+                    .expect("packet");
+                assert_eq!(packet.id, 0);
+                assert!(!packet.data.is_empty());
+            },
+        );
     }
 
     #[test]
@@ -209,7 +213,11 @@ mod server_main_rpc {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
 
         let snapshot = rt
-            .block_on(async { handler.get_capture_power(tonic::Request::new(Empty {})).await })
+            .block_on(async {
+                handler
+                    .get_capture_power(tonic::Request::new(Empty {}))
+                    .await
+            })
             .expect("capture power snapshot")
             .into_inner();
         assert!(snapshot.available);
@@ -221,6 +229,7 @@ mod server_main_rpc {
                 handler
                     .set_capture_power(tonic::Request::new(SetCapturePowerRequest {
                         enabled: true,
+                        command: CapturePowerCommand::ForceOn as i32,
                     }))
                     .await
             })
@@ -235,6 +244,7 @@ mod server_main_rpc {
                 handler
                     .set_capture_power(tonic::Request::new(SetCapturePowerRequest {
                         enabled: false,
+                        command: CapturePowerCommand::ForceOff as i32,
                     }))
                     .await
             })
@@ -243,6 +253,36 @@ mod server_main_rpc {
         assert!(forced_off.available);
         assert!(!forced_off.enabled);
         assert_eq!(forced_off.mode, "forced-off");
+
+        let auto = rt
+            .block_on(async {
+                handler
+                    .set_capture_power(tonic::Request::new(SetCapturePowerRequest {
+                        enabled: false,
+                        command: CapturePowerCommand::Auto as i32,
+                    }))
+                    .await
+            })
+            .expect("return capture power to auto")
+            .into_inner();
+        assert!(auto.available);
+        assert!(!auto.enabled);
+        assert_eq!(auto.mode, "auto");
+
+        let legacy_fallback = rt
+            .block_on(async {
+                handler
+                    .set_capture_power(tonic::Request::new(SetCapturePowerRequest {
+                        enabled: true,
+                        command: CapturePowerCommand::Unspecified as i32,
+                    }))
+                    .await
+            })
+            .expect("legacy bool fallback")
+            .into_inner();
+        assert!(legacy_fallback.available);
+        assert!(legacy_fallback.enabled);
+        assert_eq!(legacy_fallback.mode, "forced-on");
     }
 
     #[test]
@@ -260,8 +300,7 @@ mod server_main_rpc {
             "configured\n",
         )
         .expect("write state");
-        std::fs::write(dir.path().join("cfg/lesavka/UDC"), "fake-ctrl.usb\n")
-            .expect("write udc");
+        std::fs::write(dir.path().join("cfg/lesavka/UDC"), "fake-ctrl.usb\n").expect("write udc");
 
         let kb = tokio::fs::File::from_std(
             std::fs::OpenOptions::new()
@@ -290,9 +329,9 @@ mod server_main_rpc {
                             kb: std::sync::Arc::new(tokio::sync::Mutex::new(kb)),
                             ms: std::sync::Arc::new(tokio::sync::Mutex::new(ms)),
                             gadget: UsbGadget::new("lesavka"),
-                            did_cycle: std::sync::Arc::new(
-                                std::sync::atomic::AtomicBool::new(false),
-                            ),
+                            did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                                false,
+                            )),
                             camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                             capture_power: CapturePowerManager::new(),
                         };

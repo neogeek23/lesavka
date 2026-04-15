@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
-use lesavka_common::lesavka::{Empty, SetCapturePowerRequest, relay_client::RelayClient};
+use lesavka_common::lesavka::{
+    CapturePowerCommand, Empty, SetCapturePowerRequest, relay_client::RelayClient,
+};
 use tonic::{Request, transport::Channel};
 
 use super::state::CapturePowerStatus;
@@ -16,11 +18,17 @@ pub fn fetch_capture_power(server_addr: &str) -> Result<CapturePowerStatus> {
     })
 }
 
-pub fn set_capture_power(server_addr: &str, enabled: bool) -> Result<CapturePowerStatus> {
+pub fn set_capture_power_mode(
+    server_addr: &str,
+    command: CapturePowerCommand,
+) -> Result<CapturePowerStatus> {
     with_runtime(async move {
         let mut client = connect(server_addr).await?;
         let reply = client
-            .set_capture_power(Request::new(SetCapturePowerRequest { enabled }))
+            .set_capture_power(Request::new(SetCapturePowerRequest {
+                enabled: matches!(command, CapturePowerCommand::ForceOn),
+                command: command as i32,
+            }))
             .await
             .context("setting capture power state")?
             .into_inner();

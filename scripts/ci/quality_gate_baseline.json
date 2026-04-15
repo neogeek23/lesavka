@@ -57,7 +57,7 @@
       "line_percent": 98.29059829059828
     },
     "client/src/launcher/ui.rs": {
-      "loc": 574,
+      "loc": 654,
       "line_percent": 100.0
     },
     "client/src/layout.rs": {
@@ -125,7 +125,7 @@
       "line_percent": 100.0
     },
     "server/src/capture_power.rs": {
-      "loc": 295,
+      "loc": 338,
       "line_percent": 100.0
     },
     "server/src/gadget.rs": {
@@ -137,8 +137,8 @@
       "line_percent": 100.0
     },
     "server/src/main.rs": {
-      "loc": 565,
-      "line_percent": 95.17241379310344
+      "loc": 572,
+      "line_percent": 95.33333333333334
     },
     "server/src/paste.rs": {
       "loc": 207,

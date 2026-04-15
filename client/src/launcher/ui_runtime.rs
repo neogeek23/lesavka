@@ -61,14 +61,16 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         InputRouting::Remote => "Route Inputs To Local",
         InputRouting::Local => "Route Inputs To Remote",
     });
-    widgets.power_button.set_label(
-        match (state.capture_power.available, state.capture_power.enabled) {
-            (false, _) => "Capture Power Unavailable",
-            (true, true) => "Power Down Feeds",
-            (true, false) => "Power Up Feeds",
-        },
+    let power_available = state.capture_power.available;
+    widgets
+        .power_auto_button
+        .set_sensitive(power_available && !matches!(state.capture_power.mode.as_str(), "auto"));
+    widgets.power_on_button.set_sensitive(
+        power_available && !matches!(state.capture_power.mode.as_str(), "forced-on"),
     );
-    widgets.power_button.set_sensitive(true);
+    widgets.power_off_button.set_sensitive(
+        power_available && !matches!(state.capture_power.mode.as_str(), "forced-off"),
+    );
 
     for monitor_id in 0..2 {
         refresh_display_pane(
@@ -82,23 +84,23 @@ pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestCon
     widgets
         .camera_test_button
         .set_label(if tests.is_running(DeviceTestKind::Camera) {
-            "Stop"
+            "Stop Preview"
         } else {
-            "Test"
+            "Start Preview"
         });
     widgets
         .microphone_test_button
         .set_label(if tests.is_running(DeviceTestKind::Microphone) {
-            "Stop"
+            "Stop Monitor"
         } else {
-            "Test"
+            "Monitor Mic"
         });
     widgets
         .speaker_test_button
         .set_label(if tests.is_running(DeviceTestKind::Speaker) {
-            "Stop"
+            "Stop Tone"
         } else {
-            "Test"
+            "Play Tone"
         });
 }
 
@@ -275,21 +277,37 @@ pub fn capture_power_label(power: &CapturePowerStatus) -> String {
     if !power.available {
         return "Unavailable".to_string();
     }
-    format!(
-        "{} ({})",
-        if power.enabled { "On" } else { "Off" },
-        power.mode
-    )
+    match power.mode.as_str() {
+        "forced-on" => "Forced On".to_string(),
+        "forced-off" => "Forced Off".to_string(),
+        _ => {
+            if power.enabled {
+                "Auto • Live".to_string()
+            } else {
+                "Auto • Standby".to_string()
+            }
+        }
+    }
 }
 
 pub fn capture_power_detail(power: &CapturePowerStatus) -> String {
     if !power.available {
         return format!("{} is unavailable: {}", power.unit, power.detail);
     }
-    format!(
-        "{} • {} • leases {}",
-        power.unit, power.detail, power.active_leases
-    )
+    match power.mode.as_str() {
+        "forced-on" => format!(
+            "{} • manual override holding feeds up • {} • leases {}",
+            power.unit, power.detail, power.active_leases
+        ),
+        "forced-off" => format!(
+            "{} • manual override holding feeds down • {} • leases {}",
+            power.unit, power.detail, power.active_leases
+        ),
+        _ => format!(
+            "{} • automatic mode follows live previews and session demand • {} • leases {}",
+            power.unit, power.detail, power.active_leases
+        ),
+    }
 }
 
 pub fn capitalize(value: &str) -> String {

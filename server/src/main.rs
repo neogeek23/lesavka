@@ -13,8 +13,8 @@ use tonic_reflection::server::Builder as ReflBuilder;
 use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::{
-    AudioPacket, CapturePowerState, Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply,
-    PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
+    AudioPacket, CapturePowerCommand, CapturePowerState, Empty, KeyboardReport, MonitorRequest,
+    MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 
@@ -170,9 +170,16 @@ impl Handler {
         &self,
         req: Request<SetCapturePowerRequest>,
     ) -> Result<Response<CapturePowerState>, Status> {
-        self.capture_power
-            .set_manual(req.into_inner().enabled)
-            .await
+        let req = req.into_inner();
+        let result = match CapturePowerCommand::try_from(req.command)
+            .unwrap_or(CapturePowerCommand::Unspecified)
+        {
+            CapturePowerCommand::Auto => self.capture_power.set_auto().await,
+            CapturePowerCommand::ForceOn => self.capture_power.set_manual(true).await,
+            CapturePowerCommand::ForceOff => self.capture_power.set_manual(false).await,
+            CapturePowerCommand::Unspecified => self.capture_power.set_manual(req.enabled).await,
+        };
+        result
             .map(Response::new)
             .map_err(|e| Status::internal(format!("{e:#}")))
     }
