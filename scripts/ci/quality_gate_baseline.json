@@ -17,8 +17,8 @@
       "loc": 372
     },
     "client/src/input/inputs.rs": {
-      "line_percent": 97.55102040816327,
-      "loc": 673
+      "line_percent": 98.27089337175792,
+      "loc": 801
     },
     "client/src/input/keyboard.rs": {
       "line_percent": 95.9409594095941,
@@ -53,12 +53,12 @@
       "loc": 195
     },
     "client/src/launcher/state.rs": {
-      "line_percent": 98.29059829059828,
-      "loc": 360
+      "line_percent": 98.51851851851852,
+      "loc": 414
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 752
+      "loc": 848
     },
     "client/src/layout.rs": {
       "line_percent": 97.72727272727273,
@@ -164,5 +164,17 @@
       "line_percent": 96.03174603174604,
       "loc": 236
     }
+  },
+  "client/src/input/inputs.rs": {
+    "loc": 801,
+    "line_percent": 98.27089337175792
+  },
+  "client/src/launcher/state.rs": {
+    "loc": 414,
+    "line_percent": 98.51851851851852
+  },
+  "client/src/launcher/ui.rs": {
+    "loc": 848,
+    "line_percent": 100.0
   }
 }

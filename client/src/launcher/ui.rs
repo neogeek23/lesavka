@@ -11,11 +11,12 @@ use {
     super::state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
     super::ui_components::build_launcher_view,
     super::ui_runtime::{
-        dock_display_to_preview, input_control_path, input_state_path, next_input_routing,
-        open_popout_window, path_marker, read_input_routing_state, reap_exited_child,
-        refresh_launcher_ui, refresh_test_buttons, routing_name, selected_combo_value,
-        selected_server_addr, selected_toggle_key, spawn_client_process, stop_child_process,
-        update_test_action_result, write_input_routing_request, RelayChild,
+        RelayChild, capture_swap_key, dock_display_to_preview, input_control_path,
+        input_state_path, next_input_routing, open_popout_window, path_marker,
+        read_input_routing_state, reap_exited_child, refresh_launcher_ui, refresh_test_buttons,
+        routing_name, selected_combo_value, selected_server_addr, spawn_client_process,
+        stop_child_process, toggle_key_label, update_test_action_result,
+        write_input_routing_request,
     },
     gtk::glib,
     gtk::prelude::*,
@@ -29,6 +30,11 @@ use {
 enum PowerMessage {
     Refresh(std::result::Result<CapturePowerStatus, String>),
     Command(std::result::Result<CapturePowerStatus, String>),
+}
+
+#[cfg(not(coverage))]
+enum RelayMessage {
+    Spawned(std::result::Result<RelayChild, String>),
 }
 
 #[cfg(not(coverage))]
@@ -50,8 +56,12 @@ fn request_capture_power_refresh(
 fn disconnected_capture_note(mode: &str) -> &'static str {
     match mode {
         "forced-on" => "Relay disconnected. Capture is still forced on for staging.",
-        "forced-off" => "Relay disconnected. Capture stays intentionally dark until you return to Auto or Force On.",
-        _ => "Relay disconnected. The server will hold capture briefly, then let it return to standby.",
+        "forced-off" => {
+            "Relay disconnected. Capture stays intentionally dark until you return to Auto or Force On."
+        }
+        _ => {
+            "Relay disconnected. The server will hold capture briefly, then let it return to standby."
+        }
     }
 }
 
@@ -133,6 +143,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             let (power_tx, power_rx) = std::sync::mpsc::channel::<PowerMessage>();
             let power_request_in_flight = Rc::new(Cell::new(false));
+            let (relay_tx, relay_rx) = std::sync::mpsc::channel::<RelayMessage>();
+            let relay_request_in_flight = Rc::new(Cell::new(false));
 
             {
                 let state = Rc::clone(&state);
@@ -228,11 +240,16 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let server_addr_fallback = Rc::clone(&server_addr);
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
+                let relay_tx = relay_tx.clone();
+                let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
                 let start_button = widgets.start_button.clone();
                 let widgets_handle = widgets.clone();
                 start_button.connect_clicked(move |_| {
                     let server_addr =
                         selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                    if relay_request_in_flight.get() {
+                        return;
+                    }
                     if child_proc.borrow().is_some() {
                         stop_child_process(&child_proc);
                         let power_mode = {
@@ -269,63 +286,31 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let _ = std::fs::remove_file(input_control_path.as_path());
                     let _ = std::fs::remove_file(input_state_path.as_path());
                     let launch_state = state.borrow().clone();
-                    let input_toggle_key = selected_toggle_key(&widgets.toggle_key_combo);
-                    match spawn_client_process(
-                        &server_addr,
-                        &launch_state,
-                        &input_toggle_key,
-                        input_control_path.as_path(),
-                        input_state_path.as_path(),
-                    ) {
-                        Ok(child) => {
-                            *child_proc.borrow_mut() = Some(child);
-                            let _ = state.borrow_mut().start_remote();
-                            if let Some(preview) = preview.as_ref() {
-                                preview.set_server_addr(server_addr.clone());
-                                preview.set_session_active(true);
-                            }
-                            let routing = routing_name(state.borrow().routing);
-                            let power_mode = state.borrow().capture_power.mode.clone();
-                            let message = match power_mode.as_str() {
-                                "forced-off" => format!(
-                                    "Relay connected with inputs routed to {}, but capture is forced off. Return capture to Auto or Force On when you want remote video.",
-                                    routing
-                                ),
-                                "forced-on" => format!(
-                                    "Relay connected with inputs routed to {}. Capture is being held awake and the eye previews are coming online.",
-                                    routing
-                                ),
-                                _ => format!(
-                                    "Relay connected with inputs routed to {}. The eye previews will come up with the live session.",
-                                    routing
-                                ),
-                            };
-                            widgets_handle.status_label.set_text(&message);
-                            request_capture_power_refresh(
-                                power_tx.clone(),
-                                server_addr.clone(),
-                                Duration::from_millis(250),
-                            );
-                            request_capture_power_refresh(
-                                power_tx.clone(),
-                                server_addr,
-                                Duration::from_millis(1250),
-                            );
-                        }
-                        Err(err) => {
-                            if let Some(preview) = preview.as_ref() {
-                                preview.set_session_active(false);
-                            }
-                            widgets_handle
-                                .status_label
-                                .set_text(&format!("Relay start failed: {err}"));
-                        }
-                    }
+                    let input_toggle_key = launch_state.swap_key.clone();
+                    let input_control_path = input_control_path.as_ref().clone();
+                    let input_state_path = input_state_path.as_ref().clone();
+                    relay_request_in_flight.set(true);
+                    widgets_handle.status_label.set_text(&format!(
+                        "Connecting relay with {} as the swap key...",
+                        toggle_key_label(&input_toggle_key)
+                    ));
                     refresh_launcher_ui(
                         &widgets_handle,
                         &state.borrow(),
                         child_proc.borrow().is_some(),
                     );
+                    let relay_tx = relay_tx.clone();
+                    std::thread::spawn(move || {
+                        let result = spawn_client_process(
+                            &server_addr,
+                            &launch_state,
+                            &input_toggle_key,
+                            input_control_path.as_path(),
+                            input_state_path.as_path(),
+                        )
+                        .map_err(|err| err.to_string());
+                        let _ = relay_tx.send(RelayMessage::Spawned(result));
+                    });
                 });
             }
 
@@ -361,6 +346,20 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     state.borrow_mut().set_routing(next);
                     refresh_launcher_ui(&widgets_handle, &state.borrow(), child_running);
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let child_proc = Rc::clone(&child_proc);
+                let widgets = widgets.clone();
+                let swap_key_button = widgets.swap_key_button.clone();
+                swap_key_button.connect_clicked(move |_| {
+                    state.borrow_mut().begin_swap_key_binding();
+                    widgets
+                        .status_label
+                        .set_text("Press a single key now to make it the swap shortcut.");
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                 });
             }
 
@@ -621,6 +620,52 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             }
 
             {
+                let state = Rc::clone(&state);
+                let child_proc = Rc::clone(&child_proc);
+                let widgets = widgets.clone();
+                let key_controller = gtk::EventControllerKey::new();
+                key_controller.connect_key_pressed(move |_, key, _, _| {
+                    if !state.borrow().swap_key_binding {
+                        return glib::Propagation::Proceed;
+                    }
+
+                    let Some(swap_key) = capture_swap_key(key) else {
+                        widgets.status_label.set_text(
+                            "That key is not a good swap shortcut. Try a letter, digit, function key, or navigation key.",
+                        );
+                        refresh_launcher_ui(
+                            &widgets,
+                            &state.borrow(),
+                            child_proc.borrow().is_some(),
+                        );
+                        return glib::Propagation::Stop;
+                    };
+
+                    let relay_live = child_proc.borrow().is_some() || state.borrow().remote_active;
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_swap_key(swap_key.clone());
+                        state.finish_swap_key_binding();
+                    }
+                    let status_message = if relay_live {
+                        format!(
+                            "Swap key set to {}. Disconnect and reconnect the relay to use it live.",
+                            toggle_key_label(&swap_key)
+                        )
+                    } else {
+                        format!(
+                            "Swap key set to {}. The next relay launch will use it.",
+                            toggle_key_label(&swap_key)
+                        )
+                    };
+                    widgets.status_label.set_text(&status_message);
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    glib::Propagation::Stop
+                });
+                window.add_controller(key_controller);
+            }
+
+            {
                 let window = window.clone();
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
@@ -635,6 +680,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let last_state_marker =
                     Rc::new(RefCell::new(path_marker(input_state_path.as_path())));
                 let power_request_in_flight = Rc::clone(&power_request_in_flight);
+                let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
@@ -686,6 +732,57 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             .status_label
                             .set_text("Local control restored and the launcher is focused.");
                         window.present();
+                    }
+
+                    while let Ok(message) = relay_rx.try_recv() {
+                        relay_request_in_flight.set(false);
+                        match message {
+                            RelayMessage::Spawned(Ok(child)) => {
+                                *child_proc.borrow_mut() = Some(child);
+                                let _ = state.borrow_mut().start_remote();
+                                let server_addr =
+                                    selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                                if let Some(preview) = preview.as_ref() {
+                                    preview.set_server_addr(server_addr.clone());
+                                    preview.set_session_active(true);
+                                }
+                                let routing = routing_name(state.borrow().routing);
+                                let power_mode = state.borrow().capture_power.mode.clone();
+                                let message = match power_mode.as_str() {
+                                    "forced-off" => format!(
+                                        "Relay connected with inputs routed to {}, but capture is forced off. Return capture to Auto or Force On when you want remote video.",
+                                        routing
+                                    ),
+                                    "forced-on" => format!(
+                                        "Relay connected with inputs routed to {}. Capture is being held awake and the eye previews are coming online.",
+                                        routing
+                                    ),
+                                    _ => format!(
+                                        "Relay connected with inputs routed to {}. The eye previews will come up with the live session.",
+                                        routing
+                                    ),
+                                };
+                                widgets.status_label.set_text(&message);
+                                request_capture_power_refresh(
+                                    power_tx.clone(),
+                                    server_addr.clone(),
+                                    Duration::from_millis(250),
+                                );
+                                request_capture_power_refresh(
+                                    power_tx.clone(),
+                                    server_addr,
+                                    Duration::from_millis(1250),
+                                );
+                            }
+                            RelayMessage::Spawned(Err(err)) => {
+                                if let Some(preview) = preview.as_ref() {
+                                    preview.set_session_active(false);
+                                }
+                                widgets
+                                    .status_label
+                                    .set_text(&format!("Relay start failed: {err}"));
+                            }
+                        }
                     }
 
                     while let Ok(message) = power_rx.try_recv() {

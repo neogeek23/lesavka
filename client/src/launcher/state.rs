@@ -83,6 +83,8 @@ pub struct LauncherState {
     pub view_mode: ViewMode,
     pub displays: [DisplaySurface; 2],
     pub devices: DeviceSelection,
+    pub swap_key: String,
+    pub swap_key_binding: bool,
     pub capture_power: CapturePowerStatus,
     pub remote_active: bool,
     pub notes: Vec<String>,
@@ -95,6 +97,8 @@ impl Default for LauncherState {
             view_mode: ViewMode::Unified,
             displays: [DisplaySurface::Preview, DisplaySurface::Preview],
             devices: DeviceSelection::default(),
+            swap_key: "pause".to_string(),
+            swap_key_binding: false,
             capture_power: CapturePowerStatus::default(),
             remote_active: false,
             notes: Vec::new(),
@@ -172,6 +176,18 @@ impl LauncherState {
         }
     }
 
+    pub fn set_swap_key(&mut self, swap_key: impl Into<String>) {
+        self.swap_key = normalize_swap_key(swap_key.into());
+    }
+
+    pub fn begin_swap_key_binding(&mut self) {
+        self.swap_key_binding = true;
+    }
+
+    pub fn finish_swap_key_binding(&mut self) {
+        self.swap_key_binding = false;
+    }
+
     pub fn start_remote(&mut self) -> bool {
         if self.remote_active {
             return false;
@@ -198,7 +214,7 @@ impl LauncherState {
 
     pub fn status_line(&self) -> String {
         format!(
-            "mode={} view={} active={} power={} d1={} d2={} camera={} mic={} speaker={}",
+            "mode={} view={} active={} power={} d1={} d2={} camera={} mic={} speaker={} swap={}",
             match self.routing {
                 InputRouting::Local => "local",
                 InputRouting::Remote => "remote",
@@ -218,6 +234,7 @@ impl LauncherState {
             self.devices.camera.as_deref().unwrap_or("auto"),
             self.devices.microphone.as_deref().unwrap_or("auto"),
             self.devices.speaker.as_deref().unwrap_or("auto"),
+            self.swap_key,
         )
     }
 }
@@ -231,6 +248,15 @@ fn normalize_selection(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
+}
+
+fn normalize_swap_key(value: String) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        "off".to_string()
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
 }
 
 #[cfg(test)]
@@ -356,5 +382,33 @@ mod tests {
         assert!(state.capture_power.enabled);
         assert_eq!(state.capture_power.active_leases, 2);
         assert!(state.status_line().contains("power=on"));
+    }
+
+    #[test]
+    fn swap_key_binding_tracks_selected_key_and_binding_mode() {
+        let mut state = LauncherState::new();
+        assert_eq!(state.swap_key, "pause");
+        assert!(!state.swap_key_binding);
+
+        state.begin_swap_key_binding();
+        assert!(state.swap_key_binding);
+
+        state.set_swap_key("F8");
+        assert_eq!(state.swap_key, "f8");
+
+        state.set_swap_key("   ");
+        assert_eq!(state.swap_key, "off");
+
+        state.finish_swap_key_binding();
+        assert!(!state.swap_key_binding);
+    }
+
+    #[test]
+    fn push_note_accumulates_operator_context() {
+        let mut state = LauncherState::new();
+        state.push_note("preview warm");
+        state.push_note("relay linked");
+
+        assert_eq!(state.notes, vec!["preview warm", "relay linked"]);
     }
 }

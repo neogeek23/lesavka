@@ -51,7 +51,7 @@ pub struct LauncherWidgets {
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
     pub probe_button: gtk::Button,
-    pub toggle_key_combo: gtk::ComboBoxText,
+    pub swap_key_button: gtk::Button,
     pub camera_test_button: gtk::Button,
     pub microphone_test_button: gtk::Button,
     pub speaker_test_button: gtk::Button,
@@ -220,23 +220,15 @@ pub fn build_launcher_view(
     input_toggle_button.set_tooltip_text(Some(
         "Switch live keyboard and mouse ownership between the local machine and the remote target.",
     ));
-    let swap_label = gtk::Label::new(Some("Swap key"));
-    swap_label.set_halign(gtk::Align::Start);
-    let toggle_key_combo = gtk::ComboBoxText::new();
-    toggle_key_combo.append(Some("scrolllock"), "Scroll Lock");
-    toggle_key_combo.append(Some("sysrq"), "SysRq / PrtSc");
-    toggle_key_combo.append(Some("pause"), "Pause");
-    toggle_key_combo.append(Some("f12"), "F12");
-    toggle_key_combo.append(Some("f11"), "F11");
-    toggle_key_combo.append(Some("f10"), "F10");
-    toggle_key_combo.append(Some("off"), "Disabled");
-    let _ = toggle_key_combo.set_active_id(Some("pause"));
-    toggle_key_combo.set_tooltip_text(Some(
-        "Single-key live input swap while the relay is running.",
+    let swap_key_button = gtk::Button::with_label(&format!(
+        "Set Swap Key ({})",
+        super::ui_runtime::toggle_key_label(&state.swap_key)
+    ));
+    swap_key_button.set_tooltip_text(Some(
+        "Press this, then hit one keyboard key to make it the live local/remote input swap shortcut.",
     ));
     routing_row.append(&input_toggle_button);
-    routing_row.append(&swap_label);
-    routing_row.append(&toggle_key_combo);
+    routing_row.append(&swap_key_button);
     routing_body.append(&routing_row);
     sidebar.append(&routing_panel);
 
@@ -442,7 +434,7 @@ pub fn build_launcher_view(
         input_toggle_button: input_toggle_button.clone(),
         clipboard_button: clipboard_button.clone(),
         probe_button: probe_button.clone(),
-        toggle_key_combo: toggle_key_combo.clone(),
+        swap_key_button: swap_key_button.clone(),
         camera_test_button: camera_test_button.clone(),
         microphone_test_button: microphone_test_button.clone(),
         speaker_test_button: speaker_test_button.clone(),

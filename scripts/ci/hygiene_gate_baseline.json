@@ -22,8 +22,8 @@
     },
     "client/src/input/inputs.rs": {
       "clippy_warnings": 42,
-      "doc_debt": 16,
-      "loc": 673
+      "doc_debt": 19,
+      "loc": 801
     },
     "client/src/input/keyboard.rs": {
       "clippy_warnings": 24,
@@ -86,14 +86,14 @@
       "loc": 442
     },
     "client/src/launcher/state.rs": {
-      "clippy_warnings": 14,
-      "doc_debt": 15,
-      "loc": 360
+      "clippy_warnings": 16,
+      "doc_debt": 18,
+      "loc": 414
     },
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 10,
       "doc_debt": 3,
-      "loc": 752
+      "loc": 848
     },
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 8,
@@ -102,8 +102,8 @@
     },
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 10,
-      "doc_debt": 20,
-      "loc": 670
+      "doc_debt": 22,
+      "loc": 730
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,
@@ -268,5 +268,21 @@
       "doc_debt": 0,
       "loc": 10
     }
+  },
+  "client/src/input/inputs.rs": {
+    "loc": 801,
+    "doc_debt": 19
+  },
+  "client/src/launcher/state.rs": {
+    "loc": 414,
+    "clippy_warnings": 16,
+    "doc_debt": 18
+  },
+  "client/src/launcher/ui.rs": {
+    "loc": 848
+  },
+  "client/src/launcher/ui_runtime.rs": {
+    "loc": 730,
+    "doc_debt": 22
   }
 }

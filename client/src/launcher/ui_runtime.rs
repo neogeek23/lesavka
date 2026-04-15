@@ -1,20 +1,20 @@
 use anyhow::Result;
-use gtk::gio;
 use gtk::{glib, prelude::*};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
+    process::{Child, Command},
     rc::Rc,
 };
 
 use super::{
+    LAUNCHER_FOCUS_SIGNAL_ENV,
     device_test::{DeviceTestController, DeviceTestKind},
     launcher_focus_signal_path,
     preview::LauncherPreview,
     runtime_env_vars,
     state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
     ui_components::{DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
-    LAUNCHER_FOCUS_SIGNAL_ENV,
 };
 
 pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
@@ -22,7 +22,7 @@ pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
 pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.control";
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
 
-pub type RelayChild = gio::Subprocess;
+pub type RelayChild = Child;
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
@@ -46,7 +46,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .summary
         .shortcut_value
-        .set_text(&selected_toggle_key_label(&widgets.toggle_key_combo));
+        .set_text(&toggle_key_label(&state.swap_key));
 
     widgets
         .power_detail
@@ -78,6 +78,12 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         InputRouting::Remote => "Route Inputs To Local",
         InputRouting::Local => "Route Inputs To Remote",
     });
+    let swap_key_label = if state.swap_key_binding {
+        "Press Any Key…".to_string()
+    } else {
+        format!("Set Swap Key ({})", toggle_key_label(&state.swap_key))
+    };
+    widgets.swap_key_button.set_label(&swap_key_label);
     let power_available = state.capture_power.available;
     widgets
         .power_auto_button
@@ -484,20 +490,6 @@ pub fn selected_combo_value(combo: &gtk::ComboBoxText) -> Option<String> {
     })
 }
 
-pub fn selected_toggle_key(combo: &gtk::ComboBoxText) -> String {
-    combo
-        .active_id()
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "pause".to_string())
-}
-
-pub fn selected_toggle_key_label(combo: &gtk::ComboBoxText) -> String {
-    combo
-        .active_text()
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "Pause".to_string())
-}
-
 pub fn selected_server_addr(entry: &gtk::Entry, fallback: &str) -> String {
     let current = entry.text();
     let trimmed = current.trim();
@@ -557,6 +549,80 @@ pub fn set_combo_active_text(combo: &gtk::ComboBoxText, wanted: Option<&str>) {
     }
 }
 
+pub fn toggle_key_label(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "off" | "none" | "disabled" => "Disabled".to_string(),
+        "scrolllock" | "scroll_lock" | "scroll-lock" => "Scroll Lock".to_string(),
+        "sysrq" | "sysreq" | "prtsc" | "printscreen" | "print_screen" | "print-screen" => {
+            "SysRq / PrtSc".to_string()
+        }
+        "pause" | "pausebreak" | "pause_break" | "pause-break" => "Pause".to_string(),
+        "pageup" | "page_up" | "page-up" => "Page Up".to_string(),
+        "pagedown" | "page_down" | "page-down" => "Page Down".to_string(),
+        "capslock" | "caps_lock" | "caps-lock" => "Caps Lock".to_string(),
+        "backspace" | "back_space" | "back-space" => "Backspace".to_string(),
+        "space" | "spacebar" => "Space".to_string(),
+        "escape" | "esc" => "Escape".to_string(),
+        value
+            if value.starts_with('f')
+                && value.len() <= 3
+                && value[1..].chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            value.to_ascii_uppercase()
+        }
+        value if value.len() == 1 => value.to_ascii_uppercase(),
+        value => capitalize(&value.replace('_', " ").replace('-', " ")),
+    }
+}
+
+pub fn capture_swap_key(key: gtk::gdk::Key) -> Option<String> {
+    let normalized_name = key.name()?.to_string().to_ascii_lowercase();
+    match normalized_name.as_str() {
+        "shift_l" | "shift_r" | "control_l" | "control_r" | "alt_l" | "alt_r" | "super_l"
+        | "super_r" | "meta_l" | "meta_r" | "hyper_l" | "hyper_r" | "iso_level3_shift"
+        | "multi_key" => None,
+        "scroll_lock" => Some("scrolllock".to_string()),
+        "sys_req" | "print" => Some("sysrq".to_string()),
+        "pause" | "break" => Some("pause".to_string()),
+        "page_up" => Some("pageup".to_string()),
+        "page_down" => Some("pagedown".to_string()),
+        "caps_lock" => Some("capslock".to_string()),
+        "backspace" => Some("backspace".to_string()),
+        "return" => Some("enter".to_string()),
+        "space" => Some("space".to_string()),
+        "escape" => Some("escape".to_string()),
+        "kp_0" => Some("0".to_string()),
+        "kp_1" => Some("1".to_string()),
+        "kp_2" => Some("2".to_string()),
+        "kp_3" => Some("3".to_string()),
+        "kp_4" => Some("4".to_string()),
+        "kp_5" => Some("5".to_string()),
+        "kp_6" => Some("6".to_string()),
+        "kp_7" => Some("7".to_string()),
+        "kp_8" => Some("8".to_string()),
+        "kp_9" => Some("9".to_string()),
+        other
+            if other.starts_with('f')
+                && other.len() <= 3
+                && other[1..].chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            Some(other.to_string())
+        }
+        other if other.len() == 1 => {
+            let ch = other.chars().next()?;
+            if ch.is_ascii_alphanumeric() {
+                Some(ch.to_ascii_lowercase().to_string())
+            } else {
+                None
+            }
+        }
+        "insert" | "delete" | "home" | "end" | "left" | "right" | "up" | "down" | "tab" => {
+            Some(normalized_name)
+        }
+        _ => None,
+    }
+}
+
 pub fn spawn_client_process(
     server_addr: &str,
     state: &LauncherState,
@@ -565,47 +631,41 @@ pub fn spawn_client_process(
     input_state_path: &Path,
 ) -> Result<RelayChild> {
     let exe = std::env::current_exe()?;
-    let launcher = gio::SubprocessLauncher::new(gio::SubprocessFlags::NONE);
-    launcher.setenv("LESAVKA_LAUNCHER_CHILD", "1", true);
-    launcher.setenv("LESAVKA_SERVER_ADDR", server_addr, true);
-    launcher.setenv("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key, true);
-    launcher.setenv("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher", true);
-    launcher.setenv("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1", true);
-    launcher.setenv(
-        LAUNCHER_FOCUS_SIGNAL_ENV,
-        launcher_focus_signal_path(),
-        true,
-    );
-    launcher.setenv(INPUT_CONTROL_ENV, input_control_path, true);
-    launcher.setenv(INPUT_STATE_ENV, input_state_path, true);
-    launcher.setenv("LESAVKA_DISABLE_VIDEO_RENDER", "1", true);
-    launcher.setenv("LESAVKA_CLIPBOARD_PASTE", "0", true);
+    let mut command = Command::new(exe);
+    command.arg("--no-launcher");
+    command.env("LESAVKA_LAUNCHER_CHILD", "1");
+    command.env("LESAVKA_SERVER_ADDR", server_addr);
+    command.env("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key);
+    command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher");
+    command.env("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1");
+    command.env(LAUNCHER_FOCUS_SIGNAL_ENV, launcher_focus_signal_path());
+    command.env(INPUT_CONTROL_ENV, input_control_path);
+    command.env(INPUT_STATE_ENV, input_state_path);
+    command.env("LESAVKA_DISABLE_VIDEO_RENDER", "1");
+    command.env("LESAVKA_CLIPBOARD_PASTE", "0");
     for (key, value) in runtime_env_vars(state) {
-        launcher.setenv(key, value, true);
+        command.env(key, value);
     }
-    let argv = [exe.as_os_str(), std::ffi::OsStr::new("--no-launcher")];
-    Ok(launcher.spawn(&argv)?)
+    Ok(command.spawn()?)
 }
 
 pub fn stop_child_process(child_proc: &Rc<RefCell<Option<RelayChild>>>) {
-    if let Some(child) = child_proc.borrow_mut().take()
-        && !child.has_exited()
-    {
-        child.force_exit();
+    if let Some(mut child) = child_proc.borrow_mut().take() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
 pub fn reap_exited_child(child_proc: &Rc<RefCell<Option<RelayChild>>>) -> bool {
     let mut slot = child_proc.borrow_mut();
     match slot.as_mut() {
-        Some(child) => {
-            if child.has_exited() {
+        Some(child) => match child.try_wait() {
+            Ok(Some(_)) => {
                 *slot = None;
                 false
-            } else {
-                true
             }
-        }
+            Ok(None) | Err(_) => true,
+        },
         None => false,
     }
 }
