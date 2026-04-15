@@ -13,9 +13,9 @@ use tonic_reflection::server::Builder as ReflBuilder;
 use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::{
+    relay_server::{Relay, RelayServer},
     AudioPacket, CapturePowerCommand, CapturePowerState, Empty, KeyboardReport, MonitorRequest,
     MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
-    relay_server::{Relay, RelayServer},
 };
 
 use lesavka_server::{
@@ -227,8 +227,10 @@ impl Relay for Handler {
         let ms = self.ms.clone();
         let gadget = self.gadget.clone();
         let did_cycle = self.did_cycle.clone();
+        let session_lease = self.capture_power.acquire_session().await;
 
         tokio::spawn(async move {
+            let _session_lease = session_lease;
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 if let Err(e) = runtime_support::write_hid_report(&kb, &pkt.data).await {
@@ -266,8 +268,10 @@ impl Relay for Handler {
         let kb = self.kb.clone();
         let gadget = self.gadget.clone();
         let did_cycle = self.did_cycle.clone();
+        let session_lease = self.capture_power.acquire_session().await;
 
         tokio::spawn(async move {
+            let _session_lease = session_lease;
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 if let Err(e) = runtime_support::write_hid_report(&ms, &pkt.data).await {

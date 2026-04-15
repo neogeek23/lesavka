@@ -58,7 +58,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 695
+      "loc": 752
     },
     "client/src/layout.rs": {
       "line_percent": 97.72727272727273,
@@ -110,7 +110,7 @@
     },
     "server/src/audio.rs": {
       "line_percent": 100.0,
-      "loc": 386
+      "loc": 397
     },
     "server/src/bin/lesavka-uvc.rs": {
       "line_percent": 96.35535307517085,
@@ -126,7 +126,7 @@
     },
     "server/src/capture_power.rs": {
       "line_percent": 100.0,
-      "loc": 338
+      "loc": 513
     },
     "server/src/gadget.rs": {
       "line_percent": 96.875,
@@ -138,7 +138,7 @@
     },
     "server/src/main.rs": {
       "line_percent": 95.33333333333334,
-      "loc": 572
+      "loc": 576
     },
     "server/src/paste.rs": {
       "line_percent": 97.12230215827337,

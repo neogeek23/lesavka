@@ -81,9 +81,9 @@
       "loc": 69
     },
     "client/src/launcher/preview.rs": {
-      "clippy_warnings": 20,
-      "doc_debt": 6,
-      "loc": 293
+      "clippy_warnings": 24,
+      "doc_debt": 13,
+      "loc": 442
     },
     "client/src/launcher/state.rs": {
       "clippy_warnings": 14,
@@ -92,8 +92,8 @@
     },
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 10,
-      "doc_debt": 1,
-      "loc": 695
+      "doc_debt": 3,
+      "loc": 752
     },
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 8,
@@ -103,7 +103,7 @@
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 10,
       "doc_debt": 20,
-      "loc": 660
+      "loc": 661
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,
@@ -178,7 +178,7 @@
     "server/src/audio.rs": {
       "clippy_warnings": 37,
       "doc_debt": 7,
-      "loc": 386
+      "loc": 397
     },
     "server/src/bin/lesavka-uvc.real.inc": {
       "clippy_warnings": 31
@@ -199,9 +199,9 @@
       "loc": 200
     },
     "server/src/capture_power.rs": {
-      "clippy_warnings": 10,
-      "doc_debt": 7,
-      "loc": 338
+      "clippy_warnings": 12,
+      "doc_debt": 10,
+      "loc": 513
     },
     "server/src/gadget.rs": {
       "clippy_warnings": 30,
@@ -221,7 +221,7 @@
     "server/src/main.rs": {
       "clippy_warnings": 10,
       "doc_debt": 13,
-      "loc": 572
+      "loc": 576
     },
     "server/src/paste.rs": {
       "clippy_warnings": 6,

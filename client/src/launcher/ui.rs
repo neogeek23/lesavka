@@ -23,13 +23,37 @@ use {
     std::cell::{Cell, RefCell},
     std::process::Child,
     std::rc::Rc,
-    std::time::{Duration, Instant},
+    std::time::Duration,
 };
 
 #[cfg(not(coverage))]
 enum PowerMessage {
-    Poll(std::result::Result<CapturePowerStatus, String>),
+    Refresh(std::result::Result<CapturePowerStatus, String>),
     Command(std::result::Result<CapturePowerStatus, String>),
+}
+
+#[cfg(not(coverage))]
+fn request_capture_power_refresh(
+    power_tx: std::sync::mpsc::Sender<PowerMessage>,
+    server_addr: String,
+    delay: Duration,
+) {
+    std::thread::spawn(move || {
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        let result = fetch_capture_power(&server_addr).map_err(|err| err.to_string());
+        let _ = power_tx.send(PowerMessage::Refresh(result));
+    });
+}
+
+#[cfg(not(coverage))]
+fn disconnected_capture_note(mode: &str) -> &'static str {
+    match mode {
+        "forced-on" => "Relay disconnected. Capture is still forced on for staging.",
+        "forced-off" => "Relay disconnected. Capture stays intentionally dark until you return to Auto or Force On.",
+        _ => "Relay disconnected. The server will hold capture briefly, then let it return to standby.",
+    }
 }
 
 #[cfg(not(coverage))]
@@ -110,7 +134,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             let (power_tx, power_rx) = std::sync::mpsc::channel::<PowerMessage>();
             let power_request_in_flight = Rc::new(Cell::new(false));
-            let last_power_poll = Rc::new(RefCell::new(None::<Instant>));
 
             {
                 let state = Rc::clone(&state);
@@ -138,6 +161,15 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
+
+            if let Some(preview) = preview.as_ref() {
+                preview.set_session_active(false);
+            }
+            request_capture_power_refresh(
+                power_tx.clone(),
+                selected_server_addr(&server_entry, server_addr.as_ref()),
+                Duration::ZERO,
+            );
 
             {
                 let state = Rc::clone(&state);
@@ -195,14 +227,38 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let input_control_path = Rc::clone(&input_control_path);
                 let input_state_path = Rc::clone(&input_state_path);
                 let server_addr_fallback = Rc::clone(&server_addr);
+                let preview = preview.clone();
+                let power_tx = power_tx.clone();
                 let start_button = widgets.start_button.clone();
                 let widgets_handle = widgets.clone();
                 start_button.connect_clicked(move |_| {
+                    let server_addr =
+                        selected_server_addr(&server_entry, server_addr_fallback.as_ref());
                     if child_proc.borrow().is_some() {
+                        stop_child_process(&child_proc);
+                        let power_mode = {
+                            let mut state = state.borrow_mut();
+                            let _ = state.stop_remote();
+                            state.capture_power.mode.clone()
+                        };
+                        if let Some(preview) = preview.as_ref() {
+                            preview.set_server_addr(server_addr.clone());
+                            preview.set_session_active(false);
+                        }
                         widgets_handle
                             .status_label
-                            .set_text("Relay is already running.");
-                        refresh_launcher_ui(&widgets_handle, &state.borrow(), true);
+                            .set_text(disconnected_capture_note(&power_mode));
+                        request_capture_power_refresh(
+                            power_tx.clone(),
+                            server_addr.clone(),
+                            Duration::from_millis(250),
+                        );
+                        request_capture_power_refresh(
+                            power_tx.clone(),
+                            server_addr,
+                            Duration::from_secs(31),
+                        );
+                        refresh_launcher_ui(&widgets_handle, &state.borrow(), false);
                         return;
                     }
                     {
@@ -213,8 +269,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     let _ = std::fs::remove_file(input_control_path.as_path());
                     let _ = std::fs::remove_file(input_state_path.as_path());
-                    let server_addr =
-                        selected_server_addr(&server_entry, server_addr_fallback.as_ref());
                     let launch_state = state.borrow().clone();
                     let input_toggle_key = selected_toggle_key(&widgets.toggle_key_combo);
                     match spawn_client_process(
@@ -227,25 +281,42 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         Ok(child) => {
                             *child_proc.borrow_mut() = Some(child);
                             let _ = state.borrow_mut().start_remote();
+                            if let Some(preview) = preview.as_ref() {
+                                preview.set_server_addr(server_addr.clone());
+                                preview.set_session_active(true);
+                            }
                             let routing = routing_name(state.borrow().routing);
                             let power_mode = state.borrow().capture_power.mode.clone();
                             let message = match power_mode.as_str() {
                                 "forced-off" => format!(
-                                    "Relay started with inputs routed to {}, but capture is forced off. Return capture to Auto or Force On when you want remote video.",
+                                    "Relay connected with inputs routed to {}, but capture is forced off. Return capture to Auto or Force On when you want remote video.",
                                     routing
                                 ),
                                 "forced-on" => format!(
-                                    "Relay started with inputs routed to {}. Capture is being held awake for staging.",
+                                    "Relay connected with inputs routed to {}. Capture is being held awake and the eye previews are coming online.",
                                     routing
                                 ),
                                 _ => format!(
-                                    "Relay started with inputs routed to {}. Capture will wake automatically for previews and live session demand.",
+                                    "Relay connected with inputs routed to {}. The eye previews will come up with the live session.",
                                     routing
                                 ),
                             };
                             widgets_handle.status_label.set_text(&message);
+                            request_capture_power_refresh(
+                                power_tx.clone(),
+                                server_addr.clone(),
+                                Duration::from_millis(250),
+                            );
+                            request_capture_power_refresh(
+                                power_tx.clone(),
+                                server_addr,
+                                Duration::from_millis(1250),
+                            );
                         }
                         Err(err) => {
+                            if let Some(preview) = preview.as_ref() {
+                                preview.set_session_active(false);
+                            }
                             widgets_handle
                                 .status_label
                                 .set_text(&format!("Relay start failed: {err}"));
@@ -256,22 +327,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         &state.borrow(),
                         child_proc.borrow().is_some(),
                     );
-                });
-            }
-
-            {
-                let state = Rc::clone(&state);
-                let child_proc = Rc::clone(&child_proc);
-                let widgets = widgets.clone();
-                let stop_button = widgets.stop_button.clone();
-                let widgets_handle = widgets.clone();
-                stop_button.connect_clicked(move |_| {
-                    stop_child_process(&child_proc);
-                    let _ = state.borrow_mut().stop_remote();
-                    widgets_handle
-                        .status_label
-                        .set_text("Relay stopped. Local staging remains available.");
-                    refresh_launcher_ui(&widgets_handle, &state.borrow(), false);
                 });
             }
 
@@ -581,14 +636,34 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let last_state_marker =
                     Rc::new(RefCell::new(path_marker(input_state_path.as_path())));
                 let power_request_in_flight = Rc::clone(&power_request_in_flight);
-                let last_power_poll = Rc::clone(&last_power_poll);
+                let preview = preview.clone();
+                let power_tx = power_tx.clone();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
                     let child_running = reap_exited_child(&child_proc);
                     if !child_running && state.borrow().remote_active {
-                        let _ = state.borrow_mut().stop_remote();
+                        let power_mode = {
+                            let mut state = state.borrow_mut();
+                            let _ = state.stop_remote();
+                            state.capture_power.mode.clone()
+                        };
+                        if let Some(preview) = preview.as_ref() {
+                            preview.set_session_active(false);
+                        }
                         widgets
                             .status_label
-                            .set_text("Relay ended. Local staging remains available.");
+                            .set_text(disconnected_capture_note(&power_mode));
+                        let server_addr =
+                            selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                        request_capture_power_refresh(
+                            power_tx.clone(),
+                            server_addr.clone(),
+                            Duration::from_millis(250),
+                        );
+                        request_capture_power_refresh(
+                            power_tx.clone(),
+                            server_addr,
+                            Duration::from_secs(31),
+                        );
                     }
 
                     let next_state_marker = path_marker(input_state_path.as_path());
@@ -617,10 +692,10 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     while let Ok(message) = power_rx.try_recv() {
                         power_request_in_flight.set(false);
                         match message {
-                            PowerMessage::Poll(Ok(power)) => {
+                            PowerMessage::Refresh(Ok(power)) => {
                                 state.borrow_mut().set_capture_power(power);
                             }
-                            PowerMessage::Poll(Err(err)) => {
+                            PowerMessage::Refresh(Err(err)) => {
                                 state.borrow_mut().set_capture_power(CapturePowerStatus {
                                     available: false,
                                     enabled: false,
@@ -645,24 +720,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                     .set_text(&format!("Capture power update failed: {err}"));
                             }
                         }
-                    }
-
-                    let should_poll_power = !power_request_in_flight.get()
-                        && last_power_poll
-                            .borrow()
-                            .map(|stamp| stamp.elapsed() >= Duration::from_millis(1400))
-                            .unwrap_or(true);
-                    if should_poll_power {
-                        *last_power_poll.borrow_mut() = Some(Instant::now());
-                        power_request_in_flight.set(true);
-                        let server_addr =
-                            selected_server_addr(&server_entry, server_addr_fallback.as_ref());
-                        let tx = power_tx.clone();
-                        std::thread::spawn(move || {
-                            let result =
-                                fetch_capture_power(&server_addr).map_err(|err| err.to_string());
-                            let _ = tx.send(PowerMessage::Poll(result));
-                        });
                     }
 
                     refresh_launcher_ui(&widgets, &state.borrow(), child_running);

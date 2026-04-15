@@ -45,7 +45,6 @@ pub struct LauncherWidgets {
     pub local_test_detail: gtk::Label,
     pub display_panes: [DisplayPaneWidgets; 2],
     pub start_button: gtk::Button,
-    pub stop_button: gtk::Button,
     pub power_auto_button: gtk::Button,
     pub power_on_button: gtk::Button,
     pub power_off_button: gtk::Button,
@@ -155,20 +154,13 @@ pub fn build_launcher_view(
     connection_body.append(&server_entry);
 
     let relay_actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let start_button = gtk::Button::with_label("Start Relay");
+    let start_button = gtk::Button::with_label("Connect Relay");
     start_button.add_css_class("suggested-action");
     start_button.set_hexpand(true);
     start_button.set_tooltip_text(Some(
-        "Launch the relay using the staged devices and current input routing.",
-    ));
-    let stop_button = gtk::Button::with_label("Stop Relay");
-    stop_button.add_css_class("destructive-action");
-    stop_button.set_hexpand(true);
-    stop_button.set_tooltip_text(Some(
-        "Stop the live relay session. Local staging and previews stay available.",
+        "Connect to the relay host, bring the staged session online, and start the eye previews.",
     ));
     relay_actions_row.append(&start_button);
-    relay_actions_row.append(&stop_button);
     connection_body.append(&relay_actions_row);
 
     let live_actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -228,10 +220,6 @@ pub fn build_launcher_view(
     input_toggle_button.set_tooltip_text(Some(
         "Switch live keyboard and mouse ownership between the local machine and the remote target.",
     ));
-    routing_row.append(&input_toggle_button);
-    routing_body.append(&routing_row);
-
-    let swap_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let swap_label = gtk::Label::new(Some("Swap key"));
     swap_label.set_halign(gtk::Align::Start);
     let toggle_key_combo = gtk::ComboBoxText::new();
@@ -246,9 +234,10 @@ pub fn build_launcher_view(
     toggle_key_combo.set_tooltip_text(Some(
         "Single-key live input swap while the relay is running.",
     ));
-    swap_row.append(&swap_label);
-    swap_row.append(&toggle_key_combo);
-    routing_body.append(&swap_row);
+    routing_row.append(&input_toggle_button);
+    routing_row.append(&swap_label);
+    routing_row.append(&toggle_key_combo);
+    routing_body.append(&routing_row);
     sidebar.append(&routing_panel);
 
     let (devices_panel, devices_body) = build_panel("Device Staging");
@@ -328,14 +317,7 @@ pub fn build_launcher_view(
     stage_title.add_css_class("title-4");
     stage_title.set_halign(gtk::Align::Start);
     stage_header.append(&stage_title);
-    let stage_note = gtk::Label::new(Some(
-        "Live server-side eye feeds. In Auto mode, open previews and active relay sessions count as capture demand.",
-    ));
-    stage_note.add_css_class("dim-label");
-    stage_note.set_wrap(true);
-    stage_note.set_xalign(0.0);
     stage.append(&stage_header);
-    stage.append(&stage_note);
 
     let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     display_row.set_hexpand(true);
@@ -454,7 +436,6 @@ pub fn build_launcher_view(
         local_test_detail,
         display_panes: [left_pane.clone(), right_pane.clone()],
         start_button: start_button.clone(),
-        stop_button: stop_button.clone(),
         power_auto_button: power_auto_button.clone(),
         power_on_button: power_on_button.clone(),
         power_off_button: power_off_button.clone(),
@@ -667,7 +648,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     root.append(&stack);
 
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let stream_status = gtk::Label::new(Some("Waiting for stream..."));
+    let stream_status = gtk::Label::new(Some("Connect relay to preview."));
     stream_status.set_halign(gtk::Align::Start);
     stream_status.set_hexpand(true);
     let action_button = gtk::Button::with_label("Break Out");

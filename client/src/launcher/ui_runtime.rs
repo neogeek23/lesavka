@@ -8,13 +8,13 @@ use std::{
 };
 
 use super::{
-    LAUNCHER_FOCUS_SIGNAL_ENV,
     device_test::{DeviceTestController, DeviceTestKind},
     launcher_focus_signal_path,
     preview::LauncherPreview,
     runtime_env_vars,
     state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
     ui_components::{DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
+    LAUNCHER_FOCUS_SIGNAL_ENV,
 };
 
 pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
@@ -23,14 +23,11 @@ pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.contro
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
+    let relay_live = child_running || state.remote_active;
     widgets
         .summary
         .relay_value
-        .set_text(if child_running || state.remote_active {
-            "Running"
-        } else {
-            "Stopped"
-        });
+        .set_text(if relay_live { "Running" } else { "Stopped" });
     widgets
         .summary
         .routing_value
@@ -62,14 +59,18 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .launch_plan_detail
         .set_text(&launch_plan_detail(state, child_running));
 
-    widgets.start_button.set_label(if child_running {
-        "Relay Running"
+    widgets.start_button.set_label(if relay_live {
+        "Disconnect Relay"
     } else {
-        "Start Relay"
+        "Connect Relay"
     });
-    widgets.start_button.set_sensitive(!child_running);
-    widgets.stop_button.set_sensitive(child_running);
-    widgets.clipboard_button.set_sensitive(child_running);
+    widgets.start_button.set_sensitive(true);
+    widgets.start_button.set_tooltip_text(Some(if relay_live {
+        "Disconnect from the relay host, stop the live session, and let capture fall back to grace/standby."
+    } else {
+        "Connect to the relay host, start the live session, and bring the eye previews online."
+    }));
+    widgets.clipboard_button.set_sensitive(relay_live);
     widgets.probe_button.set_sensitive(true);
     widgets.input_toggle_button.set_label(match state.routing {
         InputRouting::Remote => "Route Inputs To Local",
@@ -187,7 +188,7 @@ pub fn open_popout_window(
     picture.set_can_shrink(true);
     root.append(&picture);
 
-    let stream_status = gtk::Label::new(Some("Waiting for stream..."));
+    let stream_status = gtk::Label::new(Some("Connect relay to preview."));
     stream_status.set_halign(gtk::Align::Start);
     root.append(&stream_status);
 
@@ -354,7 +355,7 @@ fn launch_plan_title(state: &LauncherState, child_running: bool) -> String {
         return match state.capture_power.mode.as_str() {
             "forced-off" => "Relay live, but capture is intentionally dark.".to_string(),
             "forced-on" => "Relay live with capture held awake.".to_string(),
-            _ => "Relay live with automatic capture management.".to_string(),
+            _ => "Relay live with previews tied to the session.".to_string(),
         };
     }
 
@@ -380,15 +381,15 @@ fn launch_plan_detail(state: &LauncherState, child_running: bool) -> String {
     if child_running || state.remote_active {
         return match state.capture_power.mode.as_str() {
             "forced-off" => format!(
-                "Inputs are routed to {}. Return capture to Auto or Force On when you want the remote eyes and session video to wake up.",
+                "Inputs are routed to {}. The session is connected, but capture is intentionally dark until you return to Auto or Force On.",
                 capitalize(routing_name(state.routing))
             ),
             "forced-on" => format!(
-                "Inputs are routed to {}. The relay host is keeping the capture feeds up even without preview demand.",
+                "Inputs are routed to {}. The relay host is holding capture awake, so the eye previews stay ready even between bursts of activity.",
                 capitalize(routing_name(state.routing))
             ),
             _ => format!(
-                "Inputs are routed to {}. Live eye previews and session demand will wake capture automatically as needed.",
+                "Inputs are routed to {}. Connecting the relay also brings the eye previews online, and the server keeps capture awake for the live session.",
                 capitalize(routing_name(state.routing))
             ),
         };
@@ -407,11 +408,11 @@ fn launch_plan_detail(state: &LauncherState, child_running: bool) -> String {
                 .to_string()
         }
         "forced-on" => {
-            "The relay host is already holding capture awake, which is useful for preflight framing checks before the session starts."
+            "The relay host is already holding capture awake, which is useful when you want the eye feeds ready the moment you connect."
                 .to_string()
         }
         _ => {
-            "Automatic capture mode wakes the remote feeds only while eye previews or the live relay session actually need them."
+            "When you connect the relay, the eye previews come up with it. Disconnecting returns capture to the server-side grace/standby path."
                 .to_string()
         }
     }
@@ -641,7 +642,7 @@ mod tests {
         state.start_remote();
 
         let detail = launch_plan_detail(&state, true);
-        assert!(detail.contains("Return capture to Auto or Force On"));
+        assert!(detail.contains("intentionally dark"));
     }
 
     #[test]
