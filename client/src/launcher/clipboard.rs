@@ -1,8 +1,5 @@
 use anyhow::{Result, anyhow};
-use lesavka_common::{
-    hid::append_char_reports,
-    lesavka::KeyboardReport,
-};
+use lesavka_common::{hid::append_char_reports, lesavka::KeyboardReport};
 use std::time::Duration;
 
 #[cfg(not(coverage))]
@@ -25,7 +22,9 @@ pub fn send_clipboard_to_remote(server_addr: &str) -> Result<String> {
         Ok(()) => Ok("Clipboard delivered to remote".to_string()),
         Err(rpc_err) => match send_clipboard_via_hid(server_addr, &text) {
             Ok(()) => Ok(format!("Clipboard delivered via HID fallback ({rpc_err})")),
-            Err(hid_err) => Err(anyhow!("rpc failed: {rpc_err}; hid fallback failed: {hid_err}")),
+            Err(hid_err) => Err(anyhow!(
+                "rpc failed: {rpc_err}; hid fallback failed: {hid_err}"
+            )),
         },
     }
 }
@@ -101,7 +100,9 @@ fn build_hid_paste_reports(text: &str) -> Result<Vec<KeyboardReport>> {
     }
     Ok(raw_reports
         .into_iter()
-        .map(|data| KeyboardReport { data: data.to_vec() })
+        .map(|data| KeyboardReport {
+            data: data.to_vec(),
+        })
         .collect())
 }
 

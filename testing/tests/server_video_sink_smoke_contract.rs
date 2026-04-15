@@ -116,9 +116,16 @@ fn hdmi_sink_mjpeg_constructor_path_is_stable() {
 #[test]
 #[serial]
 fn hdmi_sink_override_with_invalid_element_returns_error() {
-    with_var("LESAVKA_HDMI_SINK", Some("definitely-not-a-real-gst-element"), || {
-        let cfg = hdmi_config(CameraCodec::H264);
-        let result = HdmiSink::new(&cfg);
-        assert!(result.is_err(), "invalid sink override should fail construction");
-    });
+    with_var(
+        "LESAVKA_HDMI_SINK",
+        Some("definitely-not-a-real-gst-element"),
+        || {
+            let cfg = hdmi_config(CameraCodec::H264);
+            let result = HdmiSink::new(&cfg);
+            assert!(
+                result.is_err(),
+                "invalid sink override should fail construction"
+            );
+        },
+    );
 }

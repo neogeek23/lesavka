@@ -97,7 +97,9 @@ impl AudioOut {
                 }
             });
         }
-        pipeline.set_state(gst::State::Playing).context("starting audio pipeline")?;
+        pipeline
+            .set_state(gst::State::Playing)
+            .context("starting audio pipeline")?;
         Ok(Self { pipeline, src })
     }
 
@@ -128,7 +130,10 @@ impl Drop for AudioOut {
 fn pick_sink_element() -> Result<String> {
     if let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
         let sink = normalize_sink_override(&s);
-        info!("💪 sink overridden via LESAVKA_AUDIO_SINK={} -> {}", s, sink);
+        info!(
+            "💪 sink overridden via LESAVKA_AUDIO_SINK={} -> {}",
+            s, sink
+        );
         return Ok(sink);
     }
     let sinks = list_pw_sinks();

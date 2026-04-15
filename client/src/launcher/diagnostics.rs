@@ -143,7 +143,10 @@ mod tests {
 
         let report = SnapshotReport::from_state(&state, &log, quality_probe_command().to_string());
         assert_eq!(report.selected_camera.as_deref(), Some("/dev/video0"));
-        assert_eq!(report.selected_microphone.as_deref(), Some("alsa_input.usb"));
+        assert_eq!(
+            report.selected_microphone.as_deref(),
+            Some("alsa_input.usb")
+        );
         assert_eq!(report.selected_speaker.as_deref(), Some("alsa_output.usb"));
         assert_eq!(report.recent_samples.len(), 1);
         assert_eq!(report.notes, vec!["first note".to_string()]);

@@ -47,6 +47,29 @@ impl DisplaySurface {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapturePowerStatus {
+    pub available: bool,
+    pub enabled: bool,
+    pub unit: String,
+    pub detail: String,
+    pub active_leases: u32,
+    pub mode: String,
+}
+
+impl Default for CapturePowerStatus {
+    fn default() -> Self {
+        Self {
+            available: false,
+            enabled: false,
+            unit: "relay.service".to_string(),
+            detail: "unknown".to_string(),
+            active_leases: 0,
+            mode: "auto".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeviceSelection {
     pub camera: Option<String>,
@@ -60,6 +83,7 @@ pub struct LauncherState {
     pub view_mode: ViewMode,
     pub displays: [DisplaySurface; 2],
     pub devices: DeviceSelection,
+    pub capture_power: CapturePowerStatus,
     pub remote_active: bool,
     pub notes: Vec<String>,
 }
@@ -71,6 +95,7 @@ impl Default for LauncherState {
             view_mode: ViewMode::Unified,
             displays: [DisplaySurface::Preview, DisplaySurface::Preview],
             devices: DeviceSelection::default(),
+            capture_power: CapturePowerStatus::default(),
             remote_active: false,
             notes: Vec::new(),
         }
@@ -167,9 +192,13 @@ impl LauncherState {
         self.notes.push(note.into());
     }
 
+    pub fn set_capture_power(&mut self, power: CapturePowerStatus) {
+        self.capture_power = power;
+    }
+
     pub fn status_line(&self) -> String {
         format!(
-            "mode={} view={} active={} d1={} d2={} camera={} mic={} speaker={}",
+            "mode={} view={} active={} power={} d1={} d2={} camera={} mic={} speaker={}",
             match self.routing {
                 InputRouting::Local => "local",
                 InputRouting::Remote => "remote",
@@ -179,6 +208,11 @@ impl LauncherState {
                 ViewMode::Breakout => "breakout",
             },
             self.remote_active,
+            if self.capture_power.enabled {
+                "on"
+            } else {
+                "off"
+            },
             self.displays[0].label(),
             self.displays[1].label(),
             self.devices.camera.as_deref().unwrap_or("auto"),
@@ -222,6 +256,8 @@ mod tests {
         assert!(state.devices.camera.is_none());
         assert!(state.devices.microphone.is_none());
         assert!(state.devices.speaker.is_none());
+        assert_eq!(state.capture_power.unit, "relay.service");
+        assert_eq!(state.capture_power.mode, "auto");
     }
 
     #[test]
@@ -302,5 +338,23 @@ mod tests {
         assert!(status.contains("camera=/dev/video0"));
         assert!(status.contains("mic=alsa_input.usb"));
         assert!(status.contains("speaker=alsa_output.usb"));
+    }
+
+    #[test]
+    fn capture_power_status_updates_snapshot_state() {
+        let mut state = LauncherState::new();
+        state.set_capture_power(CapturePowerStatus {
+            available: true,
+            enabled: true,
+            unit: "relay.service".to_string(),
+            detail: "active/running".to_string(),
+            active_leases: 2,
+            mode: "forced-on".to_string(),
+        });
+
+        assert!(state.capture_power.available);
+        assert!(state.capture_power.enabled);
+        assert_eq!(state.capture_power.active_leases, 2);
+        assert!(state.status_line().contains("power=on"));
     }
 }

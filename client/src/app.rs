@@ -185,9 +185,7 @@ impl LesavkaClientApp {
                             },
                         }
                         let renderer = if unified_view {
-                            Renderer::Unified(
-                                UnifiedMonitorWindow::new().expect("unified-window")
-                            )
+                            Renderer::Unified(UnifiedMonitorWindow::new().expect("unified-window"))
                         } else {
                             Renderer::Breakout {
                                 left: MonitorWindow::new(0).expect("win0"),

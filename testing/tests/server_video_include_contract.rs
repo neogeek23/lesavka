@@ -15,8 +15,7 @@ mod video_sinks {
 
 mod video_support {
     pub use lesavka_server::video_support::{
-        adjust_effective_fps, contains_idr, default_eye_fps, env_u32, env_usize,
-        should_send_frame,
+        adjust_effective_fps, contains_idr, default_eye_fps, env_u32, env_usize, should_send_frame,
     };
 }
 
@@ -50,7 +49,11 @@ mod video_include_contract {
             inner: ReceiverStream::new(rx),
         };
 
-        let first = stream.next().await.expect("stream item").expect("packet ok");
+        let first = stream
+            .next()
+            .await
+            .expect("stream item")
+            .expect("packet ok");
         assert_eq!(first.id, 1);
         assert_eq!(first.pts, 42);
         assert_eq!(first.data, vec![1, 2, 3, 4]);
@@ -74,11 +77,7 @@ mod video_include_contract {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_EYE_ADAPTIVE", Some("0"), || {
             with_var("LESAVKA_EYE_QUEUE_BUFFERS", Some("4"), || {
-                let result = rt.block_on(eye_ball(
-                    "/dev/video0\" ! thiswillneverparse",
-                    0,
-                    4_000,
-                ));
+                let result = rt.block_on(eye_ball("/dev/video0\" ! thiswillneverparse", 0, 4_000));
                 assert!(result.is_err(), "malformed pipeline should fail parse");
             });
         });
@@ -90,11 +89,7 @@ mod video_include_contract {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_EYE_APPSINK_BUFFERS", Some("5"), || {
             with_var("LESAVKA_EYE_CHAN_CAPACITY", Some("17"), || {
-                let result = rt.block_on(eye_ball(
-                    "/dev/video1\" ! still-bad",
-                    1,
-                    8_000,
-                ));
+                let result = rt.block_on(eye_ball("/dev/video1\" ! still-bad", 1, 8_000));
                 assert!(result.is_err(), "malformed pipeline should fail parse");
             });
         });
@@ -106,7 +101,10 @@ mod video_include_contract {
         let panic_result = std::panic::catch_unwind(|| {
             let _ = rt.block_on(eye_ball("/dev/video0", 2, 1_000));
         });
-        assert!(panic_result.is_err(), "invalid eye id must panic before setup");
+        assert!(
+            panic_result.is_err(),
+            "invalid eye id must panic before setup"
+        );
     }
 
     #[test]
@@ -207,11 +205,8 @@ mod video_include_contract {
                         Err(_) => panic!("testsrc setup timed out"),
                     };
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    let _ = tokio::time::timeout(
-                        std::time::Duration::from_secs(1),
-                        stream.next(),
-                    )
-                    .await;
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
+                        .await;
                 });
             });
         });

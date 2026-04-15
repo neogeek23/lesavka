@@ -239,7 +239,10 @@ mod uvc_binary_extra {
         with_var("LESAVKA_UVC_DEV", Some("/dev/null"), || {
             with_var("LESAVKA_UVC_BLOCKING", Some("1"), || {
                 let result = main();
-                assert!(result.is_err(), "non-UVC node should fail during event subscribe");
+                assert!(
+                    result.is_err(),
+                    "non-UVC node should fail during event subscribe"
+                );
             });
         });
     }

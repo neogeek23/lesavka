@@ -413,5 +413,4 @@ mod uvc_binary {
         handle_setup(-1, 0, &mut state, &mut pending, interfaces, req, false);
         assert!(pending.is_none());
     }
-
 }

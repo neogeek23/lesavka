@@ -49,7 +49,9 @@ fn spawn_wmctrl_placement(id: u32, rect: layout::Rect) {
                     tracing::info!("✅ wmctrl placed eye-{id} via {window_id} (attempt {attempt})");
                     break;
                 }
-                _ => tracing::debug!("⌛ wmctrl: eye-{id} not ready for placement (attempt {attempt})"),
+                _ => tracing::debug!(
+                    "⌛ wmctrl: eye-{id} not ready for placement (attempt {attempt})"
+                ),
             }
         }
     });

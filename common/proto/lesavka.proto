@@ -17,6 +17,17 @@ message PasteRequest   {
   bool encrypted = 3;
 }
 message PasteReply     { bool ok = 1; string error = 2; }
+message CapturePowerState {
+  bool available = 1;
+  bool enabled = 2;
+  string unit = 3;
+  string detail = 4;
+  uint32 active_leases = 5;
+  string mode = 6;
+}
+message SetCapturePowerRequest {
+  bool enabled = 1;
+}
 
 message HandshakeSet  {
   bool camera = 1;
@@ -40,6 +51,8 @@ service Relay {
 
   rpc PasteText        (PasteRequest)            returns (PasteReply);
   rpc ResetUsb         (Empty)                   returns (ResetUsbReply);
+  rpc GetCapturePower  (Empty)                   returns (CapturePowerState);
+  rpc SetCapturePower  (SetCapturePowerRequest)  returns (CapturePowerState);
 }
 
 service Handshake {

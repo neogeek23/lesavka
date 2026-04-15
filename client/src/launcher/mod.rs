@@ -4,16 +4,24 @@ pub mod state;
 
 mod clipboard;
 #[cfg(not(coverage))]
+mod device_test;
+#[cfg(not(coverage))]
+mod power;
+#[cfg(not(coverage))]
 mod preview;
 mod ui;
+#[cfg(not(coverage))]
+mod ui_components;
+#[cfg(not(coverage))]
+mod ui_runtime;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use anyhow::Result;
 use crate::app_support::DEFAULT_SERVER_ADDR;
+use anyhow::Result;
 
 pub use diagnostics::{DiagnosticsLog, PerformanceSample, SnapshotReport, quality_probe_command};
-pub use state::{DeviceSelection, InputRouting, LauncherState, ViewMode};
+pub use state::{CapturePowerStatus, DeviceSelection, InputRouting, LauncherState, ViewMode};
 
 pub const LAUNCHER_FOCUS_SIGNAL_ENV: &str = "LESAVKA_LAUNCHER_FOCUS_SIGNAL";
 pub const DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH: &str = "/tmp/lesavka-launcher-focus.signal";
@@ -93,7 +101,10 @@ mod tests {
 
     #[test]
     fn resolve_server_addr_uses_first_non_flag_or_default() {
-        let args = vec!["--launcher".to_string(), "http://from-arg:50051".to_string()];
+        let args = vec![
+            "--launcher".to_string(),
+            "http://from-arg:50051".to_string(),
+        ];
         assert_eq!(resolve_server_addr(&args), "http://from-arg:50051");
 
         let args = vec!["--launcher".to_string()];
@@ -116,7 +127,10 @@ mod tests {
             envs.get("LESAVKA_DISABLE_VIDEO_RENDER"),
             Some(&"1".to_string())
         );
-        assert_eq!(envs.get("LESAVKA_CAM_SOURCE"), Some(&"/dev/video0".to_string()));
+        assert_eq!(
+            envs.get("LESAVKA_CAM_SOURCE"),
+            Some(&"/dev/video0".to_string())
+        );
         assert_eq!(
             envs.get("LESAVKA_MIC_SOURCE"),
             Some(&"alsa_input.test".to_string())

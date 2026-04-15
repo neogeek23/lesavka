@@ -105,7 +105,10 @@ exit 0
 "#;
         with_fake_pactl(script, || {
             with_var("LESAVKA_AUDIO_SINK", None::<&str>, || {
-                assert!(list_pw_sinks().is_empty(), "no default sink should be parsed");
+                assert!(
+                    list_pw_sinks().is_empty(),
+                    "no default sink should be parsed"
+                );
                 let sink = pick_sink_element().expect("fallback sink");
                 assert_eq!(sink, "autoaudiosink");
             });
@@ -116,19 +119,17 @@ exit 0
     #[serial]
     fn audio_out_new_and_push_are_stable_with_sink_override() {
         with_var("LESAVKA_AUDIO_SINK", Some("fakesink sync=false"), || {
-            with_var("LESAVKA_TAP_AUDIO", Some("1"), || {
-                match AudioOut::new() {
-                    Ok(out) => {
-                        out.push(AudioPacket {
-                            id: 0,
-                            pts: 1_234,
-                            data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
-                        });
-                        drop(out);
-                    }
-                    Err(err) => {
-                        assert!(!err.to_string().trim().is_empty());
-                    }
+            with_var("LESAVKA_TAP_AUDIO", Some("1"), || match AudioOut::new() {
+                Ok(out) => {
+                    out.push(AudioPacket {
+                        id: 0,
+                        pts: 1_234,
+                        data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+                    });
+                    drop(out);
+                }
+                Err(err) => {
+                    assert!(!err.to_string().trim().is_empty());
                 }
             });
         });
@@ -137,11 +138,18 @@ exit 0
     #[test]
     #[serial]
     fn audio_out_new_returns_error_for_invalid_sink_override() {
-        with_var("LESAVKA_AUDIO_SINK", Some("definitely-not-a-real-gst-sink"), || {
-            with_var("LESAVKA_TAP_AUDIO", None::<&str>, || {
-                let result = AudioOut::new();
-                assert!(result.is_err(), "invalid sink override must fail pipeline parsing");
-            });
-        });
+        with_var(
+            "LESAVKA_AUDIO_SINK",
+            Some("definitely-not-a-real-gst-sink"),
+            || {
+                with_var("LESAVKA_TAP_AUDIO", None::<&str>, || {
+                    let result = AudioOut::new();
+                    assert!(
+                        result.is_err(),
+                        "invalid sink override must fail pipeline parsing"
+                    );
+                });
+            },
+        );
     }
 }

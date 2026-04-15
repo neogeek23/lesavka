@@ -197,7 +197,9 @@ mod tests {
                     .await
                     .expect("open temp file");
                 let kb = Mutex::new(file);
-                let err = type_text(&kb, "pw🙂").await.expect_err("unsupported char should fail");
+                let err = type_text(&kb, "pw🙂")
+                    .await
+                    .expect_err("unsupported char should fail");
                 assert!(err.to_string().contains("unsupported character"));
             });
         });

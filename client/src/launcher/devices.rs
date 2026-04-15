@@ -115,7 +115,10 @@ mod tests {
         std::fs::write(tmp.join("usb-cam-b"), "").expect("write");
 
         let devices = discover_camera_devices(Some(tmp.to_string_lossy().to_string()));
-        assert_eq!(devices, vec!["usb-cam-a".to_string(), "usb-cam-b".to_string()]);
+        assert_eq!(
+            devices,
+            vec!["usb-cam-a".to_string(), "usb-cam-b".to_string()]
+        );
         let _ = std::fs::remove_dir_all(tmp);
     }
 
@@ -134,7 +137,8 @@ mod tests {
     fn discover_uses_override_and_tolerates_missing_pactl() {
         let tmp = mk_temp_dir("discover-override");
         std::fs::write(tmp.join("cam"), "").expect("write");
-        let catalog = DeviceCatalog::discover_with_camera_override(Some(tmp.to_string_lossy().to_string()));
+        let catalog =
+            DeviceCatalog::discover_with_camera_override(Some(tmp.to_string_lossy().to_string()));
         assert_eq!(catalog.cameras, vec!["cam".to_string()]);
         let _ = std::fs::remove_dir_all(tmp);
     }

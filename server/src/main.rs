@@ -1,10 +1,9 @@
 // lesavka-server - gadget cycle guarded by env
 // server/src/main.rs
-#[allow(clippy::useless_attribute)] #[forbid(unsafe_code)]
-use anyhow::Context as _;
+#[allow(clippy::useless_attribute)]
+#[forbid(unsafe_code)]
 use futures_util::{Stream, StreamExt};
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc};
 use tokio::sync::Mutex;
 use tokio_stream::wrappers::ReceiverStream;
@@ -14,19 +13,23 @@ use tonic_reflection::server::Builder as ReflBuilder;
 use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::{
-    AudioPacket, Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply, PasteRequest,
-    ResetUsbReply, VideoPacket,
+    AudioPacket, CapturePowerState, Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply,
+    PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 
 use lesavka_server::{
-    audio, camera, camera_runtime::CameraRuntime, gadget::UsbGadget, handshake::HandshakeSvc,
-    paste, runtime_support, runtime_support::init_tracing, uvc_runtime, video,
+    audio, camera, camera_runtime::CameraRuntime, capture_power::CapturePowerManager,
+    gadget::UsbGadget, handshake::HandshakeSvc, paste, runtime_support,
+    runtime_support::init_tracing, uvc_runtime, video,
 };
 
 /*──────────────── constants ────────────────*/
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
+
+type VideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
+type AudioStream = Pin<Box<dyn Stream<Item = Result<AudioPacket, Status>> + Send>>;
 
 fn hid_endpoint(index: u8) -> String {
     std::env::var("LESAVKA_HID_DIR")
@@ -41,37 +44,28 @@ struct Handler {
     gadget: UsbGadget,
     did_cycle: Arc<AtomicBool>,
     camera_rt: Arc<CameraRuntime>,
+    capture_power: CapturePowerManager,
 }
 
 impl Handler {
-    #[cfg(coverage)]
     async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
-        let kb = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
-        let ms = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
-
-        Ok(Self {
-            kb: Arc::new(Mutex::new(kb)),
-            ms: Arc::new(Mutex::new(ms)),
-            gadget,
-            did_cycle: Arc::new(AtomicBool::new(false)),
-            camera_rt: Arc::new(CameraRuntime::new()),
-        })
-    }
-
-    #[cfg(not(coverage))]
-    async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
+        #[cfg(not(coverage))]
         if runtime_support::allow_gadget_cycle() {
             info!("🛠️  Initial USB reset…");
             let _ = gadget.cycle(); // ignore failure - may boot without host
-        } else {
-            info!(
-                "🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)"
-            );
         }
-
-        info!("🛠️  opening HID endpoints …");
+        #[cfg(not(coverage))]
+        {
+            if !runtime_support::allow_gadget_cycle() {
+                info!(
+                    "🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)"
+                );
+            }
+            info!("🛠️  opening HID endpoints …");
+        }
         let kb = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
         let ms = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
+        #[cfg(not(coverage))]
         info!("✅ HID endpoints ready");
 
         Ok(Self {
@@ -80,23 +74,126 @@ impl Handler {
             gadget,
             did_cycle: Arc::new(AtomicBool::new(false)),
             camera_rt: Arc::new(CameraRuntime::new()),
+            capture_power: CapturePowerManager::new(),
         })
     }
 
-    #[cfg(coverage)]
-    async fn reopen_hid(&self) -> anyhow::Result<()> {
-        *self.kb.lock().await = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
-        *self.ms.lock().await = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
-        Ok(())
-    }
-
-    #[cfg(not(coverage))]
     async fn reopen_hid(&self) -> anyhow::Result<()> {
         let kb_new = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
         let ms_new = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
         *self.kb.lock().await = kb_new;
         *self.ms.lock().await = ms_new;
         Ok(())
+    }
+
+    async fn capture_video_reply(
+        &self,
+        req: MonitorRequest,
+    ) -> Result<Response<VideoStream>, Status> {
+        let id = req.id;
+        let dev = match id {
+            0 => "/dev/lesavka_l_eye",
+            1 => "/dev/lesavka_r_eye",
+            _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
+        };
+
+        #[cfg(not(coverage))]
+        {
+            let rpc_id = runtime_support::next_stream_id();
+            info!(
+                rpc_id,
+                id,
+                max_bitrate = req.max_bitrate,
+                "🎥 capture_video opened"
+            );
+            debug!(rpc_id, "🎥 streaming {dev}");
+        }
+
+        let lease = self.capture_power.acquire().await;
+        let stream = video::eye_ball(dev, id, req.max_bitrate)
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+        Ok(Response::new(Box::pin(GuardedVideoStream {
+            inner: stream,
+            _lease: lease,
+        })))
+    }
+
+    async fn paste_text_reply(
+        &self,
+        req: Request<PasteRequest>,
+    ) -> Result<Response<PasteReply>, Status> {
+        let req = req.into_inner();
+        let text = paste::decrypt(&req).map_err(|e| Status::unauthenticated(format!("{e}")))?;
+        if let Err(e) = paste::type_text(self.kb.as_ref(), &text).await {
+            return Ok(Response::new(PasteReply {
+                ok: false,
+                error: format!("{e}"),
+            }));
+        }
+        Ok(Response::new(PasteReply {
+            ok: true,
+            error: String::new(),
+        }))
+    }
+
+    async fn reset_usb_reply(&self) -> Result<Response<ResetUsbReply>, Status> {
+        #[cfg(not(coverage))]
+        info!("🔴 explicit ResetUsb() called");
+
+        match self.gadget.cycle() {
+            Ok(_) => {
+                if let Err(e) = self.reopen_hid().await {
+                    #[cfg(not(coverage))]
+                    error!("💥 reopen HID failed: {e:#}");
+                    return Err(Status::internal(e.to_string()));
+                }
+                Ok(Response::new(ResetUsbReply { ok: true }))
+            }
+            Err(e) => {
+                #[cfg(not(coverage))]
+                error!("💥 cycle failed: {e:#}");
+                Err(Status::internal(e.to_string()))
+            }
+        }
+    }
+
+    async fn get_capture_power_reply(&self) -> Result<Response<CapturePowerState>, Status> {
+        self.capture_power
+            .snapshot()
+            .await
+            .map(Response::new)
+            .map_err(|e| Status::internal(format!("{e:#}")))
+    }
+
+    async fn set_capture_power_reply(
+        &self,
+        req: Request<SetCapturePowerRequest>,
+    ) -> Result<Response<CapturePowerState>, Status> {
+        self.capture_power
+            .set_manual(req.into_inner().enabled)
+            .await
+            .map(Response::new)
+            .map_err(|e| Status::internal(format!("{e:#}")))
+    }
+}
+
+struct GuardedVideoStream<S> {
+    inner: S,
+    _lease: lesavka_server::capture_power::CapturePowerLease,
+}
+
+impl<S> Stream for GuardedVideoStream<S>
+where
+    S: Stream<Item = Result<VideoPacket, Status>> + Unpin,
+{
+    type Item = Result<VideoPacket, Status>;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        Pin::new(&mut self.inner).poll_next(cx)
     }
 }
 
@@ -107,8 +204,8 @@ impl Relay for Handler {
     /* existing streams ─ unchanged, except: no more auto-reset */
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
     type StreamMouseStream = ReceiverStream<Result<MouseReport, Status>>;
-    type CaptureVideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
-    type CaptureAudioStream = Pin<Box<dyn Stream<Item = Result<AudioPacket, Status>> + Send>>;
+    type CaptureVideoStream = VideoStream;
+    type CaptureAudioStream = AudioStream;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
     type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
 
@@ -272,25 +369,7 @@ impl Relay for Handler {
         &self,
         req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureVideoStream>, Status> {
-        let rpc_id = runtime_support::next_stream_id();
-        let req = req.into_inner();
-        let id = req.id;
-        let dev = match id {
-            0 => "/dev/lesavka_l_eye",
-            1 => "/dev/lesavka_r_eye",
-            _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
-        };
-        info!(
-            rpc_id,
-            id,
-            max_bitrate = req.max_bitrate,
-            "🎥 capture_video opened"
-        );
-        debug!(rpc_id, "🎥 streaming {dev}");
-        let s = video::eye_ball(dev, id, req.max_bitrate)
-            .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
-        Ok(Response::new(Box::pin(s)))
+        self.capture_video_reply(req.into_inner()).await
     }
 
     async fn capture_audio(
@@ -312,36 +391,26 @@ impl Relay for Handler {
     }
 
     async fn paste_text(&self, req: Request<PasteRequest>) -> Result<Response<PasteReply>, Status> {
-        let req = req.into_inner();
-        let text = paste::decrypt(&req).map_err(|e| Status::unauthenticated(format!("{e}")))?;
-        if let Err(e) = paste::type_text(self.kb.as_ref(), &text).await {
-            return Ok(Response::new(PasteReply {
-                ok: false,
-                error: format!("{e}"),
-            }));
-        }
-        Ok(Response::new(PasteReply {
-            ok: true,
-            error: String::new(),
-        }))
+        self.paste_text_reply(req).await
     }
 
     /*────────────── USB-reset RPC ────────────*/
     async fn reset_usb(&self, _req: Request<Empty>) -> Result<Response<ResetUsbReply>, Status> {
-        info!("🔴 explicit ResetUsb() called");
-        match self.gadget.cycle() {
-            Ok(_) => {
-                if let Err(e) = self.reopen_hid().await {
-                    error!("💥 reopen HID failed: {e:#}");
-                    return Err(Status::internal(e.to_string()));
-                }
-                Ok(Response::new(ResetUsbReply { ok: true }))
-            }
-            Err(e) => {
-                error!("💥 cycle failed: {e:#}");
-                Err(Status::internal(e.to_string()))
-            }
-        }
+        self.reset_usb_reply().await
+    }
+
+    async fn get_capture_power(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<CapturePowerState>, Status> {
+        self.get_capture_power_reply().await
+    }
+
+    async fn set_capture_power(
+        &self,
+        req: Request<SetCapturePowerRequest>,
+    ) -> Result<Response<CapturePowerState>, Status> {
+        self.set_capture_power_reply(req).await
     }
 }
 
@@ -350,8 +419,8 @@ impl Relay for Handler {
 impl Relay for Handler {
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
     type StreamMouseStream = ReceiverStream<Result<MouseReport, Status>>;
-    type CaptureVideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
-    type CaptureAudioStream = Pin<Box<dyn Stream<Item = Result<AudioPacket, Status>> + Send>>;
+    type CaptureVideoStream = VideoStream;
+    type CaptureAudioStream = AudioStream;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
     type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
 
@@ -406,59 +475,47 @@ impl Relay for Handler {
         &self,
         _req: Request<tonic::Streaming<VideoPacket>>,
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
-        Err(Status::internal("camera stream unavailable in coverage harness"))
+        Err(Status::internal(
+            "camera stream unavailable in coverage harness",
+        ))
     }
 
     async fn capture_video(
         &self,
         req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureVideoStream>, Status> {
-        let req = req.into_inner();
-        let id = req.id;
-        let dev = match id {
-            0 => "/dev/lesavka_l_eye",
-            1 => "/dev/lesavka_r_eye",
-            _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
-        };
-
-        let s = video::eye_ball(dev, id, req.max_bitrate)
-            .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
-        Ok(Response::new(Box::pin(s)))
+        self.capture_video_reply(req.into_inner()).await
     }
 
     async fn capture_audio(
         &self,
         _req: Request<MonitorRequest>,
     ) -> Result<Response<Self::CaptureAudioStream>, Status> {
-        Err(Status::internal("audio capture unavailable in coverage harness"))
+        Err(Status::internal(
+            "audio capture unavailable in coverage harness",
+        ))
     }
 
     async fn paste_text(&self, req: Request<PasteRequest>) -> Result<Response<PasteReply>, Status> {
-        let req = req.into_inner();
-        let text = paste::decrypt(&req).map_err(|e| Status::unauthenticated(format!("{e}")))?;
-        if let Err(e) = paste::type_text(self.kb.as_ref(), &text).await {
-            return Ok(Response::new(PasteReply {
-                ok: false,
-                error: format!("{e}"),
-            }));
-        }
-        Ok(Response::new(PasteReply {
-            ok: true,
-            error: String::new(),
-        }))
+        self.paste_text_reply(req).await
     }
 
     async fn reset_usb(&self, _req: Request<Empty>) -> Result<Response<ResetUsbReply>, Status> {
-        match self.gadget.cycle() {
-            Ok(_) => {
-                if let Err(e) = self.reopen_hid().await {
-                    return Err(Status::internal(e.to_string()));
-                }
-                Ok(Response::new(ResetUsbReply { ok: true }))
-            }
-            Err(e) => Err(Status::internal(e.to_string())),
-        }
+        self.reset_usb_reply().await
+    }
+
+    async fn get_capture_power(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<CapturePowerState>, Status> {
+        self.get_capture_power_reply().await
+    }
+
+    async fn set_capture_power(
+        &self,
+        req: Request<SetCapturePowerRequest>,
+    ) -> Result<Response<CapturePowerState>, Status> {
+        self.set_capture_power_reply(req).await
     }
 }
 

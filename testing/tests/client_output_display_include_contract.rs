@@ -147,7 +147,7 @@ mod gtk {
 
 #[allow(warnings)]
 mod display_include_contract {
-    use crate::gtk as gtk;
+    use crate::gtk;
     include!(env!("LESAVKA_CLIENT_OUTPUT_DISPLAY_SRC"));
 
     use crate::gtk::gdk as mock_gdk;

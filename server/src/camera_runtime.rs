@@ -60,7 +60,9 @@ impl CameraRuntime {
                 "UVC output disabled (LESAVKA_DISABLE_UVC set)",
             ));
         }
-        Err(Status::internal("camera relay unavailable in coverage harness"))
+        Err(Status::internal(
+            "camera relay unavailable in coverage harness",
+        ))
     }
 
     #[cfg(not(coverage))]

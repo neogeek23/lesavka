@@ -34,7 +34,10 @@ mod gadget_include_contract {
             &base.join(format!("sys/class/udc/{ctrl}/state")),
             &format!("{state}\n"),
         );
-        write_file(&base.join(format!("sys/class/udc/{ctrl}/soft_connect")), "1\n");
+        write_file(
+            &base.join(format!("sys/class/udc/{ctrl}/soft_connect")),
+            "1\n",
+        );
         write_file(
             &base.join("sys/bus/platform/drivers/dwc2/unbind"),
             "placeholder\n",
@@ -161,7 +164,10 @@ mod gadget_include_contract {
         with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
             let gadget = UsbGadget::new("lesavka-test");
             let result = gadget.cycle();
-            assert!(result.is_ok(), "configured host state should short-circuit safely");
+            assert!(
+                result.is_ok(),
+                "configured host state should short-circuit safely"
+            );
         });
     }
 
@@ -176,7 +182,10 @@ mod gadget_include_contract {
             with_var("LESAVKA_GADGET_FORCE_CYCLE", Some("1"), || {
                 let gadget = UsbGadget::new("lesavka-test");
                 let result = gadget.cycle();
-                assert!(result.is_ok(), "force cycle should complete on fake sysfs tree");
+                assert!(
+                    result.is_ok(),
+                    "force cycle should complete on fake sysfs tree"
+                );
                 let udc_path = dir.path().join("cfg/lesavka-test/UDC");
                 let value = std::fs::read_to_string(udc_path).expect("read udc file");
                 assert_eq!(value.trim(), ctrl);
@@ -202,7 +211,10 @@ mod gadget_include_contract {
             with_var("LESAVKA_GADGET_FORCE_CYCLE", Some("1"), || {
                 let gadget = UsbGadget::new("lesavka-test");
                 let result = gadget.cycle();
-                assert!(result.is_ok(), "configured transition should satisfy final wait_state");
+                assert!(
+                    result.is_ok(),
+                    "configured transition should satisfy final wait_state"
+                );
             });
         });
 

@@ -43,6 +43,7 @@ mod server_main_rpc {
                 gadget: UsbGadget::new("lesavka"),
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+                capture_power: CapturePowerManager::new(),
             },
         )
     }

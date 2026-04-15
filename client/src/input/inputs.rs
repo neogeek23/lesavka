@@ -5,9 +5,9 @@ use anyhow::bail;
 use anyhow::{Context, Result};
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
 use std::collections::HashSet;
-use std::time::Instant;
 #[cfg(not(coverage))]
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tokio::{
     sync::broadcast::Sender,
     time::{Duration, interval},
@@ -488,7 +488,11 @@ impl InputAggregator {
         if let Some(path) = self.routing_state_path.as_deref() {
             let _ = std::fs::write(
                 path,
-                if remote_capture { "remote\n" } else { "local\n" },
+                if remote_capture {
+                    "remote\n"
+                } else {
+                    "local\n"
+                },
             );
         }
         self.published_remote_capture = Some(remote_capture);

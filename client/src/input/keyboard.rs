@@ -75,7 +75,11 @@ impl KeyboardAggregator {
 
     #[cfg(coverage)]
     pub fn process_events(&mut self) {
-        let Ok(events) = self.dev.fetch_events().map(|it| it.collect::<Vec<InputEvent>>()) else {
+        let Ok(events) = self
+            .dev
+            .fetch_events()
+            .map(|it| it.collect::<Vec<InputEvent>>())
+        else {
             return;
         };
 
@@ -334,8 +338,7 @@ impl KeyboardAggregator {
         let chord = std::env::var("LESAVKA_CLIPBOARD_CHORD")
             .unwrap_or_else(|_| "ctrl+alt+v".into())
             .to_ascii_lowercase();
-        let have_ctrl =
-            self.has_key(KeyCode::KEY_LEFTCTRL) || self.has_key(KeyCode::KEY_RIGHTCTRL);
+        let have_ctrl = self.has_key(KeyCode::KEY_LEFTCTRL) || self.has_key(KeyCode::KEY_RIGHTCTRL);
         let have_alt = self.has_key(KeyCode::KEY_LEFTALT) || self.has_key(KeyCode::KEY_RIGHTALT);
         if chord == "ctrl+v" {
             have_ctrl
@@ -467,7 +470,11 @@ fn is_paste_modifier(code: KeyCode) -> bool {
 #[cfg(coverage)]
 fn read_clipboard_text() -> Option<String> {
     if let Ok(cmd) = std::env::var("LESAVKA_CLIPBOARD_CMD") {
-        if let Ok(out) = std::process::Command::new("sh").arg("-lc").arg(cmd).output() {
+        if let Ok(out) = std::process::Command::new("sh")
+            .arg("-lc")
+            .arg(cmd)
+            .output()
+        {
             let text = String::from_utf8_lossy(&out.stdout).to_string();
             if out.status.success() && !text.is_empty() {
                 return Some(text);
@@ -475,7 +482,11 @@ fn read_clipboard_text() -> Option<String> {
         }
     }
 
-    for args in [vec!["--no-newline", "--type", "text/plain"], vec!["--no-newline"], vec![]] {
+    for args in [
+        vec!["--no-newline", "--type", "text/plain"],
+        vec!["--no-newline"],
+        vec![],
+    ] {
         if let Ok(out) = std::process::Command::new("wl-paste").args(&args).output()
             && out.status.success()
         {

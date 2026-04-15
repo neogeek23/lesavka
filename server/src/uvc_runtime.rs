@@ -26,7 +26,10 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
     }
 
     if let Ok(ctrl) = UsbGadget::find_controller() {
-        return Ok(format!("{}/platform-{ctrl}-video-index0", uvc_by_path_root()));
+        return Ok(format!(
+            "{}/platform-{ctrl}-video-index0",
+            uvc_by_path_root()
+        ));
     }
 
     Err(anyhow::anyhow!(
@@ -74,7 +77,9 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
                     .property_value("ID_PATH")
                     .and_then(|value| value.to_str())
                     .unwrap_or_default();
-                if let Some(ctrl) = ctrl.as_deref() && (product == ctrl || path.contains(ctrl)) {
+                if let Some(ctrl) = ctrl.as_deref()
+                    && (product == ctrl || path.contains(ctrl))
+                {
                     return Ok(node);
                 }
                 if fallback.is_none() {

@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod camera;
 pub mod camera_runtime;
+pub mod capture_power;
 pub mod gadget;
 pub mod handshake;
 pub mod paste;

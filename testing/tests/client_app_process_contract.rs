@@ -33,7 +33,10 @@ fn find_binary(name: &str) -> Option<PathBuf> {
         .find(|path| path.exists() && path.is_file())
 }
 
-fn wait_for_exit(mut child: std::process::Child, timeout: Duration) -> Option<std::process::ExitStatus> {
+fn wait_for_exit(
+    mut child: std::process::Child,
+    timeout: Duration,
+) -> Option<std::process::ExitStatus> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait().expect("poll child") {
@@ -91,4 +94,3 @@ fn client_desktop_runtime_executes_startup_branches() {
         );
     }
 }
-

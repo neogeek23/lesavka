@@ -50,10 +50,14 @@ mod video_sinks_include_contract {
     #[serial]
     fn build_hdmi_sink_invalid_override_surfaces_error() {
         init_gst();
-        with_var("LESAVKA_HDMI_SINK", Some("definitely-not-a-real-gst-element"), || {
-            let sink = build_hdmi_sink(&cfg(CameraCodec::H264));
-            assert!(sink.is_err(), "invalid override must fail");
-        });
+        with_var(
+            "LESAVKA_HDMI_SINK",
+            Some("definitely-not-a-real-gst-element"),
+            || {
+                let sink = build_hdmi_sink(&cfg(CameraCodec::H264));
+                assert!(sink.is_err(), "invalid override must fail");
+            },
+        );
     }
 
     #[test]
@@ -84,7 +88,8 @@ mod video_sinks_include_contract {
     #[test]
     #[serial]
     fn camera_sink_dispatch_is_stable_for_uvc_variant() {
-        if let Ok(sink) = WebcamSink::new("/dev/video-definitely-missing", &cfg(CameraCodec::Mjpeg)) {
+        if let Ok(sink) = WebcamSink::new("/dev/video-definitely-missing", &cfg(CameraCodec::Mjpeg))
+        {
             let cam_sink = CameraSink::Uvc(sink);
             cam_sink.push(VideoPacket {
                 id: 9,

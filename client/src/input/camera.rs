@@ -252,10 +252,9 @@ impl CameraCapture {
     #[cfg(coverage)]
     fn find_device(substr: &str) -> Option<String> {
         let wanted = substr.to_ascii_lowercase();
-        let by_id_dir = std::env::var("LESAVKA_CAM_BY_ID_DIR")
-            .unwrap_or_else(|_| "/dev/v4l/by-id".to_string());
-        let dev_root =
-            std::env::var("LESAVKA_CAM_DEV_ROOT").unwrap_or_else(|_| "/dev".to_string());
+        let by_id_dir =
+            std::env::var("LESAVKA_CAM_BY_ID_DIR").unwrap_or_else(|_| "/dev/v4l/by-id".to_string());
+        let dev_root = std::env::var("LESAVKA_CAM_DEV_ROOT").unwrap_or_else(|_| "/dev".to_string());
         let mut matches: Vec<_> = std::fs::read_dir(by_id_dir)
             .ok()?
             .flatten()
@@ -272,11 +271,7 @@ impl CameraCapture {
         matches.sort();
         for p in matches {
             if let Ok(target) = std::fs::read_link(&p) {
-                let dev = format!(
-                    "{}/{}",
-                    dev_root,
-                    target.file_name()?.to_string_lossy()
-                );
+                let dev = format!("{}/{}", dev_root, target.file_name()?.to_string_lossy());
                 if Self::is_capture(&dev) {
                     return Some(dev);
                 }

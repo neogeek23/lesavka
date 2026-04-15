@@ -59,7 +59,10 @@ fn uvc_binary_requires_device_argument_or_env() {
         .env_remove("LESAVKA_UVC_DEV")
         .status()
         .expect("spawn lesavka-uvc");
-    assert!(!status.success(), "uvc binary should fail without a device path");
+    assert!(
+        !status.success(),
+        "uvc binary should fail without a device path"
+    );
 }
 
 #[test]
@@ -109,4 +112,3 @@ fn uvc_binary_accepts_positional_device_argument() {
         "uvc binary should fail on non-v4l2 test file"
     );
 }
-

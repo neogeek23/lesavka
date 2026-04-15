@@ -672,7 +672,17 @@ mod coverage_self_tests {
             true,
         );
         assert!(pending.is_none());
-        assert!(build_in_response(&state, interfaces, interfaces.streaming, 0xFE, UVC_GET_CUR, 8).is_none());
+        assert!(
+            build_in_response(
+                &state,
+                interfaces,
+                interfaces.streaming,
+                0xFE,
+                UVC_GET_CUR,
+                8
+            )
+            .is_none()
+        );
         let short = [0u8; 8];
         let _ = sanitize_streaming_control(&short, &state);
     }

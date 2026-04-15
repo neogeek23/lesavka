@@ -85,7 +85,10 @@ mod tests {
             resolve_server_addr(&[String::from("--launcher")], Some("http://env:2")),
             "http://env:2"
         );
-        assert_eq!(resolve_server_addr(&[], Some("http://env:2")), "http://env:2");
+        assert_eq!(
+            resolve_server_addr(&[], Some("http://env:2")),
+            "http://env:2"
+        );
         assert_eq!(resolve_server_addr(&[], None), DEFAULT_SERVER_ADDR);
     }
 

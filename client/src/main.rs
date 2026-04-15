@@ -1,10 +1,10 @@
 use anyhow::Result;
+#[cfg(not(test))]
+use lesavka_client::{LesavkaClientApp, launcher};
 use std::{env, fs::OpenOptions, path::Path};
 use tracing_appender::non_blocking;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{filter::EnvFilter, fmt, prelude::*};
-#[cfg(not(test))]
-use lesavka_client::{LesavkaClientApp, launcher};
 fn ensure_runtime_dir() {
     if env::var_os("XDG_RUNTIME_DIR").is_none() {
         let msg = "Error: $XDG_RUNTIME_DIR is not set. \
@@ -49,7 +49,10 @@ async fn main() -> Result<()> {
     let mut _guard: Option<WorkerGuard> = None;
     if dev_mode {
         let log_path = Path::new("/tmp").join("lesavka-client.log");
-        let file = OpenOptions::new().create(true).write(true).open(&log_path)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&log_path)?;
         let (file_writer, guard) = non_blocking(file);
         _guard = Some(guard);
         let file_layer = fmt::layer()

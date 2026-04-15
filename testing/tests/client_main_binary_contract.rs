@@ -33,7 +33,10 @@ mod client_main_binary {
             with_var("LESAVKA_DEV_MODE", Some("1"), || {
                 with_var("LESAVKA_TEST_SKIP_APP", Some("1"), || {
                     let result = main();
-                    assert!(result.is_ok(), "dev-mode startup should succeed in test skip mode");
+                    assert!(
+                        result.is_ok(),
+                        "dev-mode startup should succeed in test skip mode"
+                    );
                 });
             });
         });
@@ -59,7 +62,10 @@ mod client_main_binary {
     fn ensure_runtime_dir_panics_in_tests_when_missing() {
         with_var("XDG_RUNTIME_DIR", None::<&str>, || {
             let panic_result = std::panic::catch_unwind(ensure_runtime_dir);
-            assert!(panic_result.is_err(), "missing runtime dir should panic in test cfg");
+            assert!(
+                panic_result.is_err(),
+                "missing runtime dir should panic in test cfg"
+            );
         });
     }
 }

@@ -33,12 +33,18 @@ mod camera_include_contract {
         init_gst();
         let (enc, _caps) = CameraCapture::pick_encoder();
         assert!(
-            matches!(enc, "nvh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"),
+            matches!(
+                enc,
+                "nvh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
+            ),
             "unexpected encoder: {enc}"
         );
         let (enc, key_prop, key_val) = CameraCapture::choose_encoder();
         assert!(
-            matches!(enc, "nvh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"),
+            matches!(
+                enc,
+                "nvh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
+            ),
             "unexpected encoder: {enc}"
         );
         assert!(!key_prop.is_empty());
@@ -48,7 +54,9 @@ mod camera_include_contract {
     #[test]
     fn find_device_and_capture_detection_handle_missing_nodes() {
         assert!(CameraCapture::find_device("never-matches-this-fragment").is_none());
-        assert!(!CameraCapture::is_capture("/dev/definitely-missing-camera0"));
+        assert!(!CameraCapture::is_capture(
+            "/dev/definitely-missing-camera0"
+        ));
     }
 
     #[test]
@@ -60,8 +68,7 @@ mod camera_include_contract {
         std::fs::create_dir_all(&by_id).expect("create by-id");
         std::fs::create_dir_all(&dev_root).expect("create dev root");
         std::fs::write(dev_root.join("video42"), "").expect("create fake node");
-        symlink("../dev-root/video42", by_id.join("usb-Cam_42"))
-            .expect("create camera symlink");
+        symlink("../dev-root/video42", by_id.join("usb-Cam_42")).expect("create camera symlink");
 
         with_var(
             "LESAVKA_CAM_BY_ID_DIR",
@@ -168,7 +175,10 @@ mod camera_include_contract {
                 for _ in 0..20 {
                     if let Some(pkt) = cap.pull() {
                         assert_eq!(pkt.id, 2);
-                        assert!(!pkt.data.is_empty(), "test pattern should emit payload bytes");
+                        assert!(
+                            !pkt.data.is_empty(),
+                            "test pattern should emit payload bytes"
+                        );
                         return;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(30));

@@ -48,8 +48,8 @@ fi
 exit 0
 "#;
         with_fake_pactl(script, || {
-            let src = MicrophoneCapture::pulse_source_by_substr("Mic_1234")
-                .expect("matching source");
+            let src =
+                MicrophoneCapture::pulse_source_by_substr("Mic_1234").expect("matching source");
             assert_eq!(src, "alsa_input.usb-Mic_1234-00.analog-stereo");
         });
     }
@@ -95,7 +95,10 @@ exit 0
             pipeline: gst::Pipeline::new(),
             sink,
         };
-        assert!(cap.pull().is_none(), "empty appsink should produce no packet");
+        assert!(
+            cap.pull().is_none(),
+            "empty appsink should produce no packet"
+        );
     }
 
     #[test]

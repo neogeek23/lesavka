@@ -106,9 +106,15 @@ mod mouse_contract {
             .name(name)
             .with_keys(&keys)
             .ok()?
-            .with_absolute_axis(&evdev::UinputAbsSetup::new(evdev::AbsoluteAxisCode::ABS_X, abs))
+            .with_absolute_axis(&evdev::UinputAbsSetup::new(
+                evdev::AbsoluteAxisCode::ABS_X,
+                abs,
+            ))
             .ok()?
-            .with_absolute_axis(&evdev::UinputAbsSetup::new(evdev::AbsoluteAxisCode::ABS_Y, abs))
+            .with_absolute_axis(&evdev::UinputAbsSetup::new(
+                evdev::AbsoluteAxisCode::ABS_Y,
+                abs,
+            ))
             .ok()?
             .with_absolute_axis(&evdev::UinputAbsSetup::new(
                 evdev::AbsoluteAxisCode::ABS_MT_TRACKING_ID,
@@ -133,9 +139,15 @@ mod mouse_contract {
             .name(name)
             .with_keys(&keys)
             .ok()?
-            .with_absolute_axis(&evdev::UinputAbsSetup::new(evdev::AbsoluteAxisCode::ABS_X, abs))
+            .with_absolute_axis(&evdev::UinputAbsSetup::new(
+                evdev::AbsoluteAxisCode::ABS_X,
+                abs,
+            ))
             .ok()?
-            .with_absolute_axis(&evdev::UinputAbsSetup::new(evdev::AbsoluteAxisCode::ABS_Y, abs))
+            .with_absolute_axis(&evdev::UinputAbsSetup::new(
+                evdev::AbsoluteAxisCode::ABS_Y,
+                abs,
+            ))
             .ok()?
             .build()
             .ok()?;
@@ -263,7 +275,10 @@ mod mouse_contract {
         agg.next_send = std::time::Instant::now() - std::time::Duration::from_millis(10);
         agg.set_send(false);
         agg.flush();
-        assert!(rx.try_recv().is_err(), "send-disabled flush should not emit");
+        assert!(
+            rx.try_recv().is_err(),
+            "send-disabled flush should not emit"
+        );
 
         agg.buttons = 2;
         agg.last_buttons = 0;
@@ -299,7 +314,10 @@ mod mouse_contract {
 
         let threshold =
             MouseAggregator::abs_jump_threshold(&dev, &[evdev::AbsoluteAxisCode::ABS_X], 3);
-        assert!(threshold >= 120, "threshold should honor scale-derived minimum");
+        assert!(
+            threshold >= 120,
+            "threshold should honor scale-derived minimum"
+        );
     }
 
     #[test]
@@ -469,5 +487,4 @@ mod mouse_contract {
         let pkt = rx.try_recv().expect("drop packet");
         assert_eq!(pkt.data, vec![0; 8]);
     }
-
 }
