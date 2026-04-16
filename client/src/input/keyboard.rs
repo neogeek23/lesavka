@@ -15,6 +15,14 @@ use lesavka_common::lesavka::KeyboardReport;
 use super::keymap::{is_modifier, keycode_to_usage};
 use lesavka_common::hid::append_char_reports;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardEventUpdate {
+    pub code: KeyCode,
+    pub value: i32,
+    pub swallowed: bool,
+    pub report: [u8; 8],
+}
+
 pub struct KeyboardAggregator {
     dev: Device,
     tx: Sender<KeyboardReport>,
@@ -94,104 +102,17 @@ impl KeyboardAggregator {
         self.send_report([0; 8]);
     }
 
-    #[cfg(coverage)]
     pub fn process_events(&mut self) {
-        self.recent_key_presses.clear();
-        let Ok(events) = self
-            .dev
-            .fetch_events()
-            .map(|it| it.collect::<Vec<InputEvent>>())
-        else {
-            return;
-        };
-
-        for ev in events {
-            if ev.event_type() != EventType::KEY {
+        for update in self.drain_key_updates() {
+            if update.swallowed {
                 continue;
             }
-            let code = KeyCode::new(ev.code());
-            let value = ev.value();
-            update_pressed_keys(&mut self.pressed_keys, code, value);
-            if value == 1 {
-                self.recent_key_presses.insert(code);
-            }
-
-            let swallowed = self.try_handle_paste_event(code, value);
-            if !swallowed {
-                let report = self.build_report();
-                self.emit_live_report(code, value, report);
-            }
-        }
-    }
-
-    #[cfg(not(coverage))]
-    pub fn process_events(&mut self) {
-        self.recent_key_presses.clear();
-        // --- first fetch, then log (avoids aliasing borrow) ---
-        let events: Vec<InputEvent> = match self.dev.fetch_events() {
-            Ok(it) => it.collect(),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
-            Err(e) => {
-                if self.dev_mode {
-                    error!("⌨️❌ read error: {e}");
-                }
-                return;
-            }
-        };
-
-        if self.dev_mode && !events.is_empty() {
-            trace!(
-                "⌨️ {} kbd evts from {}",
-                events.len(),
-                self.dev.name().unwrap_or("?")
-            );
-        }
-
-        for ev in events {
-            if ev.event_type() != EventType::KEY {
-                continue;
-            }
-            let code = KeyCode::new(ev.code());
-            let value = ev.value();
-            update_pressed_keys(&mut self.pressed_keys, code, value);
-            if value == 1 {
-                self.recent_key_presses.insert(code);
-            }
-
-            if self.try_handle_paste_event(code, value) {
-                continue;
-            }
-
-            let report = self.build_report();
-            // Generate a local sequence number for debugging/log-merge only.
-            let id = SEQ.fetch_add(1, Ordering::Relaxed);
-            if self.dev_mode {
-                debug!(seq = id, ?report, "kbd");
-            }
-            self.emit_live_report(code, value, report);
+            self.emit_live_report(update.code, update.value, update.report);
         }
     }
 
     fn build_report(&self) -> [u8; 8] {
-        let mut out = [0u8; 8];
-        let mut mods = 0u8;
-        let mut keys = Vec::new();
-
-        for &kc in &self.pressed_keys {
-            if let Some(m) = is_modifier(kc) {
-                mods |= m;
-                continue;
-            }
-            if let Some(u) = keycode_to_usage(kc) {
-                keys.push(u);
-            }
-        }
-
-        out[0] = mods;
-        for (i, k) in keys.into_iter().take(6).enumerate() {
-            out[2 + i] = k
-        }
-        out
+        build_keyboard_report(self.pressed_keys.iter().copied())
     }
 
     pub fn has_key(&self, kc: KeyCode) -> bool {
@@ -204,6 +125,10 @@ impl KeyboardAggregator {
 
     pub fn pressed_keys_snapshot(&self) -> Vec<KeyCode> {
         self.pressed_keys.iter().copied().collect()
+    }
+
+    pub fn sending_enabled(&self) -> bool {
+        !self.sending_disabled
     }
 
     pub fn magic_grab(&self) -> bool {
@@ -243,20 +168,53 @@ impl KeyboardAggregator {
         if self.sending_disabled {
             return;
         }
-        let _ = self.tx.send(KeyboardReport {
-            data: report.to_vec(),
-        });
+        send_keyboard_report(&self.tx, report);
     }
 
     fn emit_live_report(&self, code: KeyCode, value: i32, report: [u8; 8]) {
-        if should_stage_modifier_report(code, value, report) {
-            self.send_report(modifier_only_report(report[0]));
-            let delay = live_modifier_delay();
-            if !delay.is_zero() {
-                std::thread::sleep(delay);
-            }
+        if self.sending_disabled {
+            return;
         }
-        self.send_report(report);
+        emit_live_keyboard_report(&self.tx, code, value, report);
+    }
+
+    pub fn drain_key_updates(&mut self) -> Vec<KeyboardEventUpdate> {
+        self.recent_key_presses.clear();
+        let events = self.fetch_events();
+        if self.dev_mode && !events.is_empty() {
+            trace!(
+                "⌨️ {} kbd evts from {}",
+                events.len(),
+                self.dev.name().unwrap_or("?")
+            );
+        }
+
+        let mut updates = Vec::with_capacity(events.len());
+        for ev in events {
+            if ev.event_type() != EventType::KEY {
+                continue;
+            }
+            let code = KeyCode::new(ev.code());
+            let value = ev.value();
+            update_pressed_keys(&mut self.pressed_keys, code, value);
+            if value == 1 {
+                self.recent_key_presses.insert(code);
+            }
+
+            let swallowed = self.try_handle_paste_event(code, value);
+            let report = self.build_report();
+            let id = SEQ.fetch_add(1, Ordering::Relaxed);
+            if self.dev_mode {
+                debug!(seq = id, ?report, code = ?code, value, swallowed, "kbd");
+            }
+            updates.push(KeyboardEventUpdate {
+                code,
+                value,
+                swallowed,
+                report,
+            });
+        }
+        updates
     }
 
     #[cfg(coverage)]
@@ -476,6 +434,81 @@ impl KeyboardAggregator {
         tracing::info!("📋 clipboard paste falling back to live HID typing");
         self.paste_clipboard();
     }
+}
+
+#[cfg(coverage)]
+impl KeyboardAggregator {
+    fn fetch_events(&mut self) -> Vec<InputEvent> {
+        self.dev
+            .fetch_events()
+            .map(|it| it.collect::<Vec<InputEvent>>())
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(not(coverage))]
+impl KeyboardAggregator {
+    fn fetch_events(&mut self) -> Vec<InputEvent> {
+        match self.dev.fetch_events() {
+            Ok(it) => it.collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Vec::new(),
+            Err(e) => {
+                if self.dev_mode {
+                    error!("⌨️❌ read error: {e}");
+                }
+                Vec::new()
+            }
+        }
+    }
+}
+
+pub fn build_keyboard_report<I>(pressed_keys: I) -> [u8; 8]
+where
+    I: IntoIterator<Item = KeyCode>,
+{
+    let mut out = [0u8; 8];
+    let mut mods = 0u8;
+    let mut keys = Vec::new();
+
+    for kc in pressed_keys {
+        if let Some(m) = is_modifier(kc) {
+            mods |= m;
+            continue;
+        }
+        if let Some(u) = keycode_to_usage(kc) {
+            keys.push(u);
+        }
+    }
+
+    keys.sort_unstable();
+    keys.dedup();
+    out[0] = mods;
+    for (i, k) in keys.into_iter().take(6).enumerate() {
+        out[2 + i] = k;
+    }
+    out
+}
+
+pub fn emit_live_keyboard_report(
+    tx: &Sender<KeyboardReport>,
+    code: KeyCode,
+    value: i32,
+    report: [u8; 8],
+) {
+    if should_stage_modifier_report(code, value, report) {
+        send_keyboard_report(tx, modifier_only_report(report[0]));
+        let delay = live_modifier_delay();
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+    }
+    send_keyboard_report(tx, report);
+}
+
+pub fn send_keyboard_report(tx: &Sender<KeyboardReport>, report: [u8; 8]) {
+    let _ = tx.send(KeyboardReport {
+        data: report.to_vec(),
+    });
 }
 
 fn paste_rpc_enabled_from_env() -> bool {

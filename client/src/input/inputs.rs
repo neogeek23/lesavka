@@ -16,7 +16,10 @@ use tracing::{debug, info, warn};
 
 use lesavka_common::lesavka::{KeyboardReport, MouseReport};
 
-use super::{keyboard::KeyboardAggregator, mouse::MouseAggregator};
+use super::{
+    keyboard::{KeyboardAggregator, build_keyboard_report, emit_live_keyboard_report},
+    mouse::MouseAggregator,
+};
 use crate::layout::{Layout, apply as apply_layout};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -29,6 +32,7 @@ pub struct InputAggregator {
     pending_release: bool,
     pending_kill: bool,
     pending_keys: HashSet<KeyCode>,
+    last_keyboard_report: [u8; 8],
     paste_tx: Option<UnboundedSender<String>>,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
@@ -87,6 +91,7 @@ impl InputAggregator {
             pending_release: false,
             pending_kill: false,
             pending_keys: HashSet::new(),
+            last_keyboard_report: [0; 8],
             paste_tx,
             keyboards: Vec::new(),
             mice: Vec::new(),
@@ -280,9 +285,7 @@ impl InputAggregator {
     #[cfg(coverage)]
     pub async fn run(&mut self) -> Result<()> {
         loop {
-            for kbd in &mut self.keyboards {
-                kbd.process_events();
-            }
+            self.process_keyboard_updates();
             let quick_toggle_now = self.quick_toggle_active();
             self.observe_quick_toggle(quick_toggle_now);
 
@@ -332,8 +335,8 @@ impl InputAggregator {
         self.publish_routing_state_if_changed();
         loop {
             let mut want_kill = false;
-            for kbd in &mut self.keyboards {
-                kbd.process_events();
+            self.process_keyboard_updates();
+            for kbd in &self.keyboards {
                 want_kill |= kbd.magic_kill();
             }
             self.poll_launcher_routing_request();
@@ -442,6 +445,7 @@ impl InputAggregator {
         }
         self.released = false;
         self.pending_release = false;
+        self.last_keyboard_report = [0; 8];
     }
 
     fn begin_local_release(&mut self) {
@@ -454,6 +458,7 @@ impl InputAggregator {
             m.set_send(false);
         }
         self.pending_release = true;
+        self.last_keyboard_report = [0; 8];
         self.capture_pending_keys();
     }
 
@@ -464,6 +469,42 @@ impl InputAggregator {
                 self.pending_keys.insert(key);
             }
         }
+    }
+
+    fn process_keyboard_updates(&mut self) {
+        for index in 0..self.keyboards.len() {
+            let updates = {
+                let keyboard = &mut self.keyboards[index];
+                keyboard.drain_key_updates()
+            };
+            for update in updates {
+                if update.swallowed || !self.keyboard_capture_enabled() {
+                    continue;
+                }
+                let report = self.build_combined_keyboard_report();
+                if report == self.last_keyboard_report {
+                    continue;
+                }
+                emit_live_keyboard_report(&self.kbd_tx, update.code, update.value, report);
+                self.last_keyboard_report = report;
+            }
+        }
+    }
+
+    fn keyboard_capture_enabled(&self) -> bool {
+        self.keyboards
+            .iter()
+            .any(KeyboardAggregator::sending_enabled)
+    }
+
+    fn build_combined_keyboard_report(&self) -> [u8; 8] {
+        let mut pressed = HashSet::new();
+        for keyboard in &self.keyboards {
+            for key in keyboard.pressed_keys_snapshot() {
+                pressed.insert(key);
+            }
+        }
+        build_keyboard_report(pressed.into_iter())
     }
 
     fn quick_toggle_active(&mut self) -> bool {
@@ -568,6 +609,9 @@ fn classify_device(dev: &Device) -> DeviceKind {
         && keyset
             .is_some_and(|keys| keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER))
     {
+        if should_ignore_keyboard_device(dev) {
+            return DeviceKind::Other;
+        }
         return DeviceKind::Keyboard;
     }
 
@@ -601,6 +645,9 @@ fn classify_device(dev: &Device) -> DeviceKind {
     if evbits.contains(EventType::KEY) {
         if let Some(keys) = dev.supported_keys() {
             if keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER) {
+                if should_ignore_keyboard_device(dev) {
+                    return DeviceKind::Other;
+                }
                 return DeviceKind::Keyboard;
             }
         }
@@ -640,6 +687,13 @@ enum DeviceKind {
     Keyboard,
     Mouse,
     Other,
+}
+
+fn should_ignore_keyboard_device(dev: &Device) -> bool {
+    let name = dev.name().unwrap_or_default().to_ascii_lowercase();
+    name.contains("lesavka")
+        || name.contains("automation input")
+        || name.contains("codex-persistent-kbd")
 }
 
 /// Resolves the quick-toggle key from env, defaulting to Pause/Break.

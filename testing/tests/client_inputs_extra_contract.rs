@@ -42,10 +42,14 @@ mod inputs_contract_extra {
         None
     }
 
-    fn build_keyboard_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
+    fn build_keyboard_pair_with_keys(
+        name: &str,
+        keycodes: &[evdev::KeyCode],
+    ) -> Option<(VirtualDevice, evdev::Device)> {
         let mut keys = AttributeSet::<evdev::KeyCode>::new();
-        keys.insert(evdev::KeyCode::KEY_A);
-        keys.insert(evdev::KeyCode::KEY_ENTER);
+        for keycode in keycodes {
+            keys.insert(*keycode);
+        }
 
         let mut vdev = VirtualDevice::builder()
             .ok()?
@@ -57,6 +61,10 @@ mod inputs_contract_extra {
 
         let dev = open_virtual_device(&mut vdev)?;
         Some((vdev, dev))
+    }
+
+    fn build_keyboard_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
+        build_keyboard_pair_with_keys(name, &[evdev::KeyCode::KEY_A, evdev::KeyCode::KEY_ENTER])
     }
 
     #[test]
@@ -90,6 +98,138 @@ mod inputs_contract_extra {
         assert!(
             !agg.quick_toggle_active(),
             "tap activation should be consumed after one observation"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn process_keyboard_updates_merges_modifier_and_key_across_keyboards() {
+        let Some((mut shift_vdev, shift_dev)) = build_keyboard_pair_with_keys(
+            "lesavka-input-merge-shift",
+            &[evdev::KeyCode::KEY_LEFTSHIFT],
+        ) else {
+            return;
+        };
+        let Some((mut a_vdev, a_dev)) =
+            build_keyboard_pair_with_keys("lesavka-input-merge-a", &[evdev::KeyCode::KEY_A])
+        else {
+            return;
+        };
+
+        let (kbd_tx, mut rx) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let shift_keyboard = KeyboardAggregator::new(shift_dev, false, kbd_tx.clone(), None);
+        let a_keyboard = KeyboardAggregator::new(a_dev, false, kbd_tx.clone(), None);
+
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.keyboards.push(shift_keyboard);
+        agg.keyboards.push(a_keyboard);
+
+        shift_vdev
+            .emit(&[evdev::InputEvent::new(
+                evdev::EventType::KEY.0,
+                evdev::KeyCode::KEY_LEFTSHIFT.0,
+                1,
+            )])
+            .expect("emit shift");
+        a_vdev
+            .emit(&[evdev::InputEvent::new(
+                evdev::EventType::KEY.0,
+                evdev::KeyCode::KEY_A.0,
+                1,
+            )])
+            .expect("emit a");
+        thread::sleep(std::time::Duration::from_millis(25));
+
+        temp_env::with_var("LESAVKA_LIVE_MODIFIER_DELAY_MS", Some("0"), || {
+            agg.process_keyboard_updates();
+        });
+
+        let reports: Vec<Vec<u8>> =
+            std::iter::from_fn(|| rx.try_recv().ok().map(|pkt| pkt.data)).collect();
+        assert!(
+            reports.contains(&vec![0x02, 0, 0x04, 0, 0, 0, 0, 0]),
+            "expected merged shift+A report, got {reports:?}"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn process_keyboard_updates_keeps_overlapping_plain_keys_from_sticking_across_keyboards() {
+        let Some((mut a_vdev, a_dev)) =
+            build_keyboard_pair_with_keys("lesavka-input-merge-a-only", &[evdev::KeyCode::KEY_A])
+        else {
+            return;
+        };
+        let Some((mut s_vdev, s_dev)) =
+            build_keyboard_pair_with_keys("lesavka-input-merge-s-only", &[evdev::KeyCode::KEY_S])
+        else {
+            return;
+        };
+
+        let (kbd_tx, mut rx) = tokio::sync::broadcast::channel(32);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let a_keyboard = KeyboardAggregator::new(a_dev, false, kbd_tx.clone(), None);
+        let s_keyboard = KeyboardAggregator::new(s_dev, false, kbd_tx.clone(), None);
+
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.keyboards.push(a_keyboard);
+        agg.keyboards.push(s_keyboard);
+
+        a_vdev
+            .emit(&[evdev::InputEvent::new(
+                evdev::EventType::KEY.0,
+                evdev::KeyCode::KEY_A.0,
+                1,
+            )])
+            .expect("emit a down");
+        s_vdev
+            .emit(&[evdev::InputEvent::new(
+                evdev::EventType::KEY.0,
+                evdev::KeyCode::KEY_S.0,
+                1,
+            )])
+            .expect("emit s down");
+        thread::sleep(std::time::Duration::from_millis(25));
+        agg.process_keyboard_updates();
+
+        a_vdev
+            .emit(&[evdev::InputEvent::new(
+                evdev::EventType::KEY.0,
+                evdev::KeyCode::KEY_A.0,
+                0,
+            )])
+            .expect("emit a up");
+        s_vdev
+            .emit(&[evdev::InputEvent::new(
+                evdev::EventType::KEY.0,
+                evdev::KeyCode::KEY_S.0,
+                0,
+            )])
+            .expect("emit s up");
+        thread::sleep(std::time::Duration::from_millis(25));
+        agg.process_keyboard_updates();
+
+        let reports: Vec<Vec<u8>> =
+            std::iter::from_fn(|| rx.try_recv().ok().map(|pkt| pkt.data)).collect();
+        assert!(
+            reports.contains(&vec![0, 0, 0x04, 0, 0, 0, 0, 0]),
+            "expected A-down report, got {reports:?}"
+        );
+        assert!(
+            reports.iter().any(|pkt| {
+                let keys = &pkt[2..8];
+                keys.contains(&0x04) && keys.contains(&0x16)
+            }),
+            "expected merged A+S overlap report, got {reports:?}"
+        );
+        assert!(
+            reports.contains(&vec![0, 0, 0x16, 0, 0, 0, 0, 0]),
+            "expected lone S report after A release, got {reports:?}"
+        );
+        assert!(
+            reports.contains(&vec![0; 8]),
+            "expected final empty report after both releases, got {reports:?}"
         );
     }
 }

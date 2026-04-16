@@ -50,7 +50,7 @@ mod inputs_contract {
 
         let mut vdev = VirtualDevice::builder()
             .ok()?
-            .name("lesavka-input-classify-kbd")
+            .name("input-classify-kbd")
             .with_keys(&keys)
             .ok()?
             .build()
@@ -120,6 +120,22 @@ mod inputs_contract {
         open_virtual_device(&mut vdev)
     }
 
+    fn build_named_keyboard(name: &str) -> Option<evdev::Device> {
+        let mut keys = AttributeSet::<evdev::KeyCode>::new();
+        keys.insert(evdev::KeyCode::KEY_A);
+        keys.insert(evdev::KeyCode::KEY_ENTER);
+
+        let mut vdev = VirtualDevice::builder()
+            .ok()?
+            .name(name)
+            .with_keys(&keys)
+            .ok()?
+            .build()
+            .ok()?;
+
+        open_virtual_device(&mut vdev)
+    }
+
     fn build_keyboard_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
         let mut keys = AttributeSet::<evdev::KeyCode>::new();
         keys.insert(evdev::KeyCode::KEY_A);
@@ -181,6 +197,17 @@ mod inputs_contract {
 
         if let Some(other) = build_misc_key_device() {
             assert!(matches!(classify_device(&other), DeviceKind::Other));
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn classify_device_ignores_synthetic_automation_keyboards() {
+        if let Some(automation) = build_named_keyboard("Lesavka Automation Input") {
+            assert!(matches!(classify_device(&automation), DeviceKind::Other));
+        }
+        if let Some(persistent) = build_named_keyboard("codex-persistent-kbd") {
+            assert!(matches!(classify_device(&persistent), DeviceKind::Other));
         }
     }
 
