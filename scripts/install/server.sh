@@ -2,9 +2,14 @@
 # scripts/install/server.sh - install and setup all server related apps and environments
 set -euo pipefail
 ORIG_USER=${SUDO_USER:-$(id -un)}
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
+DEFAULT_REPO_URL=ssh://git@scm.bstein.dev:2242/bstein/lesavka.git
 export TMPDIR=${TMPDIR:-/var/tmp}
 
 REF=${LESAVKA_REF:-master}        # fallback
+REPO_URL=${LESAVKA_REPO_URL:-}
+USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 
 udc_state() {
   local udc=""
@@ -25,6 +30,10 @@ is_attached_state() {
   return 1
 }
 
+run_as_user() {
+  sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
+}
+
 while [[ $# -gt 0 ]]; do
   case $1 in
     -r|--ref) REF="$2"; shift 2 ;;
@@ -36,10 +45,16 @@ done
 echo "==> Using git ref: $REF"
 mkdir -p "$TMPDIR"
 
+if [[ -z $REPO_URL ]] && [[ -d $SCRIPT_REPO_ROOT/.git ]]; then
+  REPO_URL=$(git -C "$SCRIPT_REPO_ROOT" config --get remote.origin.url || true)
+fi
+REPO_URL=${REPO_URL:-$DEFAULT_REPO_URL}
+
 echo "==> 1a. Base packages"
 sudo pacman -Sq --needed --noconfirm git \
                                       rustup \
                                       protobuf \
+                                      abseil-cpp \
                                       gcc \
                                       alsa-utils \
                                       pipewire \
@@ -59,7 +74,7 @@ sudo pacman -Sq --needed --noconfirm git \
                                       lsof
 if ! command -v yay >/dev/null 2>&1; then
   echo "==> 1b. installing yay from AUR ..."
-  sudo -u "$ORIG_USER" env TMPDIR="$TMPDIR" bash -c '
+  run_as_user env TMPDIR="$TMPDIR" bash -c '
     rm -rf "$TMPDIR/yay" &&
     cd "$TMPDIR" && git clone --depth 1 https://aur.archlinux.org/yay.git &&
     cd yay && makepkg -si --noconfirm'
@@ -131,25 +146,24 @@ sudo udevadm settle
 
 echo "==> 3. Rust toolchain"
 sudo rustup default stable
-sudo -u "$ORIG_USER" rustup default stable
+run_as_user rustup default stable
 
 echo "==> 4a. Source checkout"
 SRC_DIR=/var/src/lesavka
-REPO_URL=ssh://git@scm.bstein.dev:2242/bstein/lesavka.git
 if [[ ! -d $SRC_DIR ]]; then
   sudo mkdir -p /var/src
   sudo chown "$ORIG_USER":"$ORIG_USER" /var/src
 fi
 if [[ -d $SRC_DIR/.git ]]; then
-  sudo -u "$ORIG_USER" git -C "$SRC_DIR" fetch --all --tags --prune
+  run_as_user git -C "$SRC_DIR" fetch --all --tags --prune
 else
-  sudo -u "$ORIG_USER" git clone "$REPO_URL" "$SRC_DIR"
+  run_as_user git clone "$REPO_URL" "$SRC_DIR"
 fi
 
-if sudo -u "$ORIG_USER" git -C "$SRC_DIR" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
-  sudo -u "$ORIG_USER" git -C "$SRC_DIR" checkout -B "$REF" "origin/$REF"
+if run_as_user git -C "$SRC_DIR" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
+  run_as_user git -C "$SRC_DIR" checkout -B "$REF" "origin/$REF"
 else
-  sudo -u "$ORIG_USER" git -C "$SRC_DIR" checkout --force "$REF"
+  run_as_user git -C "$SRC_DIR" checkout --force "$REF"
 fi
 
 echo "==> 4b. Kernel upgrade (optional)"
@@ -160,7 +174,7 @@ else
 fi
 
 echo "==> 4c. Source build"
-sudo -u "$ORIG_USER" env TMPDIR="$TMPDIR" bash -c "cd '$SRC_DIR/server' && cargo clean && cargo build --release --bins"
+run_as_user env TMPDIR="$TMPDIR" bash -c "cd '$SRC_DIR/server' && cargo clean && cargo build --release --bins"
 
 echo "==> 5. Install binaries"
 sudo install -Dm755 "$SRC_DIR/target/release/lesavka-server" /usr/local/bin/lesavka-server
