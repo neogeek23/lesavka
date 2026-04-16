@@ -188,6 +188,7 @@ pub struct DeviceSelection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherState {
     pub server_available: bool,
+    pub server_version: Option<String>,
     pub routing: InputRouting,
     pub view_mode: ViewMode,
     pub displays: [DisplaySurface; 2],
@@ -209,6 +210,7 @@ impl Default for LauncherState {
     fn default() -> Self {
         Self {
             server_available: false,
+            server_version: None,
             routing: InputRouting::Remote,
             view_mode: ViewMode::Unified,
             displays: [DisplaySurface::Preview, DisplaySurface::Preview],
@@ -239,6 +241,17 @@ impl LauncherState {
 
     pub fn set_server_available(&mut self, available: bool) {
         self.server_available = available;
+    }
+
+    pub fn set_server_version(&mut self, version: Option<String>) {
+        self.server_version = version.and_then(|value| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
     }
 
     pub fn set_view_mode(&mut self, view_mode: ViewMode) {

@@ -29,14 +29,22 @@ pub type RelayChild = Child;
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
     set_status_light(&widgets.summary.relay_light, state.server_available);
-    widgets
-        .summary
-        .relay_value
-        .set_text(if state.server_available {
-            "Online"
-        } else {
-            "Offline"
-        });
+    widgets.summary.relay_value.set_text(
+        state
+            .server_version
+            .as_deref()
+            .map(|version| version.trim())
+            .filter(|version| !version.is_empty())
+            .map(|version| {
+                if version.starts_with('v') {
+                    version.to_string()
+                } else {
+                    format!("v{version}")
+                }
+            })
+            .as_deref()
+            .unwrap_or(""),
+    );
     set_status_light(
         &widgets.summary.routing_light,
         matches!(state.routing, InputRouting::Remote),

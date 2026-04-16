@@ -125,21 +125,29 @@ pub fn build_launcher_view(
     hero.set_hexpand(true);
 
     let brand_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let brand_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    brand_row.set_halign(gtk::Align::Start);
     let heading = gtk::Label::new(Some("Lesavka"));
     heading.add_css_class("title-2");
     heading.set_halign(gtk::Align::Start);
-    brand_box.append(&heading);
+    let version_tag = gtk::Label::new(Some(&format!("v{}", crate::VERSION)));
+    version_tag.add_css_class("version-tag");
+    version_tag.set_halign(gtk::Align::Start);
+    version_tag.set_valign(gtk::Align::End);
+    brand_row.append(&heading);
+    brand_row.append(&version_tag);
+    brand_box.append(&brand_row);
     hero.append(&brand_box);
 
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     chips.set_halign(gtk::Align::End);
     chips.set_hexpand(true);
-    let (relay_chip, relay_light, relay_value) = build_status_chip_with_light("Server", "Offline");
+    let (relay_chip, relay_light, relay_value) = build_status_chip_with_light("Server", "");
     let (routing_chip, routing_light, routing_value) =
         build_status_chip_with_light("Inputs", "Local");
     let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Unknown");
     let (shortcut_chip, shortcut_value) = build_status_chip("Swap Key", "Pause");
-    stabilize_chip(&relay_chip, 84);
+    stabilize_chip(&relay_chip, 104);
     stabilize_chip(&routing_chip, 84);
     stabilize_chip(&gpio_chip, 84);
     stabilize_chip(&shortcut_chip, 88);
@@ -609,6 +617,11 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         label.subgroup-title {
             font-weight: 700;
             opacity: 0.92;
+        }
+        label.version-tag {
+            font-size: 0.76rem;
+            opacity: 0.72;
+            margin-bottom: 3px;
         }
         box.status-chip {
             background: rgba(91, 179, 162, 0.12);

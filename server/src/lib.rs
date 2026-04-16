@@ -1,5 +1,7 @@
 // server/src/lib.rs
 
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod audio;
 pub mod camera;
 pub mod camera_runtime;

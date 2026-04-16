@@ -54,6 +54,7 @@ async fn negotiate_against_local_server() -> PeerCaps {
 fn assert_default_caps(caps: &PeerCaps) {
     assert!(!caps.camera);
     assert!(!caps.microphone);
+    assert_eq!(caps.server_version, None);
     assert_eq!(caps.camera_output, None);
     assert_eq!(caps.camera_codec, None);
     assert_eq!(caps.camera_width, None);
@@ -99,6 +100,7 @@ impl Handshake for SparseHandshakeSvc {
         Ok(Response::new(HandshakeSet {
             camera: true,
             microphone: false,
+            server_version: String::new(),
             camera_output: String::new(),
             camera_codec: String::new(),
             camera_width: 0,
@@ -135,6 +137,10 @@ fn handshake_returns_uvc_caps_with_explicit_dimensions_and_fps() {
                     let caps = rt.block_on(negotiate_against_local_server());
                     assert!(caps.camera);
                     assert!(caps.microphone);
+                    assert_eq!(
+                        caps.server_version,
+                        Some(lesavka_server::VERSION.to_string())
+                    );
                     assert_eq!(caps.camera_output, Some(String::from("uvc")));
                     assert_eq!(caps.camera_codec, Some(String::from("mjpeg")));
                     assert_eq!(caps.camera_width, Some(1024));

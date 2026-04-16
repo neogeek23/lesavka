@@ -487,7 +487,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 server_entry.connect_changed(move |_| {
                     let server_addr =
                         selected_server_addr(&server_entry_read, server_addr_fallback.as_ref());
-                    state.borrow_mut().set_server_available(false);
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_server_available(false);
+                        state.set_server_version(None);
+                    }
                     if let Some(preview) = preview.as_ref() {
                         preview.set_server_addr(server_addr.clone());
                     }
@@ -1404,6 +1408,10 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     while let Ok(message) = caps_rx.try_recv() {
                         match message {
                             CapsMessage::Refresh(caps) => {
+                                {
+                                    let mut state = state.borrow_mut();
+                                    state.set_server_version(caps.server_version.clone());
+                                }
                                 if let (Some(width), Some(height)) =
                                     (caps.eye_width, caps.eye_height)
                                 {

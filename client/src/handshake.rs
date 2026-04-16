@@ -12,6 +12,7 @@ use tracing::{info, warn};
 pub struct PeerCaps {
     pub camera: bool,
     pub microphone: bool,
+    pub server_version: Option<String>,
     pub camera_output: Option<String>,
     pub camera_codec: Option<String>,
     pub camera_width: Option<u32>,
@@ -64,6 +65,8 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
             PeerCaps {
                 camera: rsp.camera,
                 microphone: rsp.microphone,
+                server_version: (!rsp.server_version.is_empty())
+                    .then_some(rsp.server_version.clone()),
                 camera_output: (!rsp.camera_output.is_empty()).then_some(rsp.camera_output.clone()),
                 camera_codec: (!rsp.camera_codec.is_empty()).then_some(rsp.camera_codec.clone()),
                 camera_width: (rsp.camera_width != 0).then_some(rsp.camera_width),
@@ -125,6 +128,11 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
                 let caps = PeerCaps {
                     camera: rsp.camera,
                     microphone: rsp.microphone,
+                    server_version: if rsp.server_version.is_empty() {
+                        None
+                    } else {
+                        Some(rsp.server_version.clone())
+                    },
                     camera_output: if rsp.camera_output.is_empty() {
                         None
                     } else {

@@ -33,6 +33,7 @@ impl Handshake for HandshakeSvc {
             eye_width,
             eye_height,
             eye_fps,
+            server_version: crate::VERSION.to_string(),
         }))
     }
 }

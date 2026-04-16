@@ -7,16 +7,19 @@
 //! devices.
 
 mod handshake {
+    #[allow(dead_code)]
     #[derive(Default, Clone, Debug)]
     pub struct PeerCaps {
         pub camera: bool,
         pub microphone: bool,
+        pub server_version: Option<String>,
     }
 
     pub async fn negotiate(_uri: &str) -> PeerCaps {
         PeerCaps {
             camera: std::env::var("LESAVKA_TEST_CAP_CAMERA").is_ok(),
             microphone: std::env::var("LESAVKA_TEST_CAP_MIC").is_ok(),
+            server_version: None,
         }
     }
 }
