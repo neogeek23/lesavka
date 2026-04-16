@@ -102,6 +102,9 @@ mod tests {
             camera_width: Some(1280),
             camera_height: Some(720),
             camera_fps: Some(25),
+            eye_width: None,
+            eye_height: None,
+            eye_fps: None,
         };
 
         let config = camera_config_from_caps(&caps).expect("complete caps should map");

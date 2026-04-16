@@ -17,6 +17,9 @@ pub struct PeerCaps {
     pub camera_width: Option<u32>,
     pub camera_height: Option<u32>,
     pub camera_fps: Option<u32>,
+    pub eye_width: Option<u32>,
+    pub eye_height: Option<u32>,
+    pub eye_fps: Option<u32>,
 }
 
 fn likely_port_typo_hint(uri: &str) -> Option<&'static str> {
@@ -66,6 +69,9 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
                 camera_width: (rsp.camera_width != 0).then_some(rsp.camera_width),
                 camera_height: (rsp.camera_height != 0).then_some(rsp.camera_height),
                 camera_fps: (rsp.camera_fps != 0).then_some(rsp.camera_fps),
+                eye_width: (rsp.eye_width != 0).then_some(rsp.eye_width),
+                eye_height: (rsp.eye_height != 0).then_some(rsp.eye_height),
+                eye_fps: (rsp.eye_fps != 0).then_some(rsp.eye_fps),
             }
         }
         Ok(Err(e)) if e.code() == Code::Unimplemented => PeerCaps::default(),
@@ -143,6 +149,21 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
                         None
                     } else {
                         Some(rsp.camera_fps)
+                    },
+                    eye_width: if rsp.eye_width == 0 {
+                        None
+                    } else {
+                        Some(rsp.eye_width)
+                    },
+                    eye_height: if rsp.eye_height == 0 {
+                        None
+                    } else {
+                        Some(rsp.eye_height)
+                    },
+                    eye_fps: if rsp.eye_fps == 0 {
+                        None
+                    } else {
+                        Some(rsp.eye_fps)
                     },
                 };
                 info!(?caps, "🤝 handshake ok");

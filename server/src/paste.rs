@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use std::path::PathBuf;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
@@ -94,9 +95,30 @@ fn unsupported_chars(chars: impl Iterator<Item = char>) -> (usize, String) {
 }
 
 fn load_key() -> Result<[u8; 32]> {
-    let raw = std::env::var("LESAVKA_PASTE_KEY")
-        .context("LESAVKA_PASTE_KEY not set (required for PasteText RPC)")?;
+    let raw = load_key_material()?;
     decode_shared_key(&raw)
+}
+
+fn load_key_material() -> Result<String> {
+    if let Some(raw) = std::env::var("LESAVKA_PASTE_KEY")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return Ok(raw);
+    }
+
+    let path = std::env::var("LESAVKA_PASTE_KEY_FILE")
+        .ok()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/lesavka/paste-key"));
+    let raw = std::fs::read_to_string(&path)
+        .with_context(|| format!("reading paste key file {}", path.display()))?;
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        anyhow::bail!("paste key file {} is empty", path.display());
+    }
+    Ok(trimmed)
 }
 
 #[cfg(test)]
@@ -201,6 +223,32 @@ mod tests {
                     .await
                     .expect_err("unsupported char should fail");
                 assert!(err.to_string().contains("unsupported character"));
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn decrypt_loads_key_from_file() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("paste-key");
+        let key = "hex:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+        std::fs::write(&path, key).expect("write key file");
+        with_var("LESAVKA_PASTE_KEY", None::<&str>, || {
+            with_var("LESAVKA_PASTE_KEY_FILE", Some(path.as_os_str()), || {
+                let raw_key = lesavka_common::paste::decode_shared_key(key).expect("decode key");
+                let cipher = ChaCha20Poly1305::new(Key::from_slice(&raw_key));
+                let nonce_bytes = [0x22u8; 12];
+                let nonce = Nonce::from_slice(&nonce_bytes);
+                let data = cipher
+                    .encrypt(nonce, b"file backed secret".as_ref())
+                    .expect("encrypt");
+                let req = PasteRequest {
+                    nonce: nonce_bytes.to_vec(),
+                    data,
+                    encrypted: true,
+                };
+                assert_eq!(decrypt(&req).expect("decrypt"), "file backed secret");
             });
         });
     }

@@ -149,6 +149,9 @@ mod server_main_binary {
                 .capture_video(tonic::Request::new(MonitorRequest {
                     id: 9,
                     max_bitrate: 4_000,
+                    requested_width: 0,
+                    requested_height: 0,
+                    requested_fps: 0,
                 }))
                 .await
         });
@@ -199,6 +202,9 @@ mod server_main_binary {
         let req = MonitorRequest {
             id: 0,
             max_bitrate: 0,
+            requested_width: 0,
+            requested_height: 0,
+            requested_fps: 0,
         };
 
         let rt = tokio::runtime::Runtime::new().expect("runtime");

@@ -2,26 +2,34 @@ use anyhow::Result;
 
 #[cfg(not(coverage))]
 use {
-    super::clipboard::send_clipboard_to_remote,
+    super::clipboard::send_clipboard_text_to_remote,
     super::device_test::{DeviceTestController, DeviceTestKind},
     super::devices::DeviceCatalog,
     super::diagnostics::quality_probe_command,
+    super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
     super::power::{fetch_capture_power, set_capture_power_mode},
-    super::state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
+    super::state::{
+        BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface, InputRouting,
+        LauncherState,
+    },
     super::ui_components::build_launcher_view,
     super::ui_runtime::{
-        RelayChild, capture_swap_key, dock_display_to_preview, input_control_path,
-        input_state_path, next_input_routing, open_popout_window, path_marker,
-        read_input_routing_state, reap_exited_child, refresh_launcher_ui, refresh_test_buttons,
-        routing_name, selected_combo_value, selected_server_addr, spawn_client_process,
-        stop_child_process, toggle_key_label, update_test_action_result,
-        write_input_routing_request,
+        RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
+        capture_swap_key, copy_session_log, dock_all_displays_to_preview, dock_display_to_preview,
+        input_control_path, input_state_path, next_input_routing, open_popout_window,
+        open_session_log_popout, path_marker, present_popout_windows, read_input_routing_state,
+        reap_exited_child, refresh_launcher_ui, refresh_test_buttons, routing_name,
+        selected_combo_value, selected_server_addr, spawn_client_process, stop_child_process,
+        toggle_key_label, update_test_action_result, write_input_routing_request,
     },
+    crate::handshake::{PeerCaps, negotiate},
+    crate::output::display::enumerate_monitors,
     gtk::glib,
     gtk::prelude::*,
     lesavka_common::lesavka::CapturePowerCommand,
     std::cell::{Cell, RefCell},
+    std::process::Command,
     std::rc::Rc,
     std::time::Duration,
 };
@@ -35,6 +43,16 @@ enum PowerMessage {
 #[cfg(not(coverage))]
 enum RelayMessage {
     Spawned(std::result::Result<RelayChild, String>),
+}
+
+#[cfg(not(coverage))]
+enum CapsMessage {
+    Refresh(PeerCaps),
+}
+
+#[cfg(not(coverage))]
+enum ClipboardMessage {
+    Finished(std::result::Result<String, String>),
 }
 
 #[cfg(not(coverage))]
@@ -53,6 +71,203 @@ fn request_capture_power_refresh(
 }
 
 #[cfg(not(coverage))]
+fn request_capture_power_command(
+    power_tx: std::sync::mpsc::Sender<PowerMessage>,
+    server_addr: String,
+    command: CapturePowerCommand,
+) {
+    std::thread::spawn(move || {
+        let result = set_capture_power_mode(&server_addr, command).map_err(|err| err.to_string());
+        let _ = power_tx.send(PowerMessage::Command(result));
+    });
+}
+
+#[cfg(not(coverage))]
+fn request_handshake_caps(
+    caps_tx: std::sync::mpsc::Sender<CapsMessage>,
+    server_addr: String,
+    delay: Duration,
+) {
+    std::thread::spawn(move || {
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        let caps = match runtime {
+            Ok(runtime) => runtime.block_on(negotiate(&server_addr)),
+            Err(_) => PeerCaps::default(),
+        };
+        let _ = caps_tx.send(CapsMessage::Refresh(caps));
+    });
+}
+
+#[cfg(not(coverage))]
+fn unavailable_capture_power(detail: String) -> CapturePowerStatus {
+    CapturePowerStatus {
+        available: false,
+        enabled: false,
+        unit: "relay.service".to_string(),
+        detail,
+        active_leases: 0,
+        mode: "auto".to_string(),
+    }
+}
+
+#[cfg(not(coverage))]
+fn refresh_eye_feed_controls(
+    widgets: &super::ui_components::LauncherWidgets,
+    state: &LauncherState,
+) {
+    for monitor_id in 0..2 {
+        super::ui_components::sync_capture_size_combo(
+            &widgets.display_panes[monitor_id].capture_combo,
+            state.capture_size_options(),
+            state.capture_size_preset(monitor_id),
+        );
+        super::ui_components::sync_breakout_size_combo(
+            &widgets.display_panes[monitor_id].breakout_combo,
+            state.breakout_size_options(),
+            state.breakout_size_preset(monitor_id),
+        );
+    }
+}
+
+#[cfg(not(coverage))]
+fn largest_monitor_size() -> (u32, u32) {
+    let (width, height) = enumerate_monitors()
+        .into_iter()
+        .max_by_key(|monitor| {
+            effective_monitor_width(&monitor) as u64 * effective_monitor_height(&monitor) as u64
+        })
+        .map(|monitor| {
+            (
+                effective_monitor_width(&monitor),
+                effective_monitor_height(&monitor),
+            )
+        })
+        .unwrap_or((1920, 1080));
+    (width.max(2), height.max(2))
+}
+
+#[cfg(not(coverage))]
+fn largest_monitor_physical_size() -> (u32, u32) {
+    if let Some((width, height)) = probe_kscreen_display_size() {
+        return (width, height);
+    }
+    normalize_breakout_limit(largest_monitor_size().0, largest_monitor_size().1)
+}
+
+#[cfg(not(coverage))]
+fn probe_kscreen_display_size() -> Option<(u32, u32)> {
+    let output = Command::new("kscreen-doctor").arg("-o").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let mut best = None;
+    for line in text.lines() {
+        if !line.contains("Modes:") {
+            continue;
+        }
+        let active = line
+            .split_whitespace()
+            .find(|token| token.contains('*') && token.contains('x'))?;
+        let dims = active
+            .trim_matches(|ch: char| ch == '*' || ch == '!')
+            .split('@')
+            .next()?;
+        let (width, height) = dims.split_once('x')?;
+        let width = width.parse::<u32>().ok()?;
+        let height = height.parse::<u32>().ok()?;
+        if best
+            .map(|(best_w, best_h)| width as u64 * height as u64 > best_w as u64 * best_h as u64)
+            .unwrap_or(true)
+        {
+            best = Some((width, height));
+        }
+    }
+    best
+}
+
+#[cfg(not(coverage))]
+fn effective_monitor_width(monitor: &crate::output::display::MonitorInfo) -> u32 {
+    let scale = monitor.scale_factor.max(1) as u32;
+    (monitor.geometry.width().max(1) as u32).saturating_mul(scale)
+}
+
+#[cfg(not(coverage))]
+fn effective_monitor_height(monitor: &crate::output::display::MonitorInfo) -> u32 {
+    let scale = monitor.scale_factor.max(1) as u32;
+    (monitor.geometry.height().max(1) as u32).saturating_mul(scale)
+}
+
+#[cfg(not(coverage))]
+fn normalize_breakout_limit(width: u32, height: u32) -> (u32, u32) {
+    const STANDARD_SIZES: &[(u32, u32)] = &[
+        (3840, 2160),
+        (2560, 1440),
+        (1920, 1080),
+        (1600, 900),
+        (1366, 768),
+        (1280, 720),
+        (960, 540),
+    ];
+
+    STANDARD_SIZES
+        .iter()
+        .copied()
+        .find(|(candidate_w, candidate_h)| *candidate_w <= width && *candidate_h <= height)
+        .unwrap_or((width.max(2), height.max(2)))
+}
+
+#[cfg(not(coverage))]
+fn rebind_inline_preview(
+    preview: &super::preview::LauncherPreview,
+    widgets: &super::ui_components::LauncherWidgets,
+    monitor_id: usize,
+) {
+    if let Some(binding) = widgets.display_panes[monitor_id]
+        .preview_binding
+        .borrow_mut()
+        .take()
+    {
+        binding.close();
+    }
+    let binding = preview.install_on_picture(
+        monitor_id,
+        super::preview::PreviewSurface::Inline,
+        &widgets.display_panes[monitor_id].picture,
+        &widgets.display_panes[monitor_id].stream_status,
+    );
+    *widgets.display_panes[monitor_id]
+        .preview_binding
+        .borrow_mut() = binding;
+}
+
+#[cfg(not(coverage))]
+fn rebind_popout_preview(
+    preview: &super::preview::LauncherPreview,
+    popouts: &Rc<RefCell<[Option<super::ui_components::PopoutWindowHandle>; 2]>>,
+    monitor_id: usize,
+) {
+    let mut popouts = popouts.borrow_mut();
+    let Some(handle) = popouts.get_mut(monitor_id).and_then(|slot| slot.as_mut()) else {
+        return;
+    };
+    handle.binding.close();
+    if let Some(binding) = preview.install_on_picture(
+        monitor_id,
+        super::preview::PreviewSurface::Window,
+        &handle.picture,
+        &handle.status_label,
+    ) {
+        handle.binding = binding;
+    }
+}
+
+#[cfg(not(coverage))]
 fn disconnected_capture_note(mode: &str) -> &'static str {
     match mode {
         "forced-on" => "Relay disconnected. Capture is still forced on for staging.",
@@ -63,6 +278,14 @@ fn disconnected_capture_note(mode: &str) -> &'static str {
             "Relay disconnected. The server will hold capture briefly, then let it return to standby."
         }
     }
+}
+
+/// Keeps remote eye previews tied to a live session while respecting forced-off staging.
+fn session_preview_active(
+    state: &crate::launcher::state::LauncherState,
+    child_running: bool,
+) -> bool {
+    (child_running || state.remote_active) && state.capture_power.mode != "forced-off"
 }
 
 #[cfg(not(coverage))]
@@ -77,15 +300,18 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
     let tests = Rc::new(RefCell::new(DeviceTestController::new()));
     let server_addr = Rc::new(server_addr);
     let focus_signal_path = Rc::new(launcher_focus_signal_path());
+    let clipboard_control_path = Rc::new(launcher_clipboard_control_path());
     let input_control_path = Rc::new(input_control_path());
     let input_state_path = Rc::new(input_state_path());
     let _ = std::fs::remove_file(focus_signal_path.as_path());
+    let _ = std::fs::remove_file(clipboard_control_path.as_path());
     let _ = std::fs::remove_file(input_control_path.as_path());
     let _ = std::fs::remove_file(input_state_path.as_path());
 
     {
         let child_proc = Rc::clone(&child_proc);
         let focus_signal_path = Rc::clone(&focus_signal_path);
+        let clipboard_control_path = Rc::clone(&clipboard_control_path);
         let input_control_path = Rc::clone(&input_control_path);
         let input_state_path = Rc::clone(&input_state_path);
         let tests = Rc::clone(&tests);
@@ -93,6 +319,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             stop_child_process(&child_proc);
             tests.borrow_mut().stop_all();
             let _ = std::fs::remove_file(focus_signal_path.as_path());
+            let _ = std::fs::remove_file(clipboard_control_path.as_path());
             let _ = std::fs::remove_file(input_control_path.as_path());
             let _ = std::fs::remove_file(input_state_path.as_path());
         });
@@ -109,15 +336,25 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         let input_state_path = Rc::clone(&input_state_path);
 
         app.connect_activate(move |app| {
+            let (display_width, display_height) = largest_monitor_size();
+            let (physical_width, physical_height) = largest_monitor_physical_size();
+            {
+                let mut state = state.borrow_mut();
+                state.set_breakout_display_size(display_width, display_height);
+                state.set_breakout_limit_size(physical_width, physical_height);
+            }
             let view = build_launcher_view(app, server_addr.as_ref(), &catalog, &state.borrow());
             let window = view.window.clone();
             let server_entry = view.server_entry.clone();
             let camera_combo = view.camera_combo.clone();
             let microphone_combo = view.microphone_combo.clone();
             let speaker_combo = view.speaker_combo.clone();
+            let keyboard_combo = view.keyboard_combo.clone();
+            let mouse_combo = view.mouse_combo.clone();
             let widgets = view.widgets.clone();
             let preview = view.preview.clone();
             let popouts = Rc::clone(&view.popouts);
+            let log_popout = Rc::clone(&view.log_popout);
 
             {
                 let mut tests = tests.borrow_mut();
@@ -145,6 +382,13 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let power_request_in_flight = Rc::new(Cell::new(false));
             let (relay_tx, relay_rx) = std::sync::mpsc::channel::<RelayMessage>();
             let relay_request_in_flight = Rc::new(Cell::new(false));
+            let (caps_tx, caps_rx) = std::sync::mpsc::channel::<CapsMessage>();
+            let (clipboard_tx, clipboard_rx) = std::sync::mpsc::channel::<ClipboardMessage>();
+            let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
+
+            if let Some(preview) = preview.as_ref() {
+                preview.set_log_sink(log_tx.clone());
+            }
 
             {
                 let state = Rc::clone(&state);
@@ -173,6 +417,49 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 });
             }
 
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let keyboard_combo = keyboard_combo.clone();
+                let keyboard_combo_read = keyboard_combo.clone();
+                keyboard_combo.connect_changed(move |_| {
+                    let selected = selected_combo_value(&keyboard_combo_read);
+                    state.borrow_mut().select_keyboard(selected.clone());
+                    let message = match selected.as_deref() {
+                        Some(path) => {
+                            format!("The next relay launch will listen only to keyboard {path}.")
+                        }
+                        None => "The next relay launch will listen to all keyboards.".to_string(),
+                    };
+                    widgets.status_label.set_text(&message);
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let mouse_combo = mouse_combo.clone();
+                let mouse_combo_read = mouse_combo.clone();
+                mouse_combo.connect_changed(move |_| {
+                    let selected = selected_combo_value(&mouse_combo_read);
+                    state.borrow_mut().select_mouse(selected.clone());
+                    let message = match selected.as_deref() {
+                        Some(path) => {
+                            format!("The next relay launch will listen only to pointer {path}.")
+                        }
+                        None => {
+                            "The next relay launch will listen to all pointer devices."
+                                .to_string()
+                        }
+                    };
+                    widgets.status_label.set_text(&message);
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
+
             if let Some(preview) = preview.as_ref() {
                 preview.set_session_active(false);
             }
@@ -181,6 +468,124 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 selected_server_addr(&server_entry, server_addr.as_ref()),
                 Duration::ZERO,
             );
+            request_handshake_caps(
+                caps_tx.clone(),
+                selected_server_addr(&server_entry, server_addr.as_ref()),
+                Duration::ZERO,
+            );
+
+            {
+                let state = Rc::clone(&state);
+                let child_proc = Rc::clone(&child_proc);
+                let widgets = widgets.clone();
+                let server_entry = server_entry.clone();
+                let server_entry_read = server_entry.clone();
+                let server_addr_fallback = Rc::clone(&server_addr);
+                let preview = preview.clone();
+                let power_tx = power_tx.clone();
+                let caps_tx = caps_tx.clone();
+                server_entry.connect_changed(move |_| {
+                    let server_addr =
+                        selected_server_addr(&server_entry_read, server_addr_fallback.as_ref());
+                    state.borrow_mut().set_server_available(false);
+                    if let Some(preview) = preview.as_ref() {
+                        preview.set_server_addr(server_addr.clone());
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    request_capture_power_refresh(
+                        power_tx.clone(),
+                        server_addr.clone(),
+                        Duration::from_millis(150),
+                    );
+                    request_handshake_caps(caps_tx.clone(), server_addr, Duration::from_millis(150));
+                });
+            }
+
+            for monitor_id in 0..2 {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let child_proc = Rc::clone(&child_proc);
+                let preview = preview.clone();
+                let capture_combo = widgets.display_panes[monitor_id].capture_combo.clone();
+                capture_combo.connect_changed(move |combo| {
+                    let Some(active_id) = combo.active_id() else {
+                        return;
+                    };
+                    let Some(preset) = CaptureSizePreset::from_id(active_id.as_str()) else {
+                        return;
+                    };
+                    if state.borrow().capture_size_preset(monitor_id) == preset {
+                        return;
+                    }
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_capture_size_preset(monitor_id, preset);
+                    }
+                    if let Some(preview) = preview.as_ref() {
+                        let choice = state.borrow().capture_size_choice(monitor_id);
+                        preview.set_capture_profile(
+                            monitor_id,
+                            choice.width,
+                            choice.height,
+                            choice.fps,
+                            choice.max_bitrate_kbit,
+                        );
+                        rebind_inline_preview(preview, &widgets, monitor_id);
+                        rebind_popout_preview(preview, &popouts, monitor_id);
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
+
+            for monitor_id in 0..2 {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let child_proc = Rc::clone(&child_proc);
+                let preview = preview.clone();
+                let breakout_combo = widgets.display_panes[monitor_id].breakout_combo.clone();
+                breakout_combo.connect_changed(move |combo| {
+                    let Some(active_id) = combo.active_id() else {
+                        return;
+                    };
+                    let Some(preset) = BreakoutSizePreset::from_id(active_id.as_str()) else {
+                        return;
+                    };
+                    if state.borrow().breakout_size_preset(monitor_id) == preset {
+                        return;
+                    }
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_breakout_size_preset(monitor_id, preset);
+                    }
+                    let size = state.borrow().breakout_size_choice(monitor_id);
+                    if let Some(preview) = preview.as_ref() {
+                        preview.set_breakout_profile(monitor_id, size.width, size.height);
+                    }
+                    let popout_open = {
+                        popouts
+                            .borrow()
+                            .get(monitor_id)
+                            .and_then(|slot| slot.as_ref())
+                            .is_some()
+                    };
+                    if popout_open {
+                        if let Some(preview) = preview.as_ref() {
+                            rebind_popout_preview(preview, &popouts, monitor_id);
+                        }
+                        if let Some(handle) = popouts
+                            .borrow()
+                            .get(monitor_id)
+                            .and_then(|slot| slot.as_ref())
+                        {
+                            let display_limit = state.borrow().breakout_display_size();
+                            apply_popout_window_size(handle, size, display_limit);
+                        }
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
 
             {
                 let state = Rc::clone(&state);
@@ -242,6 +647,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let power_tx = power_tx.clone();
                 let relay_tx = relay_tx.clone();
                 let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
+                let popouts = Rc::clone(&popouts);
+                let window = window.clone();
                 let start_button = widgets.start_button.clone();
                 let widgets_handle = widgets.clone();
                 start_button.connect_clicked(move |_| {
@@ -257,13 +664,31 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             let _ = state.stop_remote();
                             state.capture_power.mode.clone()
                         };
+                        dock_all_displays_to_preview(
+                            &state,
+                            &child_proc,
+                            &popouts,
+                            &widgets_handle,
+                        );
+                        window.present();
                         if let Some(preview) = preview.as_ref() {
                             preview.set_server_addr(server_addr.clone());
                             preview.set_session_active(false);
                         }
-                        widgets_handle
-                            .status_label
-                            .set_text(disconnected_capture_note(&power_mode));
+                        if power_mode != "auto" {
+                            widgets_handle.status_label.set_text(
+                                "Relay disconnected. Returning capture to automatic mode so it can fall back after the disconnect grace.",
+                            );
+                            request_capture_power_command(
+                                power_tx.clone(),
+                                server_addr.clone(),
+                                CapturePowerCommand::Auto,
+                            );
+                        } else {
+                            widgets_handle
+                                .status_label
+                                .set_text(disconnected_capture_note(&power_mode));
+                        }
                         request_capture_power_refresh(
                             power_tx.clone(),
                             server_addr.clone(),
@@ -282,6 +707,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         state.select_camera(selected_combo_value(&camera_combo));
                         state.select_microphone(selected_combo_value(&microphone_combo));
                         state.select_speaker(selected_combo_value(&speaker_combo));
+                        state.select_keyboard(selected_combo_value(&keyboard_combo));
+                        state.select_mouse(selected_combo_value(&mouse_combo));
                     }
                     let _ = std::fs::remove_file(input_control_path.as_path());
                     let _ = std::fs::remove_file(input_state_path.as_path());
@@ -319,6 +746,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let child_proc = Rc::clone(&child_proc);
                 let widgets = widgets.clone();
                 let input_control_path = Rc::clone(&input_control_path);
+                let popouts = Rc::clone(&popouts);
+                let window = window.clone();
                 let input_toggle_button = widgets.input_toggle_button.clone();
                 let widgets_handle = widgets.clone();
                 input_toggle_button.connect_clicked(move |_| {
@@ -346,6 +775,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     state.borrow_mut().set_routing(next);
                     refresh_launcher_ui(&widgets_handle, &state.borrow(), child_running);
+                    if matches!(next, InputRouting::Remote) {
+                        present_popout_windows(&popouts);
+                    } else {
+                        window.present();
+                    }
                 });
             }
 
@@ -355,11 +789,26 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let swap_key_button = widgets.swap_key_button.clone();
                 swap_key_button.connect_clicked(move |_| {
-                    state.borrow_mut().begin_swap_key_binding();
+                    let token = state.borrow_mut().begin_swap_key_binding();
                     widgets
                         .status_label
-                        .set_text("Press a single key now to make it the swap shortcut.");
+                        .set_text("Press a single key within 3 seconds to make it the swap shortcut.");
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    let state = Rc::clone(&state);
+                    let child_proc = Rc::clone(&child_proc);
+                    let widgets = widgets.clone();
+                    glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                        if state.borrow_mut().cancel_swap_key_binding(token) {
+                            widgets.status_label.set_text(
+                                "Swap-key capture timed out. The previous shortcut is still in place.",
+                            );
+                            refresh_launcher_ui(
+                                &widgets,
+                                &state.borrow(),
+                                child_proc.borrow().is_some(),
+                            );
+                        }
+                    });
                 });
             }
 
@@ -368,6 +817,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let server_entry = server_entry.clone();
                 let server_addr_fallback = Rc::clone(&server_addr);
+                let clipboard_tx = clipboard_tx.clone();
                 widgets.clipboard_button.connect_clicked(move |_| {
                     if child_proc.borrow().is_none() {
                         widgets
@@ -377,32 +827,44 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     let server_addr =
                         selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                    let Some(display) = gtk::gdk::Display::default() else {
+                        widgets
+                            .status_label
+                            .set_text("No desktop clipboard is available in this session.");
+                        return;
+                    };
                     widgets
                         .status_label
-                        .set_text("Sending clipboard to the remote target...");
-                    let (result_tx, result_rx) = std::sync::mpsc::channel::<String>();
-                    std::thread::spawn(move || {
-                        let message = match send_clipboard_to_remote(&server_addr) {
-                            Ok(mode) => mode,
-                            Err(err) => format!("Clipboard send failed: {err}"),
-                        };
-                        let _ = result_tx.send(message);
-                    });
-
-                    let status_label = widgets.status_label.clone();
-                    glib::timeout_add_local(Duration::from_millis(100), move || {
-                        match result_rx.try_recv() {
-                            Ok(message) => {
-                                status_label.set_text(&message);
-                                glib::ControlFlow::Break
+                        .set_text("Reading the local clipboard and packing a remote paste spell...");
+                    let clipboard = display.clipboard();
+                    let clipboard_tx = clipboard_tx.clone();
+                    clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |result| {
+                        match result {
+                            Ok(Some(text)) => {
+                                let text = text.trim_end_matches(['\r', '\n']).to_string();
+                                if text.is_empty() {
+                                    let _ = clipboard_tx.send(ClipboardMessage::Finished(Err(
+                                        "clipboard is empty".to_string(),
+                                    )));
+                                    return;
+                                }
+                                let clipboard_tx = clipboard_tx.clone();
+                                std::thread::spawn(move || {
+                                    let result = send_clipboard_text_to_remote(&server_addr, &text)
+                                        .map_err(|err| err.to_string());
+                                    let _ = clipboard_tx
+                                        .send(ClipboardMessage::Finished(result));
+                                });
                             }
-                            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                                glib::ControlFlow::Continue
+                            Ok(None) => {
+                                let _ = clipboard_tx.send(ClipboardMessage::Finished(Err(
+                                    "clipboard is empty".to_string(),
+                                )));
                             }
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                status_label
-                                    .set_text("Clipboard send failed: launcher worker exited.");
-                                glib::ControlFlow::Break
+                            Err(err) => {
+                                let _ = clipboard_tx.send(ClipboardMessage::Finished(Err(
+                                    format!("clipboard read failed: {err}"),
+                                )));
                             }
                         }
                     });
@@ -423,6 +885,33 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             .status_label
                             .set_text("No desktop clipboard is available in this session.");
                     }
+                });
+            }
+
+            {
+                let widgets = widgets.clone();
+                widgets.console_copy_button.connect_clicked(move |_| {
+                    if let Err(err) = copy_session_log(&widgets.session_log_buffer) {
+                        widgets
+                            .status_label
+                            .set_text(&format!("Could not copy the session log: {err}"));
+                    } else {
+                        widgets
+                            .status_label
+                            .set_text("Session log copied to the local clipboard.");
+                    }
+                });
+            }
+
+            {
+                let app = app.clone();
+                let widgets = widgets.clone();
+                let log_popout = Rc::clone(&log_popout);
+                widgets.console_popout_button.connect_clicked(move |_| {
+                    open_session_log_popout(&app, &log_popout, &widgets.session_log_buffer);
+                    widgets
+                        .status_label
+                        .set_text("Session log moved into its own window.");
                 });
             }
 
@@ -476,6 +965,26 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let tests = Rc::clone(&tests);
                 let speaker_combo = speaker_combo.clone();
+                let microphone_replay_button = widgets.microphone_replay_button.clone();
+                let widgets_handle = widgets.clone();
+                microphone_replay_button.connect_clicked(move |_| {
+                    let result = tests
+                        .borrow_mut()
+                        .toggle_microphone_replay(selected_combo_value(&speaker_combo).as_deref());
+                    update_test_action_result(
+                        &widgets_handle,
+                        &mut tests.borrow_mut(),
+                        result,
+                        "Replaying the latest local mic capture through the selected speaker.",
+                        "Mic replay stopped.",
+                    );
+                });
+            }
+
+            {
+                let widgets = widgets.clone();
+                let tests = Rc::clone(&tests);
+                let speaker_combo = speaker_combo.clone();
                 let speaker_test_button = widgets.speaker_test_button.clone();
                 let widgets_handle = widgets.clone();
                 speaker_test_button.connect_clicked(move |_| {
@@ -509,13 +1018,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     widgets_handle
                         .status_label
                         .set_text("Returning capture feeds to automatic mode...");
-                    let tx = power_tx.clone();
-                    std::thread::spawn(move || {
-                        let result =
-                            set_capture_power_mode(&server_addr, CapturePowerCommand::Auto)
-                                .map_err(|err| err.to_string());
-                        let _ = tx.send(PowerMessage::Command(result));
-                    });
+                    request_capture_power_command(
+                        power_tx.clone(),
+                        server_addr,
+                        CapturePowerCommand::Auto,
+                    );
                 });
             }
 
@@ -535,13 +1042,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     widgets_handle
                         .status_label
                         .set_text("Forcing capture feeds on for staging...");
-                    let tx = power_tx.clone();
-                    std::thread::spawn(move || {
-                        let result =
-                            set_capture_power_mode(&server_addr, CapturePowerCommand::ForceOn)
-                                .map_err(|err| err.to_string());
-                        let _ = tx.send(PowerMessage::Command(result));
-                    });
+                    request_capture_power_command(
+                        power_tx.clone(),
+                        server_addr,
+                        CapturePowerCommand::ForceOn,
+                    );
                 });
             }
 
@@ -561,13 +1066,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     widgets_handle
                         .status_label
                         .set_text("Forcing capture feeds off for staging...");
-                    let tx = power_tx.clone();
-                    std::thread::spawn(move || {
-                        let result =
-                            set_capture_power_mode(&server_addr, CapturePowerCommand::ForceOff)
-                                .map_err(|err| err.to_string());
-                        let _ = tx.send(PowerMessage::Command(result));
-                    });
+                    request_capture_power_command(
+                        power_tx.clone(),
+                        server_addr,
+                        CapturePowerCommand::ForceOff,
+                    );
                 });
             }
 
@@ -586,7 +1089,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             .set_text("Preview is unavailable for breakout windows.");
                         return;
                     };
-                    match state.borrow().display_surface(monitor_id) {
+                    let surface = {
+                        let state = state.borrow();
+                        state.display_surface(monitor_id)
+                    };
+                    match surface {
                         DisplaySurface::Preview => {
                             open_popout_window(
                                 &app,
@@ -644,8 +1151,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let relay_live = child_proc.borrow().is_some() || state.borrow().remote_active;
                     {
                         let mut state = state.borrow_mut();
-                        state.set_swap_key(swap_key.clone());
-                        state.finish_swap_key_binding();
+                        state.complete_swap_key_binding(swap_key.clone());
                     }
                     let status_message = if relay_live {
                         format!(
@@ -683,6 +1189,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
+                let log_tx = log_tx.clone();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
                     let child_running = reap_exited_child(&child_proc);
                     if !child_running && state.borrow().remote_active {
@@ -691,14 +1198,27 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             let _ = state.stop_remote();
                             state.capture_power.mode.clone()
                         };
+                        dock_all_displays_to_preview(&state, &child_proc, &popouts, &widgets);
+                        window.present();
                         if let Some(preview) = preview.as_ref() {
                             preview.set_session_active(false);
                         }
-                        widgets
-                            .status_label
-                            .set_text(disconnected_capture_note(&power_mode));
                         let server_addr =
                             selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                        if power_mode != "auto" {
+                            widgets.status_label.set_text(
+                                "Relay disconnected. Returning capture to automatic mode so it can fall back after the disconnect grace.",
+                            );
+                            request_capture_power_command(
+                                power_tx.clone(),
+                                server_addr.clone(),
+                                CapturePowerCommand::Auto,
+                            );
+                        } else {
+                            widgets
+                                .status_label
+                                .set_text(disconnected_capture_note(&power_mode));
+                        }
                         request_capture_power_refresh(
                             power_tx.clone(),
                             server_addr.clone(),
@@ -719,6 +1239,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         {
                             state.borrow_mut().set_routing(routing);
                             refresh_launcher_ui(&widgets, &state.borrow(), child_running);
+                            if matches!(routing, InputRouting::Remote) {
+                                present_popout_windows(&popouts);
+                            } else {
+                                window.present();
+                            }
                         }
                     }
 
@@ -737,14 +1262,22 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     while let Ok(message) = relay_rx.try_recv() {
                         relay_request_in_flight.set(false);
                         match message {
-                            RelayMessage::Spawned(Ok(child)) => {
+                            RelayMessage::Spawned(Ok(mut child)) => {
+                                attach_child_log_streams(&mut child, log_tx.clone());
                                 *child_proc.borrow_mut() = Some(child);
-                                let _ = state.borrow_mut().start_remote();
+                                {
+                                    let mut state = state.borrow_mut();
+                                    state.set_server_available(true);
+                                    let _ = state.start_remote();
+                                }
                                 let server_addr =
                                     selected_server_addr(&server_entry, server_addr_fallback.as_ref());
                                 if let Some(preview) = preview.as_ref() {
                                     preview.set_server_addr(server_addr.clone());
-                                    preview.set_session_active(true);
+                                    preview.set_session_active(session_preview_active(
+                                        &state.borrow(),
+                                        child_proc.borrow().is_some(),
+                                    ));
                                 }
                                 let routing = routing_name(state.borrow().routing);
                                 let power_mode = state.borrow().capture_power.mode.clone();
@@ -763,6 +1296,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                     ),
                                 };
                                 widgets.status_label.set_text(&message);
+                                if matches!(state.borrow().routing, InputRouting::Remote) {
+                                    present_popout_windows(&popouts);
+                                }
                                 request_capture_power_refresh(
                                     power_tx.clone(),
                                     server_addr.clone(),
@@ -775,6 +1311,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 );
                             }
                             RelayMessage::Spawned(Err(err)) => {
+                                state.borrow_mut().set_server_available(false);
                                 if let Some(preview) = preview.as_ref() {
                                     preview.set_session_active(false);
                                 }
@@ -785,25 +1322,68 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         }
                     }
 
+                    while let Ok(line) = log_rx.try_recv() {
+                        append_session_log(&widgets.session_log_buffer, &line);
+                        let mut end = widgets.session_log_buffer.end_iter();
+                        widgets
+                            .session_log_view
+                            .scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
+                    }
+
                     while let Ok(message) = power_rx.try_recv() {
                         power_request_in_flight.set(false);
                         match message {
                             PowerMessage::Refresh(Ok(power)) => {
-                                state.borrow_mut().set_capture_power(power);
+                                {
+                                    let mut state = state.borrow_mut();
+                                    state.set_server_available(true);
+                                    state.set_capture_power(power);
+                                }
+                                if let Some(preview) = preview.as_ref() {
+                                    let preview_active = {
+                                        let state = state.borrow();
+                                        session_preview_active(
+                                            &state,
+                                            child_proc.borrow().is_some(),
+                                        )
+                                    };
+                                    preview.set_session_active(preview_active);
+                                }
                             }
                             PowerMessage::Refresh(Err(err)) => {
-                                state.borrow_mut().set_capture_power(CapturePowerStatus {
-                                    available: false,
-                                    enabled: false,
-                                    unit: "relay.service".to_string(),
-                                    detail: err,
-                                    active_leases: 0,
-                                    mode: "auto".to_string(),
-                                });
+                                {
+                                    let mut state = state.borrow_mut();
+                                    state.set_server_available(false);
+                                    state.set_capture_power(unavailable_capture_power(err));
+                                }
+                                if let Some(preview) = preview.as_ref() {
+                                    let preview_active = {
+                                        let state = state.borrow();
+                                        session_preview_active(
+                                            &state,
+                                            child_proc.borrow().is_some(),
+                                        )
+                                    };
+                                    preview.set_session_active(preview_active);
+                                }
                             }
                             PowerMessage::Command(Ok(power)) => {
                                 let mode = power.mode.clone();
-                                state.borrow_mut().set_capture_power(power);
+                                {
+                                    let mut state = state.borrow_mut();
+                                    state.set_server_available(true);
+                                    state.set_capture_power(power);
+                                }
+                                if let Some(preview) = preview.as_ref() {
+                                    let preview_active = {
+                                        let state = state.borrow();
+                                        session_preview_active(
+                                            &state,
+                                            child_proc.borrow().is_some(),
+                                        )
+                                    };
+                                    preview.set_session_active(preview_active);
+                                }
                                 widgets.status_label.set_text(match mode.as_str() {
                                     "forced-on" => "Capture feeds forced on. Remote eyes stay awake even if previews or the relay stop.",
                                     "forced-off" => "Capture feeds forced off. Remote eye previews and session video stay dark until you switch back.",
@@ -811,6 +1391,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 });
                             }
                             PowerMessage::Command(Err(err)) => {
+                                let mut state = state.borrow_mut();
+                                state.set_server_available(false);
+                                state.set_capture_power(unavailable_capture_power(err.clone()));
                                 widgets
                                     .status_label
                                     .set_text(&format!("Capture power update failed: {err}"));
@@ -818,6 +1401,59 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         }
                     }
 
+                    while let Ok(message) = caps_rx.try_recv() {
+                        match message {
+                            CapsMessage::Refresh(caps) => {
+                                if let (Some(width), Some(height)) =
+                                    (caps.eye_width, caps.eye_height)
+                                {
+                                    let fps = caps.eye_fps.unwrap_or(30);
+                                    {
+                                        let mut state = state.borrow_mut();
+                                        state.set_preview_source_profile(width, height, fps);
+                                    }
+                                    if let Some(preview) = preview.as_ref() {
+                                        for monitor_id in 0..2 {
+                                            let capture = state.borrow().capture_size_choice(monitor_id);
+                                            let breakout = state.borrow().breakout_size_choice(monitor_id);
+                                            preview.set_capture_profile(
+                                                monitor_id,
+                                                capture.width,
+                                                capture.height,
+                                                capture.fps,
+                                                capture.max_bitrate_kbit,
+                                            );
+                                            preview.set_breakout_profile(
+                                                monitor_id,
+                                                breakout.width,
+                                                breakout.height,
+                                            );
+                                            rebind_inline_preview(preview, &widgets, monitor_id);
+                                            rebind_popout_preview(preview, &popouts, monitor_id);
+                                        }
+                                    }
+                                    refresh_eye_feed_controls(&widgets, &state.borrow());
+                                } else {
+                                    refresh_eye_feed_controls(&widgets, &state.borrow());
+                                }
+                            }
+                        }
+                    }
+
+                    while let Ok(message) = clipboard_rx.try_recv() {
+                        match message {
+                            ClipboardMessage::Finished(Ok(detail)) => {
+                                widgets.status_label.set_text(&format!("✨ {detail}"));
+                            }
+                            ClipboardMessage::Finished(Err(err)) => {
+                                widgets
+                                    .status_label
+                                    .set_text(&format!("Clipboard send failed: {err}"));
+                            }
+                        }
+                    }
+
+                    let child_running = child_proc.borrow().is_some();
                     refresh_launcher_ui(&widgets, &state.borrow(), child_running);
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                     glib::ControlFlow::Continue
@@ -839,10 +1475,27 @@ pub fn run_gui_launcher(_server_addr: String) -> Result<()> {
 
 #[cfg(all(test, coverage))]
 mod tests {
-    use super::run_gui_launcher;
+    use super::{run_gui_launcher, session_preview_active};
+    use crate::launcher::state::{CapturePowerStatus, LauncherState};
 
     #[test]
     fn coverage_stub_returns_ok() {
         assert!(run_gui_launcher("http://127.0.0.1:50051".to_string()).is_ok());
+    }
+
+    #[test]
+    fn session_preview_stays_idle_when_capture_is_forced_off() {
+        let mut state = LauncherState::new();
+        state.start_remote();
+        state.set_capture_power(CapturePowerStatus {
+            available: true,
+            enabled: false,
+            unit: "relay.service".to_string(),
+            detail: "inactive/dead".to_string(),
+            active_leases: 1,
+            mode: "forced-off".to_string(),
+        });
+
+        assert!(!session_preview_active(&state, true));
     }
 }

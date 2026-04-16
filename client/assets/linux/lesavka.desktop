@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Lesavka
+Comment=Relay capture, input routing, and preview control deck
+Exec=/usr/local/bin/lesavka
+Icon=lesavka
+Terminal=false
+Categories=Utility;GTK;
+Keywords=relay;remote;capture;kvm;preview;
+StartupNotify=true

@@ -135,6 +135,8 @@ mod tests {
             camera: Some("/dev/video0".to_string()),
             microphone: Some("alsa_input.usb".to_string()),
             speaker: Some("alsa_output.usb".to_string()),
+            keyboard: Some("/dev/input/event10".to_string()),
+            mouse: Some("/dev/input/event11".to_string()),
         };
         state.push_note("first note");
 

@@ -89,9 +89,9 @@ impl CameraCapture {
             tracing::info!("📸 using MJPG source with software encode");
         }
         let _enc_opts = if enc == "x264enc" {
-            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 2500);
+            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
             format!(
-                "{enc} tune=zerolatency speed-preset=veryfast bitrate={bitrate_kbit} {kf_prop}={kf_val}"
+                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit} {kf_prop}={kf_val}"
             )
         } else {
             format!("{enc} {kf_prop}={kf_val}")

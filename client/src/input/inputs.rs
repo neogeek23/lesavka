@@ -32,6 +32,8 @@ pub struct InputAggregator {
     paste_tx: Option<UnboundedSender<String>>,
     keyboards: Vec<KeyboardAggregator>,
     mice: Vec<MouseAggregator>,
+    selected_keyboard_path: Option<String>,
+    selected_mouse_path: Option<String>,
     capture_remote_boot: bool,
     quick_toggle_key: Option<KeyCode>,
     quick_toggle_down: bool,
@@ -41,6 +43,10 @@ pub struct InputAggregator {
     routing_control_path: Option<PathBuf>,
     #[cfg(not(coverage))]
     routing_control_marker: u128,
+    #[cfg(not(coverage))]
+    clipboard_control_path: Option<PathBuf>,
+    #[cfg(not(coverage))]
+    clipboard_control_marker: u128,
     #[cfg(not(coverage))]
     routing_state_path: Option<PathBuf>,
     #[cfg(not(coverage))]
@@ -69,6 +75,9 @@ impl InputAggregator {
         let routing_control_path = launcher_routing_path_from_env("LESAVKA_LAUNCHER_INPUT_CONTROL");
         #[cfg(not(coverage))]
         let routing_state_path = launcher_routing_path_from_env("LESAVKA_LAUNCHER_INPUT_STATE");
+        #[cfg(not(coverage))]
+        let clipboard_control_path =
+            launcher_routing_path_from_env("LESAVKA_LAUNCHER_CLIPBOARD_CONTROL");
         Self {
             kbd_tx,
             mou_tx,
@@ -81,6 +90,8 @@ impl InputAggregator {
             paste_tx,
             keyboards: Vec::new(),
             mice: Vec::new(),
+            selected_keyboard_path: input_device_override_from_env("LESAVKA_KEYBOARD_DEVICE"),
+            selected_mouse_path: input_device_override_from_env("LESAVKA_MOUSE_DEVICE"),
             capture_remote_boot,
             quick_toggle_key,
             quick_toggle_down: false,
@@ -93,6 +104,13 @@ impl InputAggregator {
                 .unwrap_or_default(),
             #[cfg(not(coverage))]
             routing_control_path,
+            #[cfg(not(coverage))]
+            clipboard_control_marker: clipboard_control_path
+                .as_deref()
+                .map(path_marker)
+                .unwrap_or_default(),
+            #[cfg(not(coverage))]
+            clipboard_control_path,
             #[cfg(not(coverage))]
             routing_state_path,
             #[cfg(not(coverage))]
@@ -115,6 +133,12 @@ impl InputAggregator {
                 let _ = dev.set_nonblocking(true);
                 match classify_device(&dev) {
                     DeviceKind::Keyboard => {
+                        if !matches_selected_input_device(
+                            &path,
+                            self.selected_keyboard_path.as_deref(),
+                        ) {
+                            continue;
+                        }
                         let mut aggregator = KeyboardAggregator::new(
                             dev,
                             self.dev_mode,
@@ -128,6 +152,12 @@ impl InputAggregator {
                         self.keyboards.push(aggregator);
                     }
                     DeviceKind::Mouse => {
+                        if !matches_selected_input_device(
+                            &path,
+                            self.selected_mouse_path.as_deref(),
+                        ) {
+                            continue;
+                        }
                         let mut aggregator =
                             MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
                         aggregator.set_send(self.capture_remote_boot);
@@ -173,6 +203,10 @@ impl InputAggregator {
 
             match classify_device(&dev) {
                 DeviceKind::Keyboard => {
+                    if !matches_selected_input_device(&path, self.selected_keyboard_path.as_deref())
+                    {
+                        continue;
+                    }
                     if self.capture_remote_boot {
                         dev.grab()
                             .with_context(|| format!("grabbing keyboard {path:?}"))?;
@@ -202,6 +236,9 @@ impl InputAggregator {
                     continue;
                 }
                 DeviceKind::Mouse => {
+                    if !matches_selected_input_device(&path, self.selected_mouse_path.as_deref()) {
+                        continue;
+                    }
                     if self.capture_remote_boot {
                         dev.grab()
                             .with_context(|| format!("grabbing mouse {path:?}"))?;
@@ -300,6 +337,7 @@ impl InputAggregator {
                 want_kill |= kbd.magic_kill();
             }
             self.poll_launcher_routing_request();
+            self.poll_launcher_clipboard_request();
             let quick_toggle_now = self.quick_toggle_active();
             self.observe_quick_toggle(quick_toggle_now);
             let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
@@ -428,9 +466,12 @@ impl InputAggregator {
         }
     }
 
-    fn quick_toggle_active(&self) -> bool {
-        self.quick_toggle_key
-            .is_some_and(|key| self.keyboards.iter().any(|kbd| kbd.has_key(key)))
+    fn quick_toggle_active(&mut self) -> bool {
+        self.quick_toggle_key.is_some_and(|key| {
+            self.keyboards
+                .iter_mut()
+                .any(|kbd| kbd.take_key_activation(key))
+        })
     }
 
     fn observe_quick_toggle(&mut self, quick_toggle_now: bool) {
@@ -477,6 +518,24 @@ impl InputAggregator {
             info!("🎛️ launcher requested local input capture");
             self.begin_local_release();
         }
+    }
+
+    #[cfg(not(coverage))]
+    fn poll_launcher_clipboard_request(&mut self) {
+        let Some(path) = self.clipboard_control_path.as_deref() else {
+            return;
+        };
+        let marker = path_marker(path);
+        if marker <= self.clipboard_control_marker {
+            return;
+        }
+        self.clipboard_control_marker = marker;
+        let Some(keyboard) = self.keyboards.first_mut() else {
+            warn!("📋 launcher requested clipboard paste, but no keyboard is available");
+            return;
+        };
+        info!("📋 launcher requested clipboard paste on the live relay session");
+        keyboard.trigger_clipboard_paste();
     }
 
     #[cfg(not(coverage))]
@@ -731,8 +790,8 @@ fn focus_launcher_on_local_if_enabled() {
                 .unwrap_or_default()
         ),
     );
-    let title = std::env::var("LESAVKA_LAUNCHER_WINDOW_TITLE")
-        .unwrap_or_else(|_| "Lesavka Launcher".to_string());
+    let title =
+        std::env::var("LESAVKA_LAUNCHER_WINDOW_TITLE").unwrap_or_else(|_| "Lesavka".to_string());
     let _ = std::process::Command::new("wmctrl")
         .args(["-a", &title])
         .status();
@@ -744,6 +803,17 @@ fn launcher_routing_path_from_env(key: &str) -> Option<PathBuf> {
         .ok()
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
+}
+
+fn input_device_override_from_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|raw| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty() && !raw.eq_ignore_ascii_case("all"))
+}
+
+fn matches_selected_input_device(path: &std::path::Path, selected: Option<&str>) -> bool {
+    selected.is_none_or(|selected| path.to_string_lossy() == selected)
 }
 
 #[cfg(not(coverage))]

@@ -25,6 +25,8 @@ pub use state::{CapturePowerStatus, DeviceSelection, InputRouting, LauncherState
 
 pub const LAUNCHER_FOCUS_SIGNAL_ENV: &str = "LESAVKA_LAUNCHER_FOCUS_SIGNAL";
 pub const DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH: &str = "/tmp/lesavka-launcher-focus.signal";
+pub const LAUNCHER_CLIPBOARD_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_CLIPBOARD_CONTROL";
+pub const DEFAULT_LAUNCHER_CLIPBOARD_CONTROL_PATH: &str = "/tmp/lesavka-launcher-clipboard.control";
 
 pub fn maybe_run_launcher(args: &[String]) -> Result<bool> {
     if should_run_launcher(args) {
@@ -50,6 +52,9 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         "LESAVKA_VIEW_MODE".to_string(),
         state.view_mode.as_env().to_string(),
     );
+    envs.insert("LESAVKA_AUDIO_DISABLE".to_string(), "1".to_string());
+    envs.insert("LESAVKA_MIC_DISABLE".to_string(), "1".to_string());
+    envs.insert("LESAVKA_CLIPBOARD_DELAY_MS".to_string(), "18".to_string());
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
     }
@@ -62,6 +67,27 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
     if let Some(speaker) = state.devices.speaker.as_ref() {
         envs.insert("LESAVKA_AUDIO_SINK".to_string(), speaker.clone());
     }
+    if let Some(keyboard) = state.devices.keyboard.as_ref() {
+        envs.insert("LESAVKA_KEYBOARD_DEVICE".to_string(), keyboard.clone());
+    }
+    if let Some(mouse) = state.devices.mouse.as_ref() {
+        envs.insert("LESAVKA_MOUSE_DEVICE".to_string(), mouse.clone());
+    }
+    for key in [
+        "LESAVKA_PASTE_KEY",
+        "LESAVKA_PASTE_KEY_FILE",
+        "LESAVKA_PASTE_RPC",
+        "LESAVKA_PASTE_MAX",
+        "LESAVKA_PASTE_DELAY_MS",
+        "LESAVKA_CLIPBOARD_CMD",
+        "LESAVKA_CLIPBOARD_TIMEOUT_MS",
+    ] {
+        if let Ok(value) = std::env::var(key)
+            && !value.trim().is_empty()
+        {
+            envs.insert(key.to_string(), value);
+        }
+    }
     envs
 }
 
@@ -69,6 +95,12 @@ pub fn launcher_focus_signal_path() -> PathBuf {
     std::env::var(LAUNCHER_FOCUS_SIGNAL_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH))
+}
+
+pub fn launcher_clipboard_control_path() -> PathBuf {
+    std::env::var(LAUNCHER_CLIPBOARD_CONTROL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_LAUNCHER_CLIPBOARD_CONTROL_PATH))
 }
 
 fn resolve_server_addr(args: &[String]) -> String {
@@ -119,10 +151,18 @@ mod tests {
         state.select_camera(Some("/dev/video0".to_string()));
         state.select_microphone(Some("alsa_input.test".to_string()));
         state.select_speaker(Some("alsa_output.test".to_string()));
+        state.select_keyboard(Some("/dev/input/event10".to_string()));
+        state.select_mouse(Some("/dev/input/event11".to_string()));
 
         let envs = runtime_env_vars(&state);
         assert_eq!(envs.get("LESAVKA_CAPTURE_REMOTE"), Some(&"0".to_string()));
         assert_eq!(envs.get("LESAVKA_VIEW_MODE"), Some(&"unified".to_string()));
+        assert_eq!(envs.get("LESAVKA_AUDIO_DISABLE"), Some(&"1".to_string()));
+        assert_eq!(envs.get("LESAVKA_MIC_DISABLE"), Some(&"1".to_string()));
+        assert_eq!(
+            envs.get("LESAVKA_CLIPBOARD_DELAY_MS"),
+            Some(&"18".to_string())
+        );
         assert_eq!(
             envs.get("LESAVKA_DISABLE_VIDEO_RENDER"),
             Some(&"1".to_string())
@@ -138,6 +178,39 @@ mod tests {
         assert_eq!(
             envs.get("LESAVKA_AUDIO_SINK"),
             Some(&"alsa_output.test".to_string())
+        );
+        assert_eq!(
+            envs.get("LESAVKA_KEYBOARD_DEVICE"),
+            Some(&"/dev/input/event10".to_string())
+        );
+        assert_eq!(
+            envs.get("LESAVKA_MOUSE_DEVICE"),
+            Some(&"/dev/input/event11".to_string())
+        );
+        assert!(!envs.contains_key("LESAVKA_PASTE_KEY_FILE"));
+    }
+
+    #[test]
+    fn runtime_env_vars_passes_through_clipboard_transport_env() {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_PASTE_KEY_FILE", Some("/tmp/paste-key")),
+                ("LESAVKA_PASTE_RPC", Some("1")),
+                ("LESAVKA_CLIPBOARD_CMD", Some("cat /tmp/secret")),
+            ],
+            || {
+                let state = LauncherState::new();
+                let envs = runtime_env_vars(&state);
+                assert_eq!(
+                    envs.get("LESAVKA_PASTE_KEY_FILE"),
+                    Some(&"/tmp/paste-key".to_string())
+                );
+                assert_eq!(envs.get("LESAVKA_PASTE_RPC"), Some(&"1".to_string()));
+                assert_eq!(
+                    envs.get("LESAVKA_CLIPBOARD_CMD"),
+                    Some(&"cat /tmp/secret".to_string())
+                );
+            },
         );
     }
 

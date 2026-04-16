@@ -59,6 +59,7 @@ fn client_headless_runtime_enters_main_loop() {
     };
 
     let child = Command::new(Path::new(&bin))
+        .arg("--no-launcher")
         .env("LESAVKA_HEADLESS", "1")
         .env("LESAVKA_SERVER_ADDR", "http://127.0.0.1:9")
         .spawn()
@@ -81,6 +82,7 @@ fn client_desktop_runtime_executes_startup_branches() {
 
     let runtime_dir = tempdir().expect("runtime dir");
     let child = Command::new(Path::new(&bin))
+        .arg("--no-launcher")
         .env("XDG_RUNTIME_DIR", runtime_dir.path())
         .env_remove("LESAVKA_HEADLESS")
         .env("LESAVKA_SERVER_ADDR", "not a uri")

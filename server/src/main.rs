@@ -13,9 +13,9 @@ use tonic_reflection::server::Builder as ReflBuilder;
 use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::{
-    relay_server::{Relay, RelayServer},
     AudioPacket, CapturePowerCommand, CapturePowerState, Empty, KeyboardReport, MonitorRequest,
     MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
+    relay_server::{Relay, RelayServer},
 };
 
 use lesavka_server::{
@@ -104,15 +104,25 @@ impl Handler {
                 rpc_id,
                 id,
                 max_bitrate = req.max_bitrate,
+                requested_width = req.requested_width,
+                requested_height = req.requested_height,
+                requested_fps = req.requested_fps,
                 "🎥 capture_video opened"
             );
             debug!(rpc_id, "🎥 streaming {dev}");
         }
 
         let lease = self.capture_power.acquire().await;
-        let stream = video::eye_ball(dev, id, req.max_bitrate)
-            .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
+        let stream = video::eye_ball_with_request(
+            dev,
+            id,
+            req.max_bitrate,
+            req.requested_width,
+            req.requested_height,
+            req.requested_fps,
+        )
+        .await
+        .map_err(|e| Status::internal(format!("{e:#}")))?;
         Ok(Response::new(Box::pin(GuardedVideoStream {
             inner: stream,
             _lease: lease,

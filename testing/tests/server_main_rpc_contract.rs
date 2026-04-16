@@ -78,6 +78,9 @@ mod server_main_rpc {
                 .capture_video(tonic::Request::new(MonitorRequest {
                     id: 0,
                     max_bitrate: 3_000,
+                    requested_width: 0,
+                    requested_height: 0,
+                    requested_fps: 0,
                 }))
                 .await
         });
@@ -98,6 +101,9 @@ mod server_main_rpc {
                 .capture_video(tonic::Request::new(MonitorRequest {
                     id: 1,
                     max_bitrate: 3_000,
+                    requested_width: 0,
+                    requested_height: 0,
+                    requested_fps: 0,
                 }))
                 .await
         });
@@ -124,6 +130,9 @@ mod server_main_rpc {
                             .capture_video(tonic::Request::new(MonitorRequest {
                                 id: 0,
                                 max_bitrate: 3_000,
+                                requested_width: 0,
+                                requested_height: 0,
+                                requested_fps: 0,
                             }))
                             .await
                     })
@@ -194,6 +203,9 @@ mod server_main_rpc {
         let req = MonitorRequest {
             id: 1,
             max_bitrate: 0,
+            requested_width: 0,
+            requested_height: 0,
+            requested_fps: 0,
         };
 
         let rt = tokio::runtime::Runtime::new().expect("runtime");

@@ -1,10 +1,14 @@
 use std::collections::BTreeSet;
 
+use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceCatalog {
     pub cameras: Vec<String>,
     pub microphones: Vec<String>,
     pub speakers: Vec<String>,
+    pub keyboards: Vec<String>,
+    pub mice: Vec<String>,
 }
 
 impl DeviceCatalog {
@@ -13,17 +17,25 @@ impl DeviceCatalog {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cameras.is_empty() && self.microphones.is_empty() && self.speakers.is_empty()
+        self.cameras.is_empty()
+            && self.microphones.is_empty()
+            && self.speakers.is_empty()
+            && self.keyboards.is_empty()
+            && self.mice.is_empty()
     }
 
     fn discover_with_camera_override(override_dir: Option<String>) -> Self {
         let cameras = discover_camera_devices(override_dir);
         let microphones = discover_pactl_devices("sources");
         let speakers = discover_pactl_devices("sinks");
+        let keyboards = discover_input_devices(InputDeviceKind::Keyboard);
+        let mice = discover_input_devices(InputDeviceKind::Mouse);
         Self {
             cameras,
             microphones,
             speakers,
+            keyboards,
+            mice,
         }
     }
 }
@@ -70,6 +82,70 @@ pub fn parse_pactl_short(stdout: &str) -> Vec<String> {
         }
     }
     set.into_iter().collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputDeviceKind {
+    Keyboard,
+    Mouse,
+}
+
+fn discover_input_devices(kind: InputDeviceKind) -> Vec<String> {
+    let Ok(iter) = std::fs::read_dir("/dev/input") else {
+        return Vec::new();
+    };
+
+    let mut set = BTreeSet::new();
+    for entry in iter.flatten() {
+        let path = entry.path();
+        if !path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("event"))
+        {
+            continue;
+        }
+        let Ok(device) = Device::open(&path) else {
+            continue;
+        };
+        if classify_input_device(&device) == Some(kind) {
+            set.insert(path.to_string_lossy().to_string());
+        }
+    }
+
+    set.into_iter().collect()
+}
+
+fn classify_input_device(device: &Device) -> Option<InputDeviceKind> {
+    let events = device.supported_events();
+
+    if events.contains(EventType::KEY)
+        && device
+            .supported_keys()
+            .is_some_and(|keys| keys.contains(KeyCode::KEY_A) || keys.contains(KeyCode::KEY_ENTER))
+    {
+        return Some(InputDeviceKind::Keyboard);
+    }
+
+    if events.contains(EventType::RELATIVE)
+        && let (Some(rel), Some(keys)) = (device.supported_relative_axes(), device.supported_keys())
+        && rel.contains(RelativeAxisCode::REL_X)
+        && rel.contains(RelativeAxisCode::REL_Y)
+        && (keys.contains(KeyCode::BTN_LEFT) || keys.contains(KeyCode::BTN_RIGHT))
+    {
+        return Some(InputDeviceKind::Mouse);
+    }
+
+    if events.contains(EventType::ABSOLUTE)
+        && let (Some(abs), Some(keys)) = (device.supported_absolute_axes(), device.supported_keys())
+        && ((abs.contains(AbsoluteAxisCode::ABS_X) && abs.contains(AbsoluteAxisCode::ABS_Y))
+            || (abs.contains(AbsoluteAxisCode::ABS_MT_POSITION_X)
+                && abs.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y)))
+        && (keys.contains(KeyCode::BTN_TOUCH) || keys.contains(KeyCode::BTN_LEFT))
+    {
+        return Some(InputDeviceKind::Mouse);
+    }
+
+    None
 }
 
 #[cfg(test)]

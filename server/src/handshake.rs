@@ -16,6 +16,7 @@ impl Handshake for HandshakeSvc {
         _req: Request<Empty>,
     ) -> Result<Response<HandshakeSet>, Status> {
         let cfg = camera::update_camera_config();
+        let (eye_width, eye_height, eye_fps) = crate::video::eye_source_profile();
         let camera_enabled = match cfg.output {
             camera::CameraOutput::Uvc => std::env::var("LESAVKA_DISABLE_UVC").is_err(),
             camera::CameraOutput::Hdmi => true,
@@ -29,6 +30,9 @@ impl Handshake for HandshakeSvc {
             camera_width: cfg.width,
             camera_height: cfg.height,
             camera_fps: cfg.fps,
+            eye_width,
+            eye_height,
+            eye_fps,
         }))
     }
 }

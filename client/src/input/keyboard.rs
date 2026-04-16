@@ -26,6 +26,7 @@ pub struct KeyboardAggregator {
     paste_chord_armed: bool,
     paste_chord_consumed: bool,
     pressed_keys: HashSet<KeyCode>,
+    recent_key_presses: HashSet<KeyCode>,
 }
 
 /*───────── helpers ───────────────────────────────────────────────────*/
@@ -34,10 +35,10 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 static LAST_PASTE_MS: AtomicU64 = AtomicU64::new(0);
 
 fn update_pressed_keys(pressed_keys: &mut HashSet<KeyCode>, code: KeyCode, value: i32) {
-    if value == 1 {
-        pressed_keys.insert(code);
-    } else {
+    if value == 0 {
         pressed_keys.remove(&code);
+    } else if value > 0 {
+        pressed_keys.insert(code);
     }
 }
 
@@ -73,6 +74,7 @@ impl KeyboardAggregator {
             paste_chord_armed: false,
             paste_chord_consumed: false,
             pressed_keys: HashSet::new(),
+            recent_key_presses: HashSet::new(),
         }
     }
 
@@ -94,6 +96,7 @@ impl KeyboardAggregator {
 
     #[cfg(coverage)]
     pub fn process_events(&mut self) {
+        self.recent_key_presses.clear();
         let Ok(events) = self
             .dev
             .fetch_events()
@@ -109,18 +112,21 @@ impl KeyboardAggregator {
             let code = KeyCode::new(ev.code());
             let value = ev.value();
             update_pressed_keys(&mut self.pressed_keys, code, value);
+            if value == 1 {
+                self.recent_key_presses.insert(code);
+            }
 
             let swallowed = self.try_handle_paste_event(code, value);
-            if !swallowed && !self.sending_disabled {
-                let _ = self.tx.send(KeyboardReport {
-                    data: self.build_report().to_vec(),
-                });
+            if !swallowed {
+                let report = self.build_report();
+                self.emit_live_report(code, value, report);
             }
         }
     }
 
     #[cfg(not(coverage))]
     pub fn process_events(&mut self) {
+        self.recent_key_presses.clear();
         // --- first fetch, then log (avoids aliasing borrow) ---
         let events: Vec<InputEvent> = match self.dev.fetch_events() {
             Ok(it) => it.collect(),
@@ -148,6 +154,9 @@ impl KeyboardAggregator {
             let code = KeyCode::new(ev.code());
             let value = ev.value();
             update_pressed_keys(&mut self.pressed_keys, code, value);
+            if value == 1 {
+                self.recent_key_presses.insert(code);
+            }
 
             if self.try_handle_paste_event(code, value) {
                 continue;
@@ -159,11 +168,7 @@ impl KeyboardAggregator {
             if self.dev_mode {
                 debug!(seq = id, ?report, "kbd");
             }
-            if !self.sending_disabled {
-                let _ = self.tx.send(KeyboardReport {
-                    data: report.to_vec(),
-                });
-            }
+            self.emit_live_report(code, value, report);
         }
     }
 
@@ -191,6 +196,10 @@ impl KeyboardAggregator {
 
     pub fn has_key(&self, kc: KeyCode) -> bool {
         self.pressed_keys.contains(&kc)
+    }
+
+    pub fn take_key_activation(&mut self, kc: KeyCode) -> bool {
+        self.has_key(kc) || self.recent_key_presses.remove(&kc)
     }
 
     pub fn pressed_keys_snapshot(&self) -> Vec<KeyCode> {
@@ -221,10 +230,12 @@ impl KeyboardAggregator {
 
     pub fn reset_state(&mut self) {
         if self.pressed_keys.is_empty() {
+            self.recent_key_presses.clear();
             self.send_empty_report();
             return;
         }
         self.pressed_keys.clear();
+        self.recent_key_presses.clear();
         self.send_empty_report();
     }
 
@@ -235,6 +246,17 @@ impl KeyboardAggregator {
         let _ = self.tx.send(KeyboardReport {
             data: report.to_vec(),
         });
+    }
+
+    fn emit_live_report(&self, code: KeyCode, value: i32, report: [u8; 8]) {
+        if should_stage_modifier_report(code, value, report) {
+            self.send_report(modifier_only_report(report[0]));
+            let delay = live_modifier_delay();
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+        }
+        self.send_report(report);
     }
 
     #[cfg(coverage)]
@@ -406,7 +428,11 @@ impl KeyboardAggregator {
             .unwrap_or(8);
         let delay = Duration::from_millis(delay_ms);
 
-        tracing::info!("📋 pasting {} chars", text.chars().count().min(max));
+        tracing::info!(
+            "📋 pasting {} chars over HID with {}ms inter-report delay",
+            text.chars().count().min(max),
+            delay_ms
+        );
 
         for c in text.chars().take(max) {
             let mut reports = Vec::with_capacity(4);
@@ -433,27 +459,57 @@ impl KeyboardAggregator {
         };
         tx.send(text).is_ok()
     }
+
+    pub fn trigger_clipboard_paste(&mut self) {
+        if !self.paste_enabled {
+            tracing::warn!(
+                "📋 launcher requested clipboard paste, but clipboard paste is disabled"
+            );
+            return;
+        }
+        self.paste_chord_armed = false;
+        self.paste_chord_consumed = false;
+        if self.paste_rpc_enabled && self.paste_via_rpc() {
+            tracing::info!("📋 clipboard paste forwarded through paste RPC");
+            return;
+        }
+        tracing::info!("📋 clipboard paste falling back to live HID typing");
+        self.paste_clipboard();
+    }
 }
 
 fn paste_rpc_enabled_from_env() -> bool {
     let rpc_enabled = std::env::var("LESAVKA_PASTE_RPC")
         .map(|v| v != "0")
         .unwrap_or(true);
-    let have_key = std::env::var("LESAVKA_PASTE_KEY")
-        .map(|v| !v.trim().is_empty())
-        .unwrap_or(false);
+    let have_key = paste_key_available_from_env();
     let enabled = paste_rpc_enabled(rpc_enabled, have_key);
     #[cfg(not(coverage))]
     if rpc_enabled && !have_key {
-        tracing::info!(
-            "📋 LESAVKA_PASTE_KEY missing; disabling paste RPC and using HID paste fallback"
-        );
+        tracing::info!("📋 paste key missing; disabling paste RPC and using HID paste fallback");
     }
     enabled
 }
 
 fn paste_rpc_enabled(rpc_enabled: bool, have_key: bool) -> bool {
     rpc_enabled && have_key
+}
+
+fn paste_key_available_from_env() -> bool {
+    if std::env::var("LESAVKA_PASTE_KEY")
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Ok(path) = std::env::var("LESAVKA_PASTE_KEY_FILE") {
+        return std::path::Path::new(path.trim()).is_file();
+    }
+    std::env::var_os("HOME").is_some_and(|home| {
+        let mut path = std::path::PathBuf::from(home);
+        path.push(".config/lesavka/paste-key");
+        path.is_file()
+    })
 }
 
 fn is_paste_modifier(code: KeyCode) -> bool {
@@ -464,6 +520,25 @@ fn is_paste_modifier(code: KeyCode) -> bool {
             | KeyCode::KEY_LEFTALT
             | KeyCode::KEY_RIGHTALT
     )
+}
+
+fn should_stage_modifier_report(code: KeyCode, value: i32, report: [u8; 8]) -> bool {
+    value == 1
+        && is_modifier(code).is_none()
+        && report[0] != 0
+        && report[2..].iter().any(|b| *b != 0)
+}
+
+fn modifier_only_report(modifiers: u8) -> [u8; 8] {
+    [modifiers, 0, 0, 0, 0, 0, 0, 0]
+}
+
+fn live_modifier_delay() -> Duration {
+    std::env::var("LESAVKA_LIVE_MODIFIER_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(24))
 }
 
 #[cfg(coverage)]
@@ -549,8 +624,9 @@ impl Drop for KeyboardAggregator {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_paste_modifier, paste_rpc_enabled};
+    use super::{is_paste_modifier, paste_key_available_from_env, paste_rpc_enabled};
     use evdev::KeyCode;
+    use tempfile::tempdir;
 
     #[test]
     fn paste_rpc_disabled_when_env_off() {
@@ -566,6 +642,26 @@ mod tests {
     #[test]
     fn paste_rpc_enabled_with_key() {
         assert!(paste_rpc_enabled(true, true));
+    }
+
+    #[test]
+    fn paste_key_detection_accepts_explicit_key_file() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("paste-key");
+        std::fs::write(
+            &path,
+            "hex:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+        )
+        .expect("write key file");
+        temp_env::with_vars(
+            [
+                ("LESAVKA_PASTE_KEY", None::<&str>),
+                ("LESAVKA_PASTE_KEY_FILE", path.to_str()),
+            ],
+            || {
+                assert!(paste_key_available_from_env());
+            },
+        );
     }
 
     #[test]

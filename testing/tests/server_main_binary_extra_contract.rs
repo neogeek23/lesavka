@@ -12,8 +12,8 @@ mod server_main_binary_extra {
 
     use futures_util::stream;
     use lesavka_common::lesavka::relay_client::RelayClient;
-    use std::path::Path;
     use serial_test::serial;
+    use std::path::Path;
     use temp_env::with_var;
     use tempfile::tempdir;
 

@@ -4,25 +4,37 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-/// Decode the shared paste key from either hex or base64.
+/// Decode the shared paste key from raw bytes, hex, or base64.
 ///
-/// Inputs: the raw operator-supplied secret, optionally prefixed with `hex:`.
+/// Inputs: the raw operator-supplied secret, optionally prefixed with `hex:` or
+/// `raw:`.
 /// Outputs: a 32-byte key suitable for ChaCha20-Poly1305.
 /// # Errors
 ///
 /// Returns an error when the input is not valid base64/hex or does not decode
-/// to exactly 32 bytes.
+/// to exactly 32 bytes, and is not already an exact 32-byte secret.
 /// Why: both the client and server enforce the same secret format, so this
 /// logic lives in one place instead of drifting across crates.
 pub fn decode_shared_key(raw: &str) -> Result<[u8; 32]> {
     let trimmed = raw.trim();
-    let payload = trimmed.strip_prefix("hex:").unwrap_or(trimmed);
-    let bytes = if payload.len() == 64 && payload.chars().all(|c| c.is_ascii_hexdigit()) {
-        hex_to_bytes(payload)?
+    let bytes = if let Some(payload) = trimmed.strip_prefix("raw:") {
+        payload.as_bytes().to_vec()
     } else {
-        STANDARD
-            .decode(payload.as_bytes())
-            .context("LESAVKA_PASTE_KEY must be 32-byte base64 or 64-char hex")?
+        let payload = trimmed.strip_prefix("hex:").unwrap_or(trimmed);
+        if payload.len() == 64 && payload.chars().all(|c| c.is_ascii_hexdigit()) {
+            hex_to_bytes(payload)?
+        } else {
+            match STANDARD.decode(payload.as_bytes()) {
+                Ok(decoded) if decoded.len() == 32 => decoded,
+                Ok(_) | Err(_) if payload.as_bytes().len() == 32 => payload.as_bytes().to_vec(),
+                Ok(_) => anyhow::bail!("LESAVKA_PASTE_KEY must decode to 32 bytes"),
+                Err(err) => {
+                    return Err(err).context(
+                        "LESAVKA_PASTE_KEY must be a 32-byte raw secret, 32-byte base64, or 64-char hex",
+                    );
+                }
+            }
+        }
     };
 
     if bytes.len() != 32 {
@@ -70,6 +82,7 @@ mod tests {
 
     const HEX_KEY: &str = "hex:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
     const B64_KEY: &str = "ABEiM0RVZneImaq7zN3u/wARIjNEVWZ3iJmqu8zd7v8=";
+    const RAW_KEY: &str = "0123456789abcdef0123456789abcdef";
 
     #[test]
     fn decode_shared_key_accepts_hex_and_base64() {
@@ -81,8 +94,32 @@ mod tests {
     }
 
     #[test]
+    fn decode_shared_key_accepts_raw_32_byte_secret() {
+        let raw = decode_shared_key(RAW_KEY).expect("raw key should decode");
+        let explicit = decode_shared_key("raw:0123456789abcdef0123456789abcdef")
+            .expect("raw-prefixed key should decode");
+        assert_eq!(raw, explicit);
+        assert_eq!(raw, *RAW_KEY.as_bytes());
+    }
+
+    #[test]
     fn decode_shared_key_rejects_short_input() {
         let error = decode_shared_key("Zm9v").expect_err("short key must fail");
+        assert!(error.to_string().contains("32 bytes"));
+    }
+
+    #[test]
+    fn decode_shared_key_rejects_invalid_hex_payload() {
+        let error = decode_shared_key(
+            "hex:00112233445566778899aabbccddeeff00112233445566778899aabbccddeefg",
+        )
+        .expect_err("invalid hex key must fail");
+        assert!(error.to_string().contains("32 bytes"));
+    }
+
+    #[test]
+    fn decode_shared_key_rejects_wrong_length_raw_prefix() {
+        let error = decode_shared_key("raw:too-short").expect_err("short raw key must fail");
         assert!(error.to_string().contains("32 bytes"));
     }
 

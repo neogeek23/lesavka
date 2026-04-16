@@ -36,6 +36,10 @@ base64                  = "0.22"
 [build-dependencies]
 prost-build             = "0.13"
 
+[dev-dependencies]
+temp-env                = { workspace = true }
+tempfile                = { workspace = true }
+
 [lib]
 name                    = "lesavka_client"
 path                    = "src/lib.rs"

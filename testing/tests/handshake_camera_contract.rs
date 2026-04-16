@@ -59,6 +59,9 @@ fn assert_default_caps(caps: &PeerCaps) {
     assert_eq!(caps.camera_width, None);
     assert_eq!(caps.camera_height, None);
     assert_eq!(caps.camera_fps, None);
+    assert_eq!(caps.eye_width, None);
+    assert_eq!(caps.eye_height, None);
+    assert_eq!(caps.eye_fps, None);
 }
 
 struct UnimplementedHandshakeSvc;
@@ -101,6 +104,9 @@ impl Handshake for SparseHandshakeSvc {
             camera_width: 0,
             camera_height: 0,
             camera_fps: 0,
+            eye_width: 0,
+            eye_height: 0,
+            eye_fps: 0,
         }))
     }
 }
@@ -243,6 +249,9 @@ fn handshake_maps_empty_optional_fields_to_none() {
     assert_eq!(caps.camera_width, None);
     assert_eq!(caps.camera_height, None);
     assert_eq!(caps.camera_fps, None);
+    assert_eq!(caps.eye_width, None);
+    assert_eq!(caps.eye_height, None);
+    assert_eq!(caps.eye_fps, None);
 }
 
 #[test]
@@ -272,6 +281,9 @@ fn handshake_service_direct_call_reports_capabilities() {
         assert!(response.camera_width > 0);
         assert!(response.camera_height > 0);
         assert!(response.camera_fps > 0);
+        assert!(response.eye_width > 0);
+        assert!(response.eye_height > 0);
+        assert!(response.eye_fps > 0);
 
         let _ = lesavka_server::handshake::HandshakeSvc::server();
     });

@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use chacha20poly1305::aead::{Aead, KeyInit, OsRng, rand_core::RngCore};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use std::path::PathBuf;
 
 use lesavka_common::lesavka::PasteRequest;
 use lesavka_common::paste::{decode_shared_key, truncate_text};
@@ -40,7 +41,42 @@ pub fn build_paste_request(text: &str) -> Result<PasteRequest> {
 }
 
 fn load_key() -> Result<[u8; 32]> {
-    let raw = std::env::var("LESAVKA_PASTE_KEY")
-        .context("LESAVKA_PASTE_KEY not set (required for PasteText RPC)")?;
+    let raw = load_key_material()?;
     decode_shared_key(&raw)
+}
+
+fn load_key_material() -> Result<String> {
+    if let Some(raw) = std::env::var("LESAVKA_PASTE_KEY")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return Ok(raw);
+    }
+
+    if let Some(path) = std::env::var("LESAVKA_PASTE_KEY_FILE")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(default_paste_key_path)
+    {
+        let raw = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading paste key file {}", path.display()))?;
+        let trimmed = raw.trim().to_string();
+        if !trimmed.is_empty() {
+            return Ok(trimmed);
+        }
+        anyhow::bail!("paste key file {} is empty", path.display());
+    }
+
+    anyhow::bail!(
+        "LESAVKA_PASTE_KEY not set (or no paste key file present at ~/.config/lesavka/paste-key)"
+    )
+}
+
+fn default_paste_key_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| {
+        let mut path = PathBuf::from(home);
+        path.push(".config/lesavka/paste-key");
+        path
+    })
 }

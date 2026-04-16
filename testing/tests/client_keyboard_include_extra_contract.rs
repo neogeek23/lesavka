@@ -19,7 +19,7 @@ mod keyboard_contract_extra {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
-    use temp_env::with_var;
+    use temp_env::{with_var, with_vars};
     use tempfile::tempdir;
 
     fn write_executable(dir: &Path, name: &str, body: &str) {
@@ -152,7 +152,7 @@ mod keyboard_contract_extra {
         assert!(!pressed.contains(&evdev::KeyCode::KEY_A));
 
         update_pressed_keys(&mut pressed, evdev::KeyCode::KEY_B, 2);
-        assert!(!pressed.contains(&evdev::KeyCode::KEY_B));
+        assert!(pressed.contains(&evdev::KeyCode::KEY_B));
     }
 
     #[test]
@@ -172,23 +172,42 @@ mod keyboard_contract_extra {
     #[test]
     #[serial]
     fn paste_rpc_enabled_from_env_honors_flag_and_key_variants() {
-        with_var("LESAVKA_PASTE_RPC", Some("0"), || {
-            with_var("LESAVKA_PASTE_KEY", Some("shared-key"), || {
+        let home = tempdir().expect("tempdir");
+        temp_env::with_vars(
+            [
+                ("HOME", home.path().to_str()),
+                ("LESAVKA_PASTE_KEY_FILE", None::<&str>),
+                ("LESAVKA_PASTE_RPC", Some("0")),
+                ("LESAVKA_PASTE_KEY", Some("shared-key")),
+            ],
+            || {
                 assert!(!paste_rpc_enabled_from_env());
-            });
-        });
+            },
+        );
 
-        with_var("LESAVKA_PASTE_RPC", Some("1"), || {
-            with_var("LESAVKA_PASTE_KEY", Some("   "), || {
+        temp_env::with_vars(
+            [
+                ("HOME", home.path().to_str()),
+                ("LESAVKA_PASTE_KEY_FILE", None::<&str>),
+                ("LESAVKA_PASTE_RPC", Some("1")),
+                ("LESAVKA_PASTE_KEY", Some("   ")),
+            ],
+            || {
                 assert!(!paste_rpc_enabled_from_env());
-            });
-        });
+            },
+        );
 
-        with_var("LESAVKA_PASTE_RPC", Some("1"), || {
-            with_var("LESAVKA_PASTE_KEY", Some("shared-key"), || {
+        temp_env::with_vars(
+            [
+                ("HOME", home.path().to_str()),
+                ("LESAVKA_PASTE_KEY_FILE", None::<&str>),
+                ("LESAVKA_PASTE_RPC", Some("1")),
+                ("LESAVKA_PASTE_KEY", Some("shared-key")),
+            ],
+            || {
                 assert!(paste_rpc_enabled_from_env());
-            });
-        });
+            },
+        );
     }
 
     #[test]
@@ -232,50 +251,6 @@ mod keyboard_contract_extra {
         let (tx, _rx) = tokio::sync::broadcast::channel(8);
         let agg = KeyboardAggregator::new(dev, false, tx, None);
         assert!(!agg.paste_via_rpc());
-    }
-
-    #[test]
-    #[serial]
-    fn read_clipboard_text_uses_fallback_tool_when_available() {
-        let wl_paste = "#!/usr/bin/env sh\nprintf 'fallback-clipboard'\n";
-        with_var("LESAVKA_CLIPBOARD_CMD", None::<&str>, || {
-            with_fake_path_command("wl-paste", wl_paste, || {
-                let text = read_clipboard_text().expect("fallback clipboard text");
-                assert_eq!(text, "fallback-clipboard");
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn read_clipboard_text_returns_none_when_command_is_empty_and_fallback_fails() {
-        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf ''"), || {
-            with_fake_path_command("wl-paste", "#!/usr/bin/env sh\nexit 1\n", || {
-                assert!(read_clipboard_text().is_none());
-            });
-        });
-    }
-
-    #[test]
-    #[cfg(coverage)]
-    #[serial]
-    fn read_clipboard_text_prefers_nonempty_command_output_in_coverage() {
-        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf 'coverage-clipboard'"), || {
-            let text = read_clipboard_text().expect("coverage clipboard text");
-            assert_eq!(text, "coverage-clipboard");
-        });
-    }
-
-    #[test]
-    #[cfg(coverage)]
-    #[serial]
-    fn read_clipboard_text_tolerates_missing_shell_in_coverage() {
-        let dir = tempdir().expect("tempdir");
-        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf 'coverage-clipboard'"), || {
-            with_var("PATH", Some(dir.path().to_string_lossy().to_string()), || {
-                assert!(read_clipboard_text().is_none());
-            });
-        });
     }
 
     #[test]
@@ -392,8 +367,14 @@ mod keyboard_contract_extra {
                 saw_hid_payload = true;
             }
         }
-        assert!(saw_hid_payload, "coverage paste path should emit HID reports");
-        assert!(saw_empty, "coverage paste path should end with an empty report");
+        assert!(
+            saw_hid_payload,
+            "coverage paste path should emit HID reports"
+        );
+        assert!(
+            saw_empty,
+            "coverage paste path should end with an empty report"
+        );
     }
 
     #[test]
@@ -431,7 +412,10 @@ mod keyboard_contract_extra {
             .try_recv()
             .expect("debounced paste should still emit a swallowed empty report");
         assert_eq!(pkt.data, vec![0; 8]);
-        assert!(rx.try_recv().is_err(), "debounced paste should not emit HID reports");
+        assert!(
+            rx.try_recv().is_err(),
+            "debounced paste should not emit HID reports"
+        );
         LAST_PASTE_MS.store(0, Ordering::Relaxed);
     }
 
@@ -439,8 +423,8 @@ mod keyboard_contract_extra {
     #[cfg(coverage)]
     #[serial]
     fn try_handle_paste_event_coverage_path_invokes_rpc_when_enabled() {
-        let Some(dev) =
-            open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-coverage-rpc"))
+        let Some(dev) = open_any_keyboard_device()
+            .or_else(|| build_keyboard("lesavka-include-kbd-coverage-rpc"))
         else {
             return;
         };
@@ -453,13 +437,17 @@ mod keyboard_contract_extra {
         agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTALT);
         agg.pressed_keys.insert(evdev::KeyCode::KEY_V);
 
-        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf 'rpc-coverage'"), || {
-            with_var("LESAVKA_CLIPBOARD_CHORD", Some("ctrl+alt+v"), || {
-                with_var("LESAVKA_CLIPBOARD_DEBOUNCE_MS", Some("0"), || {
-                    assert!(agg.try_handle_paste_event(evdev::KeyCode::KEY_V, 1));
+        with_var(
+            "LESAVKA_CLIPBOARD_CMD",
+            Some("printf 'rpc-coverage'"),
+            || {
+                with_var("LESAVKA_CLIPBOARD_CHORD", Some("ctrl+alt+v"), || {
+                    with_var("LESAVKA_CLIPBOARD_DEBOUNCE_MS", Some("0"), || {
+                        assert!(agg.try_handle_paste_event(evdev::KeyCode::KEY_V, 1));
+                    });
                 });
-            });
-        });
+            },
+        );
 
         let payload = paste_rx.try_recv().expect("rpc payload");
         assert_eq!(payload, "rpc-coverage");

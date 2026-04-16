@@ -7,17 +7,14 @@ use {
     crate::paste,
     async_stream::stream,
     lesavka_common::lesavka::relay_client::RelayClient,
-    std::process::Command,
     tokio::runtime::Builder as RuntimeBuilder,
     tonic::{Request, transport::Channel},
 };
 
 #[cfg(not(coverage))]
-/// Deliver the local clipboard to the remote side, preferring the encrypted
-/// paste RPC and falling back to direct HID keyboard reports when the shared
-/// key is unavailable.
-pub fn send_clipboard_to_remote(server_addr: &str) -> Result<String> {
-    let text = read_clipboard_text().ok_or_else(|| anyhow!("clipboard is empty or unavailable"))?;
+/// Deliver already-captured clipboard text to the remote side, preferring the
+/// encrypted paste RPC and falling back to direct HID keyboard reports.
+pub fn send_clipboard_text_to_remote(server_addr: &str, text: &str) -> Result<String> {
     match send_clipboard_via_rpc(server_addr, &text) {
         Ok(()) => Ok("Clipboard delivered to remote".to_string()),
         Err(rpc_err) => match send_clipboard_via_hid(server_addr, &text) {
@@ -34,13 +31,19 @@ pub fn send_clipboard_to_remote(server_addr: &str) -> Result<String> {
 /// configured for encrypted clipboard delivery.
 fn send_clipboard_via_rpc(server_addr: &str, text: &str) -> Result<()> {
     let req = paste::build_paste_request(text)?;
+    let timeout = clipboard_transport_timeout();
     let rt = RuntimeBuilder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
-        let channel = Channel::from_shared(server_addr.to_string())?
-            .connect()
-            .await?;
+        let channel = tokio::time::timeout(
+            timeout,
+            Channel::from_shared(server_addr.to_string())?.connect(),
+        )
+        .await
+        .map_err(|_| anyhow!("timed out connecting paste RPC after {:?}", timeout))??;
         let mut cli = RelayClient::new(channel);
-        let reply = cli.paste_text(Request::new(req)).await?;
+        let reply = tokio::time::timeout(timeout, cli.paste_text(Request::new(req)))
+            .await
+            .map_err(|_| anyhow!("timed out waiting for paste RPC reply after {:?}", timeout))??;
         if reply.get_ref().ok {
             Ok(())
         } else {
@@ -56,11 +59,12 @@ fn send_clipboard_via_hid(server_addr: &str, text: &str) -> Result<()> {
     let reports = build_hid_paste_reports(text)?;
     let delay = clipboard_hid_delay();
     let report_count = reports.len();
+    let timeout = clipboard_transport_timeout();
     let rt = RuntimeBuilder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
-        let channel = Channel::from_shared(server_addr.to_string())?
-            .connect()
-            .await?;
+        let channel = tokio::time::timeout(timeout, Channel::from_shared(server_addr.to_string())?.connect())
+            .await
+            .map_err(|_| anyhow!("timed out connecting keyboard fallback stream after {:?}", timeout))??;
         let mut cli = RelayClient::new(channel);
         let outbound = stream! {
             for report in reports {
@@ -70,13 +74,30 @@ fn send_clipboard_via_hid(server_addr: &str, text: &str) -> Result<()> {
                 }
             }
         };
-        let mut resp = cli.stream_keyboard(Request::new(outbound)).await?;
+        let mut resp = tokio::time::timeout(timeout, cli.stream_keyboard(Request::new(outbound)))
+            .await
+            .map_err(|_| anyhow!("timed out opening keyboard fallback stream after {:?}", timeout))??;
         let mut echoed = 0usize;
-        while let Some(item) = resp.get_mut().message().await.transpose() {
-            item?;
-            echoed += 1;
-            if echoed >= report_count {
-                break;
+        let deadline = tokio::time::Instant::now() + timeout;
+        while echoed < report_count {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                anyhow::bail!(
+                    "timed out waiting for keyboard fallback acknowledgement after {echoed}/{report_count} reports"
+                );
+            }
+            match tokio::time::timeout(remaining, resp.get_mut().message()).await {
+                Ok(Ok(Some(item))) => {
+                    let _ = item;
+                    echoed += 1;
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(err)) => return Err(err.into()),
+                Err(_) => {
+                    anyhow::bail!(
+                        "timed out waiting for keyboard fallback acknowledgement after {echoed}/{report_count} reports"
+                    );
+                }
             }
         }
         Ok(())
@@ -116,43 +137,18 @@ fn clipboard_hid_delay() -> Duration {
     Duration::from_millis(delay_ms)
 }
 
-/// Read the local clipboard and drop trailing file-copy newlines so password
-/// pastes do not accidentally submit an extra Enter.
-#[cfg(not(coverage))]
-fn read_clipboard_text() -> Option<String> {
-    if let Ok(out) = Command::new("sh")
-        .arg("-lc")
-        .arg(std::env::var("LESAVKA_CLIPBOARD_CMD").unwrap_or_else(
-            |_| "wl-paste --no-newline --type text/plain || xclip -selection clipboard -o || xsel -b -o".to_string(),
-        ))
-        .output()
-        && out.status.success()
-    {
-        let text = trim_clipboard_text(String::from_utf8_lossy(&out.stdout).to_string());
-        if !text.is_empty() {
-            return Some(text);
-        }
-    }
-    None
-}
-
-/// Trim trailing clipboard newlines so pasted passwords do not gain a
-/// synthetic submit keystroke.
-fn trim_clipboard_text(text: String) -> String {
-    text.trim_end_matches(['\r', '\n']).to_string()
+fn clipboard_transport_timeout() -> Duration {
+    let timeout_ms = std::env::var("LESAVKA_CLIPBOARD_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(6_000);
+    Duration::from_millis(timeout_ms)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{build_hid_paste_reports, clipboard_hid_delay, trim_clipboard_text};
+    use super::{build_hid_paste_reports, clipboard_hid_delay, clipboard_transport_timeout};
     use std::time::Duration;
-
-    #[test]
-    fn trim_clipboard_text_strips_trailing_newlines() {
-        assert_eq!(trim_clipboard_text("secret\n".to_string()), "secret");
-        assert_eq!(trim_clipboard_text("secret\r\n".to_string()), "secret");
-        assert_eq!(trim_clipboard_text("secret".to_string()), "secret");
-    }
 
     #[test]
     fn build_hid_paste_reports_emits_press_and_release_pairs() {
@@ -173,5 +169,10 @@ mod tests {
     #[test]
     fn clipboard_hid_delay_has_stable_default() {
         assert_eq!(clipboard_hid_delay(), Duration::from_millis(18));
+    }
+
+    #[test]
+    fn clipboard_transport_timeout_has_stable_default() {
+        assert_eq!(clipboard_transport_timeout(), Duration::from_millis(6_000));
     }
 }

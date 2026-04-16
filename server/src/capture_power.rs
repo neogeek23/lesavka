@@ -2,11 +2,11 @@ use lesavka_common::lesavka::CapturePowerState;
 
 #[cfg(not(coverage))]
 use {
-    anyhow::{anyhow, Context, Result},
+    anyhow::{Context, Result, anyhow},
     std::process::Command,
     std::sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     tokio::{
         sync::Mutex,

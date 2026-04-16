@@ -5,7 +5,13 @@ package lesavka;
 message KeyboardReport { bytes data = 1; }
 message MouseReport    { bytes data = 1; }
 
-message MonitorRequest { uint32 id = 1; uint32 max_bitrate = 2; }
+message MonitorRequest {
+  uint32 id = 1;
+  uint32 max_bitrate = 2;
+  uint32 requested_width = 3;
+  uint32 requested_height = 4;
+  uint32 requested_fps = 5;
+}
 message VideoPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 
@@ -44,6 +50,9 @@ message HandshakeSet  {
   uint32 camera_width = 5;
   uint32 camera_height = 6;
   uint32 camera_fps = 7;
+  uint32 eye_width = 8;
+  uint32 eye_height = 9;
+  uint32 eye_fps = 10;
 }
 
 message Empty          {}

@@ -1,21 +1,21 @@
 use anyhow::Result;
-use gtk::{glib, prelude::*};
+use gtk::{gdk, glib, prelude::*};
 use std::{
     cell::RefCell,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     rc::Rc,
+    sync::mpsc::Sender,
 };
 
 use super::{
-    LAUNCHER_CLIPBOARD_CONTROL_ENV,
-    LAUNCHER_FOCUS_SIGNAL_ENV,
+    LAUNCHER_CLIPBOARD_CONTROL_ENV, LAUNCHER_FOCUS_SIGNAL_ENV,
     device_test::{DeviceTestController, DeviceTestKind},
-    launcher_clipboard_control_path,
-    launcher_focus_signal_path,
+    launcher_clipboard_control_path, launcher_focus_signal_path,
     preview::{LauncherPreview, PreviewSurface},
     runtime_env_vars,
-    state::{CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
+    state::{BreakoutSizeChoice, CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
     ui_components::{DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
 };
 
@@ -28,23 +28,31 @@ pub type RelayChild = Child;
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
+    set_status_light(&widgets.summary.relay_light, state.server_available);
     widgets
         .summary
         .relay_value
-        .set_text(if relay_live { "Running" } else { "Stopped" });
+        .set_text(if state.server_available {
+            "Online"
+        } else {
+            "Offline"
+        });
+    set_status_light(
+        &widgets.summary.routing_light,
+        matches!(state.routing, InputRouting::Remote),
+    );
     widgets
         .summary
         .routing_value
         .set_text(&capitalize(routing_name(state.routing)));
+    set_status_light(
+        &widgets.summary.gpio_light,
+        state.capture_power.available && state.capture_power.enabled,
+    );
     widgets
         .summary
-        .power_value
-        .set_text(&capture_power_label(&state.capture_power));
-    widgets.summary.displays_value.set_text(&format!(
-        "L {} / R {}",
-        state.display_surface(0).label(),
-        state.display_surface(1).label()
-    ));
+        .gpio_value
+        .set_text(&gpio_power_label(&state.capture_power));
     widgets
         .summary
         .shortcut_value
@@ -53,16 +61,6 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .power_detail
         .set_text(&capture_power_detail(&state.capture_power));
-    widgets
-        .launch_plan_title
-        .set_text(&launch_plan_title(state, child_running));
-    widgets
-        .launch_plan_summary
-        .set_text(&launch_plan_summary(state));
-    widgets
-        .launch_plan_detail
-        .set_text(&launch_plan_detail(state, child_running));
-
     widgets.start_button.set_label(if relay_live {
         "Disconnect Relay"
     } else {
@@ -76,16 +74,23 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     }));
     widgets.clipboard_button.set_sensitive(relay_live);
     widgets.probe_button.set_sensitive(true);
-    widgets.input_toggle_button.set_label(match state.routing {
-        InputRouting::Remote => "Route Inputs To Local",
-        InputRouting::Local => "Route Inputs To Remote",
-    });
-    let swap_key_label = if state.swap_key_binding {
-        "Press Any Key…".to_string()
+    widgets.input_toggle_button.set_label("Change Routing");
+    widgets
+        .input_toggle_button
+        .set_tooltip_text(Some(match state.routing {
+            InputRouting::Remote => {
+                "Inputs are currently going to the remote session. Click to bring them back local."
+            }
+            InputRouting::Local => {
+                "Inputs are currently staying local. Click to hand them to the remote session."
+            }
+        }));
+    widgets.swap_key_button.set_label("Set Swap Key");
+    widgets.swap_key_button.set_tooltip_text(Some(if state.swap_key_binding {
+        "Waiting for the next key press. The top chip still shows the current live shortcut."
     } else {
-        format!("Set Swap Key ({})", toggle_key_label(&state.swap_key))
-    };
-    widgets.swap_key_button.set_label(&swap_key_label);
+        "Capture the next key you press and make it the swap shortcut. The current shortcut is shown in the top chip."
+    }));
     let power_available = state.capture_power.available;
     widgets
         .power_auto_button
@@ -109,6 +114,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
 pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestController) {
     let camera_running = tests.is_running(DeviceTestKind::Camera);
     let microphone_running = tests.is_running(DeviceTestKind::Microphone);
+    let microphone_replay_running = tests.is_running(DeviceTestKind::MicrophoneReplay);
     let speaker_running = tests.is_running(DeviceTestKind::Speaker);
 
     widgets.camera_test_button.set_label(if camera_running {
@@ -123,16 +129,36 @@ pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestCon
         } else {
             "Monitor Mic"
         });
+    widgets
+        .microphone_replay_button
+        .set_label(if microphone_replay_running {
+            "Stop Replay"
+        } else {
+            "Replay Last 3s"
+        });
+    widgets
+        .microphone_replay_button
+        .set_sensitive(microphone_replay_running || tests.microphone_replay_ready());
     widgets.speaker_test_button.set_label(if speaker_running {
         "Stop Tone"
     } else {
         "Play Tone"
     });
-    widgets.local_test_detail.set_text(&local_test_detail(
+    widgets.audio_check_detail.set_text(&local_test_detail(
         camera_running,
         microphone_running,
         speaker_running,
+        microphone_replay_running,
     ));
+    if microphone_running {
+        widgets
+            .audio_check_meter
+            .set_fraction(tests.microphone_level_fraction());
+    } else if speaker_running || microphone_replay_running {
+        widgets.audio_check_meter.pulse();
+    } else {
+        widgets.audio_check_meter.set_fraction(0.0);
+    }
 }
 
 pub fn update_test_action_result(
@@ -169,53 +195,54 @@ pub fn open_popout_window(
         return;
     }
 
-    if let Some(binding) = widgets.display_panes[monitor_id].preview_binding.as_ref() {
+    if let Some(binding) = widgets.display_panes[monitor_id]
+        .preview_binding
+        .borrow()
+        .as_ref()
+    {
         binding.set_enabled(false);
     }
 
+    let (breakout_size, breakout_limit) = {
+        let state = state.borrow();
+        (
+            state.breakout_size_choice(monitor_id),
+            state.breakout_display_size(),
+        )
+    };
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(format!(
             "Lesavka {}",
             widgets.display_panes[monitor_id].title
         ))
-        .default_width(1280)
-        .default_height(760)
+        .default_width(breakout_size.width)
+        .default_height(breakout_size.height)
         .build();
     super::ui_components::install_css(&window);
-    window.maximize();
-
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    root.set_margin_start(14);
-    root.set_margin_end(14);
-    root.set_margin_top(14);
-    root.set_margin_bottom(14);
-
-    let title = gtk::Label::new(Some(&widgets.display_panes[monitor_id].title));
-    title.add_css_class("title-3");
-    title.set_halign(gtk::Align::Center);
-    root.append(&title);
+    super::ui_components::install_window_icon(&window);
+    window.set_decorated(false);
+    window.set_resizable(false);
 
     let picture = gtk::Picture::new();
     picture.set_hexpand(true);
     picture.set_vexpand(true);
-    picture.set_can_shrink(true);
+    picture.set_can_shrink(false);
+    picture.set_keep_aspect_ratio(true);
+    picture.set_size_request(breakout_size.width, breakout_size.height);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.set_size_request(breakout_size.width, breakout_size.height);
     root.append(&picture);
 
-    let stream_status = gtk::Label::new(Some("Connect relay to preview."));
-    stream_status.set_halign(gtk::Align::Start);
-    root.append(&stream_status);
+    let stream_status = gtk::Label::new(Some(""));
 
     let binding = preview
-        .install_on_picture(
-            monitor_id,
-            PreviewSurface::Window,
-            &picture,
-            &stream_status,
-        )
+        .install_on_picture(monitor_id, PreviewSurface::Window, &picture, &stream_status)
         .expect("preview binding for popout");
 
     window.set_child(Some(&root));
+    install_popout_drag(&window, &picture);
+    apply_popout_window_geometry(&window, &root, &picture, breakout_size, breakout_limit);
 
     let state_handle = Rc::clone(state);
     let child_proc_handle = Rc::clone(child_proc);
@@ -231,6 +258,7 @@ pub fn open_popout_window(
             handle.binding.close();
             if let Some(preview_binding) = widgets_handle.display_panes[monitor_id]
                 .preview_binding
+                .borrow()
                 .as_ref()
             {
                 preview_binding.set_enabled(true);
@@ -241,11 +269,7 @@ pub fn open_popout_window(
             }
             let child_running = child_proc_handle.borrow().is_some();
             let state_snapshot = state_handle.borrow().clone();
-            refresh_launcher_ui(
-                &widgets_handle,
-                &state_snapshot,
-                child_running,
-            );
+            refresh_launcher_ui(&widgets_handle, &state_snapshot, child_running);
         } else {
             close_binding.close();
         }
@@ -260,6 +284,8 @@ pub fn open_popout_window(
         let mut popouts = popouts.borrow_mut();
         popouts[monitor_id] = Some(PopoutWindowHandle {
             window: window.clone(),
+            picture: picture.clone(),
+            status_label: stream_status.clone(),
             binding,
         });
     }
@@ -267,6 +293,36 @@ pub fn open_popout_window(
     let state_snapshot = state.borrow().clone();
     refresh_launcher_ui(widgets, &state_snapshot, child_running);
     window.present();
+    schedule_popout_window_geometry(
+        window.clone(),
+        root.clone(),
+        picture.clone(),
+        breakout_size,
+        breakout_limit,
+    );
+}
+
+pub fn apply_popout_window_size(
+    handle: &PopoutWindowHandle,
+    size: BreakoutSizeChoice,
+    display_limit: super::state::PreviewSourceSize,
+) {
+    let Some(root) = handle
+        .picture
+        .parent()
+        .and_then(|widget| widget.downcast::<gtk::Box>().ok())
+    else {
+        return;
+    };
+    apply_popout_window_geometry(&handle.window, &root, &handle.picture, size, display_limit);
+    handle.window.present();
+    schedule_popout_window_geometry(
+        handle.window.clone(),
+        root.clone(),
+        handle.picture.clone(),
+        size,
+        display_limit,
+    );
 }
 
 pub fn dock_display_to_preview(
@@ -284,7 +340,11 @@ pub fn dock_display_to_preview(
         handle.binding.close();
         handle.window.close();
     }
-    if let Some(binding) = widgets.display_panes[monitor_id].preview_binding.as_ref() {
+    if let Some(binding) = widgets.display_panes[monitor_id]
+        .preview_binding
+        .borrow()
+        .as_ref()
+    {
         binding.set_enabled(true);
     }
     {
@@ -296,12 +356,54 @@ pub fn dock_display_to_preview(
     refresh_launcher_ui(widgets, &state_snapshot, child_running);
 }
 
+pub fn dock_all_displays_to_preview(
+    state: &Rc<RefCell<LauncherState>>,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
+    popouts: &Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>,
+    widgets: &LauncherWidgets,
+) {
+    let mut handles = Vec::new();
+    {
+        let mut popouts = popouts.borrow_mut();
+        for monitor_id in 0..2 {
+            if let Some(handle) = popouts[monitor_id].take() {
+                handles.push(handle);
+            }
+        }
+    }
+    for handle in handles {
+        handle.binding.close();
+        handle.window.close();
+    }
+
+    for monitor_id in 0..2 {
+        if let Some(binding) = widgets.display_panes[monitor_id]
+            .preview_binding
+            .borrow()
+            .as_ref()
+        {
+            binding.set_enabled(true);
+        }
+    }
+
+    {
+        let mut state = state.borrow_mut();
+        for monitor_id in 0..2 {
+            state.set_display_surface(monitor_id, DisplaySurface::Preview);
+        }
+    }
+
+    let child_running = child_proc.borrow().is_some();
+    let state_snapshot = state.borrow().clone();
+    refresh_launcher_ui(widgets, &state_snapshot, child_running);
+}
+
 pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) {
-    if let Some(binding) = pane.preview_binding.as_ref() {
+    if let Some(binding) = pane.preview_binding.borrow().as_ref() {
         binding.set_enabled(matches!(surface, DisplaySurface::Preview));
     }
     pane.action_button
-        .set_sensitive(pane.preview_binding.is_some());
+        .set_sensitive(pane.preview_binding.borrow().is_some());
     match surface {
         DisplaySurface::Preview => {
             pane.stack.set_visible_child_name("preview");
@@ -309,7 +411,7 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
             pane.placeholder.set_text(
                 "This feed is running in its own window.\nUse Return To Preview to dock it back here.",
             );
-            if pane.preview_binding.is_none() {
+            if pane.preview_binding.borrow().is_none() {
                 pane.stream_status.set_text("Preview unavailable");
             }
         }
@@ -325,20 +427,14 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
     }
 }
 
-pub fn capture_power_label(power: &CapturePowerStatus) -> String {
+pub fn gpio_power_label(power: &CapturePowerStatus) -> String {
     if !power.available {
         return "Unavailable".to_string();
     }
-    match power.mode.as_str() {
-        "forced-on" => "Forced On".to_string(),
-        "forced-off" => "Forced Off".to_string(),
-        _ => {
-            if power.enabled {
-                "Auto • Live".to_string()
-            } else {
-                "Auto • Standby".to_string()
-            }
-        }
+    if power.enabled {
+        "Power On".to_string()
+    } else {
+        "Power Off".to_string()
     }
 }
 
@@ -348,15 +444,15 @@ pub fn capture_power_detail(power: &CapturePowerStatus) -> String {
     }
     match power.mode.as_str() {
         "forced-on" => format!(
-            "{} • manual override holding feeds up • {} • leases {}",
+            "{} • awake • {} • leases {}",
             power.unit, power.detail, power.active_leases
         ),
         "forced-off" => format!(
-            "{} • manual override holding feeds down • {} • leases {}",
+            "{} • dark • {} • leases {}",
             power.unit, power.detail, power.active_leases
         ),
         _ => format!(
-            "{} • automatic mode follows live previews and session demand • {} • leases {}",
+            "{} • auto • {} • leases {}",
             power.unit, power.detail, power.active_leases
         ),
     }
@@ -380,80 +476,12 @@ fn sync_power_mode_button_styles(widgets: &LauncherWidgets, mode: &str) {
     }
 }
 
-/// Summarizes the current staging state as a short operator-facing heading.
-fn launch_plan_title(state: &LauncherState, child_running: bool) -> String {
-    if child_running || state.remote_active {
-        return match state.capture_power.mode.as_str() {
-            "forced-off" => "Relay live, but capture is intentionally dark.".to_string(),
-            "forced-on" => "Relay live with capture held awake.".to_string(),
-            _ => "Relay live with previews tied to the session.".to_string(),
-        };
-    }
-
-    match state.capture_power.mode.as_str() {
-        "forced-off" => "Staging mode is holding capture off.".to_string(),
-        "forced-on" => "Capture is pre-warmed for staging.".to_string(),
-        _ => "Stage locally, then start the relay.".to_string(),
-    }
-}
-
-/// Shows the exact devices the next relay launch will inherit.
-fn launch_plan_summary(state: &LauncherState) -> String {
-    format!(
-        "Camera: {}\nMicrophone: {}\nSpeaker: {}",
-        selected_device_label(state.devices.camera.as_deref()),
-        selected_device_label(state.devices.microphone.as_deref()),
-        selected_device_label(state.devices.speaker.as_deref())
-    )
-}
-
-/// Explains the consequence of the current capture and session state.
-fn launch_plan_detail(state: &LauncherState, child_running: bool) -> String {
-    if child_running || state.remote_active {
-        return match state.capture_power.mode.as_str() {
-            "forced-off" => format!(
-                "Inputs are routed to {}. The session is connected, but capture is intentionally dark until you return to Auto or Force On.",
-                capitalize(routing_name(state.routing))
-            ),
-            "forced-on" => format!(
-                "Inputs are routed to {}. The relay host is holding capture awake, so the eye previews stay ready even between bursts of activity.",
-                capitalize(routing_name(state.routing))
-            ),
-            _ => format!(
-                "Inputs are routed to {}. Connecting the relay also brings the eye previews online, and the server keeps capture awake for the live session.",
-                capitalize(routing_name(state.routing))
-            ),
-        };
-    }
-
-    if !state.capture_power.available {
-        return format!(
-            "Capture power status from {} is unavailable right now. You can still stage devices locally before you try the relay host again.",
-            state.capture_power.unit
-        );
-    }
-
-    match state.capture_power.mode.as_str() {
-        "forced-off" => {
-            "Remote eye previews and the next relay session will stay dark until you return to Auto or Force On."
-                .to_string()
-        }
-        "forced-on" => {
-            "The relay host is already holding capture awake, which is useful when you want the eye feeds ready the moment you connect."
-                .to_string()
-        }
-        _ => {
-            "When you connect the relay, the eye previews come up with it. Disconnecting returns capture to the server-side grace/standby path."
-                .to_string()
-        }
-    }
-}
-
 /// Reports which local staging checks are active right now.
 fn local_test_detail(
     camera_running: bool,
     microphone_running: bool,
     speaker_running: bool,
+    microphone_replay_running: bool,
 ) -> String {
     let mut active = Vec::new();
     if camera_running {
@@ -465,9 +493,12 @@ fn local_test_detail(
     if speaker_running {
         active.push("speaker tone");
     }
+    if microphone_replay_running {
+        active.push("mic replay");
+    }
 
     if active.is_empty() {
-        "Local checks are idle. Use Start Preview, Monitor Mic, or Play Tone before you launch."
+        "Local checks are idle. Use Start Preview, Monitor Mic, Replay Last 3s, or Play Tone before you launch."
             .to_string()
     } else {
         format!(
@@ -477,13 +508,104 @@ fn local_test_detail(
     }
 }
 
-/// Formats a selected device for the launch-plan summary.
-fn selected_device_label(value: Option<&str>) -> String {
-    value
-        .map(compact_device_name)
-        .unwrap_or_else(|| "auto".to_string())
+fn install_popout_drag(window: &gtk::ApplicationWindow, widget: &impl IsA<gtk::Widget>) {
+    let drag = gtk::GestureClick::new();
+    drag.set_button(0);
+    let native = window.clone();
+    drag.connect_pressed(move |gesture, _press, x, y| {
+        let Some(device) = gesture.current_event_device() else {
+            return;
+        };
+        let Some(surface) = native.surface() else {
+            return;
+        };
+        let Some(toplevel) = surface.dynamic_cast_ref::<gdk::Toplevel>() else {
+            return;
+        };
+        let timestamp = gesture
+            .current_event()
+            .map(|event| event.time())
+            .unwrap_or(0);
+        toplevel.begin_move(&device, 1, x, y, timestamp);
+    });
+    widget.add_controller(drag);
 }
 
+fn apply_popout_window_geometry(
+    window: &gtk::ApplicationWindow,
+    root: &gtk::Box,
+    picture: &gtk::Picture,
+    size: BreakoutSizeChoice,
+    display_limit: super::state::PreviewSourceSize,
+) {
+    picture.set_size_request(size.width, size.height);
+    root.set_size_request(size.width, size.height);
+    window.set_default_size(size.width, size.height);
+    if should_cover_display(size, display_limit) {
+        fullscreen_on_largest_monitor(window);
+    } else {
+        window.unfullscreen();
+    }
+}
+
+fn schedule_popout_window_geometry(
+    window: gtk::ApplicationWindow,
+    root: gtk::Box,
+    picture: gtk::Picture,
+    size: BreakoutSizeChoice,
+    display_limit: super::state::PreviewSourceSize,
+) {
+    for delay_ms in [0_u64, 25, 150] {
+        let window = window.clone();
+        let root = root.clone();
+        let picture = picture.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(delay_ms), move || {
+            apply_popout_window_geometry(&window, &root, &picture, size, display_limit);
+            window.present();
+        });
+    }
+}
+
+fn fullscreen_on_largest_monitor(window: &gtk::ApplicationWindow) {
+    let Some(display) = gdk::Display::default() else {
+        window.fullscreen();
+        return;
+    };
+    let monitors = display.monitors();
+    let monitor = (0..monitors.n_items())
+        .filter_map(|idx| monitors.item(idx))
+        .filter_map(|obj| obj.downcast::<gdk::Monitor>().ok())
+        .max_by_key(|monitor| {
+            let geometry = monitor.geometry();
+            let scale = monitor.scale_factor().max(1);
+            geometry.width().max(1) as i64
+                * scale as i64
+                * geometry.height().max(1) as i64
+                * scale as i64
+        });
+    if let Some(monitor) = monitor.as_ref() {
+        window.fullscreen_on_monitor(monitor);
+    } else {
+        window.fullscreen();
+    }
+}
+
+fn should_cover_display(
+    size: BreakoutSizeChoice,
+    display_limit: super::state::PreviewSourceSize,
+) -> bool {
+    matches!(size.preset, super::state::BreakoutSizePreset::FillDisplay)
+        || (size.width >= display_limit.width.max(1) as i32
+            && size.height >= display_limit.height.max(1) as i32)
+}
+
+pub fn present_popout_windows(popouts: &Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>) {
+    for handle in popouts.borrow().iter().flatten() {
+        handle.window.present();
+    }
+}
+
+#[cfg(test)]
 /// Prefer the basename for `/dev/...` entries while keeping Pulse names intact.
 fn compact_device_name(value: &str) -> String {
     let trimmed = value.trim();
@@ -502,15 +624,22 @@ pub fn capitalize(value: &str) -> String {
 }
 
 pub fn selected_combo_value(combo: &gtk::ComboBoxText) -> Option<String> {
-    combo.active_text().and_then(|value| {
-        let value = value.to_string();
-        let trimmed = value.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    })
+    combo
+        .active_id()
+        .map(|value| value.to_string())
+        .or_else(|| combo.active_text().map(|value| value.to_string()))
+        .and_then(|value| {
+            let value = value.to_string();
+            let trimmed = value.trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("auto")
+                || trimmed.eq_ignore_ascii_case("all")
+            {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
 }
 
 pub fn selected_server_addr(entry: &gtk::Entry, fallback: &str) -> String {
@@ -533,19 +662,6 @@ pub fn input_state_path() -> PathBuf {
     std::env::var(INPUT_STATE_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_INPUT_STATE_PATH))
-}
-
-pub fn write_clipboard_control_request(path: &Path) -> Result<()> {
-    std::fs::write(
-        path,
-        format!(
-            "{}\n",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_millis()
-        ),
-    )?;
-    Ok(())
 }
 
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
@@ -580,9 +696,13 @@ pub fn path_marker(path: &Path) -> u128 {
 
 pub fn set_combo_active_text(combo: &gtk::ComboBoxText, wanted: Option<&str>) {
     let wanted = wanted.unwrap_or("auto");
-    if !combo.set_active_id(Some(wanted)) {
-        let _ = combo.set_active_id(Some("auto"));
+    if combo.set_active_id(Some(wanted)) {
+        return;
     }
+    if combo.set_active_id(Some("auto")) {
+        return;
+    }
+    let _ = combo.set_active_id(Some("all"));
 }
 
 pub fn toggle_key_label(raw: &str) -> String {
@@ -669,10 +789,12 @@ pub fn spawn_client_process(
     let exe = std::env::current_exe()?;
     let mut command = Command::new(exe);
     command.arg("--no-launcher");
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::piped());
     command.env("LESAVKA_LAUNCHER_CHILD", "1");
     command.env("LESAVKA_SERVER_ADDR", server_addr);
     command.env("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key);
-    command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka Launcher");
+    command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka");
     command.env("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL", "1");
     command.env(LAUNCHER_FOCUS_SIGNAL_ENV, launcher_focus_signal_path());
     command.env(
@@ -687,6 +809,121 @@ pub fn spawn_client_process(
         command.env(key, value);
     }
     Ok(command.spawn()?)
+}
+
+pub fn attach_child_log_streams(child: &mut RelayChild, tx: Sender<String>) {
+    if let Some(stdout) = child.stdout.take() {
+        spawn_log_reader(stdout, "[relay] ", tx.clone());
+    }
+    if let Some(stderr) = child.stderr.take() {
+        spawn_log_reader(stderr, "[relay:stderr] ", tx);
+    }
+}
+
+fn spawn_log_reader<R>(reader: R, prefix: &'static str, tx: Sender<String>)
+where
+    R: std::io::Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                let _ = tx.send(format!("{prefix}{trimmed}"));
+            }
+        }
+    });
+}
+
+pub fn append_session_log(buffer: &gtk::TextBuffer, message: &str) {
+    let cleaned = strip_ansi_sequences(message);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let mut end = buffer.end_iter();
+    let tags = classify_log_tags(trimmed);
+    if tags.is_empty() {
+        buffer.insert(&mut end, &format!("{trimmed}\n"));
+    } else {
+        buffer.insert_with_tags_by_name(&mut end, &format!("{trimmed}\n"), &tags);
+    }
+}
+
+pub fn copy_session_log(buffer: &gtk::TextBuffer) -> Result<()> {
+    let text = buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+        .to_string();
+    let display = gtk::gdk::Display::default()
+        .ok_or_else(|| anyhow::anyhow!("no desktop clipboard is available in this session"))?;
+    display.clipboard().set_text(&text);
+    Ok(())
+}
+
+pub fn open_session_log_popout(
+    app: &gtk::Application,
+    handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    buffer: &gtk::TextBuffer,
+) {
+    if let Some(window) = handle.borrow().as_ref() {
+        window.present();
+        return;
+    }
+
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("Lesavka Log")
+        .default_width(980)
+        .default_height(680)
+        .build();
+    super::ui_components::install_css(&window);
+    super::ui_components::install_window_icon(&window);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    root.set_margin_start(14);
+    root.set_margin_end(14);
+    root.set_margin_top(14);
+    root.set_margin_bottom(14);
+
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let copy_button = gtk::Button::with_label("Copy Log");
+    toolbar.append(&copy_button);
+    root.append(&toolbar);
+
+    let view = gtk::TextView::with_buffer(buffer);
+    view.add_css_class("status-log");
+    view.set_editable(false);
+    view.set_cursor_visible(false);
+    view.set_monospace(true);
+    view.set_wrap_mode(gtk::WrapMode::WordChar);
+    let scroll = gtk::ScrolledWindow::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .child(&view)
+        .build();
+    root.append(&scroll);
+    window.set_child(Some(&root));
+    window.maximize();
+
+    {
+        let buffer = buffer.clone();
+        copy_button.connect_clicked(move |_| {
+            let _ = copy_session_log(&buffer);
+        });
+    }
+
+    {
+        let handle = Rc::clone(handle);
+        window.connect_close_request(move |_| {
+            handle.borrow_mut().take();
+            glib::Propagation::Proceed
+        });
+    }
+
+    *handle.borrow_mut() = Some(window.clone());
+    window.present();
 }
 
 pub fn stop_child_process(child_proc: &Rc<RefCell<Option<RelayChild>>>) {
@@ -717,47 +954,94 @@ pub fn next_input_routing(routing: InputRouting) -> InputRouting {
     }
 }
 
+fn set_status_light(light: &gtk::Box, active: bool) {
+    light.remove_css_class("status-light-live");
+    light.remove_css_class("status-light-idle");
+    light.add_css_class(if active {
+        "status-light-live"
+    } else {
+        "status-light-idle"
+    });
+}
+
+fn classify_log_tags(message: &str) -> Vec<&'static str> {
+    let mut tags = Vec::new();
+    if message.starts_with("[launcher]") {
+        tags.push("log-launcher");
+    } else if message.starts_with("[relay:stderr]") {
+        tags.push("log-stderr");
+    } else if message.starts_with("[relay]") {
+        tags.push("log-relay");
+    } else if message.starts_with("[preview:") {
+        tags.push("log-preview");
+    } else {
+        tags.push("log-launcher");
+    }
+
+    let uppercase = message.to_ascii_uppercase();
+    if uppercase.contains(" ERROR ")
+        || uppercase.contains("FAILED")
+        || uppercase.contains("PANIC")
+        || uppercase.contains(" RPC FAILED")
+    {
+        tags.push("log-error");
+    } else if uppercase.contains(" WARN ")
+        || uppercase.contains("UNAVAILABLE")
+        || uppercase.contains("WAITING FOR CAPTURE PIPELINE")
+    {
+        tags.push("log-warn");
+    }
+    tags
+}
+
+fn strip_ansi_sequences(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    while let Some(next) = chars.next() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    let _ = chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && matches!(chars.peek(), Some('\\')) {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        output.push(ch);
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn launch_plan_summary_compacts_selected_devices() {
-        let mut state = LauncherState::new();
-        state.select_camera(Some(
-            "/dev/v4l/by-id/usb-Logitech_C920-video-index0".to_string(),
-        ));
-        state.select_microphone(Some("alsa_input.usb-focusrite".to_string()));
-        state.select_speaker(Some("alsa_output.studio".to_string()));
-
-        let summary = launch_plan_summary(&state);
-        assert!(summary.contains("usb-Logitech_C920-video-index0"));
-        assert!(summary.contains("alsa_input.usb-focusrite"));
-        assert!(summary.contains("alsa_output.studio"));
-        assert!(!summary.contains("/dev/v4l/by-id/"));
-    }
-
-    #[test]
-    fn launch_plan_detail_calls_out_forced_off_sessions() {
-        let mut state = LauncherState::new();
-        state.set_capture_power(CapturePowerStatus {
-            available: true,
-            enabled: false,
-            unit: "relay.service".to_string(),
-            detail: "inactive/dead".to_string(),
-            active_leases: 0,
-            mode: "forced-off".to_string(),
-        });
-        state.start_remote();
-
-        let detail = launch_plan_detail(&state, true);
-        assert!(detail.contains("intentionally dark"));
-    }
+    use crate::launcher::{
+        devices::DeviceCatalog, preview::PreviewBinding, state::LauncherState,
+        ui_components::build_launcher_view,
+    };
+    use std::{cell::RefCell, rc::Rc};
 
     #[test]
     fn local_test_detail_mentions_idle_and_running_modes() {
-        assert!(local_test_detail(false, false, false).contains("idle"));
-        let running = local_test_detail(true, true, false);
+        assert!(local_test_detail(false, false, false, false).contains("idle"));
+        let running = local_test_detail(true, true, false, false);
         assert!(running.contains("camera preview"));
         assert!(running.contains("mic monitor"));
     }
@@ -766,5 +1050,128 @@ mod tests {
     fn compact_device_name_prefers_basename_when_available() {
         assert_eq!(compact_device_name("/dev/video0"), "video0");
         assert_eq!(compact_device_name("alsa_input.usb"), "alsa_input.usb");
+    }
+
+    #[test]
+    fn strip_ansi_sequences_removes_terminal_codes() {
+        let raw = "\u{1b}[32mINFO\u{1b}[0m hello";
+        assert_eq!(strip_ansi_sequences(raw), "INFO hello");
+    }
+
+    #[test]
+    fn classify_log_tags_assigns_prefix_and_severity_colors() {
+        let tags = classify_log_tags("[relay] WARN pipeline failed");
+        assert!(tags.contains(&"log-relay"));
+        assert!(tags.contains(&"log-error") || tags.contains(&"log-warn"));
+    }
+
+    #[test]
+    fn dock_all_displays_to_preview_closes_popouts_and_resets_surfaces() {
+        if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+            return;
+        }
+
+        let app = gtk::Application::builder()
+            .application_id("dev.lesavka.test-dock")
+            .build();
+        let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+        let state = Rc::new(RefCell::new(LauncherState::new()));
+        state
+            .borrow_mut()
+            .set_display_surface(0, DisplaySurface::Window);
+        state
+            .borrow_mut()
+            .set_display_surface(1, DisplaySurface::Window);
+        let state_snapshot = state.borrow().clone();
+        let view = build_launcher_view(
+            &app,
+            "http://127.0.0.1:50051",
+            &DeviceCatalog::default(),
+            &state_snapshot,
+        );
+        let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
+
+        let left_binding = PreviewBinding::test_stub();
+        let right_binding = PreviewBinding::test_stub();
+        {
+            let mut popouts = view.popouts.borrow_mut();
+            popouts[0] = Some(PopoutWindowHandle {
+                window: gtk::ApplicationWindow::builder()
+                    .application(&app)
+                    .title("Left")
+                    .build(),
+                picture: gtk::Picture::new(),
+                status_label: gtk::Label::new(None),
+                binding: left_binding,
+            });
+            popouts[1] = Some(PopoutWindowHandle {
+                window: gtk::ApplicationWindow::builder()
+                    .application(&app)
+                    .title("Right")
+                    .build(),
+                picture: gtk::Picture::new(),
+                status_label: gtk::Label::new(None),
+                binding: right_binding,
+            });
+        }
+
+        dock_all_displays_to_preview(&state, &child_proc, &view.popouts, &view.widgets);
+
+        assert!(view.popouts.borrow().iter().all(|handle| handle.is_none()));
+        assert_eq!(state.borrow().display_surface(0), DisplaySurface::Preview);
+        assert_eq!(state.borrow().display_surface(1), DisplaySurface::Preview);
+    }
+
+    #[test]
+    fn dock_all_displays_to_preview_handles_reentrant_close_callbacks() {
+        if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+            return;
+        }
+
+        let app = gtk::Application::builder()
+            .application_id("dev.lesavka.test-reentrant-dock")
+            .build();
+        let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+        let state = Rc::new(RefCell::new(LauncherState::new()));
+        state
+            .borrow_mut()
+            .set_display_surface(0, DisplaySurface::Window);
+        let state_snapshot = state.borrow().clone();
+        let view = build_launcher_view(
+            &app,
+            "http://127.0.0.1:50051",
+            &DeviceCatalog::default(),
+            &state_snapshot,
+        );
+        let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
+
+        let popouts = Rc::clone(&view.popouts);
+        let window = gtk::ApplicationWindow::builder()
+            .application(&app)
+            .title("Reentrant")
+            .build();
+        {
+            let popouts = Rc::clone(&popouts);
+            window.connect_close_request(move |_| {
+                let _ = popouts.borrow_mut()[0].take();
+                glib::Propagation::Proceed
+            });
+        }
+        {
+            let mut slot = popouts.borrow_mut();
+            slot[0] = Some(PopoutWindowHandle {
+                window,
+                picture: gtk::Picture::new(),
+                status_label: gtk::Label::new(None),
+                binding: PreviewBinding::test_stub(),
+            });
+        }
+
+        dock_all_displays_to_preview(&state, &child_proc, &popouts, &view.widgets);
+
+        assert!(popouts.borrow().iter().all(|handle| handle.is_none()));
+        assert_eq!(state.borrow().display_surface(0), DisplaySurface::Preview);
     }
 }

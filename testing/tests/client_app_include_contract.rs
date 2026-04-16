@@ -206,9 +206,13 @@ mod paste {
 mod app_include_contract;
 
 mod tests {
-    use super::app_include_contract::LesavkaClientApp;
+    use super::app_include_contract::{
+        LesavkaClientApp, keyboard_stream_report, mouse_stream_report,
+    };
+    use lesavka_common::lesavka::{KeyboardReport, MouseReport};
     use serial_test::serial;
     use temp_env::with_var;
+    use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
     #[test]
     #[serial]
@@ -257,5 +261,31 @@ mod tests {
                 });
             });
         });
+    }
+
+    #[test]
+    fn keyboard_stream_report_turns_lag_into_a_clean_reset() {
+        let pkt = keyboard_stream_report(Err(BroadcastStreamRecvError::Lagged(3)))
+            .expect("lagged keyboard item should produce reset");
+        assert_eq!(pkt.data, vec![0; 8]);
+
+        let passthrough = keyboard_stream_report(Ok(KeyboardReport {
+            data: vec![1, 2, 3],
+        }))
+        .expect("ok keyboard item should pass through");
+        assert_eq!(passthrough.data, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn mouse_stream_report_turns_lag_into_a_neutral_packet() {
+        let pkt = mouse_stream_report(Err(BroadcastStreamRecvError::Lagged(5)))
+            .expect("lagged mouse item should produce neutral packet");
+        assert_eq!(pkt.data, vec![0; 4]);
+
+        let passthrough = mouse_stream_report(Ok(MouseReport {
+            data: vec![9, 8, 7, 6],
+        }))
+        .expect("ok mouse item should pass through");
+        assert_eq!(passthrough.data, vec![9, 8, 7, 6]);
     }
 }

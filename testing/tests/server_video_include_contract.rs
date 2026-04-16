@@ -238,12 +238,9 @@ mod video_include_contract {
         with_var("LESAVKA_EYE_DEVICE_WAIT_MS", Some("50"), || {
             with_var("LESAVKA_EYE_DEVICE_POLL_MS", Some("25"), || {
                 rt.block_on(async {
-                    let err = wait_for_eye_device(
-                        missing.to_str().expect("utf8 path"),
-                        "r",
-                    )
-                    .await
-                    .expect_err("missing eye device should time out");
+                    let err = wait_for_eye_device(missing.to_str().expect("utf8 path"), "r")
+                        .await
+                        .expect_err("missing eye device should time out");
                     let rendered = format!("{err:#}");
                     assert!(rendered.contains("was not ready within 50 ms"));
                 });

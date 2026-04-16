@@ -3,8 +3,9 @@
 set -euo pipefail
 
 ORIG_USER=${SUDO_USER:-$(id -un)}
-SCRIPT_DIR=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REPO_ROOT=$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel 2>/dev/null || true)
+REF=${LESAVKA_REF:-master}
+REPO_URL=${LESAVKA_REPO_URL:-ssh://git@scm.bstein.dev:2242/bstein/lesavka.git}
+SRC=/var/src/lesavka
 
 log() {
   printf '==> %s\n' "$*"
@@ -15,7 +16,7 @@ sudo pacman -Syq --needed --noconfirm \
   git rustup protobuf gcc clang evtest base-devel \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   pipewire pipewire-pulse \
-  wmctrl qt6-tools wl-clipboard xclip xsel
+  wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils
 
 ensure_yay() {
   if command -v yay >/dev/null 2>&1; then
@@ -49,19 +50,21 @@ log "2. Ensuring Rust toolchain"
 sudo rustup default stable
 sudo -u "$ORIG_USER" rustup default stable
 
-# 3. clone / update into a user-writable dir (or use local repo if present)
-USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
-if [[ -n ${REPO_ROOT:-} && -d $REPO_ROOT/.git ]]; then
-  SRC="$REPO_ROOT"
-  echo "==> 3. Using local repo at $SRC"
+# 3. clone / update into a canonical workspace checkout
+log "3. Syncing source checkout for ref ${REF}"
+if [[ ! -d /var/src ]]; then
+  sudo mkdir -p /var/src
+fi
+sudo chown "$ORIG_USER":"$ORIG_USER" /var/src
+if [[ -d $SRC/.git ]]; then
+  sudo -u "$ORIG_USER" git -C "$SRC" fetch --all --tags --prune
 else
-  SRC="$USER_HOME/.local/src/lesavka"
-  sudo -u "$ORIG_USER" mkdir -p "$(dirname "$SRC")"
-  if [[ -d $SRC/.git ]]; then
-    sudo -u "$ORIG_USER" git -C "$SRC" pull --ff-only
-  else
-    sudo -u "$ORIG_USER" git clone "$PWD" "$SRC"
-  fi
+  sudo -u "$ORIG_USER" git clone "$REPO_URL" "$SRC"
+fi
+if sudo -u "$ORIG_USER" git -C "$SRC" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
+  sudo -u "$ORIG_USER" git -C "$SRC" checkout -B "$REF" "origin/$REF"
+else
+  sudo -u "$ORIG_USER" git -C "$SRC" checkout --force "$REF"
 fi
 
 # 4. build
@@ -69,45 +72,36 @@ log "4. Building client release binary"
 sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo clean && cargo build --release"
 
 # 5. install binary
-log "5. Installing /usr/local/bin/lesavka-client"
-sudo install -Dm755 "$SRC/client/target/release/lesavka-client" /usr/local/bin/lesavka-client
+log "5. Installing launchable client binaries"
+sudo install -Dm755 "$SRC/target/release/lesavka-client" /usr/local/bin/lesavka-client
+sudo ln -sf /usr/local/bin/lesavka-client /usr/local/bin/lesavka
 
-# 6. systemd service for system scope: /etc/systemd/system/lesavka-client.service
-sudo tee /etc/systemd/system/lesavka-client.service >/dev/null <<'EOF'
-[Unit]
-Description=Lesavka Client
-After=network-online.target
-Wants=network-online.target
+log "6. Registering desktop application"
+sudo install -Dm644 "$SRC/client/assets/icons/hicolor/1024x1024/apps/lesavka.png" \
+  /usr/share/icons/hicolor/1024x1024/apps/lesavka.png
+sudo install -Dm644 "$SRC/client/assets/icons/hicolor/1024x1024/apps/lesavka.png" \
+  /usr/share/pixmaps/lesavka.png
+sudo install -Dm644 "$SRC/client/assets/linux/lesavka.desktop" \
+  /usr/share/applications/lesavka.desktop
+if command -v update-desktop-database >/dev/null 2>&1; then
+  sudo update-desktop-database /usr/share/applications
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
 
-[Service]
-Type=simple
-User=root
-Group=root
-
-Environment=RUST_LOG=debug
-Environment=LESAVKA_DEV_MODE=1
-Environment=LESAVKA_SERVER_ADDR=http://38.28.125.112:50051
-
-ExecStart=/usr/local/bin/lesavka-client
-Restart=no
-
-[Install]
-WantedBy=default.target
-EOF
-
-# 7. Call the *user* instance inside the caller’s session
-log "7. Reloading/starting service"
+log "7. Removing legacy auto-start service"
+sudo systemctl disable --now lesavka-client.service >/dev/null 2>&1 || true
+sudo rm -f /etc/systemd/system/lesavka-client.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now lesavka-client.service
-sudo systemctl restart lesavka-client || true
 
 echo
 echo "✅ lesavka-client install complete"
 echo "   Binary: /usr/local/bin/lesavka-client"
-echo "   Build source: $SRC/client/target/release/lesavka-client"
-echo "   Service: systemctl status lesavka-client --no-pager"
+echo "   Launch alias: /usr/local/bin/lesavka"
+echo "   Desktop entry: /usr/share/applications/lesavka.desktop"
+echo "   Build source: $SRC/target/release/lesavka-client"
 echo
-echo "Fish quick start:"
-echo "  set -gx LESAVKA_SERVER_ADDR http://<server-ip>:50051"
-echo "  set -gx LESAVKA_VIDEO_MAX_KBIT 4000"
-echo "  /usr/local/bin/lesavka-client"
+echo "Quick start:"
+echo "  KDE menu: search for Lesavka"
+echo "  Terminal: /usr/local/bin/lesavka"

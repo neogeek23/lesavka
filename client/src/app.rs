@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
-use tokio_stream::{StreamExt, wrappers::BroadcastStream};
+use tokio_stream::{
+    StreamExt,
+    wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
+};
 use tonic::{Request, transport::Channel};
 use tracing::{debug, error, info, trace, warn};
 use winit::{
@@ -235,10 +238,13 @@ impl LesavkaClientApp {
             }
 
             /*────────── audio renderer & puller ───────────*/
-            let audio_out = AudioOut::new()?;
-            let ep_audio = vid_ep.clone();
-
-            tokio::spawn(Self::audio_loop(ep_audio, audio_out));
+            if std::env::var("LESAVKA_AUDIO_DISABLE").is_err() {
+                let audio_out = AudioOut::new()?;
+                let ep_audio = vid_ep.clone();
+                tokio::spawn(Self::audio_loop(ep_audio, audio_out));
+            } else {
+                info!("🔇 remote audio disabled for this relay session");
+            }
         } else {
             info!("🧪 headless mode: skipping video/audio renderers");
         }
@@ -335,7 +341,8 @@ impl LesavkaClientApp {
             info!("⌨️🤙 Keyboard dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
 
-            let outbound = BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(|r| r.ok());
+            let outbound =
+                BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(keyboard_stream_report);
 
             match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(mut resp) => {
@@ -359,7 +366,8 @@ impl LesavkaClientApp {
             info!("🖱️🤙 Mouse dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
 
-            let outbound = BroadcastStream::new(self.mou_tx.subscribe()).filter_map(|r| r.ok());
+            let outbound =
+                BroadcastStream::new(self.mou_tx.subscribe()).filter_map(mouse_stream_report);
 
             match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(mut resp) => {
@@ -392,6 +400,9 @@ impl LesavkaClientApp {
                     let req = MonitorRequest {
                         id: monitor_id,
                         max_bitrate,
+                        requested_width: 0,
+                        requested_height: 0,
+                        requested_fps: 0,
                     };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
@@ -432,6 +443,9 @@ impl LesavkaClientApp {
             let req = MonitorRequest {
                 id: 0,
                 max_bitrate: 0,
+                requested_width: 0,
+                requested_height: 0,
+                requested_fps: 0,
             };
             match cli.capture_audio(Request::new(req)).await {
                 Ok(mut stream) => {
@@ -541,6 +555,36 @@ impl LesavkaClientApp {
             let _ = stop_tx.send(());
             let _ = cam_worker.join();
             tokio::time::sleep(delay).await;
+        }
+    }
+}
+
+pub(crate) fn keyboard_stream_report(
+    report: Result<KeyboardReport, BroadcastStreamRecvError>,
+) -> Option<KeyboardReport> {
+    match report {
+        Ok(report) => Some(report),
+        Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+            warn!(
+                skipped,
+                "⌨️ live keyboard stream lagged; sending a clean reset report before continuing"
+            );
+            Some(KeyboardReport { data: vec![0; 8] })
+        }
+    }
+}
+
+pub(crate) fn mouse_stream_report(
+    report: Result<MouseReport, BroadcastStreamRecvError>,
+) -> Option<MouseReport> {
+    match report {
+        Ok(report) => Some(report),
+        Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+            warn!(
+                skipped,
+                "🖱️ live mouse stream lagged; sending a neutral report before continuing"
+            );
+            Some(MouseReport { data: vec![0; 4] })
         }
     }
 }
