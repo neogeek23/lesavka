@@ -4,7 +4,7 @@
 #[forbid(unsafe_code)]
 use futures_util::{Stream, StreamExt};
 use std::sync::atomic::AtomicBool;
-use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc};
+use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Server;
@@ -25,7 +25,6 @@ use lesavka_server::{
 };
 
 /*──────────────── constants ────────────────*/
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 
 type VideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
@@ -35,6 +34,14 @@ fn hid_endpoint(index: u8) -> String {
     std::env::var("LESAVKA_HID_DIR")
         .map(|dir| format!("{dir}/hidg{index}"))
         .unwrap_or_else(|_| format!("/dev/hidg{index}"))
+}
+
+fn live_keyboard_report_delay() -> Duration {
+    std::env::var("LESAVKA_LIVE_KEYBOARD_REPORT_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(8))
 }
 
 /*──────────────── Handler ───────────────────*/
@@ -238,6 +245,7 @@ impl Relay for Handler {
         let gadget = self.gadget.clone();
         let did_cycle = self.did_cycle.clone();
         let session_lease = self.capture_power.acquire_session().await;
+        let report_delay = live_keyboard_report_delay();
 
         tokio::spawn(async move {
             let _session_lease = session_lease;
@@ -259,6 +267,9 @@ impl Relay for Handler {
                     }
                 }
                 tx.send(Ok(pkt)).await.ok();
+                if !report_delay.is_zero() {
+                    tokio::time::sleep(report_delay).await;
+                }
             }
             info!(rpc_id, "⌨️ stream_keyboard closed");
             Ok::<(), Status>(())
@@ -451,12 +462,16 @@ impl Relay for Handler {
     ) -> Result<Response<Self::StreamKeyboardStream>, Status> {
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let kb = self.kb.clone();
+        let report_delay = live_keyboard_report_delay();
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
                 let _ = runtime_support::write_hid_report(&kb, &pkt.data).await;
                 tx.send(Ok(pkt)).await.ok();
+                if !report_delay.is_zero() {
+                    tokio::time::sleep(report_delay).await;
+                }
             }
             Ok::<(), Status>(())
         });
@@ -545,7 +560,7 @@ impl Relay for Handler {
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
     let _guard = init_tracing()?;
-    info!("🚀 {} v{} starting up", PKG_NAME, VERSION);
+    info!("🚀 {} v{} starting up", PKG_NAME, lesavka_server::VERSION);
 
     panic::set_hook(Box::new(|p| {
         let bt = Backtrace::force_capture();

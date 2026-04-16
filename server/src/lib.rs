@@ -1,6 +1,6 @@
 // server/src/lib.rs
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("LESAVKA_GIT_SHA"));
 
 pub mod audio;
 pub mod camera;

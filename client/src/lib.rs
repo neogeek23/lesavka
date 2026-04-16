@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("LESAVKA_GIT_SHA"));
 
 pub mod app;
 mod app_support;
