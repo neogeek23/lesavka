@@ -17,11 +17,12 @@ use {
     super::ui_runtime::{
         RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
         capture_swap_key, copy_session_log, dock_all_displays_to_preview, dock_display_to_preview,
-        input_control_path, input_state_path, next_input_routing, open_popout_window,
-        open_session_log_popout, path_marker, present_popout_windows, read_input_routing_state,
-        reap_exited_child, refresh_launcher_ui, refresh_test_buttons, routing_name,
-        selected_combo_value, selected_server_addr, spawn_client_process, stop_child_process,
-        toggle_key_label, update_test_action_result, write_input_routing_request,
+        input_control_path, input_state_path, next_input_routing, open_diagnostics_popout,
+        open_popout_window, open_session_log_popout, path_marker, present_popout_windows,
+        read_input_routing_state, reap_exited_child, refresh_launcher_ui, refresh_test_buttons,
+        routing_name, selected_combo_value, selected_server_addr, spawn_client_process,
+        stop_child_process, toggle_key_label, update_test_action_result,
+        write_input_routing_request,
     },
     crate::handshake::{PeerCaps, negotiate},
     crate::output::display::enumerate_monitors,
@@ -354,6 +355,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let widgets = view.widgets.clone();
             let preview = view.preview.clone();
             let popouts = Rc::clone(&view.popouts);
+            let diagnostics_popout = Rc::clone(&view.diagnostics_popout);
             let log_popout = Rc::clone(&view.log_popout);
 
             {
@@ -889,6 +891,33 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             .status_label
                             .set_text("No desktop clipboard is available in this session.");
                     }
+                });
+            }
+
+            {
+                let widgets = widgets.clone();
+                widgets.diagnostics_copy_button.connect_clicked(move |_| {
+                    if let Err(err) = copy_session_log(&widgets.diagnostics_buffer) {
+                        widgets
+                            .status_label
+                            .set_text(&format!("Could not copy the diagnostics report: {err}"));
+                    } else {
+                        widgets
+                            .status_label
+                            .set_text("Diagnostics report copied to the local clipboard.");
+                    }
+                });
+            }
+
+            {
+                let app = app.clone();
+                let widgets = widgets.clone();
+                let diagnostics_popout = Rc::clone(&diagnostics_popout);
+                widgets.diagnostics_popout_button.connect_clicked(move |_| {
+                    open_diagnostics_popout(&app, &diagnostics_popout, &widgets.diagnostics_buffer);
+                    widgets
+                        .status_label
+                        .set_text("Diagnostics report moved into its own window.");
                 });
             }
 

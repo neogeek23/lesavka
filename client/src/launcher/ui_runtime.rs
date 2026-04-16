@@ -12,6 +12,7 @@ use std::{
 use super::{
     LAUNCHER_CLIPBOARD_CONTROL_ENV, LAUNCHER_FOCUS_SIGNAL_ENV,
     device_test::{DeviceTestController, DeviceTestKind},
+    diagnostics::{SnapshotReport, quality_probe_command},
     launcher_clipboard_control_path, launcher_focus_signal_path,
     preview::{LauncherPreview, PreviewSurface},
     runtime_env_vars,
@@ -117,6 +118,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
             state.display_surface(monitor_id),
         );
     }
+    refresh_diagnostics_report(widgets, state, child_running);
 }
 
 pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestController) {
@@ -870,10 +872,49 @@ pub fn copy_session_log(buffer: &gtk::TextBuffer) -> Result<()> {
     Ok(())
 }
 
+pub fn refresh_diagnostics_report(
+    widgets: &LauncherWidgets,
+    state: &LauncherState,
+    child_running: bool,
+) {
+    let mut snapshot = SnapshotReport::from_state(
+        state,
+        &widgets.diagnostics_log.borrow(),
+        quality_probe_command().to_string(),
+    );
+    if child_running && !snapshot.remote_active {
+        snapshot.recommendations.insert(
+            0,
+            "The relay child is still alive while launcher state says inactive; give it a moment or reconnect before trusting throughput feel.".to_string(),
+        );
+    }
+    widgets
+        .diagnostics_buffer
+        .set_text(&snapshot.to_pretty_text());
+}
+
 pub fn open_session_log_popout(
     app: &gtk::Application,
     handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
     buffer: &gtk::TextBuffer,
+) {
+    open_text_buffer_popout(app, handle, buffer, "Lesavka Log", "Copy Log");
+}
+
+pub fn open_diagnostics_popout(
+    app: &gtk::Application,
+    handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    buffer: &gtk::TextBuffer,
+) {
+    open_text_buffer_popout(app, handle, buffer, "Lesavka Diagnostics", "Copy Report");
+}
+
+fn open_text_buffer_popout(
+    app: &gtk::Application,
+    handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    buffer: &gtk::TextBuffer,
+    title: &str,
+    copy_button_label: &str,
 ) {
     if let Some(window) = handle.borrow().as_ref() {
         window.present();
@@ -882,7 +923,7 @@ pub fn open_session_log_popout(
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Lesavka Log")
+        .title(title)
         .default_width(980)
         .default_height(680)
         .build();
@@ -896,7 +937,7 @@ pub fn open_session_log_popout(
     root.set_margin_bottom(14);
 
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let copy_button = gtk::Button::with_label("Copy Log");
+    let copy_button = gtk::Button::with_label(copy_button_label);
     toolbar.append(&copy_button);
     root.append(&toolbar);
 

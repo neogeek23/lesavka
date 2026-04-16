@@ -5,6 +5,7 @@ use gtk::{pango, prelude::*};
 
 use super::{
     devices::DeviceCatalog,
+    diagnostics::DiagnosticsLog,
     preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::{
         BreakoutSizeChoice, BreakoutSizePreset, CaptureSizeChoice, CaptureSizePreset, LauncherState,
@@ -46,6 +47,8 @@ pub struct PopoutWindowHandle {
 #[derive(Clone)]
 pub struct LauncherWidgets {
     pub status_label: gtk::Label,
+    pub diagnostics_log: Rc<RefCell<DiagnosticsLog>>,
+    pub diagnostics_buffer: gtk::TextBuffer,
     pub session_log_buffer: gtk::TextBuffer,
     pub session_log_view: gtk::TextView,
     pub summary: SummaryWidgets,
@@ -65,6 +68,8 @@ pub struct LauncherWidgets {
     pub microphone_test_button: gtk::Button,
     pub microphone_replay_button: gtk::Button,
     pub speaker_test_button: gtk::Button,
+    pub diagnostics_copy_button: gtk::Button,
+    pub diagnostics_popout_button: gtk::Button,
     pub console_copy_button: gtk::Button,
     pub console_popout_button: gtk::Button,
 }
@@ -87,6 +92,7 @@ pub struct LauncherView {
     pub widgets: LauncherWidgets,
     pub preview: Option<Rc<LauncherPreview>>,
     pub popouts: Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>,
+    pub diagnostics_popout: Rc<RefCell<Option<gtk::ApplicationWindow>>>,
     pub log_popout: Rc<RefCell<Option<gtk::ApplicationWindow>>>,
 }
 
@@ -433,6 +439,33 @@ pub fn build_launcher_view(
     connection_body.append(&routing_row);
     operations.append(&connection_panel);
 
+    let (diagnostics_panel, diagnostics_body) = build_panel("Diagnostics");
+    let diagnostics_toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    diagnostics_toolbar.set_homogeneous(true);
+    let diagnostics_copy_button = gtk::Button::with_label("Copy Report");
+    stabilize_button(&diagnostics_copy_button, 112);
+    let diagnostics_popout_button = gtk::Button::with_label("Break Out");
+    stabilize_button(&diagnostics_popout_button, 112);
+    diagnostics_toolbar.append(&diagnostics_copy_button);
+    diagnostics_toolbar.append(&diagnostics_popout_button);
+    let diagnostics_log = Rc::new(RefCell::new(DiagnosticsLog::new(16)));
+    let diagnostics_buffer = gtk::TextBuffer::new(None);
+    let diagnostics_view = gtk::TextView::with_buffer(&diagnostics_buffer);
+    diagnostics_view.add_css_class("status-log");
+    diagnostics_view.set_editable(false);
+    diagnostics_view.set_cursor_visible(false);
+    diagnostics_view.set_monospace(true);
+    diagnostics_view.set_wrap_mode(gtk::WrapMode::WordChar);
+    let diagnostics_scroll = gtk::ScrolledWindow::builder()
+        .hexpand(true)
+        .vexpand(false)
+        .min_content_height(190)
+        .child(&diagnostics_view)
+        .build();
+    diagnostics_body.append(&diagnostics_toolbar);
+    diagnostics_body.append(&diagnostics_scroll);
+    operations.append(&diagnostics_panel);
+
     let (console_panel, console_body) = build_panel("Session Console");
     console_panel.set_vexpand(true);
     let console_toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -532,6 +565,8 @@ pub fn build_launcher_view(
 
     let widgets = LauncherWidgets {
         status_label: status_label.clone(),
+        diagnostics_log: diagnostics_log.clone(),
+        diagnostics_buffer: diagnostics_buffer.clone(),
         session_log_buffer: session_log_buffer.clone(),
         session_log_view: session_log_view.clone(),
         summary: SummaryWidgets {
@@ -559,11 +594,16 @@ pub fn build_launcher_view(
         microphone_test_button: microphone_test_button.clone(),
         microphone_replay_button: microphone_replay_button.clone(),
         speaker_test_button: speaker_test_button.clone(),
+        diagnostics_copy_button: diagnostics_copy_button.clone(),
+        diagnostics_popout_button: diagnostics_popout_button.clone(),
         console_copy_button: console_copy_button.clone(),
         console_popout_button: console_popout_button.clone(),
     };
     let popouts = Rc::new(RefCell::new([None, None]));
+    let diagnostics_popout = Rc::new(RefCell::new(None));
     let log_popout = Rc::new(RefCell::new(None));
+
+    super::ui_runtime::refresh_diagnostics_report(&widgets, state, false);
 
     window.set_child(Some(&root));
 
@@ -582,6 +622,7 @@ pub fn build_launcher_view(
         widgets,
         preview,
         popouts,
+        diagnostics_popout,
         log_popout,
     }
 }
