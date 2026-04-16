@@ -6,13 +6,16 @@ ORIG_USER=${SUDO_USER:-$(id -un)}
 REF=${LESAVKA_REF:-master}
 REPO_URL=${LESAVKA_REPO_URL:-ssh://git@scm.bstein.dev:2242/bstein/lesavka.git}
 SRC=/var/src/lesavka
+export TMPDIR=${TMPDIR:-/var/tmp}
 
 log() {
   printf '==> %s\n' "$*"
 }
 
+mkdir -p "$TMPDIR"
+
 log "1. Installing base packages"
-sudo pacman -Syq --needed --noconfirm \
+sudo pacman -Sq --needed --noconfirm \
   git rustup protobuf gcc clang evtest base-devel \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   pipewire pipewire-pulse \
@@ -24,14 +27,14 @@ ensure_yay() {
       return
     fi
   fi
-  sudo -u "$ORIG_USER" bash -c 'rm -rf /tmp/yay &&
-    cd /tmp && git clone --depth 1 https://aur.archlinux.org/yay.git &&
+  sudo -u "$ORIG_USER" env TMPDIR="$TMPDIR" bash -c 'rm -rf "$TMPDIR/yay" &&
+    cd "$TMPDIR" && git clone --depth 1 https://aur.archlinux.org/yay.git &&
     cd yay && makepkg -si --noconfirm'
 }
 
 log "1b. Installing grpcurl"
 if sudo pacman -Si grpcurl >/dev/null 2>&1; then
-  sudo pacman -Syq --needed --noconfirm grpcurl
+  sudo pacman -Sq --needed --noconfirm grpcurl
 else
   ensure_yay
   if ! sudo -u "$ORIG_USER" yay -S --needed --noconfirm grpcurl-bin; then
