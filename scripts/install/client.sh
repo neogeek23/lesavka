@@ -72,7 +72,7 @@ fi
 
 # 4. build
 log "4. Building client release binary"
-sudo -u "$ORIG_USER" bash -c "cd '$SRC/client' && cargo clean && cargo build --release"
+sudo -u "$ORIG_USER" env TMPDIR="$TMPDIR" bash -c "cd '$SRC/client' && cargo clean && cargo build --release"
 
 # 5. install binary
 log "5. Installing launchable client binaries"
