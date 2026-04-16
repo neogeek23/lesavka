@@ -473,15 +473,32 @@ impl InputAggregator {
 
     fn process_keyboard_updates(&mut self) {
         for index in 0..self.keyboards.len() {
+            let mut keyboard_shadow: HashSet<KeyCode> = self.keyboards[index]
+                .pressed_keys_snapshot()
+                .into_iter()
+                .collect();
+            let other_pressed: HashSet<KeyCode> = self
+                .keyboards
+                .iter()
+                .enumerate()
+                .filter(|(other_index, _)| *other_index != index)
+                .flat_map(|(_, keyboard)| keyboard.pressed_keys_snapshot())
+                .collect();
             let updates = {
                 let keyboard = &mut self.keyboards[index];
                 keyboard.drain_key_updates()
             };
             for update in updates {
+                update_shadow_pressed_keys(&mut keyboard_shadow, update.code, update.value);
                 if update.swallowed || !self.keyboard_capture_enabled() {
                     continue;
                 }
-                let report = self.build_combined_keyboard_report();
+                let report = build_keyboard_report(
+                    other_pressed
+                        .iter()
+                        .copied()
+                        .chain(keyboard_shadow.iter().copied()),
+                );
                 if report == self.last_keyboard_report {
                     continue;
                 }
@@ -495,16 +512,6 @@ impl InputAggregator {
         self.keyboards
             .iter()
             .any(KeyboardAggregator::sending_enabled)
-    }
-
-    fn build_combined_keyboard_report(&self) -> [u8; 8] {
-        let mut pressed = HashSet::new();
-        for keyboard in &self.keyboards {
-            for key in keyboard.pressed_keys_snapshot() {
-                pressed.insert(key);
-            }
-        }
-        build_keyboard_report(pressed.into_iter())
     }
 
     fn quick_toggle_active(&mut self) -> bool {
@@ -694,6 +701,14 @@ fn should_ignore_keyboard_device(dev: &Device) -> bool {
     name.contains("lesavka")
         || name.contains("automation input")
         || name.contains("codex-persistent-kbd")
+}
+
+fn update_shadow_pressed_keys(pressed_keys: &mut HashSet<KeyCode>, code: KeyCode, value: i32) {
+    if value == 0 {
+        pressed_keys.remove(&code);
+    } else if value > 0 {
+        pressed_keys.insert(code);
+    }
 }
 
 /// Resolves the quick-toggle key from env, defaulting to Pause/Break.

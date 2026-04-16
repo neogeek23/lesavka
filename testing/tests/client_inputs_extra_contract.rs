@@ -155,6 +155,48 @@ mod inputs_contract_extra {
 
     #[test]
     #[serial]
+    fn process_keyboard_updates_keeps_quick_shift_chord_when_full_tap_lands_in_one_poll_cycle() {
+        let Some((mut vdev, dev)) = build_keyboard_pair_with_keys(
+            "lesavka-input-shift-batch",
+            &[evdev::KeyCode::KEY_LEFTSHIFT, evdev::KeyCode::KEY_A],
+        ) else {
+            return;
+        };
+
+        let (kbd_tx, mut rx) = tokio::sync::broadcast::channel(32);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let keyboard = KeyboardAggregator::new(dev, false, kbd_tx.clone(), None);
+
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.keyboards.push(keyboard);
+
+        vdev.emit(&[
+            evdev::InputEvent::new(evdev::EventType::KEY.0, evdev::KeyCode::KEY_LEFTSHIFT.0, 1),
+            evdev::InputEvent::new(evdev::EventType::KEY.0, evdev::KeyCode::KEY_A.0, 1),
+            evdev::InputEvent::new(evdev::EventType::KEY.0, evdev::KeyCode::KEY_A.0, 0),
+            evdev::InputEvent::new(evdev::EventType::KEY.0, evdev::KeyCode::KEY_LEFTSHIFT.0, 0),
+        ])
+        .expect("emit quick shifted tap");
+        thread::sleep(std::time::Duration::from_millis(25));
+
+        temp_env::with_var("LESAVKA_LIVE_MODIFIER_DELAY_MS", Some("0"), || {
+            agg.process_keyboard_updates();
+        });
+
+        let reports: Vec<Vec<u8>> =
+            std::iter::from_fn(|| rx.try_recv().ok().map(|pkt| pkt.data)).collect();
+        assert!(
+            reports.contains(&vec![0x02, 0, 0x04, 0, 0, 0, 0, 0]),
+            "expected shifted A report from one-batch chord, got {reports:?}"
+        );
+        assert!(
+            reports.contains(&vec![0; 8]),
+            "expected final empty report after one-batch chord, got {reports:?}"
+        );
+    }
+
+    #[test]
+    #[serial]
     fn process_keyboard_updates_keeps_overlapping_plain_keys_from_sticking_across_keyboards() {
         let Some((mut a_vdev, a_dev)) =
             build_keyboard_pair_with_keys("lesavka-input-merge-a-only", &[evdev::KeyCode::KEY_A])
