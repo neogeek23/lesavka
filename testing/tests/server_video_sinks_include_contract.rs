@@ -80,6 +80,7 @@ mod video_sinks_include_contract {
                     id: 8,
                     pts: 1,
                     data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+                    ..Default::default()
                 });
             }
         });
@@ -95,6 +96,7 @@ mod video_sinks_include_contract {
                 id: 9,
                 pts: 2,
                 data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+                ..Default::default()
             });
         }
     }
@@ -109,6 +111,7 @@ mod video_sinks_include_contract {
                         id: 3,
                         pts: 3,
                         data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
+                        ..Default::default()
                     });
                 }
             });

@@ -107,6 +107,7 @@ mod video_include_contract {
                             id: 0,
                             pts: 5,
                             data: vec![0, 0, 0, 1, 0x67],
+                            ..Default::default()
                         });
                     }
                 });
@@ -198,6 +199,7 @@ exit 0
             id: 1,
             pts: 12_345,
             data: vec![0, 0, 0, 1, 0x65],
+            ..Default::default()
         });
     }
 
@@ -229,11 +231,13 @@ exit 0
                     id: 0,
                     pts: 100,
                     data: vec![0, 0, 0, 1, 0x65],
+                    ..Default::default()
                 });
                 window.push_packet(VideoPacket {
                     id: 1,
                     pts: 101,
                     data: vec![0, 0, 0, 1, 0x67],
+                    ..Default::default()
                 });
             }
             Err(err) => {

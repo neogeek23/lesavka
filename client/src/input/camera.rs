@@ -214,6 +214,7 @@ impl CameraCapture {
             id: 2,
             pts,
             data: map.as_slice().to_vec(),
+            ..Default::default()
         })
     }
 

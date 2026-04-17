@@ -5,7 +5,7 @@ use {
     super::clipboard::send_clipboard_text_to_remote,
     super::device_test::{DeviceTestController, DeviceTestKind},
     super::devices::DeviceCatalog,
-    super::diagnostics::quality_probe_command,
+    super::diagnostics::{PerformanceSample, quality_probe_command},
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
     super::power::{fetch_capture_power, set_capture_power_mode},
@@ -24,15 +24,16 @@ use {
         stop_child_process, toggle_key_label, update_test_action_result,
         write_input_routing_request,
     },
-    crate::handshake::{PeerCaps, negotiate},
+    crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
     gtk::glib,
     gtk::prelude::*,
     lesavka_common::lesavka::CapturePowerCommand,
     std::cell::{Cell, RefCell},
+    std::collections::VecDeque,
     std::process::Command,
     std::rc::Rc,
-    std::time::Duration,
+    std::time::{Duration, Instant},
 };
 
 #[cfg(not(coverage))]
@@ -48,12 +49,92 @@ enum RelayMessage {
 
 #[cfg(not(coverage))]
 enum CapsMessage {
-    Refresh(PeerCaps),
+    Refresh(HandshakeProbe),
 }
 
 #[cfg(not(coverage))]
 enum ClipboardMessage {
     Finished(std::result::Result<String, String>),
+}
+
+#[cfg(not(coverage))]
+const NETWORK_TELEMETRY_WINDOW: Duration = Duration::from_secs(8);
+
+#[cfg(not(coverage))]
+#[derive(Default)]
+struct NetworkTelemetry {
+    rtt_samples: VecDeque<(Instant, f32)>,
+    failures: VecDeque<Instant>,
+}
+
+#[cfg(not(coverage))]
+#[derive(Clone, Copy, Debug, Default)]
+struct NetworkSnapshot {
+    rtt_ms: f32,
+    jitter_ms: f32,
+    probe_loss_pct: f32,
+}
+
+#[cfg(not(coverage))]
+impl NetworkTelemetry {
+    fn record(&mut self, probe: &HandshakeProbe) {
+        let now = Instant::now();
+        self.trim(now);
+        if let Some(rtt_ms) = probe.rtt_ms {
+            self.rtt_samples.push_back((now, rtt_ms));
+        } else {
+            self.failures.push_back(now);
+        }
+        self.trim(now);
+    }
+
+    fn snapshot(&mut self) -> NetworkSnapshot {
+        let now = Instant::now();
+        self.trim(now);
+        let rtt_ms = self.rtt_samples.back().map(|(_, rtt)| *rtt).unwrap_or(0.0);
+        let jitter_ms = network_jitter_ms(&self.rtt_samples);
+        let probe_count = self.rtt_samples.len() + self.failures.len();
+        let probe_loss_pct = if probe_count == 0 {
+            0.0
+        } else {
+            self.failures.len() as f32 * 100.0 / probe_count as f32
+        };
+        NetworkSnapshot {
+            rtt_ms,
+            jitter_ms,
+            probe_loss_pct,
+        }
+    }
+
+    fn trim(&mut self, now: Instant) {
+        while let Some((oldest, _)) = self.rtt_samples.front().copied() {
+            if now.saturating_duration_since(oldest) > NETWORK_TELEMETRY_WINDOW {
+                let _ = self.rtt_samples.pop_front();
+            } else {
+                break;
+            }
+        }
+        while let Some(oldest) = self.failures.front().copied() {
+            if now.saturating_duration_since(oldest) > NETWORK_TELEMETRY_WINDOW {
+                let _ = self.failures.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+fn network_jitter_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
+    if samples.len() < 2 {
+        return 0.0;
+    }
+    let mean = samples.iter().map(|(_, value)| *value).sum::<f32>() / samples.len() as f32;
+    samples
+        .iter()
+        .map(|(_, value)| (value - mean).abs())
+        .sum::<f32>()
+        / samples.len() as f32
 }
 
 #[cfg(not(coverage))]
@@ -96,11 +177,11 @@ fn request_handshake_caps(
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        let caps = match runtime {
-            Ok(runtime) => runtime.block_on(negotiate(&server_addr)),
-            Err(_) => PeerCaps::default(),
+        let probe = match runtime {
+            Ok(runtime) => runtime.block_on(probe(&server_addr)),
+            Err(_) => HandshakeProbe::default(),
         };
-        let _ = caps_tx.send(CapsMessage::Refresh(caps));
+        let _ = caps_tx.send(CapsMessage::Refresh(probe));
     });
 }
 
@@ -133,6 +214,60 @@ fn refresh_eye_feed_controls(
             state.breakout_size_preset(monitor_id),
         );
     }
+}
+
+#[cfg(not(coverage))]
+fn record_diagnostics_sample(
+    widgets: &super::ui_components::LauncherWidgets,
+    state: &LauncherState,
+    preview: Option<&super::preview::LauncherPreview>,
+    network: NetworkSnapshot,
+) {
+    let left_metrics = preview
+        .and_then(|preview| {
+            preview.snapshot_metrics(
+                0,
+                match state.display_surface(0) {
+                    DisplaySurface::Preview => super::preview::PreviewSurface::Inline,
+                    DisplaySurface::Window => super::preview::PreviewSurface::Window,
+                },
+            )
+        })
+        .unwrap_or_default();
+    let right_metrics = preview
+        .and_then(|preview| {
+            preview.snapshot_metrics(
+                1,
+                match state.display_surface(1) {
+                    DisplaySurface::Preview => super::preview::PreviewSurface::Inline,
+                    DisplaySurface::Window => super::preview::PreviewSurface::Window,
+                },
+            )
+        })
+        .unwrap_or_default();
+
+    widgets
+        .diagnostics_log
+        .borrow_mut()
+        .record(PerformanceSample {
+            rtt_ms: network.rtt_ms,
+            jitter_ms: network.jitter_ms,
+            input_latency_ms: network.rtt_ms * 0.5,
+            probe_loss_pct: network.probe_loss_pct,
+            video_loss_pct: left_metrics
+                .packet_loss_pct
+                .max(right_metrics.packet_loss_pct),
+            left_receive_fps: left_metrics.receive_fps,
+            left_present_fps: left_metrics.present_fps,
+            left_server_fps: left_metrics.server_fps,
+            right_receive_fps: right_metrics.receive_fps,
+            right_present_fps: right_metrics.present_fps,
+            right_server_fps: right_metrics.server_fps,
+            dropped_frames: left_metrics
+                .dropped_frames
+                .saturating_add(right_metrics.dropped_frames),
+            queue_depth: left_metrics.queue_depth.max(right_metrics.queue_depth),
+        });
 }
 
 #[cfg(not(coverage))]
@@ -385,6 +520,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let (relay_tx, relay_rx) = std::sync::mpsc::channel::<RelayMessage>();
             let relay_request_in_flight = Rc::new(Cell::new(false));
             let (caps_tx, caps_rx) = std::sync::mpsc::channel::<CapsMessage>();
+            let caps_request_in_flight = Rc::new(Cell::new(false));
+            let diagnostics_network = Rc::new(RefCell::new(NetworkTelemetry::default()));
+            let next_diagnostics_probe =
+                Rc::new(Cell::new(Instant::now() + Duration::from_millis(250)));
+            let next_diagnostics_sample =
+                Rc::new(Cell::new(Instant::now() + Duration::from_secs(1)));
             let (clipboard_tx, clipboard_rx) = std::sync::mpsc::channel::<ClipboardMessage>();
             let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
 
@@ -470,6 +611,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 selected_server_addr(&server_entry, server_addr.as_ref()),
                 Duration::ZERO,
             );
+            caps_request_in_flight.set(true);
             request_handshake_caps(
                 caps_tx.clone(),
                 selected_server_addr(&server_entry, server_addr.as_ref()),
@@ -486,6 +628,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
                 let caps_tx = caps_tx.clone();
+                let caps_request_in_flight = Rc::clone(&caps_request_in_flight);
                 server_entry.connect_changed(move |_| {
                     let server_addr =
                         selected_server_addr(&server_entry_read, server_addr_fallback.as_ref());
@@ -503,6 +646,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         server_addr.clone(),
                         Duration::from_millis(150),
                     );
+                    caps_request_in_flight.set(true);
                     request_handshake_caps(caps_tx.clone(), server_addr, Duration::from_millis(150));
                 });
             }
@@ -1222,6 +1366,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
+                let caps_tx = caps_tx.clone();
+                let caps_request_in_flight = Rc::clone(&caps_request_in_flight);
+                let diagnostics_network = Rc::clone(&diagnostics_network);
+                let next_diagnostics_probe = Rc::clone(&next_diagnostics_probe);
+                let next_diagnostics_sample = Rc::clone(&next_diagnostics_sample);
                 let log_tx = log_tx.clone();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
                     let child_running = reap_exited_child(&child_proc);
@@ -1435,10 +1584,18 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
 
                     while let Ok(message) = caps_rx.try_recv() {
+                        caps_request_in_flight.set(false);
                         match message {
-                            CapsMessage::Refresh(caps) => {
+                            CapsMessage::Refresh(probe_result) => {
+                                diagnostics_network.borrow_mut().record(&probe_result);
+                                let caps = probe_result.caps;
                                 {
                                     let mut state = state.borrow_mut();
+                                    if probe_result.reachable {
+                                        state.set_server_available(true);
+                                    } else if child_proc.borrow().is_none() {
+                                        state.set_server_available(false);
+                                    }
                                     state.set_server_version(caps.server_version.clone());
                                 }
                                 if let (Some(width), Some(height)) =
@@ -1488,6 +1645,26 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                     .set_text(&format!("Clipboard send failed: {err}"));
                             }
                         }
+                    }
+
+                    let now = Instant::now();
+                    if now >= next_diagnostics_probe.get() && !caps_request_in_flight.get() {
+                        caps_request_in_flight.set(true);
+                        let server_addr =
+                            selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                        request_handshake_caps(caps_tx.clone(), server_addr, Duration::ZERO);
+                        next_diagnostics_probe.set(now + Duration::from_secs(2));
+                    }
+
+                    if now >= next_diagnostics_sample.get() {
+                        let network = diagnostics_network.borrow_mut().snapshot();
+                        record_diagnostics_sample(
+                            &widgets,
+                            &state.borrow(),
+                            preview.as_ref().map(|preview| preview.as_ref()),
+                            network,
+                        );
+                        next_diagnostics_sample.set(now + Duration::from_secs(1));
                     }
 
                     let child_running = child_proc.borrow().is_some();

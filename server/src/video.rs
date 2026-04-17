@@ -322,6 +322,7 @@ pub async fn eye_ball_with_request(
         id: id.min(1),
         pts: 0,
         data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
+        ..Default::default()
     }));
 
     Ok(VideoStream {
@@ -381,10 +382,12 @@ pub async fn eye_ball_with_request(
 
     let effective_fps = Arc::new(AtomicU32::new(target_fps));
     let dropped_window = Arc::new(AtomicU64::new(0));
+    let dropped_total = Arc::new(AtomicU64::new(0));
     let sent_window = Arc::new(AtomicU64::new(0));
     let last_adjust_sec = Arc::new(AtomicU64::new(0));
     let wait_for_idr = Arc::new(AtomicBool::new(false));
     let last_sent = Arc::new(AtomicU64::new(0));
+    let packet_seq = Arc::new(AtomicU64::new(0));
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 8).max(1);
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 8).max(1);
@@ -461,6 +464,9 @@ pub async fn eye_ball_with_request(
     }
 
     let eye_name = eye.to_string();
+    let dropped_total_for_cb = Arc::clone(&dropped_total);
+    let packet_seq_for_cb = Arc::clone(&packet_seq);
+    let effective_fps_for_cb = Arc::clone(&effective_fps);
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -546,7 +552,16 @@ pub async fn eye_ball_with_request(
 
                 let data = map.as_slice().to_vec();
                 let size = data.len();
-                let pkt = VideoPacket { id, pts: pts_us, data };
+                let seq = packet_seq_for_cb.fetch_add(1, Ordering::Relaxed) + 1;
+                let pkt = VideoPacket {
+                    id,
+                    pts: pts_us,
+                    data,
+                    seq,
+                    effective_fps: effective_fps_for_cb.load(Ordering::Relaxed).max(1),
+                    dropped_total: dropped_total_for_cb.load(Ordering::Relaxed),
+                    queue_depth: (chan_capacity.saturating_sub(tx.capacity())) as u32,
+                };
                 match tx.try_send(Ok(pkt)) {
                     Ok(_) => {
                         sent_window.fetch_add(1, Ordering::Relaxed);
@@ -557,6 +572,7 @@ pub async fn eye_ball_with_request(
                     }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                         dropped_window.fetch_add(1, Ordering::Relaxed);
+                        dropped_total_for_cb.fetch_add(1, Ordering::Relaxed);
                         wait_for_idr.store(true, Ordering::Relaxed);
                         static DROP_CNT: AtomicU64 = AtomicU64::new(0);
                         let dropped = DROP_CNT.fetch_add(1, Ordering::Relaxed);

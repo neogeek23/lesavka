@@ -32,6 +32,7 @@ fn webcam_sink_constructor_is_stable_for_missing_uvc_device() {
             id: 2,
             pts: 0,
             data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+            ..Default::default()
         }),
         Err(err) => assert!(!err.to_string().trim().is_empty()),
     }
@@ -47,6 +48,7 @@ fn hdmi_sink_constructor_and_push_are_stable_with_override() {
                 id: 2,
                 pts: 0,
                 data: vec![0, 0, 0, 1, 0x65],
+                ..Default::default()
             }),
             Err(err) => assert!(!err.to_string().trim().is_empty()),
         }
@@ -63,6 +65,7 @@ fn camera_relay_hdmi_constructor_and_feed_are_stable() {
                 id: 2,
                 pts: 123,
                 data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+                ..Default::default()
             }),
             Err(err) => assert!(!err.to_string().trim().is_empty()),
         }
@@ -78,6 +81,7 @@ fn camera_relay_uvc_constructor_is_stable_for_missing_device() {
             id: 2,
             pts: 321,
             data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+            ..Default::default()
         }),
         Err(err) => assert!(!err.to_string().trim().is_empty()),
     }
@@ -92,6 +96,7 @@ fn webcam_sink_h264_constructor_path_is_stable() {
             id: 3,
             pts: 55,
             data: vec![0, 0, 0, 1, 0x65],
+            ..Default::default()
         }),
         Err(err) => assert!(!err.to_string().trim().is_empty()),
     }
@@ -107,6 +112,7 @@ fn hdmi_sink_mjpeg_constructor_path_is_stable() {
                 id: 4,
                 pts: 99,
                 data: vec![0xFF, 0xD8, 0xFF, 0xD9],
+                ..Default::default()
             }),
             Err(err) => assert!(!err.to_string().trim().is_empty()),
         }

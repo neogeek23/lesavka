@@ -130,6 +130,7 @@ fn monitor_window_constructor_and_push_are_stable() {
                 id: 0,
                 pts: 0,
                 data: vec![0, 0, 0, 1, 0x65],
+                ..Default::default()
             });
         }
         Err(err) => {

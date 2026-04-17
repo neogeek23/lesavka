@@ -12,7 +12,15 @@ message MonitorRequest {
   uint32 requested_height = 4;
   uint32 requested_fps = 5;
 }
-message VideoPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
+message VideoPacket    {
+  uint32 id = 1;
+  uint64 pts = 2;
+  bytes data = 3;
+  uint64 seq = 4;
+  uint32 effective_fps = 5;
+  uint64 dropped_total = 6;
+  uint32 queue_depth = 7;
+}
 message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 
 message ResetUsbReply  { bool ok = 1; } // true = success

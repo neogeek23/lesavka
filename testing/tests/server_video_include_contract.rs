@@ -39,6 +39,7 @@ mod video_include_contract {
             id: 1,
             pts: 42,
             data: vec![1, 2, 3, 4],
+            ..Default::default()
         }))
         .await
         .expect("send packet");

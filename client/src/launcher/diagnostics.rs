@@ -7,9 +7,16 @@ use super::state::{InputRouting, LauncherState, ViewMode};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceSample {
     pub rtt_ms: f32,
+    pub jitter_ms: f32,
     pub input_latency_ms: f32,
-    pub left_fps: f32,
-    pub right_fps: f32,
+    pub probe_loss_pct: f32,
+    pub video_loss_pct: f32,
+    pub left_receive_fps: f32,
+    pub left_present_fps: f32,
+    pub left_server_fps: f32,
+    pub right_receive_fps: f32,
+    pub right_present_fps: f32,
+    pub right_server_fps: f32,
     pub dropped_frames: u64,
     pub queue_depth: u32,
 }
@@ -224,11 +231,18 @@ impl SnapshotReport {
             for sample in &self.recent_samples {
                 let _ = writeln!(
                     text,
-                    "  rtt={:.1}ms input={:.1}ms left={:.1}fps right={:.1}fps dropped={} queue={}",
+                    "  rtt={:.1}ms jitter={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}",
                     sample.rtt_ms,
+                    sample.jitter_ms,
                     sample.input_latency_ms,
-                    sample.left_fps,
-                    sample.right_fps,
+                    sample.probe_loss_pct,
+                    sample.video_loss_pct,
+                    sample.left_receive_fps,
+                    sample.left_present_fps,
+                    sample.left_server_fps,
+                    sample.right_receive_fps,
+                    sample.right_present_fps,
+                    sample.right_server_fps,
                     sample.dropped_frames,
                     sample.queue_depth
                 );
@@ -267,9 +281,37 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
     }
     if log.is_empty() {
         items.push(
-            "Live RTT, jitter, packet-loss, and queue samples are the next diagnostics tranche; this panel currently reports launcher/session state."
+            "Live stream samples will appear here after the launcher collects a few probe windows. Leave the relay up for a few seconds to populate RTT, jitter, loss, and fps."
                 .to_string(),
         );
+    }
+    if let Some(sample) = log.latest() {
+        if sample.probe_loss_pct >= 3.0 || sample.jitter_ms >= 18.0 {
+            items.push(
+                "Probe jitter/loss is elevated. A wired client connection or a gentler capture profile will usually help more than changing the breakout size."
+                    .to_string(),
+            );
+        }
+        if sample.video_loss_pct >= 2.0 || sample.dropped_frames > 0 {
+            items.push(
+                "Video packets are arriving with gaps or server-side drops. Try 900p or 720p capture first, then watch whether dropped frames and video-loss fall."
+                    .to_string(),
+            );
+        }
+        if sample.left_present_fps + 1.0 < sample.left_receive_fps
+            || sample.right_present_fps + 1.0 < sample.right_receive_fps
+        {
+            items.push(
+                "The client is receiving more frames than it is presenting. That points at local decode/render pressure, so prefer lighter breakout sizes or hardware decode."
+                    .to_string(),
+            );
+        }
+        if sample.queue_depth > 8 {
+            items.push(
+                "The preview queue is backing up. When queue depth climbs, expect laggy mouse feel and delayed visual response even if raw fps still looks okay."
+                    .to_string(),
+            );
+        }
     }
     let heavy_capture = state.capture_sizes.iter().any(|preset| {
         matches!(
@@ -305,9 +347,16 @@ mod tests {
     fn sample(n: u64) -> PerformanceSample {
         PerformanceSample {
             rtt_ms: 20.0 + n as f32,
+            jitter_ms: 3.0 + n as f32,
             input_latency_ms: 10.0 + n as f32,
-            left_fps: 30.0,
-            right_fps: 30.0,
+            probe_loss_pct: n as f32,
+            video_loss_pct: (n as f32) * 0.5,
+            left_receive_fps: 30.0,
+            left_present_fps: 29.0,
+            left_server_fps: 30.0,
+            right_receive_fps: 30.0,
+            right_present_fps: 28.0,
+            right_server_fps: 30.0,
             dropped_frames: n,
             queue_depth: n as u32,
         }

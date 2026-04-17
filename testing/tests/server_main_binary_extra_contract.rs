@@ -394,6 +394,7 @@ mod server_main_binary_extra {
                 id: 2,
                 pts: 1,
                 data: vec![0, 1, 2, 3],
+                ..Default::default()
             })
             .await
             .expect("send camera packet");
@@ -478,6 +479,7 @@ mod server_main_binary_extra {
                 id: 2,
                 pts: 42,
                 data: vec![9, 8, 7],
+                ..Default::default()
             };
             let mut guarded = GuardedVideoStream {
                 inner: stream::iter(vec![Ok(packet.clone())]),

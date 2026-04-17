@@ -13,11 +13,13 @@ use gtk::{gdk, glib};
 #[cfg(not(coverage))]
 use lesavka_common::lesavka::{MonitorRequest, VideoPacket, relay_client::RelayClient};
 #[cfg(not(coverage))]
+use std::collections::VecDeque;
+#[cfg(not(coverage))]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(not(coverage))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(coverage))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(not(coverage))]
 use tonic::{Request, transport::Channel};
 #[cfg(not(coverage))]
@@ -33,6 +35,8 @@ const DEFAULT_EYE_SOURCE_WIDTH: i32 = 1920;
 const DEFAULT_EYE_SOURCE_HEIGHT: i32 = 1080;
 #[cfg(not(coverage))]
 const PREVIEW_IDLE_STATUS: &str = "Connect relay to preview.";
+#[cfg(not(coverage))]
+const TELEMETRY_WINDOW: Duration = Duration::from_secs(5);
 
 #[cfg(not(coverage))]
 pub struct LauncherPreview {
@@ -55,6 +59,18 @@ pub struct PreviewBinding {
 pub enum PreviewSurface {
     Inline,
     Window,
+}
+
+#[cfg(not(coverage))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PreviewMetricsSnapshot {
+    pub receive_fps: f32,
+    pub present_fps: f32,
+    pub server_fps: f32,
+    pub jitter_ms: f32,
+    pub packet_loss_pct: f32,
+    pub dropped_frames: u64,
+    pub queue_depth: u32,
 }
 
 #[cfg(not(coverage))]
@@ -194,6 +210,27 @@ impl LauncherPreview {
         }
     }
 
+    pub fn snapshot_metrics(
+        &self,
+        monitor_id: usize,
+        surface: PreviewSurface,
+    ) -> Option<PreviewMetricsSnapshot> {
+        match surface {
+            PreviewSurface::Inline => self
+                .inline_feeds
+                .lock()
+                .ok()
+                .and_then(|feeds| feeds.get(monitor_id).cloned())
+                .map(|feed| feed.snapshot_metrics()),
+            PreviewSurface::Window => self
+                .window_feeds
+                .lock()
+                .ok()
+                .and_then(|feeds| feeds.get(monitor_id).cloned())
+                .map(|feed| feed.snapshot_metrics()),
+        }
+    }
+
     pub fn set_capture_profile(
         &self,
         monitor_id: usize,
@@ -329,6 +366,7 @@ struct SharedPreviewState {
     clear_picture: bool,
     last_logged_error: Option<String>,
     last_logged_status: Option<String>,
+    telemetry: PreviewTelemetry,
 }
 
 #[cfg(not(coverage))]
@@ -341,6 +379,7 @@ impl SharedPreviewState {
             clear_picture: true,
             last_logged_error: None,
             last_logged_status: None,
+            telemetry: PreviewTelemetry::default(),
         }
     }
 
@@ -361,6 +400,7 @@ impl SharedPreviewState {
     }
 
     fn push_frame(&mut self, frame: PreviewFrame) {
+        self.telemetry.record_presented_frame();
         self.latest = Some(frame);
         self.clear_picture = false;
         self.last_logged_error = None;
@@ -368,6 +408,113 @@ impl SharedPreviewState {
             self.status = "Live".to_string();
             self.generation = self.generation.saturating_add(1);
         }
+    }
+}
+
+#[cfg(not(coverage))]
+#[derive(Debug, Default)]
+struct PreviewTelemetry {
+    packet_times: VecDeque<Instant>,
+    frame_times: VecDeque<Instant>,
+    packet_intervals_ms: VecDeque<(Instant, f32)>,
+    packet_losses: VecDeque<(Instant, u64)>,
+    dropped_deltas: VecDeque<(Instant, u64)>,
+    last_packet_at: Option<Instant>,
+    last_seq: Option<u64>,
+    last_dropped_total: Option<u64>,
+    latest_server_fps: u32,
+    latest_queue_depth: u32,
+}
+
+#[cfg(not(coverage))]
+impl PreviewTelemetry {
+    fn record_packet(&mut self, seq: u64, server_fps: u32, dropped_total: u64, queue_depth: u32) {
+        self.record_packet_at(Instant::now(), seq, server_fps, dropped_total, queue_depth);
+    }
+
+    fn record_packet_at(
+        &mut self,
+        now: Instant,
+        seq: u64,
+        server_fps: u32,
+        dropped_total: u64,
+        queue_depth: u32,
+    ) {
+        self.trim(now);
+        self.packet_times.push_back(now);
+        if let Some(previous) = self.last_packet_at.replace(now) {
+            self.packet_intervals_ms.push_back((
+                now,
+                now.saturating_duration_since(previous).as_secs_f32() * 1000.0,
+            ));
+        }
+        if seq > 0 {
+            if let Some(previous_seq) = self.last_seq
+                && seq > previous_seq + 1
+            {
+                self.packet_losses
+                    .push_back((now, seq.saturating_sub(previous_seq + 1)));
+            }
+            self.last_seq = Some(seq);
+        }
+        if let Some(previous_dropped) = self.last_dropped_total
+            && dropped_total > previous_dropped
+        {
+            self.dropped_deltas
+                .push_back((now, dropped_total.saturating_sub(previous_dropped)));
+        }
+        self.last_dropped_total = Some(dropped_total);
+        self.latest_server_fps = server_fps.max(1);
+        self.latest_queue_depth = queue_depth;
+        self.trim(now);
+    }
+
+    fn record_presented_frame(&mut self) {
+        self.record_presented_frame_at(Instant::now());
+    }
+
+    fn record_presented_frame_at(&mut self, now: Instant) {
+        self.trim(now);
+        self.frame_times.push_back(now);
+    }
+
+    fn snapshot(&mut self) -> PreviewMetricsSnapshot {
+        self.snapshot_at(Instant::now())
+    }
+
+    fn snapshot_at(&mut self, now: Instant) -> PreviewMetricsSnapshot {
+        self.trim(now);
+        let receive_fps = events_per_second(&self.packet_times, now);
+        let present_fps = events_per_second(&self.frame_times, now);
+        let delivered = self.packet_times.len() as u64;
+        let packet_losses: u64 = self.packet_losses.iter().map(|(_, loss)| *loss).sum();
+        let packet_loss_pct = if delivered + packet_losses == 0 {
+            0.0
+        } else {
+            packet_losses as f32 * 100.0 / (delivered + packet_losses) as f32
+        };
+        let dropped_frames: u64 = self
+            .dropped_deltas
+            .iter()
+            .map(|(_, dropped)| *dropped)
+            .sum();
+        PreviewMetricsSnapshot {
+            receive_fps,
+            present_fps,
+            server_fps: self.latest_server_fps as f32,
+            jitter_ms: compute_jitter_ms(&self.packet_intervals_ms),
+            packet_loss_pct,
+            dropped_frames,
+            queue_depth: self.latest_queue_depth,
+        }
+    }
+
+    fn trim(&mut self, now: Instant) {
+        trim_instant_queue(&mut self.packet_times, now);
+        trim_instant_queue(&mut self.frame_times, now);
+        trim_value_queue(&mut self.packet_intervals_ms, now);
+        trim_value_queue(&mut self.packet_losses, now);
+        trim_value_queue(&mut self.dropped_deltas, now);
     }
 }
 
@@ -497,6 +644,13 @@ impl PreviewFeed {
             alive,
             active_bindings,
         }
+    }
+
+    fn snapshot_metrics(&self) -> PreviewMetricsSnapshot {
+        self.shared
+            .lock()
+            .map(|mut shared| shared.telemetry.snapshot())
+            .unwrap_or_default()
     }
 }
 
@@ -674,7 +828,10 @@ fn run_preview_feed(
                         )
                         .await
                         {
-                            Ok(Ok(Some(pkt))) => push_preview_packet(&appsrc, pkt),
+                            Ok(Ok(Some(pkt))) => {
+                                record_preview_packet(&shared, &pkt);
+                                push_preview_packet(&appsrc, pkt);
+                            }
                             Ok(Ok(None)) => {
                                 set_shared_status(
                                     &shared,
@@ -965,6 +1122,18 @@ fn push_preview_packet(appsrc: &gst_app::AppSrc, pkt: VideoPacket) {
 }
 
 #[cfg(not(coverage))]
+fn record_preview_packet(shared: &Arc<Mutex<SharedPreviewState>>, pkt: &VideoPacket) {
+    if let Ok(mut slot) = shared.lock() {
+        slot.telemetry.record_packet(
+            pkt.seq,
+            pkt.effective_fps,
+            pkt.dropped_total,
+            pkt.queue_depth,
+        );
+    }
+}
+
+#[cfg(not(coverage))]
 fn sample_to_frame(sample: &gst::Sample) -> Option<PreviewFrame> {
     let caps = sample.caps()?;
     let structure = caps.structure(0)?;
@@ -999,12 +1168,60 @@ fn preview_dimension(var: &str, default: i32) -> i32 {
         .unwrap_or(default)
 }
 
+#[cfg(not(coverage))]
+fn events_per_second(events: &VecDeque<Instant>, now: Instant) -> f32 {
+    let Some(oldest) = events.front().copied() else {
+        return 0.0;
+    };
+    let span = now
+        .saturating_duration_since(oldest)
+        .as_secs_f32()
+        .clamp(0.25, TELEMETRY_WINDOW.as_secs_f32());
+    events.len() as f32 / span
+}
+
+#[cfg(not(coverage))]
+fn trim_instant_queue(queue: &mut VecDeque<Instant>, now: Instant) {
+    while let Some(oldest) = queue.front().copied() {
+        if now.saturating_duration_since(oldest) > TELEMETRY_WINDOW {
+            let _ = queue.pop_front();
+        } else {
+            break;
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+fn trim_value_queue<T>(queue: &mut VecDeque<(Instant, T)>, now: Instant) {
+    while let Some((oldest, _)) = queue.front() {
+        if now.saturating_duration_since(*oldest) > TELEMETRY_WINDOW {
+            let _ = queue.pop_front();
+        } else {
+            break;
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+fn compute_jitter_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
+    if samples.len() < 2 {
+        return 0.0;
+    }
+    let mean = samples.iter().map(|(_, value)| *value).sum::<f32>() / samples.len() as f32;
+    samples
+        .iter()
+        .map(|(_, value)| (value - mean).abs())
+        .sum::<f32>()
+        / samples.len() as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         DEFAULT_EYE_SOURCE_HEIGHT, DEFAULT_EYE_SOURCE_WIDTH, PREVIEW_HEIGHT, PREVIEW_WIDTH,
-        PreviewSurface,
+        PreviewSurface, PreviewTelemetry,
     };
+    use std::time::{Duration, Instant};
 
     #[test]
     fn inline_preview_profile_uses_existing_defaults() {
@@ -1026,5 +1243,26 @@ mod tests {
         assert_eq!(profile.requested_height, DEFAULT_EYE_SOURCE_HEIGHT);
         assert_eq!(profile.requested_fps, 30);
         assert_eq!(profile.max_bitrate_kbit, 12_000);
+    }
+
+    #[test]
+    fn preview_telemetry_reports_fps_jitter_loss_and_drop_metrics() {
+        let mut telemetry = PreviewTelemetry::default();
+        let start = Instant::now();
+        telemetry.record_packet_at(start, 1, 30, 0, 1);
+        telemetry.record_presented_frame_at(start + Duration::from_millis(5));
+        telemetry.record_packet_at(start + Duration::from_millis(33), 2, 30, 0, 1);
+        telemetry.record_presented_frame_at(start + Duration::from_millis(37));
+        telemetry.record_packet_at(start + Duration::from_millis(80), 4, 27, 2, 3);
+        telemetry.record_presented_frame_at(start + Duration::from_millis(90));
+
+        let snapshot = telemetry.snapshot_at(start + Duration::from_millis(120));
+        assert!(snapshot.receive_fps >= 12.0);
+        assert!(snapshot.present_fps >= 12.0);
+        assert_eq!(snapshot.server_fps, 27.0);
+        assert!(snapshot.jitter_ms > 0.0);
+        assert!(snapshot.packet_loss_pct > 0.0);
+        assert_eq!(snapshot.dropped_frames, 2);
+        assert_eq!(snapshot.queue_depth, 3);
     }
 }
