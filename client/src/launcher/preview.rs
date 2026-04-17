@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 #[cfg(not(coverage))]
 use gstreamer as gst;
 #[cfg(not(coverage))]
-use gstreamer::prelude::{Cast, ElementExt, GstBinExt};
+use gstreamer::prelude::{Cast, ElementExt, GstBinExt, GstObjectExt};
 #[cfg(not(coverage))]
 use gstreamer_app as gst_app;
 #[cfg(not(coverage))]
@@ -62,15 +62,19 @@ pub enum PreviewSurface {
 }
 
 #[cfg(not(coverage))]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreviewMetricsSnapshot {
     pub receive_fps: f32,
     pub present_fps: f32,
     pub server_fps: f32,
-    pub jitter_ms: f32,
+    pub stream_spread_ms: f32,
     pub packet_loss_pct: f32,
     pub dropped_frames: u64,
     pub queue_depth: u32,
+    pub queue_depth_peak: u32,
+    pub packet_gap_peak_ms: f32,
+    pub present_gap_peak_ms: f32,
+    pub decoder_label: String,
 }
 
 #[cfg(not(coverage))]
@@ -430,13 +434,17 @@ struct PreviewTelemetry {
     packet_times: VecDeque<Instant>,
     frame_times: VecDeque<Instant>,
     packet_intervals_ms: VecDeque<(Instant, f32)>,
+    frame_intervals_ms: VecDeque<(Instant, f32)>,
     packet_losses: VecDeque<(Instant, u64)>,
     dropped_deltas: VecDeque<(Instant, u64)>,
+    queue_depth_samples: VecDeque<(Instant, u32)>,
     last_packet_at: Option<Instant>,
+    last_frame_at: Option<Instant>,
     last_seq: Option<u64>,
     last_dropped_total: Option<u64>,
     latest_server_fps: u32,
     latest_queue_depth: u32,
+    decoder_label: String,
 }
 
 #[cfg(not(coverage))]
@@ -479,6 +487,7 @@ impl PreviewTelemetry {
         self.last_dropped_total = Some(dropped_total);
         self.latest_server_fps = server_fps.max(1);
         self.latest_queue_depth = queue_depth;
+        self.queue_depth_samples.push_back((now, queue_depth));
         self.trim(now);
     }
 
@@ -488,7 +497,19 @@ impl PreviewTelemetry {
 
     fn record_presented_frame_at(&mut self, now: Instant) {
         self.trim(now);
+        if let Some(previous) = self.last_frame_at.replace(now) {
+            self.frame_intervals_ms.push_back((
+                now,
+                now.saturating_duration_since(previous).as_secs_f32() * 1000.0,
+            ));
+        }
         self.frame_times.push_back(now);
+    }
+
+    fn note_decoder(&mut self, decoder_label: &str) {
+        if !decoder_label.is_empty() {
+            self.decoder_label = decoder_label.to_string();
+        }
     }
 
     fn snapshot(&mut self) -> PreviewMetricsSnapshot {
@@ -511,14 +532,24 @@ impl PreviewTelemetry {
             .iter()
             .map(|(_, dropped)| *dropped)
             .sum();
+        let queue_depth_peak = self
+            .queue_depth_samples
+            .iter()
+            .map(|(_, depth)| *depth)
+            .max()
+            .unwrap_or(self.latest_queue_depth);
         PreviewMetricsSnapshot {
             receive_fps,
             present_fps,
             server_fps: self.latest_server_fps as f32,
-            jitter_ms: compute_jitter_ms(&self.packet_intervals_ms),
+            stream_spread_ms: compute_jitter_ms(&self.packet_intervals_ms),
             packet_loss_pct,
             dropped_frames,
             queue_depth: self.latest_queue_depth,
+            queue_depth_peak,
+            packet_gap_peak_ms: compute_peak_gap_ms(&self.packet_intervals_ms),
+            present_gap_peak_ms: compute_peak_gap_ms(&self.frame_intervals_ms),
+            decoder_label: self.decoder_label.clone(),
         }
     }
 
@@ -526,8 +557,10 @@ impl PreviewTelemetry {
         trim_instant_queue(&mut self.packet_times, now);
         trim_instant_queue(&mut self.frame_times, now);
         trim_value_queue(&mut self.packet_intervals_ms, now);
+        trim_value_queue(&mut self.frame_intervals_ms, now);
         trim_value_queue(&mut self.packet_losses, now);
         trim_value_queue(&mut self.dropped_deltas, now);
+        trim_value_queue(&mut self.queue_depth_samples, now);
     }
 }
 
@@ -687,6 +720,16 @@ fn run_preview_feed(
     log_sink: Arc<Mutex<Option<std::sync::mpsc::Sender<String>>>>,
 ) -> Result<()> {
     let (pipeline, appsrc, appsink) = build_preview_pipeline(profile)?;
+    {
+        let shared = Arc::clone(&shared);
+        pipeline.connect_deep_element_added(move |_, _, element| {
+            if let Some(decoder_label) = preview_decoder_label(element)
+                && let Ok(mut slot) = shared.lock()
+            {
+                slot.telemetry.note_decoder(&decoder_label);
+            }
+        });
+    }
     pipeline
         .set_state(gst::State::Playing)
         .context("starting launcher preview pipeline")?;
@@ -1087,7 +1130,7 @@ fn build_preview_pipeline(
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-         h264parse disable-passthrough=true ! decodebin ! videoconvert ! videoscale ! \
+         h264parse disable-passthrough=true ! decodebin name=decoder ! videoconvert ! videoscale ! \
          video/x-raw,format=RGBA,width={},height={},pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
         profile.display_width, profile.display_height
@@ -1165,6 +1208,16 @@ fn sample_to_frame(sample: &gst::Sample) -> Option<PreviewFrame> {
 }
 
 #[cfg(not(coverage))]
+fn preview_decoder_label(element: &gst::Element) -> Option<String> {
+    let factory = element.factory()?;
+    let klass = factory.klass().to_ascii_lowercase();
+    if !klass.contains("decoder") || !klass.contains("video") {
+        return None;
+    }
+    Some(factory.name().to_string())
+}
+
+#[cfg(not(coverage))]
 fn preview_bitrate(var: &str, default: u32) -> u32 {
     std::env::var(var)
         .ok()
@@ -1228,6 +1281,11 @@ fn compute_jitter_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
         / samples.len() as f32
 }
 
+#[cfg(not(coverage))]
+fn compute_peak_gap_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
+    samples.iter().map(|(_, value)| *value).fold(0.0, f32::max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1262,6 +1320,7 @@ mod tests {
     fn preview_telemetry_reports_fps_jitter_loss_and_drop_metrics() {
         let mut telemetry = PreviewTelemetry::default();
         let start = Instant::now();
+        telemetry.note_decoder("nvh264dec");
         telemetry.record_packet_at(start, 1, 30, 0, 1);
         telemetry.record_presented_frame_at(start + Duration::from_millis(5));
         telemetry.record_packet_at(start + Duration::from_millis(33), 2, 30, 0, 1);
@@ -1273,9 +1332,13 @@ mod tests {
         assert!(snapshot.receive_fps >= 12.0);
         assert!(snapshot.present_fps >= 12.0);
         assert_eq!(snapshot.server_fps, 27.0);
-        assert!(snapshot.jitter_ms > 0.0);
+        assert!(snapshot.stream_spread_ms > 0.0);
         assert!(snapshot.packet_loss_pct > 0.0);
         assert_eq!(snapshot.dropped_frames, 2);
         assert_eq!(snapshot.queue_depth, 3);
+        assert_eq!(snapshot.queue_depth_peak, 3);
+        assert!(snapshot.packet_gap_peak_ms >= 47.0);
+        assert!(snapshot.present_gap_peak_ms >= 53.0);
+        assert_eq!(snapshot.decoder_label, "nvh264dec");
     }
 }

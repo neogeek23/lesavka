@@ -14,9 +14,21 @@ pub struct PerformanceSample {
     pub left_receive_fps: f32,
     pub left_present_fps: f32,
     pub left_server_fps: f32,
+    pub left_stream_spread_ms: f32,
+    pub left_packet_gap_peak_ms: f32,
+    pub left_present_gap_peak_ms: f32,
+    pub left_queue_depth: u32,
+    pub left_queue_peak: u32,
+    pub left_decoder_label: String,
     pub right_receive_fps: f32,
     pub right_present_fps: f32,
     pub right_server_fps: f32,
+    pub right_stream_spread_ms: f32,
+    pub right_packet_gap_peak_ms: f32,
+    pub right_present_gap_peak_ms: f32,
+    pub right_queue_depth: u32,
+    pub right_queue_peak: u32,
+    pub right_decoder_label: String,
     pub dropped_frames: u64,
     pub queue_depth: u32,
 }
@@ -75,10 +87,22 @@ pub struct SnapshotReport {
     pub left_capture_profile: String,
     pub left_capture_transport: String,
     pub left_breakout_profile: String,
+    pub left_decoder_label: String,
+    pub left_stream_spread_ms: f32,
+    pub left_packet_gap_peak_ms: f32,
+    pub left_present_gap_peak_ms: f32,
+    pub left_queue_depth: u32,
+    pub left_queue_peak: u32,
     pub right_surface: String,
     pub right_capture_profile: String,
     pub right_capture_transport: String,
     pub right_breakout_profile: String,
+    pub right_decoder_label: String,
+    pub right_stream_spread_ms: f32,
+    pub right_packet_gap_peak_ms: f32,
+    pub right_present_gap_peak_ms: f32,
+    pub right_queue_depth: u32,
+    pub right_queue_peak: u32,
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
@@ -97,6 +121,7 @@ impl SnapshotReport {
         let right_capture = state.capture_size_choice(1);
         let left_breakout = state.breakout_size_choice(0);
         let right_breakout = state.breakout_size_choice(1);
+        let latest = log.latest();
         Self {
             client_version: crate::VERSION.to_string(),
             server_version: state.server_version.clone(),
@@ -134,6 +159,26 @@ impl SnapshotReport {
                 left_breakout.width,
                 left_breakout.height
             ),
+            left_decoder_label: latest
+                .map(|sample| {
+                    if sample.left_decoder_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.left_decoder_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
+            left_stream_spread_ms: latest
+                .map(|sample| sample.left_stream_spread_ms)
+                .unwrap_or(0.0),
+            left_packet_gap_peak_ms: latest
+                .map(|sample| sample.left_packet_gap_peak_ms)
+                .unwrap_or(0.0),
+            left_present_gap_peak_ms: latest
+                .map(|sample| sample.left_present_gap_peak_ms)
+                .unwrap_or(0.0),
+            left_queue_depth: latest.map(|sample| sample.left_queue_depth).unwrap_or(0),
+            left_queue_peak: latest.map(|sample| sample.left_queue_peak).unwrap_or(0),
             right_surface: state.display_surface(1).label().to_string(),
             right_capture_profile: format!(
                 "{} | {}x{} | {} fps | {} kbit",
@@ -150,6 +195,26 @@ impl SnapshotReport {
                 right_breakout.width,
                 right_breakout.height
             ),
+            right_decoder_label: latest
+                .map(|sample| {
+                    if sample.right_decoder_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.right_decoder_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
+            right_stream_spread_ms: latest
+                .map(|sample| sample.right_stream_spread_ms)
+                .unwrap_or(0.0),
+            right_packet_gap_peak_ms: latest
+                .map(|sample| sample.right_packet_gap_peak_ms)
+                .unwrap_or(0.0),
+            right_present_gap_peak_ms: latest
+                .map(|sample| sample.right_present_gap_peak_ms)
+                .unwrap_or(0.0),
+            right_queue_depth: latest.map(|sample| sample.right_queue_depth).unwrap_or(0),
+            right_queue_peak: latest.map(|sample| sample.right_queue_peak).unwrap_or(0),
             selected_camera: state.devices.camera.clone(),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
@@ -191,11 +256,31 @@ impl SnapshotReport {
         let _ = writeln!(text, "  capture: {}", self.left_capture_profile);
         let _ = writeln!(text, "  transport: {}", self.left_capture_transport);
         let _ = writeln!(text, "  breakout: {}", self.left_breakout_profile);
+        let _ = writeln!(
+            text,
+            "  live: decoder={} spread={:.1}ms gaps={:.0}/{:.0}ms queue={}/{}",
+            self.left_decoder_label,
+            self.left_stream_spread_ms,
+            self.left_packet_gap_peak_ms,
+            self.left_present_gap_peak_ms,
+            self.left_queue_depth,
+            self.left_queue_peak
+        );
         let _ = writeln!(text, "right eye");
         let _ = writeln!(text, "  surface: {}", self.right_surface);
         let _ = writeln!(text, "  capture: {}", self.right_capture_profile);
         let _ = writeln!(text, "  transport: {}", self.right_capture_transport);
         let _ = writeln!(text, "  breakout: {}", self.right_breakout_profile);
+        let _ = writeln!(
+            text,
+            "  live: decoder={} spread={:.1}ms gaps={:.0}/{:.0}ms queue={}/{}",
+            self.right_decoder_label,
+            self.right_stream_spread_ms,
+            self.right_packet_gap_peak_ms,
+            self.right_present_gap_peak_ms,
+            self.right_queue_depth,
+            self.right_queue_peak
+        );
         let _ = writeln!(text);
         let _ = writeln!(text, "device staging");
         let _ = writeln!(
@@ -237,7 +322,7 @@ impl SnapshotReport {
             for sample in &self.recent_samples {
                 let _ = writeln!(
                     text,
-                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}",
+                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}/{} peaks=l{:.0}/{:.0}ms r{:.0}/{:.0}ms",
                     sample.rtt_ms,
                     sample.probe_spread_ms,
                     sample.input_latency_ms,
@@ -250,7 +335,12 @@ impl SnapshotReport {
                     sample.right_present_fps,
                     sample.right_server_fps,
                     sample.dropped_frames,
-                    sample.queue_depth
+                    sample.queue_depth,
+                    sample.left_queue_peak.max(sample.right_queue_peak),
+                    sample.left_packet_gap_peak_ms,
+                    sample.left_present_gap_peak_ms,
+                    sample.right_packet_gap_peak_ms,
+                    sample.right_present_gap_peak_ms
                 );
             }
         }
@@ -312,9 +402,23 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
                     .to_string(),
             );
         }
+        if (sample.left_present_gap_peak_ms - sample.left_packet_gap_peak_ms) > 40.0
+            || (sample.right_present_gap_peak_ms - sample.right_packet_gap_peak_ms) > 40.0
+        {
+            items.push(
+                "Present-gap spikes are materially larger than packet-gap spikes. That usually means the client decode/render path is stalling after packets arrive."
+                    .to_string(),
+            );
+        }
         if sample.queue_depth > 8 {
             items.push(
                 "The preview queue is backing up. When queue depth climbs, expect laggy mouse feel and delayed visual response even if raw fps still looks okay."
+                    .to_string(),
+            );
+        }
+        if sample.left_queue_peak >= 4 || sample.right_queue_peak >= 4 {
+            items.push(
+                "Queue depth is spiking even if the latest sample looks calm. That points at bursty backpressure rather than steady-state overload."
                     .to_string(),
             );
         }
@@ -354,6 +458,27 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
                 .to_string(),
         );
     }
+    if let Some(sample) = log.latest()
+        && sample.video_loss_pct < 0.5
+        && sample.dropped_frames == 0
+        && (sample.left_packet_gap_peak_ms >= 140.0 || sample.right_packet_gap_peak_ms >= 140.0)
+    {
+        items.push(
+            "Packet-gap spikes are high without packet loss. That means the stream is arriving in bursts, which usually points at source cadence, encoder stalls, or local decoder starvation more than raw WAN loss."
+                .to_string(),
+        );
+    }
+    if let Some(sample) = log.latest()
+        && ((sample.left_decoder_label.contains("avdec")
+            && sample.left_present_fps + 1.0 < sample.left_receive_fps)
+            || (sample.right_decoder_label.contains("avdec")
+                && sample.right_present_fps + 1.0 < sample.right_receive_fps))
+    {
+        items.push(
+            "At least one eye is falling back to `avdec_*` while presentation lags behind receive. A hardware decode path would likely help more than extra bitrate."
+                .to_string(),
+        );
+    }
     if state.breakout_count() == 2 {
         items.push(
             "Both eye feeds are broken out right now. If the client starts struggling, compare in-launcher preview smoothness against full-window decode."
@@ -381,9 +506,21 @@ mod tests {
             left_receive_fps: 30.0,
             left_present_fps: 29.0,
             left_server_fps: 30.0,
+            left_stream_spread_ms: 4.0,
+            left_packet_gap_peak_ms: 55.0,
+            left_present_gap_peak_ms: 60.0,
+            left_queue_depth: n as u32,
+            left_queue_peak: n as u32,
+            left_decoder_label: "decodebin".to_string(),
             right_receive_fps: 30.0,
             right_present_fps: 28.0,
             right_server_fps: 30.0,
+            right_stream_spread_ms: 5.0,
+            right_packet_gap_peak_ms: 65.0,
+            right_present_gap_peak_ms: 75.0,
+            right_queue_depth: n as u32,
+            right_queue_peak: n as u32,
+            right_decoder_label: "decodebin".to_string(),
             dropped_frames: n,
             queue_depth: n as u32,
         }
@@ -443,6 +580,7 @@ mod tests {
         assert!(report.client_version.starts_with("0."));
         assert!(report.left_capture_profile.contains("fps"));
         assert_eq!(report.left_capture_transport, "source pass-through");
+        assert_eq!(report.left_decoder_label, "decodebin");
     }
 
     #[test]
@@ -470,6 +608,7 @@ mod tests {
         assert!(text.contains("client: v"));
         assert!(text.contains("left eye"));
         assert!(text.contains("transport:"));
+        assert!(text.contains("live: decoder="));
         assert!(text.contains("recommendations"));
     }
 
