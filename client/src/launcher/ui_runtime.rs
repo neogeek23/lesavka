@@ -982,6 +982,59 @@ pub fn stop_child_process(child_proc: &Rc<RefCell<Option<RelayChild>>>) {
     }
 }
 
+pub fn shutdown_launcher_runtime(
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
+    tests: &Rc<RefCell<DeviceTestController>>,
+    preview: Option<&LauncherPreview>,
+    widgets: &LauncherWidgets,
+    popouts: &Rc<RefCell<[Option<PopoutWindowHandle>; 2]>>,
+    diagnostics_popout: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    log_popout: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+) {
+    stop_child_process(child_proc);
+    tests.borrow_mut().stop_all();
+
+    if let Some(preview) = preview {
+        preview.set_session_active(false);
+        preview.shutdown_all();
+    }
+
+    for pane in &widgets.display_panes {
+        if let Some(binding) = pane.preview_binding.borrow_mut().take() {
+            binding.close();
+        }
+        pane.picture.set_paintable(Option::<&gdk::Paintable>::None);
+        pane.stream_status.set_text("");
+    }
+
+    let mut detached_popouts = Vec::new();
+    {
+        let mut slots = popouts.borrow_mut();
+        for slot in slots.iter_mut() {
+            if let Some(handle) = slot.take() {
+                detached_popouts.push(handle);
+            }
+        }
+    }
+    for handle in detached_popouts {
+        handle.binding.close();
+        handle
+            .picture
+            .set_paintable(Option::<&gdk::Paintable>::None);
+        handle.window.set_child(Option::<&gtk::Widget>::None);
+        handle.window.hide();
+    }
+
+    if let Some(window) = diagnostics_popout.borrow_mut().take() {
+        window.set_child(Option::<&gtk::Widget>::None);
+        window.hide();
+    }
+    if let Some(window) = log_popout.borrow_mut().take() {
+        window.set_child(Option::<&gtk::Widget>::None);
+        window.hide();
+    }
+}
+
 pub fn reap_exited_child(child_proc: &Rc<RefCell<Option<RelayChild>>>) -> bool {
     let mut slot = child_proc.borrow_mut();
     match slot.as_mut() {
@@ -1222,5 +1275,85 @@ mod tests {
 
         assert!(popouts.borrow().iter().all(|handle| handle.is_none()));
         assert_eq!(state.borrow().display_surface(0), DisplaySurface::Preview);
+    }
+
+    #[test]
+    fn shutdown_launcher_runtime_closes_preview_bindings_and_popouts() {
+        if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+            return;
+        }
+
+        let app = gtk::Application::builder()
+            .application_id("dev.lesavka.test-shutdown")
+            .build();
+        let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+        let state = Rc::new(RefCell::new(LauncherState::new()));
+        let state_snapshot = state.borrow().clone();
+        let view = build_launcher_view(
+            &app,
+            "http://127.0.0.1:50051",
+            &DeviceCatalog::default(),
+            &state_snapshot,
+        );
+        let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
+        let tests = Rc::new(RefCell::new(DeviceTestController::new()));
+
+        let left_binding = PreviewBinding::test_stub();
+        let right_binding = PreviewBinding::test_stub();
+        *view.widgets.display_panes[0].preview_binding.borrow_mut() = Some(left_binding.clone());
+        *view.widgets.display_panes[1].preview_binding.borrow_mut() = Some(right_binding.clone());
+
+        {
+            let mut popouts = view.popouts.borrow_mut();
+            popouts[0] = Some(PopoutWindowHandle {
+                window: gtk::ApplicationWindow::builder()
+                    .application(&app)
+                    .title("Left")
+                    .build(),
+                picture: gtk::Picture::new(),
+                status_label: gtk::Label::new(None),
+                binding: PreviewBinding::test_stub(),
+            });
+        }
+
+        *view.diagnostics_popout.borrow_mut() = Some(
+            gtk::ApplicationWindow::builder()
+                .application(&app)
+                .title("Diagnostics")
+                .build(),
+        );
+        *view.log_popout.borrow_mut() = Some(
+            gtk::ApplicationWindow::builder()
+                .application(&app)
+                .title("Log")
+                .build(),
+        );
+
+        shutdown_launcher_runtime(
+            &child_proc,
+            &tests,
+            None,
+            &view.widgets,
+            &view.popouts,
+            &view.diagnostics_popout,
+            &view.log_popout,
+        );
+
+        assert!(view.popouts.borrow().iter().all(|handle| handle.is_none()));
+        assert!(
+            view.widgets.display_panes[0]
+                .preview_binding
+                .borrow()
+                .is_none()
+        );
+        assert!(
+            view.widgets.display_panes[1]
+                .preview_binding
+                .borrow()
+                .is_none()
+        );
+        assert!(view.diagnostics_popout.borrow().is_none());
+        assert!(view.log_popout.borrow().is_none());
     }
 }

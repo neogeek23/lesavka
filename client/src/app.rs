@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{
@@ -37,6 +37,7 @@ pub struct LesavkaClientApp {
     kbd_tx: broadcast::Sender<KeyboardReport>,
     mou_tx: broadcast::Sender<MouseReport>,
     paste_rx: Option<mpsc::UnboundedReceiver<String>>,
+    remote_capture_enabled: Arc<AtomicBool>,
 }
 
 impl LesavkaClientApp {
@@ -54,16 +55,18 @@ impl LesavkaClientApp {
         let (mou_tx, _) = broadcast::channel(4096);
         let (paste_tx, paste_rx) = mpsc::unbounded_channel();
 
-        let agg = if headless {
-            None
+        let (agg, remote_capture_enabled) = if headless {
+            (None, Arc::new(AtomicBool::new(false)))
         } else {
-            Some(InputAggregator::new_with_capture_mode(
+            let aggregator = InputAggregator::new_with_capture_mode(
                 dev_mode,
                 kbd_tx.clone(),
                 mou_tx.clone(),
                 Some(paste_tx),
                 capture_remote_boot,
-            ))
+            );
+            let remote_capture_enabled = aggregator.remote_capture_enabled_handle();
+            (Some(aggregator), remote_capture_enabled)
         };
 
         Ok(Self {
@@ -74,6 +77,7 @@ impl LesavkaClientApp {
             kbd_tx,
             mou_tx,
             paste_rx: Some(paste_rx),
+            remote_capture_enabled,
         })
     }
 
@@ -340,9 +344,18 @@ impl LesavkaClientApp {
         loop {
             info!("⌨️🤙 Keyboard dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
+            let capture_enabled = Arc::clone(&self.remote_capture_enabled);
+            let mut remote_capture_was_enabled = capture_enabled.load(Ordering::Relaxed);
 
             let outbound =
-                BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(keyboard_stream_report);
+                BroadcastStream::new(self.kbd_tx.subscribe()).filter_map(move |report| {
+                    let remote_capture_enabled = capture_enabled.load(Ordering::Relaxed);
+                    keyboard_stream_report(
+                        report,
+                        remote_capture_enabled,
+                        &mut remote_capture_was_enabled,
+                    )
+                });
 
             match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(mut resp) => {
@@ -365,9 +378,18 @@ impl LesavkaClientApp {
         loop {
             info!("🖱️🤙 Mouse dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
+            let capture_enabled = Arc::clone(&self.remote_capture_enabled);
+            let mut remote_capture_was_enabled = capture_enabled.load(Ordering::Relaxed);
 
             let outbound =
-                BroadcastStream::new(self.mou_tx.subscribe()).filter_map(mouse_stream_report);
+                BroadcastStream::new(self.mou_tx.subscribe()).filter_map(move |report| {
+                    let remote_capture_enabled = capture_enabled.load(Ordering::Relaxed);
+                    mouse_stream_report(
+                        report,
+                        remote_capture_enabled,
+                        &mut remote_capture_was_enabled,
+                    )
+                });
 
             match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(mut resp) => {
@@ -561,7 +583,15 @@ impl LesavkaClientApp {
 
 pub(crate) fn keyboard_stream_report(
     report: Result<KeyboardReport, BroadcastStreamRecvError>,
+    remote_capture_enabled: bool,
+    remote_capture_was_enabled: &mut bool,
 ) -> Option<KeyboardReport> {
+    if !remote_capture_enabled {
+        let emit_reset = *remote_capture_was_enabled;
+        *remote_capture_was_enabled = false;
+        return emit_reset.then_some(KeyboardReport { data: vec![0; 8] });
+    }
+    *remote_capture_was_enabled = true;
     match report {
         Ok(report) => Some(report),
         Err(BroadcastStreamRecvError::Lagged(skipped)) => {
@@ -576,7 +606,15 @@ pub(crate) fn keyboard_stream_report(
 
 pub(crate) fn mouse_stream_report(
     report: Result<MouseReport, BroadcastStreamRecvError>,
+    remote_capture_enabled: bool,
+    remote_capture_was_enabled: &mut bool,
 ) -> Option<MouseReport> {
+    if !remote_capture_enabled {
+        let emit_reset = *remote_capture_was_enabled;
+        *remote_capture_was_enabled = false;
+        return emit_reset.then_some(MouseReport { data: vec![0; 4] });
+    }
+    *remote_capture_was_enabled = true;
     match report {
         Ok(report) => Some(report),
         Err(BroadcastStreamRecvError::Lagged(skipped)) => {

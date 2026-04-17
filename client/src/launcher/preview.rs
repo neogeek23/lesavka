@@ -187,6 +187,19 @@ impl LauncherPreview {
         }
     }
 
+    pub fn shutdown_all(&self) {
+        if let Ok(feeds) = self.inline_feeds.lock() {
+            for feed in feeds.iter() {
+                feed.shutdown();
+            }
+        }
+        if let Ok(feeds) = self.window_feeds.lock() {
+            for feed in feeds.iter() {
+                feed.shutdown();
+            }
+        }
+    }
+
     pub fn install_on_picture(
         &self,
         monitor_id: usize,

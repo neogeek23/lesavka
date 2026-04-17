@@ -7,6 +7,10 @@ use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
 use std::collections::HashSet;
 #[cfg(not(coverage))]
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Instant;
 use tokio::{
     sync::broadcast::Sender,
@@ -55,6 +59,7 @@ pub struct InputAggregator {
     routing_state_path: Option<PathBuf>,
     #[cfg(not(coverage))]
     published_remote_capture: Option<bool>,
+    remote_capture_enabled: Arc<AtomicBool>,
 }
 
 impl InputAggregator {
@@ -120,7 +125,12 @@ impl InputAggregator {
             routing_state_path,
             #[cfg(not(coverage))]
             published_remote_capture: None,
+            remote_capture_enabled: Arc::new(AtomicBool::new(capture_remote_boot)),
         }
+    }
+
+    pub fn remote_capture_enabled_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.remote_capture_enabled)
     }
 
     #[cfg(coverage)]
@@ -360,6 +370,7 @@ impl InputAggregator {
             }
             if want_kill && !self.pending_kill {
                 warn!("🧙  magic chord - killing 🪄 AVADA KEDAVRA!!! 💥💀⚰️");
+                self.remote_capture_enabled.store(false, Ordering::Relaxed);
                 for k in &mut self.keyboards {
                     k.send_empty_report();
                     k.set_send(false);
@@ -433,6 +444,7 @@ impl InputAggregator {
     }
 
     fn enable_remote_capture(&mut self) {
+        self.remote_capture_enabled.store(true, Ordering::Relaxed);
         for k in &mut self.keyboards {
             k.reset_state();
             k.set_send(true);
@@ -449,6 +461,7 @@ impl InputAggregator {
     }
 
     fn begin_local_release(&mut self) {
+        self.remote_capture_enabled.store(false, Ordering::Relaxed);
         for k in &mut self.keyboards {
             k.send_empty_report();
             k.set_send(false);

@@ -102,6 +102,7 @@ mod input {
 
     pub mod inputs {
         use lesavka_common::lesavka::{KeyboardReport, MouseReport};
+        use std::sync::{Arc, atomic::AtomicBool};
         use tokio::sync::{broadcast::Sender, mpsc::UnboundedSender};
 
         pub struct InputAggregator {
@@ -109,6 +110,7 @@ mod input {
             _mou_tx: Sender<MouseReport>,
             _dev_mode: bool,
             _paste_tx: Option<UnboundedSender<String>>,
+            remote_capture_enabled: Arc<AtomicBool>,
         }
 
         impl InputAggregator {
@@ -123,6 +125,7 @@ mod input {
                     _mou_tx: mou_tx,
                     _dev_mode: dev_mode,
                     _paste_tx: paste_tx,
+                    remote_capture_enabled: Arc::new(AtomicBool::new(true)),
                 }
             }
 
@@ -131,9 +134,13 @@ mod input {
                 kbd_tx: Sender<KeyboardReport>,
                 mou_tx: Sender<MouseReport>,
                 paste_tx: Option<UnboundedSender<String>>,
-                _capture_remote_boot: bool,
+                capture_remote_boot: bool,
             ) -> Self {
-                Self::new(dev_mode, kbd_tx, mou_tx, paste_tx)
+                let aggregator = Self::new(dev_mode, kbd_tx, mou_tx, paste_tx);
+                aggregator
+                    .remote_capture_enabled
+                    .store(capture_remote_boot, std::sync::atomic::Ordering::Relaxed);
+                aggregator
             }
 
             pub fn init(&mut self) -> anyhow::Result<()> {
@@ -144,6 +151,10 @@ mod input {
                 std::future::pending::<()>().await;
                 #[allow(unreachable_code)]
                 Ok(())
+            }
+
+            pub fn remote_capture_enabled_handle(&self) -> Arc<AtomicBool> {
+                Arc::clone(&self.remote_capture_enabled)
             }
         }
     }
@@ -268,27 +279,97 @@ mod tests {
 
     #[test]
     fn keyboard_stream_report_turns_lag_into_a_clean_reset() {
-        let pkt = keyboard_stream_report(Err(BroadcastStreamRecvError::Lagged(3)))
-            .expect("lagged keyboard item should produce reset");
+        let mut remote_capture_was_enabled = true;
+        let pkt = keyboard_stream_report(
+            Err(BroadcastStreamRecvError::Lagged(3)),
+            true,
+            &mut remote_capture_was_enabled,
+        )
+        .expect("lagged keyboard item should produce reset");
         assert_eq!(pkt.data, vec![0; 8]);
 
-        let passthrough = keyboard_stream_report(Ok(KeyboardReport {
-            data: vec![1, 2, 3],
-        }))
+        let passthrough = keyboard_stream_report(
+            Ok(KeyboardReport {
+                data: vec![1, 2, 3],
+            }),
+            true,
+            &mut remote_capture_was_enabled,
+        )
         .expect("ok keyboard item should pass through");
         assert_eq!(passthrough.data, vec![1, 2, 3]);
     }
 
     #[test]
     fn mouse_stream_report_turns_lag_into_a_neutral_packet() {
-        let pkt = mouse_stream_report(Err(BroadcastStreamRecvError::Lagged(5)))
-            .expect("lagged mouse item should produce neutral packet");
+        let mut remote_capture_was_enabled = true;
+        let pkt = mouse_stream_report(
+            Err(BroadcastStreamRecvError::Lagged(5)),
+            true,
+            &mut remote_capture_was_enabled,
+        )
+        .expect("lagged mouse item should produce neutral packet");
         assert_eq!(pkt.data, vec![0; 4]);
 
-        let passthrough = mouse_stream_report(Ok(MouseReport {
-            data: vec![9, 8, 7, 6],
-        }))
+        let passthrough = mouse_stream_report(
+            Ok(MouseReport {
+                data: vec![9, 8, 7, 6],
+            }),
+            true,
+            &mut remote_capture_was_enabled,
+        )
         .expect("ok mouse item should pass through");
         assert_eq!(passthrough.data, vec![9, 8, 7, 6]);
+    }
+
+    #[test]
+    fn keyboard_stream_report_blocks_stale_packets_after_local_handoff() {
+        let mut remote_capture_was_enabled = true;
+        let reset = keyboard_stream_report(
+            Ok(KeyboardReport {
+                data: vec![4, 0, 5, 0, 0, 0, 0, 0],
+            }),
+            false,
+            &mut remote_capture_was_enabled,
+        )
+        .expect("switching local should emit one reset");
+        assert_eq!(reset.data, vec![0; 8]);
+
+        let dropped = keyboard_stream_report(
+            Ok(KeyboardReport {
+                data: vec![1, 2, 3],
+            }),
+            false,
+            &mut remote_capture_was_enabled,
+        );
+        assert!(
+            dropped.is_none(),
+            "stale keyboard packets should be dropped locally"
+        );
+    }
+
+    #[test]
+    fn mouse_stream_report_blocks_stale_packets_after_local_handoff() {
+        let mut remote_capture_was_enabled = true;
+        let reset = mouse_stream_report(
+            Ok(MouseReport {
+                data: vec![9, 8, 7, 6],
+            }),
+            false,
+            &mut remote_capture_was_enabled,
+        )
+        .expect("switching local should emit one neutral mouse packet");
+        assert_eq!(reset.data, vec![0; 4]);
+
+        let dropped = mouse_stream_report(
+            Ok(MouseReport {
+                data: vec![1, 1, 1, 1],
+            }),
+            false,
+            &mut remote_capture_was_enabled,
+        );
+        assert!(
+            dropped.is_none(),
+            "stale mouse packets should be dropped locally"
+        );
     }
 }

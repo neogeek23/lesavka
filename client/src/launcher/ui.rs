@@ -20,8 +20,8 @@ use {
         input_control_path, input_state_path, next_input_routing, open_diagnostics_popout,
         open_popout_window, open_session_log_popout, path_marker, present_popout_windows,
         read_input_routing_state, reap_exited_child, refresh_launcher_ui, refresh_test_buttons,
-        routing_name, selected_combo_value, selected_server_addr, spawn_client_process,
-        stop_child_process, toggle_key_label, update_test_action_result,
+        routing_name, selected_combo_value, selected_server_addr, shutdown_launcher_runtime,
+        spawn_client_process, stop_child_process, toggle_key_label, update_test_action_result,
         write_input_routing_request,
     },
     crate::handshake::{HandshakeProbe, probe},
@@ -519,6 +519,56 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let popouts = Rc::clone(&view.popouts);
             let diagnostics_popout = Rc::clone(&view.diagnostics_popout);
             let log_popout = Rc::clone(&view.log_popout);
+            let shutdown_cleaned = Rc::new(Cell::new(false));
+
+            {
+                let shutdown_cleaned = Rc::clone(&shutdown_cleaned);
+                let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
+                let preview = preview.clone();
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let diagnostics_popout = Rc::clone(&diagnostics_popout);
+                let log_popout = Rc::clone(&log_popout);
+                window.connect_close_request(move |_| {
+                    if !shutdown_cleaned.replace(true) {
+                        shutdown_launcher_runtime(
+                            &child_proc,
+                            &tests,
+                            preview.as_deref(),
+                            &widgets,
+                            &popouts,
+                            &diagnostics_popout,
+                            &log_popout,
+                        );
+                    }
+                    glib::Propagation::Proceed
+                });
+            }
+
+            {
+                let shutdown_cleaned = Rc::clone(&shutdown_cleaned);
+                let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
+                let preview = preview.clone();
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let diagnostics_popout = Rc::clone(&diagnostics_popout);
+                let log_popout = Rc::clone(&log_popout);
+                app.connect_shutdown(move |_| {
+                    if !shutdown_cleaned.replace(true) {
+                        shutdown_launcher_runtime(
+                            &child_proc,
+                            &tests,
+                            preview.as_deref(),
+                            &widgets,
+                            &popouts,
+                            &diagnostics_popout,
+                            &log_popout,
+                        );
+                    }
+                });
+            }
 
             {
                 let mut tests = tests.borrow_mut();
