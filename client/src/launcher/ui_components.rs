@@ -156,7 +156,7 @@ pub fn build_launcher_view(
         build_status_chip_with_light("Inputs", "Local");
     let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Unknown");
     let (shortcut_chip, shortcut_value) = build_status_chip("Swap Key", "Pause");
-    stabilize_chip(&relay_chip, 136);
+    stabilize_chip(&relay_chip, 102);
     stabilize_chip(&routing_chip, 84);
     stabilize_chip(&gpio_chip, 84);
     stabilize_chip(&shortcut_chip, 88);
