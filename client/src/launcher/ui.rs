@@ -523,6 +523,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             {
                 let shutdown_cleaned = Rc::clone(&shutdown_cleaned);
+                let app = app.clone();
                 let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
                 let preview = preview.clone();
@@ -542,7 +543,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             &log_popout,
                         );
                     }
-                    glib::Propagation::Proceed
+                    let app = app.clone();
+                    glib::idle_add_local_once(move || {
+                        app.quit();
+                    });
+                    glib::Propagation::Stop
                 });
             }
 
