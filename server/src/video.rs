@@ -445,8 +445,8 @@ pub async fn eye_ball_with_request(
     let last_telemetry_sec = Arc::new(AtomicU64::new(0));
     let packet_seq = Arc::new(AtomicU64::new(0));
 
-    let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 8).max(1);
-    let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 8).max(1);
+    let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 4).max(1);
+    let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 4).max(1);
     let keyframe_interval = env_u32(
         "LESAVKA_EYE_KEYFRAME_INTERVAL",
         request.requested_fps.max(1).min(5),
@@ -513,7 +513,7 @@ pub async fn eye_ball_with_request(
         .dynamic_cast::<gst_app::AppSink>()
         .expect("appsink down-cast");
 
-    let chan_capacity = env_usize("LESAVKA_EYE_CHAN_CAPACITY", 256).max(16);
+    let chan_capacity = env_usize("LESAVKA_EYE_CHAN_CAPACITY", 32).max(8);
     let (tx, rx) = tokio::sync::mpsc::channel(chan_capacity);
 
     if let Some(src_pad) = pipeline

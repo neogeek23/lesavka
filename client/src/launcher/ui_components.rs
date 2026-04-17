@@ -1054,12 +1054,26 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     let picture = gtk::Picture::new();
     picture.set_hexpand(true);
     picture.set_vexpand(true);
+    picture.set_halign(gtk::Align::Fill);
+    picture.set_valign(gtk::Align::Fill);
     picture.set_can_shrink(true);
     picture.set_keep_aspect_ratio(true);
     picture.set_size_request(220, 124);
 
     let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    preview_box.append(&picture);
+    preview_box.set_hexpand(true);
+    preview_box.set_vexpand(true);
+    preview_box.set_halign(gtk::Align::Fill);
+    preview_box.set_valign(gtk::Align::Fill);
+    preview_box.set_size_request(220, 124);
+    let preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
+    preview_frame.set_hexpand(true);
+    preview_frame.set_vexpand(true);
+    preview_frame.set_halign(gtk::Align::Fill);
+    preview_frame.set_valign(gtk::Align::Fill);
+    preview_frame.set_size_request(220, 124);
+    preview_frame.set_child(Some(&picture));
+    preview_box.append(&preview_frame);
 
     let placeholder = gtk::Label::new(Some(
         "This feed is running in its own window.\nUse Return To Preview to dock it back here.",

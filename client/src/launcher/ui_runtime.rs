@@ -237,12 +237,25 @@ pub fn open_popout_window(
     let picture = gtk::Picture::new();
     picture.set_hexpand(true);
     picture.set_vexpand(true);
+    picture.set_halign(gtk::Align::Fill);
+    picture.set_valign(gtk::Align::Fill);
     picture.set_can_shrink(true);
     picture.set_keep_aspect_ratio(true);
     picture.set_size_request(breakout_size.width, breakout_size.height);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.set_hexpand(true);
+    root.set_vexpand(true);
+    root.set_halign(gtk::Align::Fill);
+    root.set_valign(gtk::Align::Fill);
     root.set_size_request(breakout_size.width, breakout_size.height);
-    root.append(&picture);
+    let frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
+    frame.set_hexpand(true);
+    frame.set_vexpand(true);
+    frame.set_halign(gtk::Align::Fill);
+    frame.set_valign(gtk::Align::Fill);
+    frame.set_size_request(breakout_size.width, breakout_size.height);
+    frame.set_child(Some(&picture));
+    root.append(&frame);
 
     let stream_status = gtk::Label::new(Some(""));
 
@@ -1138,6 +1151,7 @@ mod tests {
         devices::DeviceCatalog, preview::PreviewBinding, state::LauncherState,
         ui_components::build_launcher_view,
     };
+    use serial_test::serial;
     use std::{cell::RefCell, rc::Rc};
 
     #[test]
@@ -1168,6 +1182,7 @@ mod tests {
     }
 
     #[gtk::test]
+    #[serial]
     fn dock_all_displays_to_preview_closes_popouts_and_resets_surfaces() {
         if gtk::gdk::Display::default().is_none() {
             return;
@@ -1226,6 +1241,7 @@ mod tests {
     }
 
     #[gtk::test]
+    #[serial]
     fn dock_all_displays_to_preview_handles_reentrant_close_callbacks() {
         if gtk::gdk::Display::default().is_none() {
             return;
@@ -1278,6 +1294,7 @@ mod tests {
     }
 
     #[gtk::test]
+    #[serial]
     fn shutdown_launcher_runtime_closes_preview_bindings_and_popouts() {
         if gtk::gdk::Display::default().is_none() {
             return;
