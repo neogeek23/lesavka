@@ -80,27 +80,6 @@ impl CameraCapture {
                     .unwrap_or(false)
             });
         let jpeg_quality = env_u32("LESAVKA_CAM_JPEG_QUALITY", 85).clamp(1, 100);
-        let (enc, kf_prop, kf_val) = if use_mjpg_source && !output_mjpeg {
-            ("x264enc", "key-int-max", "30")
-        } else {
-            Self::choose_encoder()
-        };
-        if use_mjpg_source && !output_mjpeg {
-            tracing::info!("📸 using MJPG source with software encode");
-        }
-        let _enc_opts = if enc == "x264enc" {
-            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
-            format!(
-                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit} {kf_prop}={kf_val}"
-            )
-        } else {
-            format!("{enc} {kf_prop}={kf_val}")
-        };
-        if output_mjpeg {
-            tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
-        } else {
-            tracing::info!("📸 using encoder element: {enc}");
-        }
         let width = cfg
             .map(|cfg| cfg.width)
             .unwrap_or_else(|| env_u32("LESAVKA_CAM_WIDTH", 1280));
@@ -111,6 +90,28 @@ impl CameraCapture {
             .map(|cfg| cfg.fps)
             .unwrap_or_else(|| env_u32("LESAVKA_CAM_FPS", 25))
             .max(1);
+        let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(15)).clamp(1, fps);
+        let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
+            ("x264enc", "key-int-max")
+        } else {
+            Self::choose_encoder()
+        };
+        if use_mjpg_source && !output_mjpeg {
+            tracing::info!("📸 using MJPG source with software encode");
+        }
+        let _enc_opts = if enc == "x264enc" {
+            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
+            format!(
+                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit} {kf_prop}={keyframe_interval}"
+            )
+        } else {
+            format!("{enc} {kf_prop}={keyframe_interval}")
+        };
+        if output_mjpeg {
+            tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
+        } else {
+            tracing::info!("📸 using encoder element: {enc}");
+        }
         #[cfg(not(coverage))]
         let have_nvvidconv = gst::ElementFactory::find("nvvidconv").is_some();
         let (src_caps, preenc) = match enc {
@@ -336,32 +337,28 @@ impl CameraCapture {
     }
 
     #[cfg(not(coverage))]
-    fn choose_encoder() -> (&'static str, &'static str, &'static str) {
+    fn choose_encoder() -> (&'static str, &'static str) {
         match () {
-            _ if gst::ElementFactory::find("nvh264enc").is_some() => {
-                ("nvh264enc", "gop-size", "30")
-            }
+            _ if gst::ElementFactory::find("nvh264enc").is_some() => ("nvh264enc", "gop-size"),
             _ if gst::ElementFactory::find("vaapih264enc").is_some() => {
-                ("vaapih264enc", "keyframe-period", "30")
+                ("vaapih264enc", "keyframe-period")
             }
-            _ if gst::ElementFactory::find("v4l2h264enc").is_some() => {
-                ("v4l2h264enc", "idrcount", "30")
-            }
-            _ => ("x264enc", "key-int-max", "30"),
+            _ if gst::ElementFactory::find("v4l2h264enc").is_some() => ("v4l2h264enc", "idrcount"),
+            _ => ("x264enc", "key-int-max"),
         }
     }
 
     #[cfg(coverage)]
-    fn choose_encoder() -> (&'static str, &'static str, &'static str) {
+    fn choose_encoder() -> (&'static str, &'static str) {
         match std::env::var("LESAVKA_CAM_TEST_ENCODER")
             .ok()
             .as_deref()
             .map(str::trim)
         {
-            Some("nvh264enc") => ("nvh264enc", "gop-size", "30"),
-            Some("vaapih264enc") => ("vaapih264enc", "keyframe-period", "30"),
-            Some("v4l2h264enc") => ("v4l2h264enc", "idrcount", "30"),
-            _ => ("x264enc", "key-int-max", "30"),
+            Some("nvh264enc") => ("nvh264enc", "gop-size"),
+            Some("vaapih264enc") => ("vaapih264enc", "keyframe-period"),
+            Some("v4l2h264enc") => ("v4l2h264enc", "idrcount"),
+            _ => ("x264enc", "key-int-max"),
         }
     }
 }

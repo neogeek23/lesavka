@@ -19,10 +19,10 @@ Lesavka is a remote-control and remote-presence client/server pair built to make
 ## Current Capabilities
 - KDE launcher integration for the local client install
 - Session console with copy and breakout support
-- Adjustable capture and breakout sizing for each eye feed
+- Adjustable capture and breakout sizing for each eye feed with standard-size profiles
 - Automatic redocking of broken-out eye windows when the relay disconnects
 - Modifier-aware keyboard relay that now supports `Shift+a -> A`
-- Server and client build identity visible in the launcher
+- Client and server semver visible in the launcher
 
 ## Install / Update
 
@@ -39,6 +39,17 @@ ssh theia 'cd /var/src/lesavka && git pull --ff-only && sudo LESAVKA_REF=master 
 ```
 
 These install scripts are intended to be the trusted, repeatable delivery path. They pull the requested ref, ensure the environment is ready, build the correct binaries, install them into sensible system paths, and refresh the launched application or service.
+
+## Capture / Display Profiles
+- `Source` capture keeps the HDMI device's own H.264 stream and asks the server to pace it. That is the lowest-overhead path, but its keyframe cadence comes from the capture hardware.
+- Standard capture profiles such as `360p`, `540p`, `720p`, `900p`, and `1080p` force the server to re-encode the eye feed at a known resolution, fps, and bitrate tier.
+- Breakout display profiles use standard client-side sizes plus `Source Size` and `Display Size`, so the popout window size is explicit instead of implied.
+
+## Versioning
+- Lesavka uses semver: `<major>.<minor>.<patch>`.
+- Bump `patch` for bug fixes, stability work, profile tuning, and install-script fixes that should not change the operator workflow.
+- Bump `minor` for new user-visible features, diagnostics, launcher controls, or protocol additions that remain backward-compatible when client and server are updated together.
+- Bump `major` for breaking changes to protocol, install behavior, or operator workflows that require a deliberate upgrade step.
 
 ## Operator Workflow
 1. Install or update the client and server through the install scripts.

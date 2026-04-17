@@ -831,12 +831,20 @@ pub fn sync_capture_size_combo(
     for option in options {
         let label = match option.preset {
             CaptureSizePreset::Source => format!(
-                "{}x{} @ {} fps • {} kbit (Source Size)",
-                option.width, option.height, option.fps, option.max_bitrate_kbit
+                "{} • {}x{} @ {} fps • {} kbit (Pass-through)",
+                option.preset.label(),
+                option.width,
+                option.height,
+                option.fps,
+                option.max_bitrate_kbit
             ),
             _ => format!(
-                "{}x{} @ {} fps • {} kbit",
-                option.width, option.height, option.fps, option.max_bitrate_kbit
+                "{} • {}x{} @ {} fps • {} kbit",
+                option.preset.label(),
+                option.width,
+                option.height,
+                option.fps,
+                option.max_bitrate_kbit
             ),
         };
         combo.append(Some(option.preset.as_id()), &label);
@@ -853,12 +861,27 @@ pub fn sync_breakout_size_combo(
     for option in options {
         let label = match option.preset {
             BreakoutSizePreset::Source => {
-                format!("{}x{} (Source Size)", option.width, option.height)
+                format!(
+                    "{} • {}x{} (Source Size)",
+                    option.preset.label(),
+                    option.width,
+                    option.height
+                )
             }
             BreakoutSizePreset::FillDisplay => {
-                format!("{}x{} (Display Size)", option.width, option.height)
+                format!(
+                    "{} • {}x{} (Display Size)",
+                    option.preset.label(),
+                    option.width,
+                    option.height
+                )
             }
-            _ => format!("{}x{}", option.width, option.height),
+            _ => format!(
+                "{} • {}x{}",
+                option.preset.label(),
+                option.width,
+                option.height
+            ),
         };
         combo.append(Some(option.preset.as_id()), &label);
     }
@@ -992,14 +1015,14 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stream_status.set_tooltip_text(Some("Connect relay to preview."));
     let capture_combo = gtk::ComboBoxText::new();
     capture_combo.set_tooltip_text(Some(
-        "Choose the server-side capture profile for this eye feed: resolution, target fps, and bitrate.",
+        "Choose the server-side capture profile for this eye feed. Source keeps the HDMI device's own H.264 stream; the standard sizes force a server re-encode at a known resolution, fps, and bitrate.",
     ));
-    capture_combo.set_size_request(272, -1);
+    capture_combo.set_size_request(360, -1);
     let breakout_combo = gtk::ComboBoxText::new();
     breakout_combo.set_tooltip_text(Some(
-        "Choose the client-side breakout window size for this eye feed.",
+        "Choose the client-side breakout window size for this eye feed. Source Size preserves the feed's own dimensions; Display Size fills the effective monitor size.",
     ));
-    breakout_combo.set_size_request(180, -1);
+    breakout_combo.set_size_request(260, -1);
     let action_button = gtk::Button::with_label("Break Out");
     stabilize_button(&action_button, 104);
     action_button.set_halign(gtk::Align::End);

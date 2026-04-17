@@ -49,6 +49,7 @@ impl DisplaySurface {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BreakoutSizePreset {
+    P360,
     P540,
     P720,
     P900,
@@ -61,6 +62,7 @@ pub enum BreakoutSizePreset {
 impl BreakoutSizePreset {
     pub fn as_id(self) -> &'static str {
         match self {
+            Self::P360 => "360p",
             Self::P540 => "540p",
             Self::P720 => "720p",
             Self::P900 => "900p",
@@ -73,6 +75,7 @@ impl BreakoutSizePreset {
 
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw {
+            "360p" => Some(Self::P360),
             "540p" => Some(Self::P540),
             "720p" => Some(Self::P720),
             "900p" => Some(Self::P900),
@@ -83,10 +86,24 @@ impl BreakoutSizePreset {
             _ => None,
         }
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::P360 => "360p",
+            Self::P540 => "540p",
+            Self::P720 => "720p",
+            Self::P900 => "900p",
+            Self::P1080 => "1080p",
+            Self::P1440 => "1440p",
+            Self::Source => "Source",
+            Self::FillDisplay => "Display",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureSizePreset {
+    P360,
     P540,
     P720,
     P900,
@@ -98,6 +115,7 @@ pub enum CaptureSizePreset {
 impl CaptureSizePreset {
     pub fn as_id(self) -> &'static str {
         match self {
+            Self::P360 => "360p",
             Self::P540 => "540p",
             Self::P720 => "720p",
             Self::P900 => "900p",
@@ -109,6 +127,7 @@ impl CaptureSizePreset {
 
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw {
+            "360p" => Some(Self::P360),
             "540p" => Some(Self::P540),
             "720p" => Some(Self::P720),
             "900p" => Some(Self::P900),
@@ -116,6 +135,25 @@ impl CaptureSizePreset {
             "1440p" => Some(Self::P1440),
             "source" => Some(Self::Source),
             _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::P360 => "360p",
+            Self::P540 => "540p",
+            Self::P720 => "720p",
+            Self::P900 => "900p",
+            Self::P1080 => "1080p",
+            Self::P1440 => "1440p",
+            Self::Source => "Source",
+        }
+    }
+
+    pub fn transport_label(self) -> &'static str {
+        match self {
+            Self::Source => "source pass-through",
+            _ => "server re-encode",
         }
     }
 }
@@ -514,6 +552,9 @@ fn breakout_size_choice(
     let display_width = display_fill.width.max(1) as i32;
     let display_height = display_fill.height.max(1) as i32;
     let (width, height) = match preset {
+        BreakoutSizePreset::P360 => {
+            fit_standard_dimensions(physical_width, physical_height, 640, 360)
+        }
         BreakoutSizePreset::P540 => {
             fit_standard_dimensions(physical_width, physical_height, 960, 540)
         }
@@ -552,6 +593,7 @@ fn breakout_size_options(
     let mut options = Vec::new();
     for preset in [
         BreakoutSizePreset::Source,
+        BreakoutSizePreset::P360,
         BreakoutSizePreset::P540,
         BreakoutSizePreset::P720,
         BreakoutSizePreset::P900,
@@ -581,9 +623,13 @@ fn capture_size_choice(source: PreviewSourceSize, preset: CaptureSizePreset) -> 
     let source_height = source.height.max(1) as i32;
     let source_fps = source.fps.max(1);
     let (width, height, fps, max_bitrate_kbit) = match preset {
-        CaptureSizePreset::P540 => {
+        CaptureSizePreset::P360 => {
             let (width, height) = fit_standard_dimensions(source_width, source_height, 640, 360);
             (width, height, source_fps.min(15), 2_500)
+        }
+        CaptureSizePreset::P540 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 960, 540);
+            (width, height, source_fps.min(20), 4_000)
         }
         CaptureSizePreset::P720 => {
             let (width, height) = fit_standard_dimensions(source_width, source_height, 1280, 720);
@@ -631,6 +677,7 @@ fn capture_size_options(source: PreviewSourceSize) -> Vec<CaptureSizeChoice> {
     let mut options = Vec::new();
     for preset in [
         CaptureSizePreset::Source,
+        CaptureSizePreset::P360,
         CaptureSizePreset::P540,
         CaptureSizePreset::P720,
         CaptureSizePreset::P900,
@@ -860,14 +907,19 @@ mod tests {
 
         state.set_capture_size_preset(0, CaptureSizePreset::P540);
         let compact_capture = state.capture_size_choice(0);
-        assert_eq!(compact_capture.width, 640);
-        assert_eq!(compact_capture.height, 360);
-        assert_eq!(compact_capture.fps, 15);
-        assert_eq!(compact_capture.max_bitrate_kbit, 2_500);
+        assert_eq!(compact_capture.width, 960);
+        assert_eq!(compact_capture.height, 540);
+        assert_eq!(compact_capture.fps, 20);
+        assert_eq!(compact_capture.max_bitrate_kbit, 4_000);
 
         let display = state.breakout_size_choice(0);
         assert_eq!(display.width, 1920);
         assert_eq!(display.height, 1080);
+
+        state.set_breakout_size_preset(0, BreakoutSizePreset::P360);
+        let smaller = state.breakout_size_choice(0);
+        assert_eq!(smaller.width, 640);
+        assert_eq!(smaller.height, 360);
 
         state.set_breakout_size_preset(0, BreakoutSizePreset::P540);
         let compact = state.breakout_size_choice(0);
@@ -959,6 +1011,10 @@ mod tests {
 
         state.set_capture_size_preset(0, CaptureSizePreset::P540);
         let compact = state.capture_size_choice(0);
-        assert_eq!(compact.fps, 15);
+        assert_eq!(compact.fps, 20);
+
+        state.set_capture_size_preset(0, CaptureSizePreset::P360);
+        let small = state.capture_size_choice(0);
+        assert_eq!(small.fps, 15);
     }
 }

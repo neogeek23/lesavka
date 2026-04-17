@@ -73,9 +73,11 @@ pub struct SnapshotReport {
     pub breakout_display: String,
     pub left_surface: String,
     pub left_capture_profile: String,
+    pub left_capture_transport: String,
     pub left_breakout_profile: String,
     pub right_surface: String,
     pub right_capture_profile: String,
+    pub right_capture_transport: String,
     pub right_breakout_profile: String,
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
@@ -119,30 +121,32 @@ impl SnapshotReport {
             left_surface: state.display_surface(0).label().to_string(),
             left_capture_profile: format!(
                 "{} | {}x{} | {} fps | {} kbit",
-                left_capture.preset.as_id(),
+                left_capture.preset.label(),
                 left_capture.width,
                 left_capture.height,
                 left_capture.fps,
                 left_capture.max_bitrate_kbit
             ),
+            left_capture_transport: left_capture.preset.transport_label().to_string(),
             left_breakout_profile: format!(
                 "{} | {}x{}",
-                left_breakout.preset.as_id(),
+                left_breakout.preset.label(),
                 left_breakout.width,
                 left_breakout.height
             ),
             right_surface: state.display_surface(1).label().to_string(),
             right_capture_profile: format!(
                 "{} | {}x{} | {} fps | {} kbit",
-                right_capture.preset.as_id(),
+                right_capture.preset.label(),
                 right_capture.width,
                 right_capture.height,
                 right_capture.fps,
                 right_capture.max_bitrate_kbit
             ),
+            right_capture_transport: right_capture.preset.transport_label().to_string(),
             right_breakout_profile: format!(
                 "{} | {}x{}",
-                right_breakout.preset.as_id(),
+                right_breakout.preset.label(),
                 right_breakout.width,
                 right_breakout.height
             ),
@@ -185,10 +189,12 @@ impl SnapshotReport {
         let _ = writeln!(text, "left eye");
         let _ = writeln!(text, "  surface: {}", self.left_surface);
         let _ = writeln!(text, "  capture: {}", self.left_capture_profile);
+        let _ = writeln!(text, "  transport: {}", self.left_capture_transport);
         let _ = writeln!(text, "  breakout: {}", self.left_breakout_profile);
         let _ = writeln!(text, "right eye");
         let _ = writeln!(text, "  surface: {}", self.right_surface);
         let _ = writeln!(text, "  capture: {}", self.right_capture_profile);
+        let _ = writeln!(text, "  transport: {}", self.right_capture_transport);
         let _ = writeln!(text, "  breakout: {}", self.right_breakout_profile);
         let _ = writeln!(text);
         let _ = writeln!(text, "device staging");
@@ -327,6 +333,27 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
                 .to_string(),
         );
     }
+    let source_passthrough = state
+        .capture_sizes
+        .iter()
+        .any(|preset| matches!(preset, super::state::CaptureSizePreset::Source));
+    if source_passthrough {
+        items.push(
+            "Source capture uses the HDMI device's own H.264 stream. If motion damage lingers for seconds, switch that eye to 1080p, 900p, or 720p so the server re-encodes with a tighter keyframe cadence."
+                .to_string(),
+        );
+    }
+    if let Some(sample) = log.latest()
+        && sample.video_loss_pct < 0.5
+        && sample.dropped_frames == 0
+        && ((sample.left_server_fps - sample.left_receive_fps) > 6.0
+            || (sample.right_server_fps - sample.right_receive_fps) > 6.0)
+    {
+        items.push(
+            "Receive fps is well below the target without packet loss. That usually points at source cadence or local decode pressure more than WAN loss, so compare Source against 1080p/900p and watch which side stays steadier."
+                .to_string(),
+        );
+    }
     if state.breakout_count() == 2 {
         items.push(
             "Both eye feeds are broken out right now. If the client starts struggling, compare in-launcher preview smoothness against full-window decode."
@@ -415,6 +442,7 @@ mod tests {
         assert!(report.status.contains("mode=remote"));
         assert!(report.client_version.starts_with("0."));
         assert!(report.left_capture_profile.contains("fps"));
+        assert_eq!(report.left_capture_transport, "source pass-through");
     }
 
     #[test]
@@ -441,6 +469,7 @@ mod tests {
         assert!(text.contains("Lesavka Diagnostics"));
         assert!(text.contains("client: v"));
         assert!(text.contains("left eye"));
+        assert!(text.contains("transport:"));
         assert!(text.contains("recommendations"));
     }
 

@@ -391,6 +391,11 @@ pub async fn eye_ball_with_request(
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 8).max(1);
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 8).max(1);
+    let keyframe_interval = env_u32(
+        "LESAVKA_EYE_KEYFRAME_INTERVAL",
+        request.requested_fps.max(1).min(15),
+    )
+    .clamp(1, request.requested_fps.max(1));
     let use_test_src =
         dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
     if !use_test_src {
@@ -402,7 +407,7 @@ pub async fn eye_ball_with_request(
             "videotestsrc name=cam_{eye} is-live=true pattern=smpte ! \
              video/x-raw,width={},height={},framerate={}/1 ! \
              queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-             x264enc tune=zerolatency speed-preset=veryfast bitrate={test_bitrate} key-int-max=30 ! \
+             x264enc tune=zerolatency speed-preset=veryfast bitrate={test_bitrate} key-int-max={keyframe_interval} ! \
              h264parse disable-passthrough=true config-interval=-1 ! \
              video/x-h264,stream-format=byte-stream,alignment=au ! \
              appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
@@ -422,7 +427,7 @@ pub async fn eye_ball_with_request(
             request.requested_height,
             request.requested_fps,
             request.max_bitrate_kbit,
-            request.requested_fps.max(1),
+            keyframe_interval,
         )
     } else {
         format!(
