@@ -1167,9 +1167,9 @@ mod tests {
         assert!(tags.contains(&"log-error") || tags.contains(&"log-warn"));
     }
 
-    #[test]
+    #[gtk::test]
     fn dock_all_displays_to_preview_closes_popouts_and_resets_surfaces() {
-        if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+        if gtk::gdk::Display::default().is_none() {
             return;
         }
 
@@ -1225,9 +1225,9 @@ mod tests {
         assert_eq!(state.borrow().display_surface(1), DisplaySurface::Preview);
     }
 
-    #[test]
+    #[gtk::test]
     fn dock_all_displays_to_preview_handles_reentrant_close_callbacks() {
-        if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+        if gtk::gdk::Display::default().is_none() {
             return;
         }
 
@@ -1277,9 +1277,9 @@ mod tests {
         assert_eq!(state.borrow().display_surface(0), DisplaySurface::Preview);
     }
 
-    #[test]
+    #[gtk::test]
     fn shutdown_launcher_runtime_closes_preview_bindings_and_popouts() {
-        if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+        if gtk::gdk::Display::default().is_none() {
             return;
         }
 
