@@ -292,6 +292,9 @@ fn record_diagnostics_sample(
             left_present_gap_peak_ms: left_metrics.present_gap_peak_ms,
             left_queue_depth: left_metrics.queue_depth,
             left_queue_peak: left_metrics.queue_depth_peak,
+            left_server_source_gap_peak_ms: left_metrics.server_source_gap_peak_ms,
+            left_server_send_gap_peak_ms: left_metrics.server_send_gap_peak_ms,
+            left_server_queue_peak: left_metrics.server_queue_peak,
             left_decoder_label: left_metrics.decoder_label.clone(),
             right_receive_fps: right_metrics.receive_fps,
             right_present_fps: right_metrics.present_fps,
@@ -301,6 +304,9 @@ fn record_diagnostics_sample(
             right_present_gap_peak_ms: right_metrics.present_gap_peak_ms,
             right_queue_depth: right_metrics.queue_depth,
             right_queue_peak: right_metrics.queue_depth_peak,
+            right_server_source_gap_peak_ms: right_metrics.server_source_gap_peak_ms,
+            right_server_send_gap_peak_ms: right_metrics.server_send_gap_peak_ms,
+            right_server_queue_peak: right_metrics.server_queue_peak,
             right_decoder_label: right_metrics.decoder_label.clone(),
             dropped_frames: left_metrics
                 .dropped_frames

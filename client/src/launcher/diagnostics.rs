@@ -19,6 +19,9 @@ pub struct PerformanceSample {
     pub left_present_gap_peak_ms: f32,
     pub left_queue_depth: u32,
     pub left_queue_peak: u32,
+    pub left_server_source_gap_peak_ms: f32,
+    pub left_server_send_gap_peak_ms: f32,
+    pub left_server_queue_peak: u32,
     pub left_decoder_label: String,
     pub right_receive_fps: f32,
     pub right_present_fps: f32,
@@ -28,6 +31,9 @@ pub struct PerformanceSample {
     pub right_present_gap_peak_ms: f32,
     pub right_queue_depth: u32,
     pub right_queue_peak: u32,
+    pub right_server_source_gap_peak_ms: f32,
+    pub right_server_send_gap_peak_ms: f32,
+    pub right_server_queue_peak: u32,
     pub right_decoder_label: String,
     pub dropped_frames: u64,
     pub queue_depth: u32,
@@ -93,6 +99,9 @@ pub struct SnapshotReport {
     pub left_present_gap_peak_ms: f32,
     pub left_queue_depth: u32,
     pub left_queue_peak: u32,
+    pub left_server_source_gap_peak_ms: f32,
+    pub left_server_send_gap_peak_ms: f32,
+    pub left_server_queue_peak: u32,
     pub right_surface: String,
     pub right_capture_profile: String,
     pub right_capture_transport: String,
@@ -103,6 +112,9 @@ pub struct SnapshotReport {
     pub right_present_gap_peak_ms: f32,
     pub right_queue_depth: u32,
     pub right_queue_peak: u32,
+    pub right_server_source_gap_peak_ms: f32,
+    pub right_server_send_gap_peak_ms: f32,
+    pub right_server_queue_peak: u32,
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
@@ -179,6 +191,15 @@ impl SnapshotReport {
                 .unwrap_or(0.0),
             left_queue_depth: latest.map(|sample| sample.left_queue_depth).unwrap_or(0),
             left_queue_peak: latest.map(|sample| sample.left_queue_peak).unwrap_or(0),
+            left_server_source_gap_peak_ms: latest
+                .map(|sample| sample.left_server_source_gap_peak_ms)
+                .unwrap_or(0.0),
+            left_server_send_gap_peak_ms: latest
+                .map(|sample| sample.left_server_send_gap_peak_ms)
+                .unwrap_or(0.0),
+            left_server_queue_peak: latest
+                .map(|sample| sample.left_server_queue_peak)
+                .unwrap_or(0),
             right_surface: state.display_surface(1).label().to_string(),
             right_capture_profile: format!(
                 "{} | {}x{} | {} fps | {} kbit",
@@ -215,6 +236,15 @@ impl SnapshotReport {
                 .unwrap_or(0.0),
             right_queue_depth: latest.map(|sample| sample.right_queue_depth).unwrap_or(0),
             right_queue_peak: latest.map(|sample| sample.right_queue_peak).unwrap_or(0),
+            right_server_source_gap_peak_ms: latest
+                .map(|sample| sample.right_server_source_gap_peak_ms)
+                .unwrap_or(0.0),
+            right_server_send_gap_peak_ms: latest
+                .map(|sample| sample.right_server_send_gap_peak_ms)
+                .unwrap_or(0.0),
+            right_server_queue_peak: latest
+                .map(|sample| sample.right_server_queue_peak)
+                .unwrap_or(0),
             selected_camera: state.devices.camera.clone(),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
@@ -266,6 +296,13 @@ impl SnapshotReport {
             self.left_queue_depth,
             self.left_queue_peak
         );
+        let _ = writeln!(
+            text,
+            "  server: gaps={:.0}/{:.0}ms queue-peak={}",
+            self.left_server_source_gap_peak_ms,
+            self.left_server_send_gap_peak_ms,
+            self.left_server_queue_peak
+        );
         let _ = writeln!(text, "right eye");
         let _ = writeln!(text, "  surface: {}", self.right_surface);
         let _ = writeln!(text, "  capture: {}", self.right_capture_profile);
@@ -280,6 +317,13 @@ impl SnapshotReport {
             self.right_present_gap_peak_ms,
             self.right_queue_depth,
             self.right_queue_peak
+        );
+        let _ = writeln!(
+            text,
+            "  server: gaps={:.0}/{:.0}ms queue-peak={}",
+            self.right_server_source_gap_peak_ms,
+            self.right_server_send_gap_peak_ms,
+            self.right_server_queue_peak
         );
         let _ = writeln!(text);
         let _ = writeln!(text, "device staging");
@@ -322,7 +366,7 @@ impl SnapshotReport {
             for sample in &self.recent_samples {
                 let _ = writeln!(
                     text,
-                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}/{} peaks=l{:.0}/{:.0}ms r{:.0}/{:.0}ms",
+                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}/{} peaks=l{:.0}/{:.0}ms r{:.0}/{:.0}ms server=l{:.0}/{:.0}/{} r{:.0}/{:.0}/{}",
                     sample.rtt_ms,
                     sample.probe_spread_ms,
                     sample.input_latency_ms,
@@ -340,7 +384,13 @@ impl SnapshotReport {
                     sample.left_packet_gap_peak_ms,
                     sample.left_present_gap_peak_ms,
                     sample.right_packet_gap_peak_ms,
-                    sample.right_present_gap_peak_ms
+                    sample.right_present_gap_peak_ms,
+                    sample.left_server_source_gap_peak_ms,
+                    sample.left_server_send_gap_peak_ms,
+                    sample.left_server_queue_peak,
+                    sample.right_server_source_gap_peak_ms,
+                    sample.right_server_send_gap_peak_ms,
+                    sample.right_server_queue_peak
                 );
             }
         }
@@ -419,6 +469,28 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
         if sample.left_queue_peak >= 4 || sample.right_queue_peak >= 4 {
             items.push(
                 "Queue depth is spiking even if the latest sample looks calm. That points at bursty backpressure rather than steady-state overload."
+                    .to_string(),
+            );
+        }
+        if (sample.left_packet_gap_peak_ms - sample.left_server_send_gap_peak_ms) > 60.0
+            || (sample.right_packet_gap_peak_ms - sample.right_server_send_gap_peak_ms) > 60.0
+        {
+            items.push(
+                "Client packet-gap spikes are much larger than the server's send-gap peaks. That points away from the server pipeline and toward network burstiness or client-side receive scheduling."
+                    .to_string(),
+            );
+        }
+        if sample.left_server_source_gap_peak_ms >= 120.0
+            || sample.right_server_source_gap_peak_ms >= 120.0
+        {
+            items.push(
+                "The server is seeing large source-frame gaps before packets even leave the box. That points at capture cadence or server-side pipeline stalls more than WAN loss."
+                    .to_string(),
+            );
+        }
+        if sample.left_server_queue_peak >= 4 || sample.right_server_queue_peak >= 4 {
+            items.push(
+                "The server-side stream queue is peaking above its steady state. That suggests bursty backpressure is already forming before the client sees it."
                     .to_string(),
             );
         }
@@ -511,6 +583,9 @@ mod tests {
             left_present_gap_peak_ms: 60.0,
             left_queue_depth: n as u32,
             left_queue_peak: n as u32,
+            left_server_source_gap_peak_ms: 42.0,
+            left_server_send_gap_peak_ms: 48.0,
+            left_server_queue_peak: n as u32 + 1,
             left_decoder_label: "decodebin".to_string(),
             right_receive_fps: 30.0,
             right_present_fps: 28.0,
@@ -520,6 +595,9 @@ mod tests {
             right_present_gap_peak_ms: 75.0,
             right_queue_depth: n as u32,
             right_queue_peak: n as u32,
+            right_server_source_gap_peak_ms: 51.0,
+            right_server_send_gap_peak_ms: 58.0,
+            right_server_queue_peak: n as u32 + 1,
             right_decoder_label: "decodebin".to_string(),
             dropped_frames: n,
             queue_depth: n as u32,

@@ -20,6 +20,9 @@ message VideoPacket    {
   uint32 effective_fps = 5;
   uint64 dropped_total = 6;
   uint32 queue_depth = 7;
+  uint32 server_source_gap_peak_ms = 8;
+  uint32 server_send_gap_peak_ms = 9;
+  uint32 server_queue_peak = 10;
 }
 message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 

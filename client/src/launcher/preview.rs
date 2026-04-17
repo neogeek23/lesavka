@@ -74,6 +74,9 @@ pub struct PreviewMetricsSnapshot {
     pub queue_depth_peak: u32,
     pub packet_gap_peak_ms: f32,
     pub present_gap_peak_ms: f32,
+    pub server_source_gap_peak_ms: f32,
+    pub server_send_gap_peak_ms: f32,
+    pub server_queue_peak: u32,
     pub decoder_label: String,
 }
 
@@ -444,13 +447,34 @@ struct PreviewTelemetry {
     last_dropped_total: Option<u64>,
     latest_server_fps: u32,
     latest_queue_depth: u32,
+    latest_server_source_gap_peak_ms: u32,
+    latest_server_send_gap_peak_ms: u32,
+    latest_server_queue_peak: u32,
     decoder_label: String,
 }
 
 #[cfg(not(coverage))]
 impl PreviewTelemetry {
-    fn record_packet(&mut self, seq: u64, server_fps: u32, dropped_total: u64, queue_depth: u32) {
-        self.record_packet_at(Instant::now(), seq, server_fps, dropped_total, queue_depth);
+    fn record_packet(
+        &mut self,
+        seq: u64,
+        server_fps: u32,
+        dropped_total: u64,
+        queue_depth: u32,
+        server_source_gap_peak_ms: u32,
+        server_send_gap_peak_ms: u32,
+        server_queue_peak: u32,
+    ) {
+        self.record_packet_at(
+            Instant::now(),
+            seq,
+            server_fps,
+            dropped_total,
+            queue_depth,
+            server_source_gap_peak_ms,
+            server_send_gap_peak_ms,
+            server_queue_peak,
+        );
     }
 
     fn record_packet_at(
@@ -460,6 +484,9 @@ impl PreviewTelemetry {
         server_fps: u32,
         dropped_total: u64,
         queue_depth: u32,
+        server_source_gap_peak_ms: u32,
+        server_send_gap_peak_ms: u32,
+        server_queue_peak: u32,
     ) {
         self.trim(now);
         self.packet_times.push_back(now);
@@ -487,6 +514,9 @@ impl PreviewTelemetry {
         self.last_dropped_total = Some(dropped_total);
         self.latest_server_fps = server_fps.max(1);
         self.latest_queue_depth = queue_depth;
+        self.latest_server_source_gap_peak_ms = server_source_gap_peak_ms;
+        self.latest_server_send_gap_peak_ms = server_send_gap_peak_ms;
+        self.latest_server_queue_peak = server_queue_peak.max(queue_depth);
         self.queue_depth_samples.push_back((now, queue_depth));
         self.trim(now);
     }
@@ -549,6 +579,9 @@ impl PreviewTelemetry {
             queue_depth_peak,
             packet_gap_peak_ms: compute_peak_gap_ms(&self.packet_intervals_ms),
             present_gap_peak_ms: compute_peak_gap_ms(&self.frame_intervals_ms),
+            server_source_gap_peak_ms: self.latest_server_source_gap_peak_ms as f32,
+            server_send_gap_peak_ms: self.latest_server_send_gap_peak_ms as f32,
+            server_queue_peak: self.latest_server_queue_peak,
             decoder_label: self.decoder_label.clone(),
         }
     }
@@ -1185,6 +1218,9 @@ fn record_preview_packet(shared: &Arc<Mutex<SharedPreviewState>>, pkt: &VideoPac
             pkt.effective_fps,
             pkt.dropped_total,
             pkt.queue_depth,
+            pkt.server_source_gap_peak_ms,
+            pkt.server_send_gap_peak_ms,
+            pkt.server_queue_peak,
         );
     }
 }
@@ -1321,11 +1357,11 @@ mod tests {
         let mut telemetry = PreviewTelemetry::default();
         let start = Instant::now();
         telemetry.note_decoder("nvh264dec");
-        telemetry.record_packet_at(start, 1, 30, 0, 1);
+        telemetry.record_packet_at(start, 1, 30, 0, 1, 41, 38, 2);
         telemetry.record_presented_frame_at(start + Duration::from_millis(5));
-        telemetry.record_packet_at(start + Duration::from_millis(33), 2, 30, 0, 1);
+        telemetry.record_packet_at(start + Duration::from_millis(33), 2, 30, 0, 1, 41, 38, 2);
         telemetry.record_presented_frame_at(start + Duration::from_millis(37));
-        telemetry.record_packet_at(start + Duration::from_millis(80), 4, 27, 2, 3);
+        telemetry.record_packet_at(start + Duration::from_millis(80), 4, 27, 2, 3, 77, 88, 4);
         telemetry.record_presented_frame_at(start + Duration::from_millis(90));
 
         let snapshot = telemetry.snapshot_at(start + Duration::from_millis(120));
@@ -1339,6 +1375,9 @@ mod tests {
         assert_eq!(snapshot.queue_depth_peak, 3);
         assert!(snapshot.packet_gap_peak_ms >= 47.0);
         assert!(snapshot.present_gap_peak_ms >= 53.0);
+        assert_eq!(snapshot.server_source_gap_peak_ms, 77.0);
+        assert_eq!(snapshot.server_send_gap_peak_ms, 88.0);
+        assert_eq!(snapshot.server_queue_peak, 4);
         assert_eq!(snapshot.decoder_label, "nvh264dec");
     }
 }

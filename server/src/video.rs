@@ -185,6 +185,27 @@ fn round_down_even_u32(value: u32) -> u32 {
     rounded - (rounded % 2)
 }
 
+fn reset_stream_telemetry_window(
+    last_window_sec: &AtomicU64,
+    current_sec: u64,
+    source_gap_peak_ms: &AtomicU32,
+    send_gap_peak_ms: &AtomicU32,
+    queue_peak_depth: &AtomicU32,
+) {
+    let prev = last_window_sec.load(Ordering::Relaxed);
+    if current_sec <= prev {
+        return;
+    }
+    if last_window_sec
+        .compare_exchange(prev, current_sec, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        source_gap_peak_ms.store(0, Ordering::Relaxed);
+        send_gap_peak_ms.store(0, Ordering::Relaxed);
+        queue_peak_depth.store(0, Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct EyeCaptureRequest {
     source_width: u32,
@@ -387,6 +408,11 @@ pub async fn eye_ball_with_request(
     let last_adjust_sec = Arc::new(AtomicU64::new(0));
     let wait_for_idr = Arc::new(AtomicBool::new(false));
     let last_sent = Arc::new(AtomicU64::new(0));
+    let last_source_pts = Arc::new(AtomicU64::new(0));
+    let source_gap_peak_ms = Arc::new(AtomicU32::new(0));
+    let send_gap_peak_ms = Arc::new(AtomicU32::new(0));
+    let queue_peak_depth = Arc::new(AtomicU32::new(0));
+    let last_telemetry_sec = Arc::new(AtomicU64::new(0));
     let packet_seq = Arc::new(AtomicU64::new(0));
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 8).max(1);
@@ -472,6 +498,11 @@ pub async fn eye_ball_with_request(
     let dropped_total_for_cb = Arc::clone(&dropped_total);
     let packet_seq_for_cb = Arc::clone(&packet_seq);
     let effective_fps_for_cb = Arc::clone(&effective_fps);
+    let last_source_pts_for_cb = Arc::clone(&last_source_pts);
+    let source_gap_peak_ms_for_cb = Arc::clone(&source_gap_peak_ms);
+    let send_gap_peak_ms_for_cb = Arc::clone(&send_gap_peak_ms);
+    let queue_peak_depth_for_cb = Arc::clone(&queue_peak_depth);
+    let last_telemetry_sec_for_cb = Arc::clone(&last_telemetry_sec);
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -510,9 +541,22 @@ pub async fn eye_ball_with_request(
                     .saturating_sub(origin)
                     .nseconds()
                     / 1_000;
+                let sec = pts_us / 1_000_000;
+                reset_stream_telemetry_window(
+                    &last_telemetry_sec_for_cb,
+                    sec,
+                    &source_gap_peak_ms_for_cb,
+                    &send_gap_peak_ms_for_cb,
+                    &queue_peak_depth_for_cb,
+                );
+                let previous_source_pts = last_source_pts_for_cb.swap(pts_us, Ordering::Relaxed);
+                if previous_source_pts > 0 && pts_us > previous_source_pts {
+                    let source_gap_ms =
+                        ((pts_us.saturating_sub(previous_source_pts)) / 1_000) as u32;
+                    source_gap_peak_ms_for_cb.fetch_max(source_gap_ms, Ordering::Relaxed);
+                }
 
                 if adaptive {
-                    let sec = pts_us / 1_000_000;
                     let prev = last_adjust_sec.load(Ordering::Relaxed);
                     if sec > prev
                         && last_adjust_sec
@@ -549,6 +593,10 @@ pub async fn eye_ball_with_request(
                 if !should_send_frame(last, pts_us, current_fps) {
                     return Ok(gst::FlowSuccess::Ok);
                 }
+                if last > 0 && pts_us > last {
+                    let send_gap_ms = ((pts_us.saturating_sub(last)) / 1_000) as u32;
+                    send_gap_peak_ms_for_cb.fetch_max(send_gap_ms, Ordering::Relaxed);
+                }
                 last_sent.store(pts_us, Ordering::Relaxed);
 
                 if wait_for_idr.load(Ordering::Relaxed) && !is_idr {
@@ -558,6 +606,8 @@ pub async fn eye_ball_with_request(
                 let data = map.as_slice().to_vec();
                 let size = data.len();
                 let seq = packet_seq_for_cb.fetch_add(1, Ordering::Relaxed) + 1;
+                let queue_depth = (chan_capacity.saturating_sub(tx.capacity())) as u32;
+                queue_peak_depth_for_cb.fetch_max(queue_depth, Ordering::Relaxed);
                 let pkt = VideoPacket {
                     id,
                     pts: pts_us,
@@ -565,7 +615,10 @@ pub async fn eye_ball_with_request(
                     seq,
                     effective_fps: effective_fps_for_cb.load(Ordering::Relaxed).max(1),
                     dropped_total: dropped_total_for_cb.load(Ordering::Relaxed),
-                    queue_depth: (chan_capacity.saturating_sub(tx.capacity())) as u32,
+                    queue_depth,
+                    server_source_gap_peak_ms: source_gap_peak_ms_for_cb.load(Ordering::Relaxed),
+                    server_send_gap_peak_ms: send_gap_peak_ms_for_cb.load(Ordering::Relaxed),
+                    server_queue_peak: queue_peak_depth_for_cb.load(Ordering::Relaxed),
                 };
                 match tx.try_send(Ok(pkt)) {
                     Ok(_) => {
