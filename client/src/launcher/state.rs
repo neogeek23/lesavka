@@ -686,7 +686,10 @@ fn capture_size_options(source: PreviewSourceSize) -> Vec<CaptureSizeChoice> {
     ] {
         let choice = capture_size_choice(source, preset);
         if options.iter().any(|existing: &CaptureSizeChoice| {
-            existing.width == choice.width
+            let existing_transport = existing.preset.transport_label();
+            let current_transport = choice.preset.transport_label();
+            existing_transport == current_transport
+                && existing.width == choice.width
                 && existing.height == choice.height
                 && existing.fps == choice.fps
                 && existing.max_bitrate_kbit == choice.max_bitrate_kbit
@@ -930,6 +933,11 @@ mod tests {
         assert!(capture_options.len() >= 5);
         assert!(capture_options.iter().any(|choice| {
             choice.preset == CaptureSizePreset::Source
+                && choice.width == 1920
+                && choice.height == 1080
+        }));
+        assert!(capture_options.iter().any(|choice| {
+            choice.preset == CaptureSizePreset::P1080
                 && choice.width == 1920
                 && choice.height == 1080
         }));

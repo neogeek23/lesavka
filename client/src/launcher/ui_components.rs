@@ -839,7 +839,7 @@ pub fn sync_capture_size_combo(
                 option.max_bitrate_kbit
             ),
             _ => format!(
-                "{} • {}x{} @ {} fps • {} kbit",
+                "{} • {}x{} @ {} fps • {} kbit (Re-encode)",
                 option.preset.label(),
                 option.width,
                 option.height,

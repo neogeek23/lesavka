@@ -70,7 +70,7 @@ pub struct SnapshotReport {
     pub remote_active: bool,
     pub power_state: String,
     pub preview_source: String,
-    pub breakout_display: String,
+    pub client_display_limit: String,
     pub left_surface: String,
     pub left_capture_profile: String,
     pub left_capture_transport: String,
@@ -114,7 +114,7 @@ impl SnapshotReport {
                 "{}x{} @ {} fps",
                 state.preview_source.width, state.preview_source.height, state.preview_source.fps
             ),
-            breakout_display: format!(
+            client_display_limit: format!(
                 "{}x{}",
                 state.breakout_display.width, state.breakout_display.height
             ),
@@ -184,7 +184,7 @@ impl SnapshotReport {
             self.routing, self.view_mode, self.remote_active, self.power_state
         );
         let _ = writeln!(text, "source feed: {}", self.preview_source);
-        let _ = writeln!(text, "breakout display: {}", self.breakout_display);
+        let _ = writeln!(text, "client display limit: {}", self.client_display_limit);
         let _ = writeln!(text);
         let _ = writeln!(text, "left eye");
         let _ = writeln!(text, "  surface: {}", self.left_surface);
