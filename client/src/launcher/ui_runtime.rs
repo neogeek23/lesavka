@@ -237,7 +237,7 @@ pub fn open_popout_window(
     let picture = gtk::Picture::new();
     picture.set_hexpand(true);
     picture.set_vexpand(true);
-    picture.set_can_shrink(false);
+    picture.set_can_shrink(true);
     picture.set_keep_aspect_ratio(true);
     picture.set_size_request(breakout_size.width, breakout_size.height);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);

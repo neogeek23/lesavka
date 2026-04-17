@@ -790,6 +790,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             choice.height,
                             choice.fps,
                             choice.max_bitrate_kbit,
+                            choice.preset != CaptureSizePreset::Source,
                         );
                         rebind_inline_preview(preview, &widgets, monitor_id);
                         rebind_popout_preview(preview, &popouts, monitor_id);
@@ -830,6 +831,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             choice.height,
                             choice.fps,
                             choice.max_bitrate_kbit,
+                            choice.preset != CaptureSizePreset::Source,
                         );
                         rebind_inline_preview(preview, &widgets, monitor_id);
                         rebind_popout_preview(preview, &popouts, monitor_id);
@@ -871,6 +873,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             choice.height,
                             choice.fps,
                             choice.max_bitrate_kbit,
+                            choice.preset != CaptureSizePreset::Source,
                         );
                         rebind_inline_preview(preview, &widgets, monitor_id);
                         rebind_popout_preview(preview, &popouts, monitor_id);
@@ -1811,6 +1814,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                                 capture.height,
                                                 capture.fps,
                                                 capture.max_bitrate_kbit,
+                                                capture.preset != CaptureSizePreset::Source,
                                             );
                                             preview.set_breakout_profile(
                                                 monitor_id,

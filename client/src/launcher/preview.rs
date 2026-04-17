@@ -93,6 +93,7 @@ struct PreviewProfile {
     requested_height: i32,
     requested_fps: u32,
     max_bitrate_kbit: u32,
+    prefer_reencode: bool,
 }
 
 #[cfg(not(coverage))]
@@ -112,6 +113,7 @@ impl PreviewSurface {
                 ),
                 requested_fps: preview_bitrate("LESAVKA_PREVIEW_REQUEST_FPS", 30),
                 max_bitrate_kbit: preview_bitrate("LESAVKA_PREVIEW_MAX_KBIT", 12_000),
+                prefer_reencode: true,
             },
             Self::Window => PreviewProfile {
                 display_width: preview_dimension("LESAVKA_BREAKOUT_PREVIEW_WIDTH", 1280),
@@ -126,6 +128,7 @@ impl PreviewSurface {
                 ),
                 requested_fps: preview_bitrate("LESAVKA_BREAKOUT_REQUEST_FPS", 30),
                 max_bitrate_kbit: preview_bitrate("LESAVKA_BREAKOUT_PREVIEW_MAX_KBIT", 12_000),
+                prefer_reencode: true,
             },
         }
     }
@@ -262,6 +265,7 @@ impl LauncherPreview {
         requested_height: i32,
         requested_fps: u32,
         max_bitrate_kbit: u32,
+        prefer_reencode: bool,
     ) {
         self.rebuild_feed(
             &self.inline_feeds,
@@ -271,6 +275,7 @@ impl LauncherPreview {
                 requested_height,
                 requested_fps,
                 max_bitrate_kbit,
+                prefer_reencode,
             )),
             None,
         );
@@ -282,6 +287,7 @@ impl LauncherPreview {
                 requested_height,
                 requested_fps,
                 max_bitrate_kbit,
+                prefer_reencode,
             )),
             None,
         );
@@ -295,7 +301,7 @@ impl LauncherPreview {
         &self,
         feeds: &Arc<Mutex<[PreviewFeed; 2]>>,
         monitor_id: usize,
-        requested: Option<(i32, i32, u32, u32)>,
+        requested: Option<(i32, i32, u32, u32, bool)>,
         display: Option<(i32, i32)>,
     ) {
         let Ok(mut feeds) = feeds.lock() else {
@@ -306,13 +312,19 @@ impl LauncherPreview {
         };
         let was_active = existing.is_active();
         let mut profile = existing.profile();
-        if let Some((requested_width, requested_height, requested_fps, max_bitrate_kbit)) =
-            requested
+        if let Some((
+            requested_width,
+            requested_height,
+            requested_fps,
+            max_bitrate_kbit,
+            prefer_reencode,
+        )) = requested
         {
             profile.requested_width = requested_width.max(2);
             profile.requested_height = requested_height.max(2);
             profile.requested_fps = requested_fps.max(1);
             profile.max_bitrate_kbit = max_bitrate_kbit.max(800);
+            profile.prefer_reencode = prefer_reencode;
         }
         if let Some((display_width, display_height)) = display {
             profile.display_width = display_width.max(2);
@@ -913,6 +925,7 @@ fn run_preview_feed(
                 requested_width: profile.requested_width.max(0) as u32,
                 requested_height: profile.requested_height.max(0) as u32,
                 requested_fps: profile.requested_fps,
+                prefer_reencode: profile.prefer_reencode,
             };
             match cli.capture_video(Request::new(req)).await {
                 Ok(mut stream) => {

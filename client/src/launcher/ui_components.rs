@@ -1055,6 +1055,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     picture.set_hexpand(true);
     picture.set_vexpand(true);
     picture.set_can_shrink(true);
+    picture.set_keep_aspect_ratio(true);
     picture.set_size_request(220, 124);
 
     let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);

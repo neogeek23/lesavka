@@ -114,6 +114,7 @@ impl Handler {
                 requested_width = req.requested_width,
                 requested_height = req.requested_height,
                 requested_fps = req.requested_fps,
+                prefer_reencode = req.prefer_reencode,
                 "🎥 capture_video opened"
             );
             debug!(rpc_id, "🎥 streaming {dev}");
@@ -127,6 +128,7 @@ impl Handler {
             req.requested_width,
             req.requested_height,
             req.requested_fps,
+            req.prefer_reencode,
         )
         .await
         .map_err(|e| Status::internal(format!("{e:#}")))?;

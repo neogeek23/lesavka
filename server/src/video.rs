@@ -233,7 +233,7 @@ struct EyeCaptureRequest {
     requested_height: u32,
     requested_fps: u32,
     max_bitrate_kbit: u32,
-    downscale: bool,
+    reencode: bool,
 }
 
 fn normalize_eye_capture_request(
@@ -241,6 +241,7 @@ fn normalize_eye_capture_request(
     requested_height: u32,
     requested_fps: u32,
     max_bitrate_kbit: u32,
+    prefer_reencode: bool,
 ) -> EyeCaptureRequest {
     let (source_width, source_height, source_fps) = eye_source_profile();
     let requested_width = if requested_width == 0 {
@@ -258,14 +259,21 @@ fn normalize_eye_capture_request(
     } else {
         requested_fps.max(1).min(source_fps.max(1))
     };
+    let max_bitrate_kbit = max_bitrate_kbit.max(800);
+    let downscale = requested_width < source_width || requested_height < source_height;
+    let baseline_source_bitrate_kbit = 12_000;
+    let reencode = prefer_reencode
+        || downscale
+        || requested_fps != source_fps.max(1)
+        || max_bitrate_kbit != baseline_source_bitrate_kbit;
     EyeCaptureRequest {
         source_width,
         source_height,
         requested_width,
         requested_height,
         requested_fps,
-        max_bitrate_kbit: max_bitrate_kbit.max(800),
-        downscale: requested_width < source_width || requested_height < source_height,
+        max_bitrate_kbit,
+        reencode,
     }
 }
 
@@ -329,7 +337,7 @@ async fn wait_for_eye_device(dev: &str, eye: &str) -> anyhow::Result<()> {
 /// frames before they build up in gRPC queues and destabilize downstream playback.
 #[cfg(coverage)]
 pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
-    eye_ball_with_request(dev, id, _max_bitrate_kbit, 0, 0, 0).await
+    eye_ball_with_request(dev, id, _max_bitrate_kbit, 0, 0, 0, false).await
 }
 
 #[cfg(coverage)]
@@ -340,6 +348,7 @@ pub async fn eye_ball_with_request(
     _requested_width: u32,
     _requested_height: u32,
     _requested_fps: u32,
+    _prefer_reencode: bool,
 ) -> anyhow::Result<VideoStream> {
     let _ = EYE_ID[id as usize];
     if dev.contains('"') {
@@ -375,7 +384,7 @@ pub async fn eye_ball_with_request(
 
 #[cfg(not(coverage))]
 pub async fn eye_ball(dev: &str, id: u32, max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
-    eye_ball_with_request(dev, id, max_bitrate_kbit, 0, 0, 0).await
+    eye_ball_with_request(dev, id, max_bitrate_kbit, 0, 0, 0, false).await
 }
 
 #[cfg(not(coverage))]
@@ -386,6 +395,7 @@ pub async fn eye_ball_with_request(
     requested_width: u32,
     requested_height: u32,
     requested_fps: u32,
+    prefer_reencode: bool,
 ) -> anyhow::Result<VideoStream> {
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
@@ -395,6 +405,7 @@ pub async fn eye_ball_with_request(
         requested_height,
         requested_fps,
         max_bitrate_kbit,
+        prefer_reencode,
     );
     let target_fps = if requested_fps > 0 {
         request.requested_fps
@@ -445,7 +456,7 @@ pub async fn eye_ball_with_request(
         dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
     let server_encoder_label = if use_test_src {
         "x264enc(testsrc)".to_string()
-    } else if request.downscale {
+    } else if request.reencode {
         "x264enc".to_string()
     } else {
         "source-pass-through".to_string()
@@ -466,7 +477,7 @@ pub async fn eye_ball_with_request(
              appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
             request.requested_width, request.requested_height, request.requested_fps,
         )
-    } else if request.downscale {
+    } else if request.reencode {
         format!(
             "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
              queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
@@ -692,4 +703,38 @@ pub async fn eye_ball_with_request(
         _bus_watch: Some(bus_watch),
         inner: ReceiverStream::new(rx),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_profile_stays_pass_through_without_explicit_reencode_request() {
+        let request = normalize_eye_capture_request(1920, 1080, 30, 12_000, false);
+
+        assert_eq!(request.requested_width, 1920);
+        assert_eq!(request.requested_height, 1080);
+        assert_eq!(request.requested_fps, 30);
+        assert!(!request.reencode);
+    }
+
+    #[test]
+    fn explicit_reencode_preference_forces_same_size_reencode() {
+        let request = normalize_eye_capture_request(1920, 1080, 30, 12_000, true);
+
+        assert_eq!(request.requested_width, 1920);
+        assert_eq!(request.requested_height, 1080);
+        assert_eq!(request.requested_fps, 30);
+        assert!(request.reencode);
+    }
+
+    #[test]
+    fn bitrate_or_fps_change_forces_reencode_even_at_source_size() {
+        let bitrate_request = normalize_eye_capture_request(1920, 1080, 30, 2_500, false);
+        let fps_request = normalize_eye_capture_request(1920, 1080, 24, 12_000, false);
+
+        assert!(bitrate_request.reencode);
+        assert!(fps_request.reencode);
+    }
 }

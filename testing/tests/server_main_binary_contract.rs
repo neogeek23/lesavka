@@ -152,6 +152,7 @@ mod server_main_binary {
                     requested_width: 0,
                     requested_height: 0,
                     requested_fps: 0,
+                    prefer_reencode: false,
                 }))
                 .await
         });
@@ -205,6 +206,7 @@ mod server_main_binary {
             requested_width: 0,
             requested_height: 0,
             requested_fps: 0,
+            prefer_reencode: false,
         };
 
         let rt = tokio::runtime::Runtime::new().expect("runtime");
