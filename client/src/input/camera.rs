@@ -90,7 +90,7 @@ impl CameraCapture {
             .map(|cfg| cfg.fps)
             .unwrap_or_else(|| env_u32("LESAVKA_CAM_FPS", 25))
             .max(1);
-        let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(15)).clamp(1, fps);
+        let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(10)).clamp(1, fps);
         let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
             ("x264enc", "key-int-max")
         } else {

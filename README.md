@@ -19,7 +19,8 @@ Lesavka is a remote-control and remote-presence client/server pair built to make
 ## Current Capabilities
 - KDE launcher integration for the local client install
 - Session console with copy and breakout support
-- Adjustable capture and breakout sizing for each eye feed with standard-size profiles
+- Adjustable per-eye server-side capture controls for resolution, fps, and bitrate
+- Adjustable breakout sizing for each eye feed with standard client-side display profiles
 - Automatic redocking of broken-out eye windows when the relay disconnects
 - Modifier-aware keyboard relay that now supports `Shift+a -> A`
 - Client and server semver visible in the launcher
@@ -41,8 +42,9 @@ ssh theia 'cd /var/src/lesavka && git pull --ff-only && sudo LESAVKA_REF=master 
 These install scripts are intended to be the trusted, repeatable delivery path. They pull the requested ref, ensure the environment is ready, build the correct binaries, install them into sensible system paths, and refresh the launched application or service.
 
 ## Capture / Display Profiles
-- `Source` capture keeps the HDMI device's own H.264 stream and asks the server to pace it. That is the lowest-overhead path, but its keyframe cadence comes from the capture hardware.
-- Standard capture profiles such as `360p`, `540p`, `720p`, `900p`, and `1080p` force the server to re-encode the eye feed at a known resolution, fps, and bitrate tier.
+- Each eye now has separate server-side capture controls for `resolution`, `fps`, and `bitrate`.
+- `Source` resolution keeps the HDMI device's own H.264 stream and asks the server to pace it. That is the lowest-overhead path, but its keyframe cadence comes from the capture hardware.
+- Standard capture resolutions such as `360p`, `540p`, `720p`, `900p`, and `1080p` force the server to re-encode the eye feed. Once you choose one of those, fps and bitrate become explicit knobs instead of being hidden inside a single preset.
 - Breakout display profiles use standard client-side sizes plus `Source Size` and `Display Size`, so the popout window size is explicit instead of implied.
 
 ## Versioning

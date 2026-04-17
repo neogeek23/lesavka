@@ -7,7 +7,7 @@ use super::state::{InputRouting, LauncherState, ViewMode};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceSample {
     pub rtt_ms: f32,
-    pub jitter_ms: f32,
+    pub probe_spread_ms: f32,
     pub input_latency_ms: f32,
     pub probe_loss_pct: f32,
     pub video_loss_pct: f32,
@@ -231,15 +231,15 @@ impl SnapshotReport {
         if self.recent_samples.is_empty() {
             let _ = writeln!(
                 text,
-                "  no live RTT/jitter/loss samples yet; this report is currently a launcher state snapshot."
+                "  no live RTT/probe-spread/loss samples yet; this report is currently a launcher state snapshot."
             );
         } else {
             for sample in &self.recent_samples {
                 let _ = writeln!(
                     text,
-                    "  rtt={:.1}ms jitter={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}",
+                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}",
                     sample.rtt_ms,
-                    sample.jitter_ms,
+                    sample.probe_spread_ms,
                     sample.input_latency_ms,
                     sample.probe_loss_pct,
                     sample.video_loss_pct,
@@ -287,14 +287,14 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
     }
     if log.is_empty() {
         items.push(
-            "Live stream samples will appear here after the launcher collects a few probe windows. Leave the relay up for a few seconds to populate RTT, jitter, loss, and fps."
+            "Live stream samples will appear here after the launcher collects a few probe windows. Leave the relay up for a few seconds to populate RTT, probe spread, loss, and fps."
                 .to_string(),
         );
     }
     if let Some(sample) = log.latest() {
-        if sample.probe_loss_pct >= 3.0 || sample.jitter_ms >= 18.0 {
+        if sample.probe_loss_pct >= 3.0 || sample.probe_spread_ms >= 18.0 {
             items.push(
-                "Probe jitter/loss is elevated. A wired client connection or a gentler capture profile will usually help more than changing the breakout size."
+                "Control-plane probe spread or loss is elevated. That can come from the network or from server stalls, so compare it against the eye fps before blaming the WAN."
                     .to_string(),
             );
         }
@@ -374,7 +374,7 @@ mod tests {
     fn sample(n: u64) -> PerformanceSample {
         PerformanceSample {
             rtt_ms: 20.0 + n as f32,
-            jitter_ms: 3.0 + n as f32,
+            probe_spread_ms: 3.0 + n as f32,
             input_latency_ms: 10.0 + n as f32,
             probe_loss_pct: n as f32,
             video_loss_pct: (n as f32) * 0.5,

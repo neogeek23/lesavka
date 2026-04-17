@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::devices::DeviceCatalog;
@@ -191,6 +193,16 @@ pub struct CaptureSizeChoice {
     pub max_bitrate_kbit: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureFpsChoice {
+    pub fps: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureBitrateChoice {
+    pub max_bitrate_kbit: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapturePowerStatus {
     pub available: bool,
@@ -234,6 +246,8 @@ pub struct LauncherState {
     pub breakout_limit: PreviewSourceSize,
     pub breakout_display: PreviewSourceSize,
     pub capture_sizes: [CaptureSizePreset; 2],
+    pub capture_fps: [u32; 2],
+    pub capture_bitrates_kbit: [u32; 2],
     pub breakout_sizes: [BreakoutSizePreset; 2],
     pub devices: DeviceSelection,
     pub swap_key: String,
@@ -256,6 +270,8 @@ impl Default for LauncherState {
             breakout_limit: PreviewSourceSize::default(),
             breakout_display: PreviewSourceSize::default(),
             capture_sizes: [CaptureSizePreset::Source, CaptureSizePreset::Source],
+            capture_fps: [30, 30],
+            capture_bitrates_kbit: [12_000, 12_000],
             breakout_sizes: [BreakoutSizePreset::Source, BreakoutSizePreset::Source],
             devices: DeviceSelection::default(),
             swap_key: "pause".to_string(),
@@ -385,14 +401,58 @@ impl LauncherState {
         if let Some(slot) = self.capture_sizes.get_mut(monitor_id) {
             *slot = preset;
         }
+        let defaults = default_profile_for_preset(self.preview_source, preset);
+        self.set_capture_fps(monitor_id, defaults.fps);
+        self.set_capture_bitrate_kbit(monitor_id, defaults.max_bitrate_kbit);
+    }
+
+    pub fn capture_fps(&self, monitor_id: usize) -> u32 {
+        self.capture_fps
+            .get(monitor_id)
+            .copied()
+            .unwrap_or(30)
+            .max(1)
+    }
+
+    pub fn set_capture_fps(&mut self, monitor_id: usize, fps: u32) {
+        if let Some(slot) = self.capture_fps.get_mut(monitor_id) {
+            *slot = fps.max(1);
+        }
+    }
+
+    pub fn capture_bitrate_kbit(&self, monitor_id: usize) -> u32 {
+        self.capture_bitrates_kbit
+            .get(monitor_id)
+            .copied()
+            .unwrap_or(12_000)
+            .max(800)
+    }
+
+    pub fn set_capture_bitrate_kbit(&mut self, monitor_id: usize, max_bitrate_kbit: u32) {
+        if let Some(slot) = self.capture_bitrates_kbit.get_mut(monitor_id) {
+            *slot = max_bitrate_kbit.max(800);
+        }
     }
 
     pub fn capture_size_choice(&self, monitor_id: usize) -> CaptureSizeChoice {
-        capture_size_choice(self.preview_source, self.capture_size_preset(monitor_id))
+        capture_size_choice(
+            self.preview_source,
+            self.capture_size_preset(monitor_id),
+            self.capture_fps(monitor_id),
+            self.capture_bitrate_kbit(monitor_id),
+        )
     }
 
     pub fn capture_size_options(&self) -> Vec<CaptureSizeChoice> {
         capture_size_options(self.preview_source)
+    }
+
+    pub fn capture_fps_options(&self) -> Vec<CaptureFpsChoice> {
+        capture_fps_options(self.preview_source)
+    }
+
+    pub fn capture_bitrate_options(&self) -> Vec<CaptureBitrateChoice> {
+        capture_bitrate_options(self.preview_source)
     }
 
     pub fn breakout_size_preset(&self, monitor_id: usize) -> BreakoutSizePreset {
@@ -618,7 +678,162 @@ fn breakout_size_options(
     options
 }
 
-fn capture_size_choice(source: PreviewSourceSize, preset: CaptureSizePreset) -> CaptureSizeChoice {
+fn capture_size_choice(
+    source: PreviewSourceSize,
+    preset: CaptureSizePreset,
+    selected_fps: u32,
+    selected_bitrate_kbit: u32,
+) -> CaptureSizeChoice {
+    let source_width = source.width.max(1) as i32;
+    let source_height = source.height.max(1) as i32;
+    let source_fps = source.fps.max(1);
+    let (width, height, fps, max_bitrate_kbit) = match preset {
+        CaptureSizePreset::P360 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 640, 360);
+            (
+                width,
+                height,
+                source_fps.min(selected_fps.max(1)),
+                selected_bitrate_kbit.max(800),
+            )
+        }
+        CaptureSizePreset::P540 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 960, 540);
+            (
+                width,
+                height,
+                source_fps.min(selected_fps.max(1)),
+                selected_bitrate_kbit.max(800),
+            )
+        }
+        CaptureSizePreset::P720 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 1280, 720);
+            (
+                width,
+                height,
+                source_fps.min(selected_fps.max(1)),
+                selected_bitrate_kbit.max(800),
+            )
+        }
+        CaptureSizePreset::P900 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 1600, 900);
+            (
+                width,
+                height,
+                source_fps.min(selected_fps.max(1)),
+                selected_bitrate_kbit.max(800),
+            )
+        }
+        CaptureSizePreset::P1080 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 1920, 1080);
+            (
+                width,
+                height,
+                source_fps.min(selected_fps.max(1)),
+                selected_bitrate_kbit.max(800),
+            )
+        }
+        CaptureSizePreset::P1440 => {
+            let (width, height) = fit_standard_dimensions(source_width, source_height, 2560, 1440);
+            (
+                width,
+                height,
+                source_fps.min(selected_fps.max(1)),
+                selected_bitrate_kbit.max(800),
+            )
+        }
+        CaptureSizePreset::Source => (
+            source_width,
+            source_height,
+            source_fps,
+            estimate_source_bitrate_kbit(source_width, source_height, source_fps),
+        ),
+    };
+    CaptureSizeChoice {
+        preset,
+        width,
+        height,
+        fps,
+        max_bitrate_kbit,
+    }
+}
+
+fn estimate_source_bitrate_kbit(width: i32, height: i32, fps: u32) -> u32 {
+    let pixels_per_second = width.max(1) as u64 * height.max(1) as u64 * fps.max(1) as u64;
+    match pixels_per_second {
+        p if p >= 1920_u64 * 1080 * 50 => 18_000,
+        p if p >= 1920_u64 * 1080 * 24 => 12_000,
+        p if p >= 1280_u64 * 720 * 24 => 6_000,
+        _ => 2_500,
+    }
+}
+
+fn capture_size_options(source: PreviewSourceSize) -> Vec<CaptureSizeChoice> {
+    let mut options = Vec::new();
+    for preset in [
+        CaptureSizePreset::Source,
+        CaptureSizePreset::P360,
+        CaptureSizePreset::P540,
+        CaptureSizePreset::P720,
+        CaptureSizePreset::P900,
+        CaptureSizePreset::P1080,
+        CaptureSizePreset::P1440,
+    ] {
+        let defaults = default_profile_for_preset(source, preset);
+        let choice = capture_size_choice(source, preset, defaults.fps, defaults.max_bitrate_kbit);
+        if options.iter().any(|existing: &CaptureSizeChoice| {
+            let existing_transport = existing.preset.transport_label();
+            let current_transport = choice.preset.transport_label();
+            existing_transport == current_transport
+                && existing.width == choice.width
+                && existing.height == choice.height
+                && existing.fps == choice.fps
+                && existing.max_bitrate_kbit == choice.max_bitrate_kbit
+        }) {
+            continue;
+        }
+        options.push(choice);
+    }
+    options
+}
+
+fn capture_fps_options(source: PreviewSourceSize) -> Vec<CaptureFpsChoice> {
+    let mut values = BTreeSet::new();
+    for fps in [15, 20, 24, 30, 48, 60, source.fps.max(1)] {
+        if fps <= source.fps.max(1) || fps == source.fps.max(1) {
+            values.insert(fps.max(1));
+        }
+    }
+    values
+        .into_iter()
+        .map(|fps| CaptureFpsChoice { fps })
+        .collect()
+}
+
+fn capture_bitrate_options(source: PreviewSourceSize) -> Vec<CaptureBitrateChoice> {
+    let mut values = BTreeSet::new();
+    for bitrate in [
+        2_500,
+        4_000,
+        6_000,
+        8_500,
+        12_000,
+        18_000,
+        24_000,
+        estimate_source_bitrate_kbit(source.width as i32, source.height as i32, source.fps),
+    ] {
+        values.insert(bitrate.max(800));
+    }
+    values
+        .into_iter()
+        .map(|max_bitrate_kbit| CaptureBitrateChoice { max_bitrate_kbit })
+        .collect()
+}
+
+fn default_profile_for_preset(
+    source: PreviewSourceSize,
+    preset: CaptureSizePreset,
+) -> CaptureSizeChoice {
     let source_width = source.width.max(1) as i32;
     let source_height = source.height.max(1) as i32;
     let source_fps = source.fps.max(1);
@@ -661,44 +876,6 @@ fn capture_size_choice(source: PreviewSourceSize, preset: CaptureSizePreset) -> 
         fps,
         max_bitrate_kbit,
     }
-}
-
-fn estimate_source_bitrate_kbit(width: i32, height: i32, fps: u32) -> u32 {
-    let pixels_per_second = width.max(1) as u64 * height.max(1) as u64 * fps.max(1) as u64;
-    match pixels_per_second {
-        p if p >= 1920_u64 * 1080 * 50 => 18_000,
-        p if p >= 1920_u64 * 1080 * 24 => 12_000,
-        p if p >= 1280_u64 * 720 * 24 => 6_000,
-        _ => 2_500,
-    }
-}
-
-fn capture_size_options(source: PreviewSourceSize) -> Vec<CaptureSizeChoice> {
-    let mut options = Vec::new();
-    for preset in [
-        CaptureSizePreset::Source,
-        CaptureSizePreset::P360,
-        CaptureSizePreset::P540,
-        CaptureSizePreset::P720,
-        CaptureSizePreset::P900,
-        CaptureSizePreset::P1080,
-        CaptureSizePreset::P1440,
-    ] {
-        let choice = capture_size_choice(source, preset);
-        if options.iter().any(|existing: &CaptureSizeChoice| {
-            let existing_transport = existing.preset.transport_label();
-            let current_transport = choice.preset.transport_label();
-            existing_transport == current_transport
-                && existing.width == choice.width
-                && existing.height == choice.height
-                && existing.fps == choice.fps
-                && existing.max_bitrate_kbit == choice.max_bitrate_kbit
-        }) {
-            continue;
-        }
-        options.push(choice);
-    }
-    options
 }
 
 fn fit_standard_dimensions(
@@ -1024,5 +1201,39 @@ mod tests {
         state.set_capture_size_preset(0, CaptureSizePreset::P360);
         let small = state.capture_size_choice(0);
         assert_eq!(small.fps, 15);
+    }
+
+    #[test]
+    fn split_capture_controls_apply_custom_fps_and_bitrate() {
+        let mut state = LauncherState::new();
+        state.set_preview_source_profile(1920, 1080, 30);
+
+        state.set_capture_size_preset(1, CaptureSizePreset::P1080);
+        let defaults = state.capture_size_choice(1);
+        assert_eq!(defaults.width, 1920);
+        assert_eq!(defaults.height, 1080);
+        assert_eq!(defaults.fps, 30);
+        assert_eq!(defaults.max_bitrate_kbit, 12_000);
+
+        state.set_capture_fps(1, 24);
+        state.set_capture_bitrate_kbit(1, 8_500);
+        let tuned = state.capture_size_choice(1);
+        assert_eq!(tuned.width, 1920);
+        assert_eq!(tuned.height, 1080);
+        assert_eq!(tuned.fps, 24);
+        assert_eq!(tuned.max_bitrate_kbit, 8_500);
+    }
+
+    #[test]
+    fn source_capture_ignores_manual_fps_and_bitrate_knobs() {
+        let mut state = LauncherState::new();
+        state.set_preview_source_profile(1920, 1080, 25);
+        state.set_capture_fps(0, 60);
+        state.set_capture_bitrate_kbit(0, 24_000);
+
+        let source = state.capture_size_choice(0);
+        assert_eq!(source.preset, CaptureSizePreset::Source);
+        assert_eq!(source.fps, 25);
+        assert_eq!(source.max_bitrate_kbit, 12_000);
     }
 }

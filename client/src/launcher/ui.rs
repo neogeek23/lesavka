@@ -71,7 +71,7 @@ struct NetworkTelemetry {
 #[derive(Clone, Copy, Debug, Default)]
 struct NetworkSnapshot {
     rtt_ms: f32,
-    jitter_ms: f32,
+    probe_spread_ms: f32,
     probe_loss_pct: f32,
 }
 
@@ -92,7 +92,7 @@ impl NetworkTelemetry {
         let now = Instant::now();
         self.trim(now);
         let rtt_ms = self.rtt_samples.back().map(|(_, rtt)| *rtt).unwrap_or(0.0);
-        let jitter_ms = network_jitter_ms(&self.rtt_samples);
+        let probe_spread_ms = network_spread_ms(&self.rtt_samples);
         let probe_count = self.rtt_samples.len() + self.failures.len();
         let probe_loss_pct = if probe_count == 0 {
             0.0
@@ -101,7 +101,7 @@ impl NetworkTelemetry {
         };
         NetworkSnapshot {
             rtt_ms,
-            jitter_ms,
+            probe_spread_ms,
             probe_loss_pct,
         }
     }
@@ -125,16 +125,19 @@ impl NetworkTelemetry {
 }
 
 #[cfg(not(coverage))]
-fn network_jitter_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
+fn network_spread_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
     if samples.len() < 2 {
         return 0.0;
     }
-    let mean = samples.iter().map(|(_, value)| *value).sum::<f32>() / samples.len() as f32;
-    samples
-        .iter()
-        .map(|(_, value)| (value - mean).abs())
-        .sum::<f32>()
-        / samples.len() as f32
+    let mut values = samples.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = values[values.len() / 2];
+    let mut deviations = values
+        .into_iter()
+        .map(|value| (value - median).abs())
+        .collect::<Vec<_>>();
+    deviations.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    deviations[deviations.len() / 2]
 }
 
 #[cfg(not(coverage))]
@@ -203,10 +206,24 @@ fn refresh_eye_feed_controls(
     state: &LauncherState,
 ) {
     for monitor_id in 0..2 {
-        super::ui_components::sync_capture_size_combo(
-            &widgets.display_panes[monitor_id].capture_combo,
+        super::ui_components::sync_capture_resolution_combo(
+            &widgets.display_panes[monitor_id].capture_resolution_combo,
             state.capture_size_options(),
             state.capture_size_preset(monitor_id),
+        );
+        super::ui_components::sync_capture_fps_combo(
+            &widgets.display_panes[monitor_id].capture_fps_combo,
+            state.capture_fps_options(),
+            state.capture_fps(monitor_id),
+            state.capture_size_preset(monitor_id) == CaptureSizePreset::Source,
+            state.capture_size_choice(monitor_id).fps,
+        );
+        super::ui_components::sync_capture_bitrate_combo(
+            &widgets.display_panes[monitor_id].capture_bitrate_combo,
+            state.capture_bitrate_options(),
+            state.capture_bitrate_kbit(monitor_id),
+            state.capture_size_preset(monitor_id) == CaptureSizePreset::Source,
+            state.capture_size_choice(monitor_id).max_bitrate_kbit,
         );
         super::ui_components::sync_breakout_size_combo(
             &widgets.display_panes[monitor_id].breakout_combo,
@@ -261,7 +278,7 @@ fn record_diagnostics_sample(
         .borrow_mut()
         .record(PerformanceSample {
             rtt_ms: network.rtt_ms,
-            jitter_ms: network.jitter_ms,
+            probe_spread_ms: network.probe_spread_ms,
             input_latency_ms: network.rtt_ms * 0.5,
             probe_loss_pct: network.probe_loss_pct,
             video_loss_pct: left_metrics
@@ -667,8 +684,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let popouts = Rc::clone(&popouts);
                 let child_proc = Rc::clone(&child_proc);
                 let preview = preview.clone();
-                let capture_combo = widgets.display_panes[monitor_id].capture_combo.clone();
-                capture_combo.connect_changed(move |combo| {
+                let resolution_combo =
+                    widgets.display_panes[monitor_id].capture_resolution_combo.clone();
+                resolution_combo.connect_changed(move |combo| {
                     let Some(active_id) = combo.active_id() else {
                         return;
                     };
@@ -681,6 +699,87 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     {
                         let mut state = state.borrow_mut();
                         state.set_capture_size_preset(monitor_id, preset);
+                    }
+                    if let Some(preview) = preview.as_ref() {
+                        let choice = state.borrow().capture_size_choice(monitor_id);
+                        preview.set_capture_profile(
+                            monitor_id,
+                            choice.width,
+                            choice.height,
+                            choice.fps,
+                            choice.max_bitrate_kbit,
+                        );
+                        rebind_inline_preview(preview, &widgets, monitor_id);
+                        rebind_popout_preview(preview, &popouts, monitor_id);
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
+
+            for monitor_id in 0..2 {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let child_proc = Rc::clone(&child_proc);
+                let preview = preview.clone();
+                let fps_combo = widgets.display_panes[monitor_id].capture_fps_combo.clone();
+                fps_combo.connect_changed(move |combo| {
+                    let Some(active_id) = combo.active_id() else {
+                        return;
+                    };
+                    if active_id.as_str() == "source" {
+                        return;
+                    }
+                    let Ok(fps) = active_id.as_str().parse::<u32>() else {
+                        return;
+                    };
+                    if state.borrow().capture_fps(monitor_id) == fps {
+                        return;
+                    }
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_capture_fps(monitor_id, fps);
+                    }
+                    if let Some(preview) = preview.as_ref() {
+                        let choice = state.borrow().capture_size_choice(monitor_id);
+                        preview.set_capture_profile(
+                            monitor_id,
+                            choice.width,
+                            choice.height,
+                            choice.fps,
+                            choice.max_bitrate_kbit,
+                        );
+                        rebind_inline_preview(preview, &widgets, monitor_id);
+                        rebind_popout_preview(preview, &popouts, monitor_id);
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
+
+            for monitor_id in 0..2 {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let child_proc = Rc::clone(&child_proc);
+                let preview = preview.clone();
+                let bitrate_combo =
+                    widgets.display_panes[monitor_id].capture_bitrate_combo.clone();
+                bitrate_combo.connect_changed(move |combo| {
+                    let Some(active_id) = combo.active_id() else {
+                        return;
+                    };
+                    if active_id.as_str() == "source" {
+                        return;
+                    }
+                    let Ok(max_bitrate_kbit) = active_id.as_str().parse::<u32>() else {
+                        return;
+                    };
+                    if state.borrow().capture_bitrate_kbit(monitor_id) == max_bitrate_kbit {
+                        return;
+                    }
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_capture_bitrate_kbit(monitor_id, max_bitrate_kbit);
                     }
                     if let Some(preview) = preview.as_ref() {
                         let choice = state.borrow().capture_size_choice(monitor_id);
