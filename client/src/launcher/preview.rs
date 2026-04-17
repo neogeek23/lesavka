@@ -28,9 +28,9 @@ use tonic::{Request, transport::Channel};
 use tracing::{debug, warn};
 
 #[cfg(not(coverage))]
-const PREVIEW_WIDTH: i32 = 640;
+const PREVIEW_WIDTH: i32 = 960;
 #[cfg(not(coverage))]
-const PREVIEW_HEIGHT: i32 = 360;
+const PREVIEW_HEIGHT: i32 = 540;
 #[cfg(not(coverage))]
 const INLINE_PREVIEW_REQUEST_WIDTH: i32 = 960;
 #[cfg(not(coverage))]

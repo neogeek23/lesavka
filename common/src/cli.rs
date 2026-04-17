@@ -17,6 +17,6 @@ mod tests {
 
     #[test]
     fn banner_includes_version() {
-        assert_eq!(banner("0.11.4"), "lesavka-common CLI (v0.11.4)");
+        assert_eq!(banner("0.11.5"), "lesavka-common CLI (v0.11.5)");
     }
 }
