@@ -438,7 +438,7 @@ pub async fn eye_ball_with_request(
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 8).max(1);
     let keyframe_interval = env_u32(
         "LESAVKA_EYE_KEYFRAME_INTERVAL",
-        request.requested_fps.max(1).min(10),
+        request.requested_fps.max(1).min(5),
     )
     .clamp(1, request.requested_fps.max(1));
     let use_test_src =
