@@ -14,5 +14,6 @@ pub mod launcher;
 pub mod layout;
 pub mod output;
 pub mod paste;
+pub(crate) mod video_support;
 
 pub use app::LesavkaClientApp;

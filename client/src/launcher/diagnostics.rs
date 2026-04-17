@@ -10,6 +10,8 @@ pub struct PerformanceSample {
     pub probe_spread_ms: f32,
     pub input_latency_ms: f32,
     pub probe_loss_pct: f32,
+    pub client_process_cpu_pct: f32,
+    pub server_process_cpu_pct: f32,
     pub video_loss_pct: f32,
     pub left_receive_fps: f32,
     pub left_present_fps: f32,
@@ -22,6 +24,7 @@ pub struct PerformanceSample {
     pub left_server_source_gap_peak_ms: f32,
     pub left_server_send_gap_peak_ms: f32,
     pub left_server_queue_peak: u32,
+    pub left_server_encoder_label: String,
     pub left_decoder_label: String,
     pub right_receive_fps: f32,
     pub right_present_fps: f32,
@@ -34,6 +37,7 @@ pub struct PerformanceSample {
     pub right_server_source_gap_peak_ms: f32,
     pub right_server_send_gap_peak_ms: f32,
     pub right_server_queue_peak: u32,
+    pub right_server_encoder_label: String,
     pub right_decoder_label: String,
     pub dropped_frames: u64,
     pub queue_depth: u32,
@@ -87,6 +91,8 @@ pub struct SnapshotReport {
     pub view_mode: ViewMode,
     pub remote_active: bool,
     pub power_state: String,
+    pub client_process_cpu_pct: f32,
+    pub server_process_cpu_pct: f32,
     pub preview_source: String,
     pub client_display_limit: String,
     pub left_surface: String,
@@ -102,6 +108,7 @@ pub struct SnapshotReport {
     pub left_server_source_gap_peak_ms: f32,
     pub left_server_send_gap_peak_ms: f32,
     pub left_server_queue_peak: u32,
+    pub left_server_encoder_label: String,
     pub right_surface: String,
     pub right_capture_profile: String,
     pub right_capture_transport: String,
@@ -115,6 +122,7 @@ pub struct SnapshotReport {
     pub right_server_source_gap_peak_ms: f32,
     pub right_server_send_gap_peak_ms: f32,
     pub right_server_queue_peak: u32,
+    pub right_server_encoder_label: String,
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
@@ -147,6 +155,12 @@ impl SnapshotReport {
                 state.capture_power.detail,
                 state.capture_power.active_leases
             ),
+            client_process_cpu_pct: latest
+                .map(|sample| sample.client_process_cpu_pct)
+                .unwrap_or(0.0),
+            server_process_cpu_pct: latest
+                .map(|sample| sample.server_process_cpu_pct)
+                .unwrap_or(0.0),
             preview_source: format!(
                 "{}x{} @ {} fps",
                 state.preview_source.width, state.preview_source.height, state.preview_source.fps
@@ -200,6 +214,15 @@ impl SnapshotReport {
             left_server_queue_peak: latest
                 .map(|sample| sample.left_server_queue_peak)
                 .unwrap_or(0),
+            left_server_encoder_label: latest
+                .map(|sample| {
+                    if sample.left_server_encoder_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.left_server_encoder_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
             right_surface: state.display_surface(1).label().to_string(),
             right_capture_profile: format!(
                 "{} | {}x{} | {} fps | {} kbit",
@@ -245,6 +268,15 @@ impl SnapshotReport {
             right_server_queue_peak: latest
                 .map(|sample| sample.right_server_queue_peak)
                 .unwrap_or(0),
+            right_server_encoder_label: latest
+                .map(|sample| {
+                    if sample.right_server_encoder_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.right_server_encoder_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
             selected_camera: state.devices.camera.clone(),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
@@ -278,6 +310,11 @@ impl SnapshotReport {
             "session: routing={:?} view={:?} relay_active={} power={}",
             self.routing, self.view_mode, self.remote_active, self.power_state
         );
+        let _ = writeln!(
+            text,
+            "runtime pressure: client={:.1}% server={:.1}%",
+            self.client_process_cpu_pct, self.server_process_cpu_pct
+        );
         let _ = writeln!(text, "source feed: {}", self.preview_source);
         let _ = writeln!(text, "client display limit: {}", self.client_display_limit);
         let _ = writeln!(text);
@@ -298,7 +335,9 @@ impl SnapshotReport {
         );
         let _ = writeln!(
             text,
-            "  server: gaps={:.0}/{:.0}ms queue-peak={}",
+            "  server: encoder={} cpu={:.1}% gaps={:.0}/{:.0}ms queue-peak={}",
+            self.left_server_encoder_label,
+            self.server_process_cpu_pct,
             self.left_server_source_gap_peak_ms,
             self.left_server_send_gap_peak_ms,
             self.left_server_queue_peak
@@ -320,7 +359,9 @@ impl SnapshotReport {
         );
         let _ = writeln!(
             text,
-            "  server: gaps={:.0}/{:.0}ms queue-peak={}",
+            "  server: encoder={} cpu={:.1}% gaps={:.0}/{:.0}ms queue-peak={}",
+            self.right_server_encoder_label,
+            self.server_process_cpu_pct,
             self.right_server_source_gap_peak_ms,
             self.right_server_send_gap_peak_ms,
             self.right_server_queue_peak
@@ -366,10 +407,12 @@ impl SnapshotReport {
             for sample in &self.recent_samples {
                 let _ = writeln!(
                     text,
-                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}/{} peaks=l{:.0}/{:.0}ms r{:.0}/{:.0}ms server=l{:.0}/{:.0}/{} r{:.0}/{:.0}/{}",
+                    "  rtt={:.1}ms probe-spread={:.1}ms input-floor={:.1}ms cpu={:.1}/{:.1}% probe-loss={:.1}% video-loss={:.1}% left={:.1}/{:.1}/{:.1}fps right={:.1}/{:.1}/{:.1}fps dropped={} queue={}/{} peaks=l{:.0}/{:.0}ms r{:.0}/{:.0}ms server=l{}:{:.0}/{:.0}/{} r{}:{:.0}/{:.0}/{}",
                     sample.rtt_ms,
                     sample.probe_spread_ms,
                     sample.input_latency_ms,
+                    sample.client_process_cpu_pct,
+                    sample.server_process_cpu_pct,
                     sample.probe_loss_pct,
                     sample.video_loss_pct,
                     sample.left_receive_fps,
@@ -385,9 +428,11 @@ impl SnapshotReport {
                     sample.left_present_gap_peak_ms,
                     sample.right_packet_gap_peak_ms,
                     sample.right_present_gap_peak_ms,
+                    sample.left_server_encoder_label,
                     sample.left_server_source_gap_peak_ms,
                     sample.left_server_send_gap_peak_ms,
                     sample.left_server_queue_peak,
+                    sample.right_server_encoder_label,
                     sample.right_server_source_gap_peak_ms,
                     sample.right_server_send_gap_peak_ms,
                     sample.right_server_queue_peak
@@ -494,6 +539,18 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
                     .to_string(),
             );
         }
+        if sample.client_process_cpu_pct >= 85.0 {
+            items.push(
+                "Client process CPU is high. If motion still looks rough, favor lighter breakout layouts or a hardware decoder before adding more bitrate."
+                    .to_string(),
+            );
+        }
+        if sample.server_process_cpu_pct >= 85.0 {
+            items.push(
+                "Server process CPU is high. That makes re-encode stalls more likely, so compare Source against lighter re-encode profiles before assuming the WAN is the bottleneck."
+                    .to_string(),
+            );
+        }
     }
     let heavy_capture = state.capture_sizes.iter().any(|preset| {
         matches!(
@@ -551,6 +608,16 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
                 .to_string(),
         );
     }
+    if let Some(sample) = log.latest()
+        && sample.server_process_cpu_pct >= 70.0
+        && (sample.left_server_encoder_label.contains("x264")
+            || sample.right_server_encoder_label.contains("x264"))
+    {
+        items.push(
+            "The server is leaning on `x264enc` while process CPU is already elevated. That makes `Source` or lighter re-encode settings more attractive than pushing the bitrate ceiling upward."
+                .to_string(),
+        );
+    }
     if state.breakout_count() == 2 {
         items.push(
             "Both eye feeds are broken out right now. If the client starts struggling, compare in-launcher preview smoothness against full-window decode."
@@ -574,6 +641,8 @@ mod tests {
             probe_spread_ms: 3.0 + n as f32,
             input_latency_ms: 10.0 + n as f32,
             probe_loss_pct: n as f32,
+            client_process_cpu_pct: 12.5 + n as f32,
+            server_process_cpu_pct: 22.5 + n as f32,
             video_loss_pct: (n as f32) * 0.5,
             left_receive_fps: 30.0,
             left_present_fps: 29.0,
@@ -586,6 +655,7 @@ mod tests {
             left_server_source_gap_peak_ms: 42.0,
             left_server_send_gap_peak_ms: 48.0,
             left_server_queue_peak: n as u32 + 1,
+            left_server_encoder_label: "x264enc".to_string(),
             left_decoder_label: "decodebin".to_string(),
             right_receive_fps: 30.0,
             right_present_fps: 28.0,
@@ -598,6 +668,7 @@ mod tests {
             right_server_source_gap_peak_ms: 51.0,
             right_server_send_gap_peak_ms: 58.0,
             right_server_queue_peak: n as u32 + 1,
+            right_server_encoder_label: "source-pass-through".to_string(),
             right_decoder_label: "decodebin".to_string(),
             dropped_frames: n,
             queue_depth: n as u32,
@@ -657,7 +728,7 @@ mod tests {
         assert!(report.status.contains("mode=remote"));
         assert!(report.client_version.starts_with("0."));
         assert!(report.left_capture_profile.contains("fps"));
-        assert_eq!(report.left_capture_transport, "source pass-through");
+        assert_eq!(report.left_capture_transport, "server re-encode");
         assert_eq!(report.left_decoder_label, "decodebin");
     }
 

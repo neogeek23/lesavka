@@ -9,6 +9,36 @@ use gstreamer_video::prelude::VideoOverlayExt;
 use lesavka_common::lesavka::VideoPacket;
 use std::process::Command;
 use tracing::{debug, error, info, warn};
+
+fn pick_h264_decoder() -> String {
+    if let Ok(raw) = std::env::var("LESAVKA_H264_DECODER") {
+        let name = raw.trim();
+        if name.eq_ignore_ascii_case("decodebin") {
+            return "decodebin".to_string();
+        }
+        if !name.is_empty() && gst::ElementFactory::find(name).is_some() {
+            return name.to_string();
+        }
+    }
+
+    for name in [
+        "nvh264dec",
+        "nvh264sldec",
+        "vah264dec",
+        "vaapih264dec",
+        "v4l2h264dec",
+        "v4l2slh264dec",
+        "openh264dec",
+        "avdec_h264",
+    ] {
+        if gst::ElementFactory::find(name).is_some() {
+            return name.to_string();
+        }
+    }
+
+    "decodebin".to_string()
+}
+
 pub struct MonitorWindow {
     _pipeline: gst::Pipeline,
     src: gst_app::AppSrc,
@@ -124,6 +154,7 @@ impl MonitorWindow {
         gst::init().context("initialising GStreamer")?;
 
         // --- Build pipeline ---------------------------------------------------
+        let decoder_name = pick_h264_decoder();
         let sink = if std::env::var("GDK_BACKEND")
             .map(|v| v.contains("x11"))
             .unwrap_or_else(|_| std::env::var_os("DISPLAY").is_some())
@@ -137,7 +168,7 @@ impl MonitorWindow {
             "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
              queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
-             h264parse disable-passthrough=true ! decodebin ! videoconvert ! {sink}"
+             h264parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! {sink}"
         );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
@@ -279,6 +310,7 @@ impl MonitorWindow {
                         StateChanged(s) if s.current() == gst::State::Playing => {
                             if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
                                 info!("🎞️  video{id} pipeline ▶️ (sink='glimagesink')");
+                                info!("🎞️  video{id} decoder → {decoder_name}");
                             }
                         }
                         Error(e) => error!(
@@ -390,6 +422,7 @@ impl UnifiedMonitorWindow {
     pub fn new() -> anyhow::Result<Self> {
         gst::init().context("initialising GStreamer")?;
 
+        let decoder_name = pick_h264_decoder();
         let sink = if std::env::var("GDK_BACKEND")
             .map(|v| v.contains("x11"))
             .unwrap_or_else(|_| std::env::var_os("DISPLAY").is_some())
@@ -404,11 +437,11 @@ impl UnifiedMonitorWindow {
              appsrc name=src0 is-live=true format=time do-timestamp=true block=false ! \
              queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
-             h264parse disable-passthrough=true ! decodebin ! videoconvert ! videoscale ! mix. \
+             h264parse disable-passthrough=true ! {decoder_name} name=decoder0 ! videoconvert ! videoscale ! mix. \
              appsrc name=src1 is-live=true format=time do-timestamp=true block=false ! \
              queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
-             h264parse disable-passthrough=true ! decodebin ! videoconvert ! videoscale ! mix."
+             h264parse disable-passthrough=true ! {decoder_name} name=decoder1 ! videoconvert ! videoscale ! mix."
         );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
@@ -487,6 +520,7 @@ impl UnifiedMonitorWindow {
                         StateChanged(s) if s.current() == gst::State::Playing => {
                             if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
                                 info!("🎞️  unified video pipeline ▶️");
+                                info!("🎞️  unified decoder → {decoder_name}");
                             }
                         }
                         Error(e) => error!(

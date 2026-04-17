@@ -269,7 +269,7 @@ impl Default for LauncherState {
             preview_source: PreviewSourceSize::default(),
             breakout_limit: PreviewSourceSize::default(),
             breakout_display: PreviewSourceSize::default(),
-            capture_sizes: [CaptureSizePreset::Source, CaptureSizePreset::Source],
+            capture_sizes: [CaptureSizePreset::P1080, CaptureSizePreset::P1080],
             capture_fps: [30, 30],
             capture_bitrates_kbit: [12_000, 12_000],
             breakout_sizes: [BreakoutSizePreset::Source, BreakoutSizePreset::Source],
@@ -944,7 +944,7 @@ mod tests {
         assert_eq!(state.display_surface(1), DisplaySurface::Preview);
         assert_eq!(state.preview_source_size(), PreviewSourceSize::default());
         assert_eq!(state.breakout_limit_size(), PreviewSourceSize::default());
-        assert_eq!(state.capture_size_preset(0), CaptureSizePreset::Source);
+        assert_eq!(state.capture_size_preset(0), CaptureSizePreset::P1080);
         assert_eq!(state.breakout_size_preset(0), BreakoutSizePreset::Source);
         assert!(!state.server_available);
         assert!(!state.remote_active);
@@ -1184,6 +1184,7 @@ mod tests {
     fn source_capture_profile_uses_source_fps_and_scaled_profiles_cap_it() {
         let mut state = LauncherState::new();
         state.set_preview_source_profile(1920, 1080, 60);
+        state.set_capture_size_preset(0, CaptureSizePreset::Source);
         let source = state.capture_size_choice(0);
         assert_eq!(source.width, 1920);
         assert_eq!(source.height, 1080);
@@ -1228,6 +1229,7 @@ mod tests {
     fn source_capture_ignores_manual_fps_and_bitrate_knobs() {
         let mut state = LauncherState::new();
         state.set_preview_source_profile(1920, 1080, 25);
+        state.set_capture_size_preset(0, CaptureSizePreset::Source);
         state.set_capture_fps(0, 60);
         state.set_capture_bitrate_kbit(0, 24_000);
 

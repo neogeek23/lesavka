@@ -23,6 +23,8 @@ message VideoPacket    {
   uint32 server_source_gap_peak_ms = 8;
   uint32 server_send_gap_peak_ms = 9;
   uint32 server_queue_peak = 10;
+  string server_encoder_label = 11;
+  uint32 server_process_cpu_tenths = 12;
 }
 message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
 

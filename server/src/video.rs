@@ -7,6 +7,7 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
+use lesavka_common::process_metrics::ProcessCpuSampler;
 use std::os::unix::fs::FileTypeExt;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -23,6 +24,24 @@ use crate::video_support::{
 
 const EYE_ID: [&str; 2] = ["l", "r"];
 static START: OnceLock<gst::ClockTime> = OnceLock::new();
+static SERVER_PROCESS_CPU_TENTHS: OnceLock<Arc<AtomicU32>> = OnceLock::new();
+
+fn server_process_cpu_metric() -> Arc<AtomicU32> {
+    Arc::clone(SERVER_PROCESS_CPU_TENTHS.get_or_init(|| {
+        let metric = Arc::new(AtomicU32::new(0));
+        let metric_for_thread = Arc::clone(&metric);
+        std::thread::spawn(move || {
+            let mut sampler = ProcessCpuSampler::new();
+            loop {
+                if let Some(value) = sampler.sample_tenths_percent() {
+                    metric_for_thread.store(value, Ordering::Relaxed);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        });
+        metric
+    }))
+}
 
 pub struct VideoStream {
     _pipeline: gst::Pipeline,
@@ -424,6 +443,14 @@ pub async fn eye_ball_with_request(
     .clamp(1, request.requested_fps.max(1));
     let use_test_src =
         dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
+    let server_encoder_label = if use_test_src {
+        "x264enc(testsrc)".to_string()
+    } else if request.downscale {
+        "x264enc".to_string()
+    } else {
+        "source-pass-through".to_string()
+    };
+    let server_process_cpu_tenths = server_process_cpu_metric();
     if !use_test_src {
         wait_for_eye_device(dev, eye).await?;
     }
@@ -503,6 +530,8 @@ pub async fn eye_ball_with_request(
     let send_gap_peak_ms_for_cb = Arc::clone(&send_gap_peak_ms);
     let queue_peak_depth_for_cb = Arc::clone(&queue_peak_depth);
     let last_telemetry_sec_for_cb = Arc::clone(&last_telemetry_sec);
+    let server_encoder_label_for_cb = server_encoder_label.clone();
+    let server_process_cpu_tenths_for_cb = Arc::clone(&server_process_cpu_tenths);
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -619,6 +648,9 @@ pub async fn eye_ball_with_request(
                     server_source_gap_peak_ms: source_gap_peak_ms_for_cb.load(Ordering::Relaxed),
                     server_send_gap_peak_ms: send_gap_peak_ms_for_cb.load(Ordering::Relaxed),
                     server_queue_peak: queue_peak_depth_for_cb.load(Ordering::Relaxed),
+                    server_encoder_label: server_encoder_label_for_cb.clone(),
+                    server_process_cpu_tenths: server_process_cpu_tenths_for_cb
+                        .load(Ordering::Relaxed),
                 };
                 match tx.try_send(Ok(pkt)) {
                     Ok(_) => {

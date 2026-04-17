@@ -1,4 +1,6 @@
 #[cfg(not(coverage))]
+use crate::video_support::pick_h264_decoder;
+#[cfg(not(coverage))]
 use anyhow::{Context, Result};
 #[cfg(not(coverage))]
 use gstreamer as gst;
@@ -67,6 +69,7 @@ pub struct PreviewMetricsSnapshot {
     pub receive_fps: f32,
     pub present_fps: f32,
     pub server_fps: f32,
+    pub server_process_cpu_pct: f32,
     pub stream_spread_ms: f32,
     pub packet_loss_pct: f32,
     pub dropped_frames: u64,
@@ -77,6 +80,7 @@ pub struct PreviewMetricsSnapshot {
     pub server_source_gap_peak_ms: f32,
     pub server_send_gap_peak_ms: f32,
     pub server_queue_peak: u32,
+    pub server_encoder_label: String,
     pub decoder_label: String,
 }
 
@@ -446,10 +450,12 @@ struct PreviewTelemetry {
     last_seq: Option<u64>,
     last_dropped_total: Option<u64>,
     latest_server_fps: u32,
+    latest_server_process_cpu_tenths: u32,
     latest_queue_depth: u32,
     latest_server_source_gap_peak_ms: u32,
     latest_server_send_gap_peak_ms: u32,
     latest_server_queue_peak: u32,
+    latest_server_encoder_label: String,
     decoder_label: String,
 }
 
@@ -464,6 +470,8 @@ impl PreviewTelemetry {
         server_source_gap_peak_ms: u32,
         server_send_gap_peak_ms: u32,
         server_queue_peak: u32,
+        server_encoder_label: &str,
+        server_process_cpu_tenths: u32,
     ) {
         self.record_packet_at(
             Instant::now(),
@@ -474,6 +482,8 @@ impl PreviewTelemetry {
             server_source_gap_peak_ms,
             server_send_gap_peak_ms,
             server_queue_peak,
+            server_encoder_label,
+            server_process_cpu_tenths,
         );
     }
 
@@ -487,6 +497,8 @@ impl PreviewTelemetry {
         server_source_gap_peak_ms: u32,
         server_send_gap_peak_ms: u32,
         server_queue_peak: u32,
+        server_encoder_label: &str,
+        server_process_cpu_tenths: u32,
     ) {
         self.trim(now);
         self.packet_times.push_back(now);
@@ -513,10 +525,14 @@ impl PreviewTelemetry {
         }
         self.last_dropped_total = Some(dropped_total);
         self.latest_server_fps = server_fps.max(1);
+        self.latest_server_process_cpu_tenths = server_process_cpu_tenths;
         self.latest_queue_depth = queue_depth;
         self.latest_server_source_gap_peak_ms = server_source_gap_peak_ms;
         self.latest_server_send_gap_peak_ms = server_send_gap_peak_ms;
         self.latest_server_queue_peak = server_queue_peak.max(queue_depth);
+        if !server_encoder_label.is_empty() {
+            self.latest_server_encoder_label = server_encoder_label.to_string();
+        }
         self.queue_depth_samples.push_back((now, queue_depth));
         self.trim(now);
     }
@@ -572,6 +588,7 @@ impl PreviewTelemetry {
             receive_fps,
             present_fps,
             server_fps: self.latest_server_fps as f32,
+            server_process_cpu_pct: self.latest_server_process_cpu_tenths as f32 / 10.0,
             stream_spread_ms: compute_jitter_ms(&self.packet_intervals_ms),
             packet_loss_pct,
             dropped_frames,
@@ -582,6 +599,7 @@ impl PreviewTelemetry {
             server_source_gap_peak_ms: self.latest_server_source_gap_peak_ms as f32,
             server_send_gap_peak_ms: self.latest_server_send_gap_peak_ms as f32,
             server_queue_peak: self.latest_server_queue_peak,
+            server_encoder_label: self.latest_server_encoder_label.clone(),
             decoder_label: self.decoder_label.clone(),
         }
     }
@@ -752,7 +770,10 @@ fn run_preview_feed(
     shared: Arc<Mutex<SharedPreviewState>>,
     log_sink: Arc<Mutex<Option<std::sync::mpsc::Sender<String>>>>,
 ) -> Result<()> {
-    let (pipeline, appsrc, appsink) = build_preview_pipeline(profile)?;
+    let (pipeline, appsrc, appsink, decoder_name) = build_preview_pipeline(profile)?;
+    if let Ok(mut slot) = shared.lock() {
+        slot.telemetry.note_decoder(&decoder_name);
+    }
     {
         let shared = Arc::clone(&shared);
         pipeline.connect_deep_element_added(move |_, _, element| {
@@ -1159,11 +1180,12 @@ fn looks_like_preview_problem(status: &str) -> bool {
 #[cfg(not(coverage))]
 fn build_preview_pipeline(
     profile: PreviewProfile,
-) -> Result<(gst::Pipeline, gst_app::AppSrc, gst_app::AppSink)> {
+) -> Result<(gst::Pipeline, gst_app::AppSrc, gst_app::AppSink, String)> {
+    let decoder_name = pick_h264_decoder();
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-         h264parse disable-passthrough=true ! decodebin name=decoder ! videoconvert ! videoscale ! \
+         h264parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! videoscale ! \
          video/x-raw,format=RGBA,width={},height={},pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
         profile.display_width, profile.display_height
@@ -1198,7 +1220,7 @@ fn build_preview_pipeline(
             .build(),
     ));
 
-    Ok((pipeline, appsrc, appsink))
+    Ok((pipeline, appsrc, appsink, decoder_name))
 }
 
 #[cfg(not(coverage))]
@@ -1221,6 +1243,8 @@ fn record_preview_packet(shared: &Arc<Mutex<SharedPreviewState>>, pkt: &VideoPac
             pkt.server_source_gap_peak_ms,
             pkt.server_send_gap_peak_ms,
             pkt.server_queue_peak,
+            &pkt.server_encoder_label,
+            pkt.server_process_cpu_tenths,
         );
     }
 }
@@ -1357,11 +1381,33 @@ mod tests {
         let mut telemetry = PreviewTelemetry::default();
         let start = Instant::now();
         telemetry.note_decoder("nvh264dec");
-        telemetry.record_packet_at(start, 1, 30, 0, 1, 41, 38, 2);
+        telemetry.record_packet_at(start, 1, 30, 0, 1, 41, 38, 2, "x264enc", 215);
         telemetry.record_presented_frame_at(start + Duration::from_millis(5));
-        telemetry.record_packet_at(start + Duration::from_millis(33), 2, 30, 0, 1, 41, 38, 2);
+        telemetry.record_packet_at(
+            start + Duration::from_millis(33),
+            2,
+            30,
+            0,
+            1,
+            41,
+            38,
+            2,
+            "x264enc",
+            215,
+        );
         telemetry.record_presented_frame_at(start + Duration::from_millis(37));
-        telemetry.record_packet_at(start + Duration::from_millis(80), 4, 27, 2, 3, 77, 88, 4);
+        telemetry.record_packet_at(
+            start + Duration::from_millis(80),
+            4,
+            27,
+            2,
+            3,
+            77,
+            88,
+            4,
+            "x264enc",
+            382,
+        );
         telemetry.record_presented_frame_at(start + Duration::from_millis(90));
 
         let snapshot = telemetry.snapshot_at(start + Duration::from_millis(120));
@@ -1378,6 +1424,8 @@ mod tests {
         assert_eq!(snapshot.server_source_gap_peak_ms, 77.0);
         assert_eq!(snapshot.server_send_gap_peak_ms, 88.0);
         assert_eq!(snapshot.server_queue_peak, 4);
+        assert_eq!(snapshot.server_process_cpu_pct, 38.2);
+        assert_eq!(snapshot.server_encoder_label, "x264enc");
         assert_eq!(snapshot.decoder_label, "nvh264dec");
     }
 }

@@ -29,6 +29,7 @@ use {
     gtk::glib,
     gtk::prelude::*,
     lesavka_common::lesavka::CapturePowerCommand,
+    lesavka_common::process_metrics::ProcessCpuSampler,
     std::cell::{Cell, RefCell},
     std::collections::VecDeque,
     std::process::Command,
@@ -249,6 +250,7 @@ fn record_diagnostics_sample(
     state: &LauncherState,
     preview: Option<&super::preview::LauncherPreview>,
     network: NetworkSnapshot,
+    client_process_cpu_pct: f32,
 ) {
     let left_metrics = preview
         .and_then(|preview| {
@@ -281,6 +283,10 @@ fn record_diagnostics_sample(
             probe_spread_ms: network.probe_spread_ms,
             input_latency_ms: network.rtt_ms * 0.5,
             probe_loss_pct: network.probe_loss_pct,
+            client_process_cpu_pct,
+            server_process_cpu_pct: left_metrics
+                .server_process_cpu_pct
+                .max(right_metrics.server_process_cpu_pct),
             video_loss_pct: left_metrics
                 .packet_loss_pct
                 .max(right_metrics.packet_loss_pct),
@@ -295,6 +301,7 @@ fn record_diagnostics_sample(
             left_server_source_gap_peak_ms: left_metrics.server_source_gap_peak_ms,
             left_server_send_gap_peak_ms: left_metrics.server_send_gap_peak_ms,
             left_server_queue_peak: left_metrics.server_queue_peak,
+            left_server_encoder_label: left_metrics.server_encoder_label.clone(),
             left_decoder_label: left_metrics.decoder_label.clone(),
             right_receive_fps: right_metrics.receive_fps,
             right_present_fps: right_metrics.present_fps,
@@ -307,6 +314,7 @@ fn record_diagnostics_sample(
             right_server_source_gap_peak_ms: right_metrics.server_source_gap_peak_ms,
             right_server_send_gap_peak_ms: right_metrics.server_send_gap_peak_ms,
             right_server_queue_peak: right_metrics.server_queue_peak,
+            right_server_encoder_label: right_metrics.server_encoder_label.clone(),
             right_decoder_label: right_metrics.decoder_label.clone(),
             dropped_frames: left_metrics
                 .dropped_frames
@@ -622,6 +630,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let (caps_tx, caps_rx) = std::sync::mpsc::channel::<CapsMessage>();
             let caps_request_in_flight = Rc::new(Cell::new(false));
             let diagnostics_network = Rc::new(RefCell::new(NetworkTelemetry::default()));
+            let diagnostics_process = Rc::new(RefCell::new(ProcessCpuSampler::new()));
             let next_diagnostics_probe =
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(250)));
             let next_diagnostics_sample =
@@ -1551,6 +1560,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let caps_tx = caps_tx.clone();
                 let caps_request_in_flight = Rc::clone(&caps_request_in_flight);
                 let diagnostics_network = Rc::clone(&diagnostics_network);
+                let diagnostics_process = Rc::clone(&diagnostics_process);
                 let next_diagnostics_probe = Rc::clone(&next_diagnostics_probe);
                 let next_diagnostics_sample = Rc::clone(&next_diagnostics_sample);
                 let log_tx = log_tx.clone();
@@ -1843,11 +1853,16 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
                     if now >= next_diagnostics_sample.get() {
                         let network = diagnostics_network.borrow_mut().snapshot();
+                        let client_process_cpu_pct = diagnostics_process
+                            .borrow_mut()
+                            .sample_percent()
+                            .unwrap_or(0.0);
                         record_diagnostics_sample(
                             &widgets,
                             &state.borrow(),
                             preview.as_ref().map(|preview| preview.as_ref()),
                             network,
+                            client_process_cpu_pct,
                         );
                         next_diagnostics_sample.set(now + Duration::from_secs(1));
                     }

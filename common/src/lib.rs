@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod hid;
 pub mod paste;
+pub mod process_metrics;
 
 #[allow(warnings)]
 pub mod lesavka {
