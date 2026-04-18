@@ -326,6 +326,28 @@ impl LauncherPreview {
         self.rebuild_feed(&self.window_feeds, monitor_id, None, Some((width, height)));
     }
 
+    #[cfg(test)]
+    pub(crate) fn profile_for_test(
+        &self,
+        monitor_id: usize,
+        surface: PreviewSurface,
+    ) -> Option<(i32, i32, i32, i32, u32, u32, bool)> {
+        let feed = match surface {
+            PreviewSurface::Inline => self.inline_feeds.lock().ok()?.get(monitor_id).cloned(),
+            PreviewSurface::Window => self.window_feeds.lock().ok()?.get(monitor_id).cloned(),
+        }?;
+        let profile = feed.profile();
+        Some((
+            profile.display_width,
+            profile.display_height,
+            profile.requested_width,
+            profile.requested_height,
+            profile.requested_fps,
+            profile.max_bitrate_kbit,
+            profile.prefer_reencode,
+        ))
+    }
+
     fn rebuild_feed(
         &self,
         feeds: &Arc<Mutex<[PreviewFeed; 2]>>,
