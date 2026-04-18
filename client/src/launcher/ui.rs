@@ -461,6 +461,30 @@ fn rebind_popout_preview(
 }
 
 #[cfg(not(coverage))]
+fn sync_preview_profiles(
+    preview: &super::preview::LauncherPreview,
+    widgets: &super::ui_components::LauncherWidgets,
+    popouts: &Rc<RefCell<[Option<super::ui_components::PopoutWindowHandle>; 2]>>,
+    state: &LauncherState,
+) {
+    for monitor_id in 0..2 {
+        let capture = state.capture_size_choice(monitor_id);
+        let breakout = state.breakout_size_choice(monitor_id);
+        preview.set_capture_profile(
+            monitor_id,
+            capture.width,
+            capture.height,
+            capture.fps,
+            capture.max_bitrate_kbit,
+            capture.preset != CaptureSizePreset::Source,
+        );
+        preview.set_breakout_profile(monitor_id, breakout.width, breakout.height);
+        rebind_inline_preview(preview, widgets, monitor_id);
+        rebind_popout_preview(preview, popouts, monitor_id);
+    }
+}
+
+#[cfg(not(coverage))]
 fn disconnected_capture_note(mode: &str) -> &'static str {
     match mode {
         "forced-on" => "Relay disconnected. Capture is still forced on for staging.",
@@ -644,6 +668,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             if let Some(preview) = preview.as_ref() {
                 preview.set_log_sink(log_tx.clone());
+                sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
             }
 
             {
@@ -1807,27 +1832,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                     state.set_preview_source_profile(width, height, fps);
                                 }
                                     if rebind_preview && let Some(preview) = preview.as_ref() {
-                                        for monitor_id in 0..2 {
-                                            let capture =
-                                                state.borrow().capture_size_choice(monitor_id);
-                                            let breakout =
-                                                state.borrow().breakout_size_choice(monitor_id);
-                                            preview.set_capture_profile(
-                                                monitor_id,
-                                                capture.width,
-                                                capture.height,
-                                                capture.fps,
-                                                capture.max_bitrate_kbit,
-                                                capture.preset != CaptureSizePreset::Source,
-                                            );
-                                            preview.set_breakout_profile(
-                                                monitor_id,
-                                                breakout.width,
-                                                breakout.height,
-                                            );
-                                            rebind_inline_preview(preview, &widgets, monitor_id);
-                                            rebind_popout_preview(preview, &popouts, monitor_id);
-                                        }
+                                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
                                     }
                                     refresh_eye_feed_controls(&widgets, &state.borrow());
                                 } else {
