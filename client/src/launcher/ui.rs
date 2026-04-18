@@ -303,6 +303,8 @@ fn record_diagnostics_sample(
             left_server_queue_peak: left_metrics.server_queue_peak,
             left_server_encoder_label: left_metrics.server_encoder_label.clone(),
             left_decoder_label: left_metrics.decoder_label.clone(),
+            left_stream_caps_label: left_metrics.stream_caps_label.clone(),
+            left_decoded_caps_label: left_metrics.decoded_caps_label.clone(),
             right_receive_fps: right_metrics.receive_fps,
             right_present_fps: right_metrics.present_fps,
             right_server_fps: right_metrics.server_fps,
@@ -316,6 +318,8 @@ fn record_diagnostics_sample(
             right_server_queue_peak: right_metrics.server_queue_peak,
             right_server_encoder_label: right_metrics.server_encoder_label.clone(),
             right_decoder_label: right_metrics.decoder_label.clone(),
+            right_stream_caps_label: right_metrics.stream_caps_label.clone(),
+            right_decoded_caps_label: right_metrics.decoded_caps_label.clone(),
             dropped_frames: left_metrics
                 .dropped_frames
                 .saturating_add(right_metrics.dropped_frames),

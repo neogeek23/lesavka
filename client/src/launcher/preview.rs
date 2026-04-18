@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 #[cfg(not(coverage))]
 use gstreamer as gst;
 #[cfg(not(coverage))]
-use gstreamer::prelude::{Cast, ElementExt, GstBinExt, GstObjectExt};
+use gstreamer::prelude::{Cast, ElementExt, GstBinExt, GstObjectExt, PadExt};
 #[cfg(not(coverage))]
 use gstreamer_app as gst_app;
 #[cfg(not(coverage))]
@@ -90,6 +90,8 @@ pub struct PreviewMetricsSnapshot {
     pub server_queue_peak: u32,
     pub server_encoder_label: String,
     pub decoder_label: String,
+    pub stream_caps_label: String,
+    pub decoded_caps_label: String,
 }
 
 #[cfg(not(coverage))]
@@ -496,6 +498,8 @@ struct PreviewTelemetry {
     latest_server_queue_peak: u32,
     latest_server_encoder_label: String,
     decoder_label: String,
+    stream_caps_label: String,
+    decoded_caps_label: String,
 }
 
 #[cfg(not(coverage))]
@@ -597,6 +601,18 @@ impl PreviewTelemetry {
         }
     }
 
+    fn note_stream_caps(&mut self, caps_label: &str) {
+        if !caps_label.is_empty() {
+            self.stream_caps_label = caps_label.to_string();
+        }
+    }
+
+    fn note_decoded_caps(&mut self, caps_label: &str) {
+        if !caps_label.is_empty() {
+            self.decoded_caps_label = caps_label.to_string();
+        }
+    }
+
     fn snapshot(&mut self) -> PreviewMetricsSnapshot {
         self.snapshot_at(Instant::now())
     }
@@ -640,6 +656,8 @@ impl PreviewTelemetry {
             server_queue_peak: self.latest_server_queue_peak,
             server_encoder_label: self.latest_server_encoder_label.clone(),
             decoder_label: self.decoder_label.clone(),
+            stream_caps_label: self.stream_caps_label.clone(),
+            decoded_caps_label: self.decoded_caps_label.clone(),
         }
     }
 
@@ -810,6 +828,8 @@ fn run_preview_feed(
     log_sink: Arc<Mutex<Option<std::sync::mpsc::Sender<String>>>>,
 ) -> Result<()> {
     let (pipeline, appsrc, appsink, decoder_name) = build_preview_pipeline(profile)?;
+    let parser = pipeline.by_name("preview_parse");
+    let decoder = pipeline.by_name("decoder");
     if let Ok(mut slot) = shared.lock() {
         slot.telemetry.note_decoder(&decoder_name);
     }
@@ -830,6 +850,8 @@ fn run_preview_feed(
     {
         let shared = Arc::clone(&shared);
         let appsink = appsink.clone();
+        let parser = parser.clone();
+        let decoder = decoder.clone();
         let running = Arc::clone(&running);
         std::thread::spawn(move || {
             loop {
@@ -837,6 +859,12 @@ fn run_preview_feed(
                     break;
                 }
                 if let Some(sample) = appsink.try_pull_sample(gst::ClockTime::from_mseconds(250)) {
+                    if let Some(parser) = parser.as_ref() {
+                        record_preview_caps(&shared, parser, "src", PreviewCapsKind::Stream);
+                    }
+                    if let Some(decoder) = decoder.as_ref() {
+                        record_preview_caps(&shared, decoder, "src", PreviewCapsKind::Decoded);
+                    }
                     if let Some(frame) = sample_to_frame(&sample) {
                         if let Ok(mut slot) = shared.lock() {
                             slot.push_frame(frame);
@@ -1225,7 +1253,7 @@ fn build_preview_pipeline(
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-         h264parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! videoscale ! \
+         h264parse name=preview_parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! videoscale ! \
          video/x-raw,format=RGBA,width={},height={},pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
         profile.display_width, profile.display_height
@@ -1270,6 +1298,45 @@ fn push_preview_packet(appsrc: &gst_app::AppSrc, pkt: VideoPacket) {
         buf.set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
     }
     let _ = appsrc.push_buffer(buf);
+}
+
+#[cfg(not(coverage))]
+#[derive(Clone, Copy)]
+enum PreviewCapsKind {
+    Stream,
+    Decoded,
+}
+
+#[cfg(not(coverage))]
+fn record_preview_caps(
+    shared: &Arc<Mutex<SharedPreviewState>>,
+    element: &gst::Element,
+    pad_name: &str,
+    kind: PreviewCapsKind,
+) {
+    let Some(pad) = element.static_pad(pad_name) else {
+        return;
+    };
+    let Some(caps) = pad.current_caps() else {
+        return;
+    };
+    let caps_label = preview_caps_summary(&caps);
+    if caps_label.is_empty() {
+        return;
+    }
+    if let Ok(mut slot) = shared.lock() {
+        match kind {
+            PreviewCapsKind::Stream => slot.telemetry.note_stream_caps(&caps_label),
+            PreviewCapsKind::Decoded => slot.telemetry.note_decoded_caps(&caps_label),
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+fn preview_caps_summary(caps: &gst::Caps) -> String {
+    caps.structure(0)
+        .map(|structure| structure.to_string())
+        .unwrap_or_else(|| caps.to_string())
 }
 
 #[cfg(not(coverage))]

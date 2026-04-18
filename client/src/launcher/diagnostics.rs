@@ -26,6 +26,8 @@ pub struct PerformanceSample {
     pub left_server_queue_peak: u32,
     pub left_server_encoder_label: String,
     pub left_decoder_label: String,
+    pub left_stream_caps_label: String,
+    pub left_decoded_caps_label: String,
     pub right_receive_fps: f32,
     pub right_present_fps: f32,
     pub right_server_fps: f32,
@@ -39,6 +41,8 @@ pub struct PerformanceSample {
     pub right_server_queue_peak: u32,
     pub right_server_encoder_label: String,
     pub right_decoder_label: String,
+    pub right_stream_caps_label: String,
+    pub right_decoded_caps_label: String,
     pub dropped_frames: u64,
     pub queue_depth: u32,
 }
@@ -109,6 +113,8 @@ pub struct SnapshotReport {
     pub left_server_send_gap_peak_ms: f32,
     pub left_server_queue_peak: u32,
     pub left_server_encoder_label: String,
+    pub left_stream_caps_label: String,
+    pub left_decoded_caps_label: String,
     pub right_surface: String,
     pub right_capture_profile: String,
     pub right_capture_transport: String,
@@ -123,6 +129,8 @@ pub struct SnapshotReport {
     pub right_server_send_gap_peak_ms: f32,
     pub right_server_queue_peak: u32,
     pub right_server_encoder_label: String,
+    pub right_stream_caps_label: String,
+    pub right_decoded_caps_label: String,
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
@@ -223,6 +231,24 @@ impl SnapshotReport {
                     }
                 })
                 .unwrap_or_else(|| "pending".to_string()),
+            left_stream_caps_label: latest
+                .map(|sample| {
+                    if sample.left_stream_caps_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.left_stream_caps_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
+            left_decoded_caps_label: latest
+                .map(|sample| {
+                    if sample.left_decoded_caps_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.left_decoded_caps_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
             right_surface: state.display_surface(1).label().to_string(),
             right_capture_profile: format!(
                 "{} | {}x{} | {} fps | {} kbit",
@@ -274,6 +300,24 @@ impl SnapshotReport {
                         "pending".to_string()
                     } else {
                         sample.right_server_encoder_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
+            right_stream_caps_label: latest
+                .map(|sample| {
+                    if sample.right_stream_caps_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.right_stream_caps_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
+            right_decoded_caps_label: latest
+                .map(|sample| {
+                    if sample.right_decoded_caps_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.right_decoded_caps_label.clone()
                     }
                 })
                 .unwrap_or_else(|| "pending".to_string()),
@@ -333,6 +377,8 @@ impl SnapshotReport {
             self.left_queue_depth,
             self.left_queue_peak
         );
+        let _ = writeln!(text, "  stream caps: {}", self.left_stream_caps_label);
+        let _ = writeln!(text, "  decoded caps: {}", self.left_decoded_caps_label);
         let _ = writeln!(
             text,
             "  server: encoder={} cpu={:.1}% gaps={:.0}/{:.0}ms queue-peak={}",
@@ -357,6 +403,8 @@ impl SnapshotReport {
             self.right_queue_depth,
             self.right_queue_peak
         );
+        let _ = writeln!(text, "  stream caps: {}", self.right_stream_caps_label);
+        let _ = writeln!(text, "  decoded caps: {}", self.right_decoded_caps_label);
         let _ = writeln!(
             text,
             "  server: encoder={} cpu={:.1}% gaps={:.0}/{:.0}ms queue-peak={}",
@@ -657,6 +705,9 @@ mod tests {
             left_server_queue_peak: n as u32 + 1,
             left_server_encoder_label: "x264enc".to_string(),
             left_decoder_label: "decodebin".to_string(),
+            left_stream_caps_label: "video/x-h264, width=(int)1920, height=(int)1080".to_string(),
+            left_decoded_caps_label:
+                "video/x-raw, format=(string)NV12, width=(int)1920, height=(int)1080".to_string(),
             right_receive_fps: 30.0,
             right_present_fps: 28.0,
             right_server_fps: 30.0,
@@ -670,6 +721,9 @@ mod tests {
             right_server_queue_peak: n as u32 + 1,
             right_server_encoder_label: "source-pass-through".to_string(),
             right_decoder_label: "decodebin".to_string(),
+            right_stream_caps_label: "video/x-h264, width=(int)1920, height=(int)1080".to_string(),
+            right_decoded_caps_label:
+                "video/x-raw, format=(string)NV12, width=(int)1920, height=(int)1080".to_string(),
             dropped_frames: n,
             queue_depth: n as u32,
         }
@@ -730,6 +784,8 @@ mod tests {
         assert!(report.left_capture_profile.contains("fps"));
         assert_eq!(report.left_capture_transport, "server re-encode");
         assert_eq!(report.left_decoder_label, "decodebin");
+        assert!(report.left_stream_caps_label.contains("video/x-h264"));
+        assert!(report.left_decoded_caps_label.contains("video/x-raw"));
     }
 
     #[test]
@@ -758,6 +814,8 @@ mod tests {
         assert!(text.contains("left eye"));
         assert!(text.contains("transport:"));
         assert!(text.contains("live: decoder="));
+        assert!(text.contains("stream caps:"));
+        assert!(text.contains("decoded caps:"));
         assert!(text.contains("recommendations"));
     }
 
