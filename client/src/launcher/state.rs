@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::devices::DeviceCatalog;
-use lesavka_common::eye_source::{EyeSourceMode, default_eye_source_mode, native_eye_source_modes};
+use lesavka_common::eye_source::{
+    EyeSourceMode, default_eye_source_mode, display_size_for_source_mode, native_eye_source_modes,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputRouting {
@@ -205,6 +207,15 @@ impl CaptureSizePreset {
             (1280, 720, 60) => Self::P720,
             _ => Self::P1080,
         }
+    }
+
+    pub fn display_size(self) -> (u32, u32) {
+        display_size_for_source_mode(self.source_mode())
+    }
+
+    pub fn display_aspect_ratio(self) -> f32 {
+        let (width, height) = self.display_size();
+        width.max(1) as f32 / height.max(1) as f32
     }
 }
 

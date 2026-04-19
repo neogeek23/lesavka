@@ -12,7 +12,10 @@ use gstreamer_app as gst_app;
 use gtk::prelude::WidgetExt;
 #[cfg(not(coverage))]
 use gtk::{gdk, glib};
-use lesavka_common::lesavka::{MonitorRequest, VideoPacket, relay_client::RelayClient};
+use lesavka_common::{
+    eye_source::{display_size_for_source_mode, eye_source_mode_for_request},
+    lesavka::{MonitorRequest, VideoPacket, relay_client::RelayClient},
+};
 #[cfg(not(coverage))]
 use std::collections::VecDeque;
 #[cfg(not(coverage))]
@@ -1406,14 +1409,20 @@ fn looks_like_preview_problem(status: &str) -> bool {
 
 #[cfg(not(coverage))]
 fn build_preview_pipeline(
-    _profile: PreviewProfile,
+    profile: PreviewProfile,
 ) -> Result<(gst::Pipeline, gst_app::AppSrc, gst_app::AppSink, String)> {
     let decoder_name = pick_h264_decoder();
+    let source_mode = eye_source_mode_for_request(
+        profile.requested_width.max(2) as u32,
+        profile.requested_height.max(2) as u32,
+    );
+    let (render_width, render_height) = display_size_for_source_mode(source_mode);
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
          h264parse name=preview_parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! \
-         video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! \
+         videoscale add-borders=false ! \
+         video/x-raw,format=RGBA,width=(int){render_width},height=(int){render_height},pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
     );
     let pipeline = gst::parse::launch(&desc)?
@@ -1441,6 +1450,8 @@ fn build_preview_pipeline(
     appsink.set_caps(Some(
         &gst::Caps::builder("video/x-raw")
             .field("format", &"RGBA")
+            .field("width", &(render_width as i32))
+            .field("height", &(render_height as i32))
             .field("pixel-aspect-ratio", &gst::Fraction::new(1, 1))
             .build(),
     ));

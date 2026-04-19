@@ -239,7 +239,22 @@ fn refresh_eye_feed_controls(
             state.breakout_size_options(monitor_id),
             state.breakout_size_preset(monitor_id),
         );
+        refresh_preview_frame_ratio(widgets, monitor_id, state);
     }
+}
+
+#[cfg(not(coverage))]
+fn refresh_preview_frame_ratio(
+    widgets: &super::ui_components::LauncherWidgets,
+    monitor_id: usize,
+    state: &LauncherState,
+) {
+    let capture = state
+        .display_capture_size_choice(monitor_id)
+        .unwrap_or_else(|| state.capture_size_choice(monitor_id));
+    widgets.display_panes[monitor_id]
+        .preview_frame
+        .set_ratio(capture.preset.display_aspect_ratio());
 }
 
 #[cfg(not(coverage))]
@@ -499,6 +514,12 @@ fn rebind_popout_preview(
     ) {
         handle.binding = binding;
     }
+    let capture = state
+        .display_capture_size_choice(monitor_id)
+        .unwrap_or_else(|| state.capture_size_choice(monitor_id));
+    handle
+        .frame
+        .set_ratio(capture.preset.display_aspect_ratio());
 }
 
 #[cfg(not(coverage))]

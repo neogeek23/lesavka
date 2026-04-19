@@ -28,6 +28,7 @@ pub struct SummaryWidgets {
 pub struct DisplayPaneWidgets {
     pub root: gtk::Box,
     pub stack: gtk::Stack,
+    pub preview_frame: gtk::AspectFrame,
     pub picture: gtk::Picture,
     pub stream_status: gtk::Label,
     pub placeholder: gtk::Label,
@@ -41,6 +42,7 @@ pub struct DisplayPaneWidgets {
 
 pub struct PopoutWindowHandle {
     pub window: gtk::ApplicationWindow,
+    pub frame: gtk::AspectFrame,
     pub picture: gtk::Picture,
     pub status_label: gtk::Label,
     pub binding: PreviewBinding,
@@ -1133,6 +1135,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     DisplayPaneWidgets {
         root,
         stack,
+        preview_frame,
         picture,
         stream_status,
         placeholder,

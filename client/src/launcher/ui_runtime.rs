@@ -307,6 +307,7 @@ pub fn open_popout_window(
         let mut popouts = popouts.borrow_mut();
         popouts[monitor_id] = Some(PopoutWindowHandle {
             window: window.clone(),
+            frame: frame.clone(),
             picture: picture.clone(),
             status_label: stream_status.clone(),
             binding,
@@ -1218,6 +1219,7 @@ mod tests {
                     .application(&app)
                     .title("Left")
                     .build(),
+                frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
                 picture: gtk::Picture::new(),
                 status_label: gtk::Label::new(None),
                 binding: left_binding,
@@ -1227,6 +1229,7 @@ mod tests {
                     .application(&app)
                     .title("Right")
                     .build(),
+                frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
                 picture: gtk::Picture::new(),
                 status_label: gtk::Label::new(None),
                 binding: right_binding,
@@ -1281,6 +1284,7 @@ mod tests {
             let mut slot = popouts.borrow_mut();
             slot[0] = Some(PopoutWindowHandle {
                 window,
+                frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
                 picture: gtk::Picture::new(),
                 status_label: gtk::Label::new(None),
                 binding: PreviewBinding::test_stub(),
@@ -1328,6 +1332,7 @@ mod tests {
                     .application(&app)
                     .title("Left")
                     .build(),
+                frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
                 picture: gtk::Picture::new(),
                 status_label: gtk::Label::new(None),
                 binding: PreviewBinding::test_stub(),
