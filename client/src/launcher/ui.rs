@@ -442,6 +442,13 @@ fn normalize_breakout_limit(width: u32, height: u32) -> (u32, u32) {
 }
 
 #[cfg(not(coverage))]
+fn launcher_default_size(width: u32, height: u32) -> (i32, i32) {
+    let max_width = width.saturating_sub(48).max(640) as i32;
+    let max_height = height.saturating_sub(72).max(520) as i32;
+    (1380.min(max_width), 860.min(max_height))
+}
+
+#[cfg(not(coverage))]
 fn rebind_inline_preview(
     preview: &super::preview::LauncherPreview,
     widgets: &super::ui_components::LauncherWidgets,
@@ -618,6 +625,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             }
             let view = build_launcher_view(app, server_addr.as_ref(), &catalog, &state.borrow());
             let window = view.window.clone();
+            let (launcher_width, launcher_height) = launcher_default_size(display_width, display_height);
+            window.set_default_size(launcher_width, launcher_height);
             let server_entry = view.server_entry.clone();
             let camera_combo = view.camera_combo.clone();
             let microphone_combo = view.microphone_combo.clone();

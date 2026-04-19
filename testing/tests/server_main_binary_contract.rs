@@ -50,6 +50,9 @@ mod server_main_binary {
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                 capture_power: CapturePowerManager::new(),
+                eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
             },
         )
     }

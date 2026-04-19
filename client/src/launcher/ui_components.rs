@@ -102,10 +102,9 @@ pub struct LauncherView {
 
 pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
-const LAUNCHER_DEFAULT_WIDTH: i32 = 1510;
-const LAUNCHER_DEFAULT_HEIGHT: i32 = 930;
-const OPERATIONS_RAIL_WIDTH: i32 = 304;
-const STAGING_COMBO_WIDTH: i32 = 690;
+const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
+const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
+const OPERATIONS_RAIL_WIDTH: i32 = 288;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 178;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 316;
 
@@ -263,8 +262,8 @@ pub fn build_launcher_view(
     media_grid.set_row_spacing(10);
     media_grid.set_column_spacing(8);
     media_group.append(&media_grid);
-    camera_combo.set_size_request(STAGING_COMBO_WIDTH, -1);
-    speaker_combo.set_size_request(STAGING_COMBO_WIDTH, -1);
+    camera_combo.set_size_request(0, -1);
+    speaker_combo.set_size_request(0, -1);
     attach_device_row(&media_grid, 0, "Camera", &camera_combo, &camera_test_button);
     attach_device_row(
         &media_grid,
@@ -288,7 +287,7 @@ pub fn build_launcher_view(
     microphone_test_button.set_tooltip_text(Some(
         "Monitor the selected microphone through the selected speaker until you stop the test.",
     ));
-    microphone_combo.set_size_request(STAGING_COMBO_WIDTH, -1);
+    microphone_combo.set_size_request(0, -1);
     attach_device_row(
         &media_grid,
         2,
@@ -1173,41 +1172,45 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     feed_source_combo.set_tooltip_text(Some(
         "Choose which physical eye feed appears in this pane. Off disables the pane; the opposite-eye option mirrors the other physical feed while preserving a separate stream load for realistic validation.",
     ));
-    feed_source_combo.set_size_request(150, -1);
+    feed_source_combo.set_size_request(118, -1);
     let capture_resolution_combo = gtk::ComboBoxText::new();
     capture_resolution_combo.set_tooltip_text(Some(
         "Choose the eye-stream source mode for this feed. Source keeps the HDMI device's own H.264 stream; cheaper source-device modes will appear here once the hardware proves it supports them.",
     ));
-    capture_resolution_combo.set_size_request(240, -1);
+    capture_resolution_combo.set_size_request(0, -1);
+    capture_resolution_combo.set_hexpand(true);
     let capture_fps_combo = gtk::ComboBoxText::new();
     capture_fps_combo.set_tooltip_text(Some(
         "Source pass-through uses the HDMI device's own cadence. This control will wake back up if we add a proven source-side fps option later.",
     ));
-    capture_fps_combo.set_size_request(120, -1);
+    capture_fps_combo.set_size_request(96, -1);
     let capture_bitrate_combo = gtk::ComboBoxText::new();
     capture_bitrate_combo.set_tooltip_text(Some(
         "Source pass-through uses the eye device's own H.264 bitrate behavior. This control stays disabled until the hardware exposes a real source-side bitrate mode we can trust.",
     ));
-    capture_bitrate_combo.set_size_request(170, -1);
+    capture_bitrate_combo.set_size_request(0, -1);
+    capture_bitrate_combo.set_hexpand(true);
     let breakout_combo = gtk::ComboBoxText::new();
     breakout_combo.set_tooltip_text(Some(
         "Choose the client-side breakout window size for this eye feed. Source Size preserves the feed's own dimensions; Display Size fills the effective monitor size.",
     ));
-    breakout_combo.set_size_request(260, -1);
+    breakout_combo.set_size_request(0, -1);
+    breakout_combo.set_hexpand(true);
     let action_button = gtk::Button::with_label("Break Out");
     stabilize_button(&action_button, 104);
     action_button.set_halign(gtk::Align::End);
-    let capture_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    capture_row.append(&feed_source_combo);
-    capture_row.append(&capture_resolution_combo);
-    capture_row.append(&capture_fps_combo);
-    capture_row.append(&capture_bitrate_combo);
-    let breakout_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    breakout_row.append(&breakout_combo);
-    breakout_row.append(&action_button);
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    footer_shell.append(&capture_row);
-    footer_shell.append(&breakout_row);
+    let controls_grid = gtk::Grid::new();
+    controls_grid.set_column_spacing(8);
+    controls_grid.set_row_spacing(8);
+    controls_grid.set_hexpand(true);
+    controls_grid.attach(&feed_source_combo, 0, 0, 1, 1);
+    controls_grid.attach(&capture_resolution_combo, 1, 0, 1, 1);
+    controls_grid.attach(&capture_fps_combo, 0, 1, 1, 1);
+    controls_grid.attach(&capture_bitrate_combo, 1, 1, 1, 1);
+    controls_grid.attach(&breakout_combo, 0, 2, 1, 1);
+    controls_grid.attach(&action_button, 1, 2, 1, 1);
+    footer_shell.append(&controls_grid);
     root.append(&footer_shell);
 
     DisplayPaneWidgets {

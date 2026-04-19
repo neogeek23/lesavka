@@ -92,6 +92,9 @@ mod server_main_binary_extra {
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                 capture_power: CapturePowerManager::new(),
+                eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
             },
         )
     }
@@ -458,6 +461,9 @@ mod server_main_binary_extra {
                         did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                         camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                         capture_power: CapturePowerManager::new(),
+                        eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                            std::collections::HashMap::new(),
+                        )),
                     };
                     let rt = tokio::runtime::Runtime::new().expect("runtime");
                     let reply = rt
@@ -471,7 +477,7 @@ mod server_main_binary_extra {
     }
 
     #[test]
-    fn guarded_video_stream_forwards_inner_packets() {
+    fn shared_eye_hub_forwards_inner_packets() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         rt.block_on(async {
             let lease = CapturePowerManager::new().acquire().await;
@@ -481,20 +487,14 @@ mod server_main_binary_extra {
                 data: vec![9, 8, 7],
                 ..Default::default()
             };
-            let mut guarded = GuardedVideoStream {
-                inner: stream::iter(vec![Ok(packet.clone())]),
-                _lease: lease,
-            };
-
-            let observed = guarded
-                .next()
-                .await
-                .expect("guarded stream item")
-                .expect("packet");
+            let hub = EyeHub::spawn(stream::iter(vec![Ok(packet.clone())]), lease);
+            hub.subscribers
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            let mut rx = hub.tx.subscribe();
+            let observed = rx.recv().await.expect("hub packet");
             assert_eq!(observed.id, packet.id);
             assert_eq!(observed.pts, packet.pts);
             assert_eq!(observed.data, packet.data);
-            assert!(guarded.next().await.is_none());
         });
     }
 }

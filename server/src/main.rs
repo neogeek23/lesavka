@@ -3,9 +3,10 @@
 #[allow(clippy::useless_attribute)]
 #[forbid(unsafe_code)]
 use futures_util::{Stream, StreamExt};
-use std::sync::atomic::AtomicBool;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc, time::Duration};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
@@ -52,6 +53,21 @@ struct Handler {
     did_cycle: Arc<AtomicBool>,
     camera_rt: Arc<CameraRuntime>,
     capture_power: CapturePowerManager,
+    eye_hubs: Arc<Mutex<HashMap<EyeHubKey, Arc<EyeHub>>>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct EyeHubKey {
+    source_id: u32,
+    requested_width: u32,
+    requested_height: u32,
+    requested_fps: u32,
+}
+
+struct EyeHub {
+    tx: broadcast::Sender<VideoPacket>,
+    running: Arc<AtomicBool>,
+    subscribers: Arc<AtomicUsize>,
 }
 
 impl Handler {
@@ -82,6 +98,7 @@ impl Handler {
             did_cycle: Arc::new(AtomicBool::new(false)),
             camera_rt: Arc::new(CameraRuntime::new()),
             capture_power: CapturePowerManager::new(),
+            eye_hubs: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -98,7 +115,13 @@ impl Handler {
         req: MonitorRequest,
     ) -> Result<Response<VideoStream>, Status> {
         let id = req.id;
+        if id > 1 {
+            return Err(Status::invalid_argument("monitor id must be 0 or 1"));
+        }
         let source_id = req.source_id.unwrap_or(id);
+        if source_id > 1 {
+            return Err(Status::invalid_argument("source id must be 0 or 1"));
+        }
         let dev = match source_id {
             0 => "/dev/lesavka_l_eye",
             1 => "/dev/lesavka_r_eye",
@@ -121,21 +144,75 @@ impl Handler {
             debug!(rpc_id, "🎥 streaming {dev}");
         }
 
+        let hub = self
+            .eye_hub(
+                dev,
+                EyeHubKey {
+                    source_id,
+                    requested_width: req.requested_width,
+                    requested_height: req.requested_height,
+                    requested_fps: req.requested_fps,
+                },
+                req.max_bitrate,
+            )
+            .await?;
+
+        let mut hub_rx = hub.tx.subscribe();
+        hub.subscribers.fetch_add(1, Ordering::AcqRel);
+        let subscribers = Arc::clone(&hub.subscribers);
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        tokio::spawn(async move {
+            loop {
+                match hub_rx.recv().await {
+                    Ok(mut pkt) => {
+                        pkt.id = id;
+                        if tx.send(Ok(pkt)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            subscribers.fetch_sub(1, Ordering::AcqRel);
+        });
+
+        Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
+    }
+
+    async fn eye_hub(
+        &self,
+        dev: &str,
+        key: EyeHubKey,
+        max_bitrate_kbit: u32,
+    ) -> Result<Arc<EyeHub>, Status> {
+        let mut hubs = self.eye_hubs.lock().await;
+        if let Some(hub) = hubs.get(&key)
+            && hub.running.load(Ordering::Relaxed)
+        {
+            return Ok(Arc::clone(hub));
+        }
+
         let lease = self.capture_power.acquire().await;
         let stream = video::eye_ball_with_request(
             dev,
-            id,
-            req.max_bitrate,
-            req.requested_width,
-            req.requested_height,
-            req.requested_fps,
+            key.source_id,
+            max_bitrate_kbit,
+            key.requested_width,
+            key.requested_height,
+            key.requested_fps,
         )
         .await
         .map_err(|e| Status::internal(format!("{e:#}")))?;
-        Ok(Response::new(Box::pin(GuardedVideoStream {
-            inner: stream,
-            _lease: lease,
-        })))
+
+        let hub = EyeHub::spawn(stream, lease);
+        hubs.insert(key, Arc::clone(&hub));
+        Ok(hub)
+    }
+
+    #[cfg(test)]
+    async fn eye_hub_count(&self) -> usize {
+        self.eye_hubs.lock().await.len()
     }
 
     async fn paste_text_reply(
@@ -204,22 +281,47 @@ impl Handler {
     }
 }
 
-struct GuardedVideoStream<S> {
-    inner: S,
-    _lease: lesavka_server::capture_power::CapturePowerLease,
-}
+impl EyeHub {
+    fn spawn<S>(mut stream: S, lease: lesavka_server::capture_power::CapturePowerLease) -> Arc<Self>
+    where
+        S: Stream<Item = Result<VideoPacket, Status>> + Unpin + Send + 'static,
+    {
+        let (tx, _) = broadcast::channel(32);
+        let running = Arc::new(AtomicBool::new(true));
+        let subscribers = Arc::new(AtomicUsize::new(0));
+        let hub = Arc::new(Self {
+            tx: tx.clone(),
+            running: Arc::clone(&running),
+            subscribers: Arc::clone(&subscribers),
+        });
 
-impl<S> Stream for GuardedVideoStream<S>
-where
-    S: Stream<Item = Result<VideoPacket, Status>> + Unpin,
-{
-    type Item = Result<VideoPacket, Status>;
+        tokio::spawn(async move {
+            let _lease = lease;
+            let mut idle_ticks = 0_u32;
+            while running.load(Ordering::Relaxed) {
+                match stream.next().await {
+                    Some(Ok(pkt)) => {
+                        let _ = tx.send(pkt);
+                        if subscribers.load(Ordering::Relaxed) == 0 {
+                            idle_ticks = idle_ticks.saturating_add(1);
+                            if idle_ticks >= 60 {
+                                break;
+                            }
+                        } else {
+                            idle_ticks = 0;
+                        }
+                    }
+                    Some(Err(err)) => {
+                        warn!(?err, "shared eye hub stream error");
+                        break;
+                    }
+                    None => break,
+                }
+            }
+            running.store(false, Ordering::Relaxed);
+        });
 
-    fn poll_next(
-        mut self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        Pin::new(&mut self.inner).poll_next(cx)
+        hub
     }
 }
 

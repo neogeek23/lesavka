@@ -51,6 +51,9 @@ mod server_main_rpc {
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                 capture_power: CapturePowerManager::new(),
+                eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
             },
         )
     }
@@ -119,7 +122,7 @@ mod server_main_rpc {
     #[test]
     #[cfg(coverage)]
     #[serial]
-    fn capture_video_returns_guarded_stream_when_coverage_source_is_overridden() {
+    fn capture_video_returns_stream_when_coverage_source_is_overridden() {
         let (_dir, handler) = build_handler_for_tests();
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var(
@@ -147,6 +150,60 @@ mod server_main_rpc {
                     .expect("packet");
                 assert_eq!(packet.id, 0);
                 assert!(!packet.data.is_empty());
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn mirrored_capture_requests_share_one_source_hub_but_keep_logical_ids() {
+        let (_dir, handler) = build_handler_for_tests();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var(
+            "LESAVKA_TEST_VIDEO_SOURCE",
+            Some("/dev/lesavka_r_eye"),
+            || {
+                let (left_packet, right_packet, hub_count) = rt.block_on(async {
+                    let mut left = handler
+                        .capture_video(tonic::Request::new(MonitorRequest {
+                            id: 0,
+                            max_bitrate: 3_000,
+                            requested_width: 1920,
+                            requested_height: 1080,
+                            requested_fps: 60,
+                            source_id: Some(1),
+                        }))
+                        .await
+                        .expect("left stream")
+                        .into_inner();
+                    let mut right = handler
+                        .capture_video(tonic::Request::new(MonitorRequest {
+                            id: 1,
+                            max_bitrate: 3_000,
+                            requested_width: 1920,
+                            requested_height: 1080,
+                            requested_fps: 60,
+                            source_id: Some(1),
+                        }))
+                        .await
+                        .expect("right stream")
+                        .into_inner();
+                    let left_packet = left.next().await.expect("left item").expect("left packet");
+                    let right_packet = right
+                        .next()
+                        .await
+                        .expect("right item")
+                        .expect("right packet");
+                    let hub_count = handler.eye_hub_count().await;
+                    (left_packet, right_packet, hub_count)
+                });
+
+                assert_eq!(left_packet.id, 0);
+                assert_eq!(right_packet.id, 1);
+                assert!(!left_packet.data.is_empty());
+                assert!(!right_packet.data.is_empty());
+                assert_eq!(hub_count, 1);
             },
         );
     }
@@ -350,6 +407,9 @@ mod server_main_rpc {
                             )),
                             camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                             capture_power: CapturePowerManager::new(),
+                            eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                                std::collections::HashMap::new(),
+                            )),
                         };
 
                         with_var(
