@@ -229,29 +229,9 @@ fn refresh_eye_feed_controls(
                     choice.preset,
                 );
             }
-            super::ui_components::sync_capture_fps_combo(
-                &widgets.display_panes[monitor_id].capture_fps_combo,
-                state.capture_fps_options(),
-                choice.fps,
-                true,
-                choice.fps,
-            );
-            super::ui_components::sync_capture_bitrate_combo(
-                &widgets.display_panes[monitor_id].capture_bitrate_combo,
-                state.capture_bitrate_options(),
-                choice.max_bitrate_kbit,
-                true,
-                choice.max_bitrate_kbit,
-            );
         } else {
             super::ui_components::sync_capture_resolution_disabled(
                 &widgets.display_panes[monitor_id].capture_resolution_combo,
-            );
-            super::ui_components::sync_capture_fps_disabled(
-                &widgets.display_panes[monitor_id].capture_fps_combo,
-            );
-            super::ui_components::sync_capture_bitrate_disabled(
-                &widgets.display_panes[monitor_id].capture_bitrate_combo,
             );
         }
         super::ui_components::sync_breakout_size_combo(
@@ -918,107 +898,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     {
                         let mut state = state.borrow_mut();
                         state.set_capture_size_preset(monitor_id, preset);
-                    }
-                    if let Some(preview) = preview.as_ref() {
-                        let choice = state
-                            .borrow()
-                            .display_capture_size_choice(monitor_id)
-                            .unwrap_or_else(|| state.borrow().capture_size_choice(monitor_id));
-                        let source_monitor_id = state
-                            .borrow()
-                            .resolved_feed_monitor_id(monitor_id)
-                            .unwrap_or(monitor_id);
-                        preview.set_capture_profile(
-                            monitor_id,
-                            source_monitor_id,
-                            choice.width,
-                            choice.height,
-                            choice.fps,
-                            choice.max_bitrate_kbit,
-                        );
-                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
-                    }
-                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
-                });
-            }
-
-            for monitor_id in 0..2 {
-                let state = Rc::clone(&state);
-                let widgets = widgets.clone();
-                let popouts = Rc::clone(&popouts);
-                let child_proc = Rc::clone(&child_proc);
-                let preview = preview.clone();
-                let fps_combo = widgets.display_panes[monitor_id].capture_fps_combo.clone();
-                fps_combo.connect_changed(move |combo| {
-                    let Some(active_id) = combo.active_id() else {
-                        return;
-                    };
-                    if active_id.as_str() == "source" {
-                        return;
-                    }
-                    let Ok(fps) = active_id.as_str().parse::<u32>() else {
-                        return;
-                    };
-                    if state.borrow().feed_source_preset(monitor_id) != FeedSourcePreset::ThisEye {
-                        return;
-                    }
-                    if state.borrow().capture_fps(monitor_id) == fps {
-                        return;
-                    }
-                    {
-                        let mut state = state.borrow_mut();
-                        state.set_capture_fps(monitor_id, fps);
-                    }
-                    if let Some(preview) = preview.as_ref() {
-                        let choice = state
-                            .borrow()
-                            .display_capture_size_choice(monitor_id)
-                            .unwrap_or_else(|| state.borrow().capture_size_choice(monitor_id));
-                        let source_monitor_id = state
-                            .borrow()
-                            .resolved_feed_monitor_id(monitor_id)
-                            .unwrap_or(monitor_id);
-                        preview.set_capture_profile(
-                            monitor_id,
-                            source_monitor_id,
-                            choice.width,
-                            choice.height,
-                            choice.fps,
-                            choice.max_bitrate_kbit,
-                        );
-                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
-                    }
-                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
-                });
-            }
-
-            for monitor_id in 0..2 {
-                let state = Rc::clone(&state);
-                let widgets = widgets.clone();
-                let popouts = Rc::clone(&popouts);
-                let child_proc = Rc::clone(&child_proc);
-                let preview = preview.clone();
-                let bitrate_combo =
-                    widgets.display_panes[monitor_id].capture_bitrate_combo.clone();
-                bitrate_combo.connect_changed(move |combo| {
-                    let Some(active_id) = combo.active_id() else {
-                        return;
-                    };
-                    if active_id.as_str() == "source" {
-                        return;
-                    }
-                    let Ok(max_bitrate_kbit) = active_id.as_str().parse::<u32>() else {
-                        return;
-                    };
-                    if state.borrow().feed_source_preset(monitor_id) != FeedSourcePreset::ThisEye {
-                        return;
-                    }
-                    if state.borrow().capture_bitrate_kbit(monitor_id) == max_bitrate_kbit {
-                        return;
-                    }
-                    {
-                        let mut state = state.borrow_mut();
-                        state.set_capture_bitrate_kbit(monitor_id, max_bitrate_kbit);
                     }
                     if let Some(preview) = preview.as_ref() {
                         let choice = state

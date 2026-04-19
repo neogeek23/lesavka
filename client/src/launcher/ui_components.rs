@@ -8,8 +8,8 @@ use super::{
     diagnostics::DiagnosticsLog,
     preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::{
-        BreakoutSizeChoice, BreakoutSizePreset, CaptureBitrateChoice, CaptureFpsChoice,
-        CaptureSizeChoice, CaptureSizePreset, FeedSourceChoice, FeedSourcePreset, LauncherState,
+        BreakoutSizeChoice, BreakoutSizePreset, CaptureSizeChoice, CaptureSizePreset,
+        FeedSourceChoice, FeedSourcePreset, LauncherState,
     },
 };
 
@@ -33,8 +33,6 @@ pub struct DisplayPaneWidgets {
     pub placeholder: gtk::Label,
     pub feed_source_combo: gtk::ComboBoxText,
     pub capture_resolution_combo: gtk::ComboBoxText,
-    pub capture_fps_combo: gtk::ComboBoxText,
-    pub capture_bitrate_combo: gtk::ComboBoxText,
     pub breakout_combo: gtk::ComboBoxText,
     pub action_button: gtk::Button,
     pub preview_binding: Rc<RefCell<Option<PreviewBinding>>>,
@@ -582,24 +580,8 @@ pub fn build_launcher_view(
                 choice.preset,
             );
         }
-        sync_capture_fps_combo(
-            &left_pane.capture_fps_combo,
-            state.capture_fps_options(),
-            choice.fps,
-            true,
-            choice.fps,
-        );
-        sync_capture_bitrate_combo(
-            &left_pane.capture_bitrate_combo,
-            state.capture_bitrate_options(),
-            choice.max_bitrate_kbit,
-            true,
-            choice.max_bitrate_kbit,
-        );
     } else {
         sync_capture_resolution_disabled(&left_pane.capture_resolution_combo);
-        sync_capture_fps_disabled(&left_pane.capture_fps_combo);
-        sync_capture_bitrate_disabled(&left_pane.capture_bitrate_combo);
     }
     if state.feed_source_preset(1) != FeedSourcePreset::Off {
         let choice = state
@@ -618,24 +600,8 @@ pub fn build_launcher_view(
                 choice.preset,
             );
         }
-        sync_capture_fps_combo(
-            &right_pane.capture_fps_combo,
-            state.capture_fps_options(),
-            choice.fps,
-            true,
-            choice.fps,
-        );
-        sync_capture_bitrate_combo(
-            &right_pane.capture_bitrate_combo,
-            state.capture_bitrate_options(),
-            choice.max_bitrate_kbit,
-            true,
-            choice.max_bitrate_kbit,
-        );
     } else {
         sync_capture_resolution_disabled(&right_pane.capture_resolution_combo);
-        sync_capture_fps_disabled(&right_pane.capture_fps_combo);
-        sync_capture_bitrate_disabled(&right_pane.capture_bitrate_combo);
     }
     sync_breakout_size_combo(
         &left_pane.breakout_combo,
@@ -957,71 +923,6 @@ pub fn sync_capture_resolution_disabled(combo: &gtk::ComboBoxText) {
     combo.set_sensitive(false);
 }
 
-pub fn sync_capture_fps_combo(
-    combo: &gtk::ComboBoxText,
-    options: Vec<CaptureFpsChoice>,
-    selected: u32,
-    locked_to_source: bool,
-    source_fps: u32,
-) {
-    combo.remove_all();
-    if locked_to_source {
-        combo.append(Some("source"), &format!("{source_fps} fps (Device mode)"));
-        combo.set_active_id(Some("source"));
-        combo.set_sensitive(false);
-        return;
-    }
-    for option in options {
-        combo.append(
-            Some(&option.fps.to_string()),
-            &format!("{} fps", option.fps),
-        );
-    }
-    combo.set_active_id(Some(&selected.max(1).to_string()));
-    combo.set_sensitive(true);
-}
-
-pub fn sync_capture_fps_disabled(combo: &gtk::ComboBoxText) {
-    combo.remove_all();
-    combo.append(Some("off"), "Feed disabled");
-    combo.set_active_id(Some("off"));
-    combo.set_sensitive(false);
-}
-
-pub fn sync_capture_bitrate_combo(
-    combo: &gtk::ComboBoxText,
-    options: Vec<CaptureBitrateChoice>,
-    selected: u32,
-    locked_to_source: bool,
-    source_bitrate_kbit: u32,
-) {
-    combo.remove_all();
-    if locked_to_source {
-        combo.append(
-            Some("source"),
-            &format!("~{source_bitrate_kbit} kbit (Estimated, device-managed)"),
-        );
-        combo.set_active_id(Some("source"));
-        combo.set_sensitive(false);
-        return;
-    }
-    for option in options {
-        combo.append(
-            Some(&option.max_bitrate_kbit.to_string()),
-            &format!("{} kbit", option.max_bitrate_kbit),
-        );
-    }
-    combo.set_active_id(Some(&selected.max(800).to_string()));
-    combo.set_sensitive(true);
-}
-
-pub fn sync_capture_bitrate_disabled(combo: &gtk::ComboBoxText) {
-    combo.remove_all();
-    combo.append(Some("off"), "Feed disabled");
-    combo.set_active_id(Some("off"));
-    combo.set_sensitive(false);
-}
-
 pub fn sync_breakout_size_combo(
     combo: &gtk::ComboBoxText,
     options: Vec<BreakoutSizeChoice>,
@@ -1208,17 +1109,6 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     ));
     capture_resolution_combo.set_size_request(0, -1);
     capture_resolution_combo.set_hexpand(true);
-    let capture_fps_combo = gtk::ComboBoxText::new();
-    capture_fps_combo.set_tooltip_text(Some(
-        "Source pass-through uses the HDMI device's own cadence. This control will wake back up if we add a proven source-side fps option later.",
-    ));
-    capture_fps_combo.set_size_request(96, -1);
-    let capture_bitrate_combo = gtk::ComboBoxText::new();
-    capture_bitrate_combo.set_tooltip_text(Some(
-        "Source pass-through uses the eye device's own H.264 bitrate behavior. This control stays disabled until the hardware exposes a real source-side bitrate mode we can trust.",
-    ));
-    capture_bitrate_combo.set_size_request(0, -1);
-    capture_bitrate_combo.set_hexpand(true);
     let breakout_combo = gtk::ComboBoxText::new();
     breakout_combo.set_tooltip_text(Some(
         "Choose the client-side breakout window size for this eye feed. Source Size preserves the feed's own dimensions; Display Size fills the effective monitor size.",
@@ -1235,10 +1125,8 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     controls_grid.set_hexpand(true);
     controls_grid.attach(&feed_source_combo, 0, 0, 1, 1);
     controls_grid.attach(&capture_resolution_combo, 1, 0, 1, 1);
-    controls_grid.attach(&capture_fps_combo, 0, 1, 1, 1);
-    controls_grid.attach(&capture_bitrate_combo, 1, 1, 1, 1);
-    controls_grid.attach(&breakout_combo, 0, 2, 1, 1);
-    controls_grid.attach(&action_button, 1, 2, 1, 1);
+    controls_grid.attach(&breakout_combo, 0, 1, 1, 1);
+    controls_grid.attach(&action_button, 1, 1, 1, 1);
     footer_shell.append(&controls_grid);
     root.append(&footer_shell);
 
@@ -1250,8 +1138,6 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
         placeholder,
         feed_source_combo,
         capture_resolution_combo,
-        capture_fps_combo,
-        capture_bitrate_combo,
         breakout_combo,
         action_button,
         preview_binding: Rc::new(RefCell::new(None)),
