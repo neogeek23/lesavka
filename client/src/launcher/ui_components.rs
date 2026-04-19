@@ -639,12 +639,12 @@ pub fn build_launcher_view(
     }
     sync_breakout_size_combo(
         &left_pane.breakout_combo,
-        state.breakout_size_options(),
+        state.breakout_size_options(0),
         state.breakout_size_preset(0),
     );
     sync_breakout_size_combo(
         &right_pane.breakout_combo,
-        state.breakout_size_options(),
+        state.breakout_size_options(1),
         state.breakout_size_preset(1),
     );
 

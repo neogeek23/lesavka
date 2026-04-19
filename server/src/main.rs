@@ -68,6 +68,7 @@ struct EyeHub {
     tx: broadcast::Sender<VideoPacket>,
     running: Arc<AtomicBool>,
     subscribers: Arc<AtomicUsize>,
+    abort: tokio::task::AbortHandle,
 }
 
 impl Handler {
@@ -160,6 +161,7 @@ impl Handler {
         let mut hub_rx = hub.tx.subscribe();
         hub.subscribers.fetch_add(1, Ordering::AcqRel);
         let subscribers = Arc::clone(&hub.subscribers);
+        let hub_for_task = Arc::clone(&hub);
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         tokio::spawn(async move {
             loop {
@@ -174,7 +176,9 @@ impl Handler {
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-            subscribers.fetch_sub(1, Ordering::AcqRel);
+            if subscribers.fetch_sub(1, Ordering::AcqRel) == 1 {
+                hub_for_task.shutdown();
+            }
         });
 
         Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
@@ -186,11 +190,27 @@ impl Handler {
         key: EyeHubKey,
         max_bitrate_kbit: u32,
     ) -> Result<Arc<EyeHub>, Status> {
-        let mut hubs = self.eye_hubs.lock().await;
-        if let Some(hub) = hubs.get(&key)
-            && hub.running.load(Ordering::Relaxed)
-        {
-            return Ok(Arc::clone(hub));
+        let stale_hubs = {
+            let mut hubs = self.eye_hubs.lock().await;
+            if let Some(hub) = hubs.get(&key)
+                && hub.running.load(Ordering::Relaxed)
+            {
+                return Ok(Arc::clone(hub));
+            }
+            take_conflicting_eye_hubs(&mut hubs, key)
+        };
+        if !stale_hubs.is_empty() {
+            info!(
+                source_id = key.source_id,
+                requested_width = key.requested_width,
+                requested_height = key.requested_height,
+                requested_fps = key.requested_fps,
+                stale_hubs = stale_hubs.len(),
+                "🎥 replacing stale/conflicting eye hubs before opening the source"
+            );
+        }
+        for hub in stale_hubs {
+            hub.shutdown();
         }
 
         let lease = self.capture_power.acquire().await;
@@ -206,6 +226,13 @@ impl Handler {
         .map_err(|e| Status::internal(format!("{e:#}")))?;
 
         let hub = EyeHub::spawn(stream, lease);
+        let mut hubs = self.eye_hubs.lock().await;
+        if let Some(existing) = hubs.get(&key)
+            && existing.running.load(Ordering::Relaxed)
+        {
+            hub.shutdown();
+            return Ok(Arc::clone(existing));
+        }
         hubs.insert(key, Arc::clone(&hub));
         Ok(hub)
     }
@@ -289,20 +316,17 @@ impl EyeHub {
         let (tx, _) = broadcast::channel(32);
         let running = Arc::new(AtomicBool::new(true));
         let subscribers = Arc::new(AtomicUsize::new(0));
-        let hub = Arc::new(Self {
-            tx: tx.clone(),
-            running: Arc::clone(&running),
-            subscribers: Arc::clone(&subscribers),
-        });
-
-        tokio::spawn(async move {
+        let tx_for_task = tx.clone();
+        let running_for_task = Arc::clone(&running);
+        let subscribers_for_task = Arc::clone(&subscribers);
+        let task = tokio::spawn(async move {
             let _lease = lease;
             let mut idle_ticks = 0_u32;
-            while running.load(Ordering::Relaxed) {
+            while running_for_task.load(Ordering::Relaxed) {
                 match stream.next().await {
                     Some(Ok(pkt)) => {
-                        let _ = tx.send(pkt);
-                        if subscribers.load(Ordering::Relaxed) == 0 {
+                        let _ = tx_for_task.send(pkt);
+                        if subscribers_for_task.load(Ordering::Relaxed) == 0 {
                             idle_ticks = idle_ticks.saturating_add(1);
                             if idle_ticks >= 60 {
                                 break;
@@ -318,11 +342,47 @@ impl EyeHub {
                     None => break,
                 }
             }
-            running.store(false, Ordering::Relaxed);
+            running_for_task.store(false, Ordering::Relaxed);
+        });
+        let hub = Arc::new(Self {
+            tx: tx.clone(),
+            running: Arc::clone(&running),
+            subscribers: Arc::clone(&subscribers),
+            abort: task.abort_handle(),
         });
 
         hub
     }
+
+    fn shutdown(&self) {
+        if self.running.swap(false, Ordering::AcqRel) {
+            self.abort.abort();
+        }
+    }
+}
+
+fn take_conflicting_eye_hubs(
+    hubs: &mut HashMap<EyeHubKey, Arc<EyeHub>>,
+    key: EyeHubKey,
+) -> Vec<Arc<EyeHub>> {
+    let stale_keys: Vec<_> = hubs
+        .iter()
+        .filter_map(|(existing_key, hub)| {
+            let running = hub.running.load(Ordering::Relaxed);
+            let conflicting_source =
+                existing_key.source_id == key.source_id && *existing_key != key;
+            if !running || conflicting_source {
+                Some(*existing_key)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    stale_keys
+        .into_iter()
+        .filter_map(|existing_key| hubs.remove(&existing_key))
+        .collect()
 }
 
 /*──────────────── gRPC service ─────────────*/

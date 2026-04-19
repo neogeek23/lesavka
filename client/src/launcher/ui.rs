@@ -256,7 +256,7 @@ fn refresh_eye_feed_controls(
         }
         super::ui_components::sync_breakout_size_combo(
             &widgets.display_panes[monitor_id].breakout_combo,
-            state.breakout_size_options(),
+            state.breakout_size_options(monitor_id),
             state.breakout_size_preset(monitor_id),
         );
     }

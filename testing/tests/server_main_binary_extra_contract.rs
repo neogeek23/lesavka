@@ -497,4 +497,75 @@ mod server_main_binary_extra {
             assert_eq!(observed.data, packet.data);
         });
     }
+
+    #[test]
+    fn conflicting_eye_hubs_for_the_same_source_are_pruned_before_reopen() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        rt.block_on(async {
+            let requested_key = EyeHubKey {
+                source_id: 1,
+                requested_width: 1280,
+                requested_height: 720,
+                requested_fps: 60,
+            };
+            let stale_same_source_key = EyeHubKey {
+                source_id: 1,
+                requested_width: 1920,
+                requested_height: 1080,
+                requested_fps: 60,
+            };
+            let keep_other_source_key = EyeHubKey {
+                source_id: 0,
+                requested_width: 1920,
+                requested_height: 1080,
+                requested_fps: 60,
+            };
+            let stale_same_source = EyeHub::spawn(
+                stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                CapturePowerManager::new().acquire().await,
+            );
+            let stopped_other_source = EyeHub::spawn(
+                stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                CapturePowerManager::new().acquire().await,
+            );
+            stopped_other_source.shutdown();
+            let keep_other_source = EyeHub::spawn(
+                stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                CapturePowerManager::new().acquire().await,
+            );
+
+            let mut hubs = std::collections::HashMap::new();
+            hubs.insert(stale_same_source_key, stale_same_source.clone());
+            hubs.insert(
+                EyeHubKey {
+                    source_id: 0,
+                    requested_width: 1280,
+                    requested_height: 720,
+                    requested_fps: 60,
+                },
+                stopped_other_source,
+            );
+            hubs.insert(keep_other_source_key, keep_other_source.clone());
+
+            let removed = take_conflicting_eye_hubs(&mut hubs, requested_key);
+
+            assert_eq!(removed.len(), 2);
+            assert!(!hubs.contains_key(&stale_same_source_key));
+            assert!(hubs.contains_key(&keep_other_source_key));
+        });
+    }
+
+    #[test]
+    fn eye_hub_shutdown_marks_the_hub_as_not_running() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        rt.block_on(async {
+            let hub = EyeHub::spawn(
+                stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                CapturePowerManager::new().acquire().await,
+            );
+            assert!(hub.running.load(std::sync::atomic::Ordering::Relaxed));
+            hub.shutdown();
+            assert!(!hub.running.load(std::sync::atomic::Ordering::Relaxed));
+        });
+    }
 }

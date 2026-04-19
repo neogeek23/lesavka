@@ -565,6 +565,17 @@ impl LauncherState {
             .map(|source_id| self.capture_size_choice(source_id))
     }
 
+    pub fn effective_preview_source_size(&self, monitor_id: usize) -> PreviewSourceSize {
+        let capture = self
+            .display_capture_size_choice(monitor_id)
+            .unwrap_or_else(|| self.capture_size_choice(monitor_id));
+        PreviewSourceSize {
+            width: capture.width.max(1) as u32,
+            height: capture.height.max(1) as u32,
+            fps: capture.fps.max(1),
+        }
+    }
+
     pub fn capture_size_options(&self) -> Vec<CaptureSizeChoice> {
         capture_size_options(self.preview_source)
     }
@@ -594,16 +605,16 @@ impl LauncherState {
         breakout_size_choice(
             self.breakout_limit,
             self.breakout_display,
-            self.preview_source,
+            self.effective_preview_source_size(monitor_id),
             self.breakout_size_preset(monitor_id),
         )
     }
 
-    pub fn breakout_size_options(&self) -> Vec<BreakoutSizeChoice> {
+    pub fn breakout_size_options(&self, monitor_id: usize) -> Vec<BreakoutSizeChoice> {
         breakout_size_options(
             self.breakout_limit,
             self.breakout_display,
-            self.preview_source,
+            self.effective_preview_source_size(monitor_id),
         )
     }
 
@@ -1009,6 +1020,23 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_panes_use_their_effective_source_size_for_breakout_source_labels() {
+        let mut state = LauncherState::new();
+        state.set_capture_size_preset(1, CaptureSizePreset::P720);
+        state.set_feed_source_preset(0, FeedSourcePreset::OtherEye);
+
+        let mirrored_source = state.effective_preview_source_size(0);
+        assert_eq!(mirrored_source.width, 1280);
+        assert_eq!(mirrored_source.height, 720);
+        assert_eq!(mirrored_source.fps, 60);
+
+        let mirrored_breakout = state.breakout_size_choice(0);
+        assert_eq!(mirrored_breakout.preset, BreakoutSizePreset::Source);
+        assert_eq!(mirrored_breakout.width, 1280);
+        assert_eq!(mirrored_breakout.height, 720);
+    }
+
+    #[test]
     fn selecting_auto_or_blank_clears_explicit_device() {
         let mut state = LauncherState::new();
         state.select_camera(Some("/dev/video0".to_string()));
@@ -1127,9 +1155,14 @@ mod tests {
         assert_eq!(compact_capture.fps, 60);
         assert_eq!(compact_capture.max_bitrate_kbit, 2_500);
 
+        let effective_source = state.effective_preview_source_size(0);
+        assert_eq!(effective_source.width, 720);
+        assert_eq!(effective_source.height, 480);
+        assert_eq!(effective_source.fps, 60);
+
         let display = state.breakout_size_choice(0);
-        assert_eq!(display.width, 1920);
-        assert_eq!(display.height, 1080);
+        assert_eq!(display.width, 852);
+        assert_eq!(display.height, 480);
 
         state.set_breakout_size_preset(0, BreakoutSizePreset::P360);
         let smaller = state.breakout_size_choice(0);
@@ -1149,12 +1182,12 @@ mod tests {
         assert_eq!(capture_options[0].fps, 60);
         assert_eq!(capture_options[0].max_bitrate_kbit, 18_000);
 
-        let breakout_options = state.breakout_size_options();
+        let breakout_options = state.breakout_size_options(0);
         assert!(breakout_options.len() >= 5);
         assert!(breakout_options.iter().any(|choice| {
             choice.preset == BreakoutSizePreset::Source
-                && choice.width == 1920
-                && choice.height == 1080
+                && choice.width == 852
+                && choice.height == 480
         }));
     }
 
