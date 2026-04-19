@@ -566,23 +566,33 @@ pub fn build_launcher_view(
         state.feed_source_preset(1),
     );
     if state.feed_source_preset(0) != FeedSourcePreset::Off {
-        let choice = state.capture_size_choice(0);
-        sync_capture_resolution_combo(
-            &left_pane.capture_resolution_combo,
-            state.capture_size_options(),
-            state.capture_size_preset(0),
-        );
+        let choice = state
+            .display_capture_size_choice(0)
+            .unwrap_or_else(|| state.capture_size_choice(0));
+        if state.feed_source_preset(0) == FeedSourcePreset::ThisEye {
+            sync_capture_resolution_combo(
+                &left_pane.capture_resolution_combo,
+                state.capture_size_options(),
+                state.capture_size_preset(0),
+            );
+        } else {
+            sync_capture_resolution_locked(
+                &left_pane.capture_resolution_combo,
+                state.capture_size_options(),
+                choice.preset,
+            );
+        }
         sync_capture_fps_combo(
             &left_pane.capture_fps_combo,
             state.capture_fps_options(),
-            state.capture_fps(0),
+            choice.fps,
             true,
             choice.fps,
         );
         sync_capture_bitrate_combo(
             &left_pane.capture_bitrate_combo,
             state.capture_bitrate_options(),
-            state.capture_bitrate_kbit(0),
+            choice.max_bitrate_kbit,
             true,
             choice.max_bitrate_kbit,
         );
@@ -592,23 +602,33 @@ pub fn build_launcher_view(
         sync_capture_bitrate_disabled(&left_pane.capture_bitrate_combo);
     }
     if state.feed_source_preset(1) != FeedSourcePreset::Off {
-        let choice = state.capture_size_choice(1);
-        sync_capture_resolution_combo(
-            &right_pane.capture_resolution_combo,
-            state.capture_size_options(),
-            state.capture_size_preset(1),
-        );
+        let choice = state
+            .display_capture_size_choice(1)
+            .unwrap_or_else(|| state.capture_size_choice(1));
+        if state.feed_source_preset(1) == FeedSourcePreset::ThisEye {
+            sync_capture_resolution_combo(
+                &right_pane.capture_resolution_combo,
+                state.capture_size_options(),
+                state.capture_size_preset(1),
+            );
+        } else {
+            sync_capture_resolution_locked(
+                &right_pane.capture_resolution_combo,
+                state.capture_size_options(),
+                choice.preset,
+            );
+        }
         sync_capture_fps_combo(
             &right_pane.capture_fps_combo,
             state.capture_fps_options(),
-            state.capture_fps(1),
+            choice.fps,
             true,
             choice.fps,
         );
         sync_capture_bitrate_combo(
             &right_pane.capture_bitrate_combo,
             state.capture_bitrate_options(),
-            state.capture_bitrate_kbit(1),
+            choice.max_bitrate_kbit,
             true,
             choice.max_bitrate_kbit,
         );
@@ -919,6 +939,15 @@ pub fn sync_capture_resolution_combo(
     }
     combo.set_active_id(Some(selected.as_id()));
     combo.set_sensitive(option_count > 1);
+}
+
+pub fn sync_capture_resolution_locked(
+    combo: &gtk::ComboBoxText,
+    options: Vec<CaptureSizeChoice>,
+    selected: CaptureSizePreset,
+) {
+    sync_capture_resolution_combo(combo, options, selected);
+    combo.set_sensitive(false);
 }
 
 pub fn sync_capture_resolution_disabled(combo: &gtk::ComboBoxText) {

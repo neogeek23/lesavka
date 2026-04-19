@@ -213,23 +213,33 @@ fn refresh_eye_feed_controls(
             state.feed_source_preset(monitor_id),
         );
         if state.feed_source_preset(monitor_id) != FeedSourcePreset::Off {
-            let choice = state.capture_size_choice(monitor_id);
-            super::ui_components::sync_capture_resolution_combo(
-                &widgets.display_panes[monitor_id].capture_resolution_combo,
-                state.capture_size_options(),
-                state.capture_size_preset(monitor_id),
-            );
+            let choice = state
+                .display_capture_size_choice(monitor_id)
+                .unwrap_or_else(|| state.capture_size_choice(monitor_id));
+            if state.feed_source_preset(monitor_id) == FeedSourcePreset::ThisEye {
+                super::ui_components::sync_capture_resolution_combo(
+                    &widgets.display_panes[monitor_id].capture_resolution_combo,
+                    state.capture_size_options(),
+                    state.capture_size_preset(monitor_id),
+                );
+            } else {
+                super::ui_components::sync_capture_resolution_locked(
+                    &widgets.display_panes[monitor_id].capture_resolution_combo,
+                    state.capture_size_options(),
+                    choice.preset,
+                );
+            }
             super::ui_components::sync_capture_fps_combo(
                 &widgets.display_panes[monitor_id].capture_fps_combo,
                 state.capture_fps_options(),
-                state.capture_fps(monitor_id),
+                choice.fps,
                 true,
                 choice.fps,
             );
             super::ui_components::sync_capture_bitrate_combo(
                 &widgets.display_panes[monitor_id].capture_bitrate_combo,
                 state.capture_bitrate_options(),
-                state.capture_bitrate_kbit(monitor_id),
+                choice.max_bitrate_kbit,
                 true,
                 choice.max_bitrate_kbit,
             );
@@ -516,7 +526,9 @@ fn apply_preview_profiles(preview: &super::preview::LauncherPreview, state: &Lau
     for monitor_id in 0..2 {
         let enabled = state.feed_source_preset(monitor_id) != FeedSourcePreset::Off;
         preview.set_monitor_enabled(monitor_id, enabled);
-        let capture = state.capture_size_choice(monitor_id);
+        let capture = state
+            .display_capture_size_choice(monitor_id)
+            .unwrap_or_else(|| state.capture_size_choice(monitor_id));
         let source_monitor_id = state
             .resolved_feed_monitor_id(monitor_id)
             .unwrap_or(monitor_id);
@@ -897,7 +909,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let Some(preset) = CaptureSizePreset::from_id(active_id.as_str()) else {
                         return;
                     };
-                    if state.borrow().feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+                    if state.borrow().feed_source_preset(monitor_id) != FeedSourcePreset::ThisEye {
                         return;
                     }
                     if state.borrow().capture_size_preset(monitor_id) == preset {
@@ -908,7 +920,10 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         state.set_capture_size_preset(monitor_id, preset);
                     }
                     if let Some(preview) = preview.as_ref() {
-                        let choice = state.borrow().capture_size_choice(monitor_id);
+                        let choice = state
+                            .borrow()
+                            .display_capture_size_choice(monitor_id)
+                            .unwrap_or_else(|| state.borrow().capture_size_choice(monitor_id));
                         let source_monitor_id = state
                             .borrow()
                             .resolved_feed_monitor_id(monitor_id)
@@ -944,7 +959,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let Ok(fps) = active_id.as_str().parse::<u32>() else {
                         return;
                     };
-                    if state.borrow().feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+                    if state.borrow().feed_source_preset(monitor_id) != FeedSourcePreset::ThisEye {
                         return;
                     }
                     if state.borrow().capture_fps(monitor_id) == fps {
@@ -955,7 +970,10 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         state.set_capture_fps(monitor_id, fps);
                     }
                     if let Some(preview) = preview.as_ref() {
-                        let choice = state.borrow().capture_size_choice(monitor_id);
+                        let choice = state
+                            .borrow()
+                            .display_capture_size_choice(monitor_id)
+                            .unwrap_or_else(|| state.borrow().capture_size_choice(monitor_id));
                         let source_monitor_id = state
                             .borrow()
                             .resolved_feed_monitor_id(monitor_id)
@@ -992,7 +1010,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let Ok(max_bitrate_kbit) = active_id.as_str().parse::<u32>() else {
                         return;
                     };
-                    if state.borrow().feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+                    if state.borrow().feed_source_preset(monitor_id) != FeedSourcePreset::ThisEye {
                         return;
                     }
                     if state.borrow().capture_bitrate_kbit(monitor_id) == max_bitrate_kbit {
@@ -1003,7 +1021,10 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         state.set_capture_bitrate_kbit(monitor_id, max_bitrate_kbit);
                     }
                     if let Some(preview) = preview.as_ref() {
-                        let choice = state.borrow().capture_size_choice(monitor_id);
+                        let choice = state
+                            .borrow()
+                            .display_capture_size_choice(monitor_id)
+                            .unwrap_or_else(|| state.borrow().capture_size_choice(monitor_id));
                         let source_monitor_id = state
                             .borrow()
                             .resolved_feed_monitor_id(monitor_id)
@@ -2080,6 +2101,31 @@ mod tests {
         let window = preview.profile_for_test(0, PreviewSurface::Window).unwrap();
         assert_eq!(inline.0, 1);
         assert_eq!(window.0, 1);
+
+        preview.shutdown_all();
+    }
+
+    #[test]
+    fn mirrored_preview_profile_inherits_the_source_eye_mode() {
+        let preview = LauncherPreview::new("http://127.0.0.1:1".to_string()).unwrap();
+        let mut state = LauncherState::default();
+        state.set_feed_source_preset(0, FeedSourcePreset::OtherEye);
+        state.set_capture_size_preset(1, CaptureSizePreset::P720);
+
+        apply_preview_profiles(&preview, &state);
+
+        let inline = preview.profile_for_test(0, PreviewSurface::Inline).unwrap();
+        let window = preview.profile_for_test(0, PreviewSurface::Window).unwrap();
+        assert_eq!(inline.0, 1);
+        assert_eq!(window.0, 1);
+        assert_eq!(inline.3, 1280);
+        assert_eq!(inline.4, 720);
+        assert_eq!(inline.5, 60);
+        assert_eq!(inline.6, 12_000);
+        assert_eq!(window.3, 1280);
+        assert_eq!(window.4, 720);
+        assert_eq!(window.5, 60);
+        assert_eq!(window.6, 12_000);
 
         preview.shutdown_all();
     }

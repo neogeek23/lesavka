@@ -151,8 +151,12 @@ pub struct SnapshotReport {
 
 impl SnapshotReport {
     pub fn from_state(state: &LauncherState, log: &DiagnosticsLog, probe_command: String) -> Self {
-        let left_capture = state.capture_size_choice(0);
-        let right_capture = state.capture_size_choice(1);
+        let left_capture = state
+            .display_capture_size_choice(0)
+            .unwrap_or_else(|| state.capture_size_choice(0));
+        let right_capture = state
+            .display_capture_size_choice(1)
+            .unwrap_or_else(|| state.capture_size_choice(1));
         let left_breakout = state.breakout_size_choice(0);
         let right_breakout = state.breakout_size_choice(1);
         let latest = log.latest();
@@ -741,7 +745,9 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::state::{CaptureSizePreset, DeviceSelection, LauncherState};
+    use crate::launcher::state::{
+        CaptureSizePreset, DeviceSelection, FeedSourcePreset, LauncherState,
+    };
 
     fn sample(n: u64) -> PerformanceSample {
         PerformanceSample {
@@ -893,6 +899,23 @@ mod tests {
         assert!(text.contains("decoded caps:"));
         assert!(text.contains("rendered caps:"));
         assert!(text.contains("recommendations"));
+    }
+
+    #[test]
+    fn snapshot_report_uses_effective_mirrored_capture_profile() {
+        let mut state = LauncherState::new();
+        state.set_feed_source_preset(0, FeedSourcePreset::OtherEye);
+        state.set_capture_size_preset(1, CaptureSizePreset::P720);
+
+        let report = SnapshotReport::from_state(
+            &state,
+            &DiagnosticsLog::new(1),
+            quality_probe_command().to_string(),
+        );
+
+        assert_eq!(report.left_feed_source, "Right Eye (mirrored)");
+        assert!(report.left_capture_profile.contains("720p"));
+        assert!(report.left_capture_profile.contains("1280x720"));
     }
 
     #[test]
