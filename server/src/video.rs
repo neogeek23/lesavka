@@ -6,6 +6,7 @@ use gst::MessageView::*;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
+use lesavka_common::eye_source::{default_eye_source_mode, eye_source_mode_for_request};
 use lesavka_common::lesavka::VideoPacket;
 use lesavka_common::process_metrics::ProcessCpuSampler;
 use std::os::unix::fs::FileTypeExt;
@@ -193,10 +194,8 @@ fn eye_device_wait_poll() -> Duration {
 }
 
 pub fn eye_source_profile() -> (u32, u32, u32) {
-    let width = round_down_even_u32(env_u32("LESAVKA_EYE_SOURCE_WIDTH", 1920).max(320));
-    let height = round_down_even_u32(env_u32("LESAVKA_EYE_SOURCE_HEIGHT", 1080).max(180));
-    let fps = env_u32("LESAVKA_EYE_SOURCE_FPS", 30).max(1);
-    (width, height, fps)
+    let mode = default_eye_source_mode();
+    (mode.width, mode.height, mode.fps)
 }
 
 fn round_down_even_u32(value: u32) -> u32 {
@@ -227,53 +226,24 @@ fn reset_stream_telemetry_window(
 
 #[derive(Clone, Copy, Debug)]
 struct EyeCaptureRequest {
-    source_width: u32,
-    source_height: u32,
-    requested_width: u32,
-    requested_height: u32,
-    requested_fps: u32,
+    width: u32,
+    height: u32,
+    fps: u32,
     max_bitrate_kbit: u32,
-    reencode: bool,
 }
 
 fn normalize_eye_capture_request(
     requested_width: u32,
     requested_height: u32,
-    requested_fps: u32,
+    _requested_fps: u32,
     max_bitrate_kbit: u32,
-    prefer_reencode: bool,
 ) -> EyeCaptureRequest {
-    let (source_width, source_height, source_fps) = eye_source_profile();
-    let requested_width = if requested_width == 0 {
-        source_width
-    } else {
-        round_down_even_u32(requested_width.min(source_width).max(320))
-    };
-    let requested_height = if requested_height == 0 {
-        source_height
-    } else {
-        round_down_even_u32(requested_height.min(source_height).max(180))
-    };
-    let requested_fps = if requested_fps == 0 {
-        source_fps.max(1)
-    } else {
-        requested_fps.max(1).min(source_fps.max(1))
-    };
-    let max_bitrate_kbit = max_bitrate_kbit.max(800);
-    let downscale = requested_width < source_width || requested_height < source_height;
-    let baseline_source_bitrate_kbit = 12_000;
-    let reencode = prefer_reencode
-        || downscale
-        || requested_fps != source_fps.max(1)
-        || max_bitrate_kbit != baseline_source_bitrate_kbit;
+    let source_mode = eye_source_mode_for_request(requested_width, requested_height);
     EyeCaptureRequest {
-        source_width,
-        source_height,
-        requested_width,
-        requested_height,
-        requested_fps,
+        width: round_down_even_u32(source_mode.width.max(320)),
+        height: round_down_even_u32(source_mode.height.max(180)),
+        fps: source_mode.fps.max(1),
         max_bitrate_kbit,
-        reencode,
     }
 }
 
@@ -337,7 +307,7 @@ async fn wait_for_eye_device(dev: &str, eye: &str) -> anyhow::Result<()> {
 /// frames before they build up in gRPC queues and destabilize downstream playback.
 #[cfg(coverage)]
 pub async fn eye_ball(dev: &str, id: u32, _max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
-    eye_ball_with_request(dev, id, _max_bitrate_kbit, 0, 0, 0, false).await
+    eye_ball_with_request(dev, id, _max_bitrate_kbit, 0, 0, 0).await
 }
 
 #[cfg(coverage)]
@@ -348,7 +318,6 @@ pub async fn eye_ball_with_request(
     _requested_width: u32,
     _requested_height: u32,
     _requested_fps: u32,
-    _prefer_reencode: bool,
 ) -> anyhow::Result<VideoStream> {
     let _ = EYE_ID[id as usize];
     if dev.contains('"') {
@@ -384,7 +353,7 @@ pub async fn eye_ball_with_request(
 
 #[cfg(not(coverage))]
 pub async fn eye_ball(dev: &str, id: u32, max_bitrate_kbit: u32) -> anyhow::Result<VideoStream> {
-    eye_ball_with_request(dev, id, max_bitrate_kbit, 0, 0, 0, false).await
+    eye_ball_with_request(dev, id, max_bitrate_kbit, 0, 0, 0).await
 }
 
 #[cfg(not(coverage))]
@@ -395,7 +364,6 @@ pub async fn eye_ball_with_request(
     requested_width: u32,
     requested_height: u32,
     requested_fps: u32,
-    prefer_reencode: bool,
 ) -> anyhow::Result<VideoStream> {
     let eye = EYE_ID[id as usize];
     gst::init().context("gst init")?;
@@ -405,10 +373,9 @@ pub async fn eye_ball_with_request(
         requested_height,
         requested_fps,
         max_bitrate_kbit,
-        prefer_reencode,
     );
     let target_fps = if requested_fps > 0 {
-        request.requested_fps
+        request.fps
     } else {
         env_u32("LESAVKA_EYE_FPS", default_eye_fps(max_bitrate_kbit)).max(1)
     };
@@ -420,11 +387,12 @@ pub async fn eye_ball_with_request(
         target: "lesavka_server::video",
         eye = %eye,
         max_bitrate_kbit,
-        source_width = request.source_width,
-        source_height = request.source_height,
-        requested_width = request.requested_width,
-        requested_height = request.requested_height,
-        requested_fps = request.requested_fps,
+        source_width = request.width,
+        source_height = request.height,
+        source_fps = request.fps,
+        requested_width = request.width,
+        requested_height = request.height,
+        requested_fps = request.fps,
         target_fps,
         min_fps,
         adaptive,
@@ -447,17 +415,12 @@ pub async fn eye_ball_with_request(
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 4).max(1);
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 4).max(1);
-    let keyframe_interval = env_u32(
-        "LESAVKA_EYE_KEYFRAME_INTERVAL",
-        request.requested_fps.max(1).min(5),
-    )
-    .clamp(1, request.requested_fps.max(1));
+    let keyframe_interval = env_u32("LESAVKA_EYE_KEYFRAME_INTERVAL", request.fps.max(1).min(5))
+        .clamp(1, request.fps.max(1));
     let use_test_src =
         dev.eq_ignore_ascii_case("testsrc") || dev.eq_ignore_ascii_case("videotestsrc");
     let server_encoder_label = if use_test_src {
         "x264enc(testsrc)".to_string()
-    } else if request.reencode {
-        "x264enc".to_string()
     } else {
         "source-pass-through".to_string()
     };
@@ -476,36 +439,17 @@ pub async fn eye_ball_with_request(
              h264parse disable-passthrough=true config-interval=-1 ! \
              video/x-h264,stream-format=byte-stream,alignment=au ! \
              appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
-            request.requested_width,
-            request.requested_height,
-            request.requested_fps,
-            request.requested_width,
-            request.requested_height,
-            request.requested_fps,
-        )
-    } else if request.reencode {
-        format!(
-            "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
-             queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-             h264parse disable-passthrough=true config-interval=-1 ! avdec_h264 ! videoconvert ! \
-             videoscale add-borders=false ! videorate ! video/x-raw,format=I420,width={},height={},framerate={}/1,pixel-aspect-ratio=1/1 ! \
-             x264enc tune=zerolatency speed-preset=faster bitrate={} key-int-max={} option-string=sar=1/1 ! \
-             h264parse disable-passthrough=true config-interval=-1 ! \
-             video/x-h264,stream-format=byte-stream,alignment=au ! \
-             appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
-            request.requested_width,
-            request.requested_height,
-            request.requested_fps,
-            request.max_bitrate_kbit,
-            keyframe_interval,
+            request.width, request.height, request.fps, request.width, request.height, request.fps,
         )
     } else {
         format!(
             "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
+             video/x-h264,width={},height={},framerate={}/1 ! \
              queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              h264parse disable-passthrough=true config-interval=-1 ! \
              video/x-h264,stream-format=byte-stream,alignment=au ! \
-             appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true"
+             appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
+            request.width, request.height, request.fps,
         )
     };
 
@@ -718,31 +662,24 @@ mod tests {
 
     #[test]
     fn source_profile_stays_pass_through_without_explicit_reencode_request() {
-        let request = normalize_eye_capture_request(1920, 1080, 30, 12_000, false);
+        let request = normalize_eye_capture_request(1920, 1080, 30, 12_000);
 
-        assert_eq!(request.requested_width, 1920);
-        assert_eq!(request.requested_height, 1080);
-        assert_eq!(request.requested_fps, 30);
-        assert!(!request.reencode);
+        assert_eq!(request.width, 1920);
+        assert_eq!(request.height, 1080);
+        assert_eq!(request.fps, 60);
     }
 
     #[test]
-    fn explicit_reencode_preference_forces_same_size_reencode() {
-        let request = normalize_eye_capture_request(1920, 1080, 30, 12_000, true);
+    fn source_mode_selection_prefers_native_modes_without_reencode() {
+        let bitrate_request = normalize_eye_capture_request(1920, 1080, 30, 2_500);
+        let fps_request = normalize_eye_capture_request(1920, 1080, 24, 12_000);
+        let smaller_mode_request = normalize_eye_capture_request(1600, 900, 30, 12_000);
 
-        assert_eq!(request.requested_width, 1920);
-        assert_eq!(request.requested_height, 1080);
-        assert_eq!(request.requested_fps, 30);
-        assert!(request.reencode);
-    }
-
-    #[test]
-    fn bitrate_or_fps_change_forces_reencode_even_at_source_size() {
-        let bitrate_request = normalize_eye_capture_request(1920, 1080, 30, 2_500, false);
-        let fps_request = normalize_eye_capture_request(1920, 1080, 24, 12_000, false);
-
-        assert!(bitrate_request.reencode);
-        assert!(fps_request.reencode);
+        assert_eq!(bitrate_request.fps, 60);
+        assert_eq!(fps_request.fps, 60);
+        assert_eq!(smaller_mode_request.width, 1280);
+        assert_eq!(smaller_mode_request.height, 720);
+        assert_eq!(smaller_mode_request.fps, 60);
     }
 
     fn marker_frame(width: i32, height: i32) -> Vec<u8> {
@@ -824,9 +761,9 @@ mod tests {
         let mut buffer = gst::Buffer::from_mut_slice(marker_frame(width, height));
         if let Some(buf) = buffer.get_mut() {
             buf.set_pts(Some(gst::ClockTime::ZERO));
-            buf.set_duration(Some(
-                gst::ClockTime::from_nseconds(1_000_000_000_u64 / input_fps.max(1) as u64),
-            ));
+            buf.set_duration(Some(gst::ClockTime::from_nseconds(
+                1_000_000_000_u64 / input_fps.max(1) as u64,
+            )));
         }
         appsrc
             .push_buffer(buffer)
@@ -838,7 +775,9 @@ mod tests {
         let sample = appsink
             .try_pull_sample(gst::ClockTime::from_seconds(5))
             .ok_or_else(|| anyhow::anyhow!("timed out pulling reencoded frame"))?;
-        let caps = sample.caps().ok_or_else(|| anyhow::anyhow!("missing sample caps"))?;
+        let caps = sample
+            .caps()
+            .ok_or_else(|| anyhow::anyhow!("missing sample caps"))?;
         let structure = caps
             .structure(0)
             .ok_or_else(|| anyhow::anyhow!("missing caps structure"))?;

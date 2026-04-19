@@ -98,10 +98,11 @@ impl Handler {
         req: MonitorRequest,
     ) -> Result<Response<VideoStream>, Status> {
         let id = req.id;
-        let dev = match id {
+        let source_id = req.source_id.unwrap_or(id);
+        let dev = match source_id {
             0 => "/dev/lesavka_l_eye",
             1 => "/dev/lesavka_r_eye",
-            _ => return Err(Status::invalid_argument("monitor id must be 0 or 1")),
+            _ => return Err(Status::invalid_argument("source id must be 0 or 1")),
         };
 
         #[cfg(not(coverage))]
@@ -110,11 +111,11 @@ impl Handler {
             info!(
                 rpc_id,
                 id,
+                source_id,
                 max_bitrate = req.max_bitrate,
                 requested_width = req.requested_width,
                 requested_height = req.requested_height,
                 requested_fps = req.requested_fps,
-                prefer_reencode = req.prefer_reencode,
                 "🎥 capture_video opened"
             );
             debug!(rpc_id, "🎥 streaming {dev}");
@@ -128,7 +129,6 @@ impl Handler {
             req.requested_width,
             req.requested_height,
             req.requested_fps,
-            req.prefer_reencode,
         )
         .await
         .map_err(|e| Status::internal(format!("{e:#}")))?;

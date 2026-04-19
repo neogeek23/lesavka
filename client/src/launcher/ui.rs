@@ -10,8 +10,8 @@ use {
     super::launcher_focus_signal_path,
     super::power::{fetch_capture_power, set_capture_power_mode},
     super::state::{
-        BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface, InputRouting,
-        LauncherState,
+        BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,
+        FeedSourcePreset, InputRouting, LauncherState,
     },
     super::ui_components::build_launcher_view,
     super::ui_runtime::{
@@ -207,25 +207,43 @@ fn refresh_eye_feed_controls(
     state: &LauncherState,
 ) {
     for monitor_id in 0..2 {
-        super::ui_components::sync_capture_resolution_combo(
-            &widgets.display_panes[monitor_id].capture_resolution_combo,
-            state.capture_size_options(),
-            state.capture_size_preset(monitor_id),
+        super::ui_components::sync_feed_source_combo(
+            &widgets.display_panes[monitor_id].feed_source_combo,
+            state.feed_source_options(monitor_id),
+            state.feed_source_preset(monitor_id),
         );
-        super::ui_components::sync_capture_fps_combo(
-            &widgets.display_panes[monitor_id].capture_fps_combo,
-            state.capture_fps_options(),
-            state.capture_fps(monitor_id),
-            state.capture_size_preset(monitor_id) == CaptureSizePreset::Source,
-            state.capture_size_choice(monitor_id).fps,
-        );
-        super::ui_components::sync_capture_bitrate_combo(
-            &widgets.display_panes[monitor_id].capture_bitrate_combo,
-            state.capture_bitrate_options(),
-            state.capture_bitrate_kbit(monitor_id),
-            state.capture_size_preset(monitor_id) == CaptureSizePreset::Source,
-            state.capture_size_choice(monitor_id).max_bitrate_kbit,
-        );
+        if state.feed_source_preset(monitor_id) != FeedSourcePreset::Off {
+            let choice = state.capture_size_choice(monitor_id);
+            super::ui_components::sync_capture_resolution_combo(
+                &widgets.display_panes[monitor_id].capture_resolution_combo,
+                state.capture_size_options(),
+                state.capture_size_preset(monitor_id),
+            );
+            super::ui_components::sync_capture_fps_combo(
+                &widgets.display_panes[monitor_id].capture_fps_combo,
+                state.capture_fps_options(),
+                state.capture_fps(monitor_id),
+                true,
+                choice.fps,
+            );
+            super::ui_components::sync_capture_bitrate_combo(
+                &widgets.display_panes[monitor_id].capture_bitrate_combo,
+                state.capture_bitrate_options(),
+                state.capture_bitrate_kbit(monitor_id),
+                true,
+                choice.max_bitrate_kbit,
+            );
+        } else {
+            super::ui_components::sync_capture_resolution_disabled(
+                &widgets.display_panes[monitor_id].capture_resolution_combo,
+            );
+            super::ui_components::sync_capture_fps_disabled(
+                &widgets.display_panes[monitor_id].capture_fps_combo,
+            );
+            super::ui_components::sync_capture_bitrate_disabled(
+                &widgets.display_panes[monitor_id].capture_bitrate_combo,
+            );
+        }
         super::ui_components::sync_breakout_size_combo(
             &widgets.display_panes[monitor_id].breakout_combo,
             state.breakout_size_options(),
@@ -254,25 +272,31 @@ fn record_diagnostics_sample(
 ) {
     let left_metrics = preview
         .and_then(|preview| {
-            preview.snapshot_metrics(
-                0,
-                match state.display_surface(0) {
-                    DisplaySurface::Preview => super::preview::PreviewSurface::Inline,
-                    DisplaySurface::Window => super::preview::PreviewSurface::Window,
-                },
+            (state.feed_source_preset(0) != FeedSourcePreset::Off).then_some(
+                preview.snapshot_metrics(
+                    0,
+                    match state.display_surface(0) {
+                        DisplaySurface::Preview => super::preview::PreviewSurface::Inline,
+                        DisplaySurface::Window => super::preview::PreviewSurface::Window,
+                    },
+                ),
             )
         })
+        .flatten()
         .unwrap_or_default();
     let right_metrics = preview
         .and_then(|preview| {
-            preview.snapshot_metrics(
-                1,
-                match state.display_surface(1) {
-                    DisplaySurface::Preview => super::preview::PreviewSurface::Inline,
-                    DisplaySurface::Window => super::preview::PreviewSurface::Window,
-                },
+            (state.feed_source_preset(1) != FeedSourcePreset::Off).then_some(
+                preview.snapshot_metrics(
+                    1,
+                    match state.display_surface(1) {
+                        DisplaySurface::Preview => super::preview::PreviewSurface::Inline,
+                        DisplaySurface::Window => super::preview::PreviewSurface::Window,
+                    },
+                ),
             )
         })
+        .flatten()
         .unwrap_or_default();
 
     widgets
@@ -305,6 +329,7 @@ fn record_diagnostics_sample(
             left_decoder_label: left_metrics.decoder_label.clone(),
             left_stream_caps_label: left_metrics.stream_caps_label.clone(),
             left_decoded_caps_label: left_metrics.decoded_caps_label.clone(),
+            left_rendered_caps_label: left_metrics.rendered_caps_label.clone(),
             right_receive_fps: right_metrics.receive_fps,
             right_present_fps: right_metrics.present_fps,
             right_server_fps: right_metrics.server_fps,
@@ -320,6 +345,7 @@ fn record_diagnostics_sample(
             right_decoder_label: right_metrics.decoder_label.clone(),
             right_stream_caps_label: right_metrics.stream_caps_label.clone(),
             right_decoded_caps_label: right_metrics.decoded_caps_label.clone(),
+            right_rendered_caps_label: right_metrics.rendered_caps_label.clone(),
             dropped_frames: left_metrics
                 .dropped_frames
                 .saturating_add(right_metrics.dropped_frames),
@@ -419,6 +445,7 @@ fn normalize_breakout_limit(width: u32, height: u32) -> (u32, u32) {
 fn rebind_inline_preview(
     preview: &super::preview::LauncherPreview,
     widgets: &super::ui_components::LauncherWidgets,
+    state: &LauncherState,
     monitor_id: usize,
 ) {
     if let Some(binding) = widgets.display_panes[monitor_id]
@@ -427,6 +454,15 @@ fn rebind_inline_preview(
         .take()
     {
         binding.close();
+    }
+    if state.feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+        widgets.display_panes[monitor_id]
+            .picture
+            .set_paintable(Option::<&gtk::gdk::Paintable>::None);
+        widgets.display_panes[monitor_id]
+            .stream_status
+            .set_text("Feed disabled.");
+        return;
     }
     let binding = preview.install_on_picture(
         monitor_id,
@@ -443,6 +479,7 @@ fn rebind_inline_preview(
 fn rebind_popout_preview(
     preview: &super::preview::LauncherPreview,
     popouts: &Rc<RefCell<[Option<super::ui_components::PopoutWindowHandle>; 2]>>,
+    state: &LauncherState,
     monitor_id: usize,
 ) {
     let mut popouts = popouts.borrow_mut();
@@ -450,6 +487,13 @@ fn rebind_popout_preview(
         return;
     };
     handle.binding.close();
+    if state.feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+        handle
+            .picture
+            .set_paintable(Option::<&gtk::gdk::Paintable>::None);
+        handle.status_label.set_text("Feed disabled.");
+        return;
+    }
     if let Some(binding) = preview.install_on_picture(
         monitor_id,
         super::preview::PreviewSurface::Window,
@@ -463,15 +507,20 @@ fn rebind_popout_preview(
 #[cfg(not(coverage))]
 fn apply_preview_profiles(preview: &super::preview::LauncherPreview, state: &LauncherState) {
     for monitor_id in 0..2 {
+        let enabled = state.feed_source_preset(monitor_id) != FeedSourcePreset::Off;
+        preview.set_monitor_enabled(monitor_id, enabled);
         let capture = state.capture_size_choice(monitor_id);
+        let source_monitor_id = state
+            .resolved_feed_monitor_id(monitor_id)
+            .unwrap_or(monitor_id);
         let breakout = state.breakout_size_choice(monitor_id);
         preview.set_capture_profile(
             monitor_id,
+            source_monitor_id,
             capture.width,
             capture.height,
             capture.fps,
             capture.max_bitrate_kbit,
-            capture.preset != CaptureSizePreset::Source,
         );
         preview.set_breakout_profile(monitor_id, breakout.width, breakout.height);
     }
@@ -486,8 +535,8 @@ fn sync_preview_profiles(
 ) {
     apply_preview_profiles(preview, state);
     for monitor_id in 0..2 {
-        rebind_inline_preview(preview, widgets, monitor_id);
-        rebind_popout_preview(preview, popouts, monitor_id);
+        rebind_inline_preview(preview, widgets, state, monitor_id);
+        rebind_popout_preview(preview, popouts, state, monitor_id);
     }
 }
 
@@ -802,6 +851,34 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let popouts = Rc::clone(&popouts);
                 let child_proc = Rc::clone(&child_proc);
                 let preview = preview.clone();
+                let feed_source_combo = widgets.display_panes[monitor_id].feed_source_combo.clone();
+                feed_source_combo.connect_changed(move |combo| {
+                    let Some(active_id) = combo.active_id() else {
+                        return;
+                    };
+                    let Some(preset) = FeedSourcePreset::from_id(active_id.as_str()) else {
+                        return;
+                    };
+                    if state.borrow().feed_source_preset(monitor_id) == preset {
+                        return;
+                    }
+                    {
+                        let mut state = state.borrow_mut();
+                        state.set_feed_source_preset(monitor_id, preset);
+                    }
+                    if let Some(preview) = preview.as_ref() {
+                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                });
+            }
+
+            for monitor_id in 0..2 {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let popouts = Rc::clone(&popouts);
+                let child_proc = Rc::clone(&child_proc);
+                let preview = preview.clone();
                 let resolution_combo =
                     widgets.display_panes[monitor_id].capture_resolution_combo.clone();
                 resolution_combo.connect_changed(move |combo| {
@@ -811,6 +888,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let Some(preset) = CaptureSizePreset::from_id(active_id.as_str()) else {
                         return;
                     };
+                    if state.borrow().feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+                        return;
+                    }
                     if state.borrow().capture_size_preset(monitor_id) == preset {
                         return;
                     }
@@ -820,16 +900,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     if let Some(preview) = preview.as_ref() {
                         let choice = state.borrow().capture_size_choice(monitor_id);
+                        let source_monitor_id = state
+                            .borrow()
+                            .resolved_feed_monitor_id(monitor_id)
+                            .unwrap_or(monitor_id);
                         preview.set_capture_profile(
                             monitor_id,
+                            source_monitor_id,
                             choice.width,
                             choice.height,
                             choice.fps,
                             choice.max_bitrate_kbit,
-                            choice.preset != CaptureSizePreset::Source,
                         );
-                        rebind_inline_preview(preview, &widgets, monitor_id);
-                        rebind_popout_preview(preview, &popouts, monitor_id);
+                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                 });
@@ -852,6 +935,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let Ok(fps) = active_id.as_str().parse::<u32>() else {
                         return;
                     };
+                    if state.borrow().feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+                        return;
+                    }
                     if state.borrow().capture_fps(monitor_id) == fps {
                         return;
                     }
@@ -861,16 +947,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     if let Some(preview) = preview.as_ref() {
                         let choice = state.borrow().capture_size_choice(monitor_id);
+                        let source_monitor_id = state
+                            .borrow()
+                            .resolved_feed_monitor_id(monitor_id)
+                            .unwrap_or(monitor_id);
                         preview.set_capture_profile(
                             monitor_id,
+                            source_monitor_id,
                             choice.width,
                             choice.height,
                             choice.fps,
                             choice.max_bitrate_kbit,
-                            choice.preset != CaptureSizePreset::Source,
                         );
-                        rebind_inline_preview(preview, &widgets, monitor_id);
-                        rebind_popout_preview(preview, &popouts, monitor_id);
+                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                 });
@@ -894,6 +983,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let Ok(max_bitrate_kbit) = active_id.as_str().parse::<u32>() else {
                         return;
                     };
+                    if state.borrow().feed_source_preset(monitor_id) == FeedSourcePreset::Off {
+                        return;
+                    }
                     if state.borrow().capture_bitrate_kbit(monitor_id) == max_bitrate_kbit {
                         return;
                     }
@@ -903,16 +995,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     if let Some(preview) = preview.as_ref() {
                         let choice = state.borrow().capture_size_choice(monitor_id);
+                        let source_monitor_id = state
+                            .borrow()
+                            .resolved_feed_monitor_id(monitor_id)
+                            .unwrap_or(monitor_id);
                         preview.set_capture_profile(
                             monitor_id,
+                            source_monitor_id,
                             choice.width,
                             choice.height,
                             choice.fps,
                             choice.max_bitrate_kbit,
-                            choice.preset != CaptureSizePreset::Source,
                         );
-                        rebind_inline_preview(preview, &widgets, monitor_id);
-                        rebind_popout_preview(preview, &popouts, monitor_id);
+                        sync_preview_profiles(preview, &widgets, &popouts, &state.borrow());
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                 });
@@ -952,7 +1047,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     };
                     if popout_open {
                         if let Some(preview) = preview.as_ref() {
-                            rebind_popout_preview(preview, &popouts, monitor_id);
+                            rebind_popout_preview(preview, &popouts, &state.borrow(), monitor_id);
                         }
                         if let Some(handle) = popouts
                             .borrow()
@@ -1833,7 +1928,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 if let (Some(width), Some(height)) =
                                     (caps.eye_width, caps.eye_height)
                                 {
-                                    let fps = caps.eye_fps.unwrap_or(30);
+                                    let fps = caps
+                                        .eye_fps
+                                        .unwrap_or(crate::launcher::state::PreviewSourceSize::default().fps);
                                 {
                                     let mut state = state.borrow_mut();
                                     state.set_preview_source_profile(width, height, fps);
@@ -1911,7 +2008,7 @@ pub fn run_gui_launcher(_server_addr: String) -> Result<()> {
 mod tests {
     use super::apply_preview_profiles;
     use crate::launcher::preview::{LauncherPreview, PreviewSurface};
-    use crate::launcher::state::{CaptureSizePreset, LauncherState};
+    use crate::launcher::state::{CaptureSizePreset, FeedSourcePreset, LauncherState};
 
     #[test]
     fn fresh_preview_bootstrap_is_overridden_by_launcher_state_profiles() {
@@ -1919,25 +2016,27 @@ mod tests {
         let state = LauncherState::default();
 
         let bootstrap = preview.profile_for_test(1, PreviewSurface::Inline).unwrap();
-        assert_eq!(bootstrap.2, 960);
-        assert_eq!(bootstrap.3, 540);
-        assert_eq!(bootstrap.4, 24);
+        assert_eq!(bootstrap.0, 0);
+        assert_eq!(bootstrap.3, 1920);
+        assert_eq!(bootstrap.4, 1080);
+        assert_eq!(bootstrap.5, 60);
+        assert_eq!(bootstrap.6, 18_000);
 
         apply_preview_profiles(&preview, &state);
 
         let inline = preview.profile_for_test(1, PreviewSurface::Inline).unwrap();
-        assert_eq!(inline.2, 1920);
-        assert_eq!(inline.3, 1080);
-        assert_eq!(inline.4, 24);
-        assert_eq!(inline.5, 4_000);
-        assert!(inline.6);
+        assert_eq!(inline.0, 1);
+        assert_eq!(inline.3, 1920);
+        assert_eq!(inline.4, 1080);
+        assert_eq!(inline.5, 60);
+        assert_eq!(inline.6, 18_000);
 
         let window = preview.profile_for_test(1, PreviewSurface::Window).unwrap();
-        assert_eq!(window.2, 1920);
-        assert_eq!(window.3, 1080);
-        assert_eq!(window.4, 30);
-        assert_eq!(window.5, 12_000);
-        assert!(window.6);
+        assert_eq!(window.0, 1);
+        assert_eq!(window.3, 1920);
+        assert_eq!(window.4, 1080);
+        assert_eq!(window.5, 60);
+        assert_eq!(window.6, 18_000);
 
         preview.shutdown_all();
     }
@@ -1946,16 +2045,56 @@ mod tests {
     fn source_preview_profile_stays_honest_after_apply() {
         let preview = LauncherPreview::new("http://127.0.0.1:1".to_string()).unwrap();
         let mut state = LauncherState::default();
-        state.set_capture_size_preset(1, CaptureSizePreset::Source);
+        state.set_capture_size_preset(1, CaptureSizePreset::P1080);
 
         apply_preview_profiles(&preview, &state);
 
         let inline = preview.profile_for_test(1, PreviewSurface::Inline).unwrap();
-        assert_eq!(inline.2, 1920);
-        assert_eq!(inline.3, 1080);
-        assert_eq!(inline.4, 30);
-        assert_eq!(inline.5, 12_000);
-        assert!(!inline.6);
+        assert_eq!(inline.0, 1);
+        assert_eq!(inline.3, 1920);
+        assert_eq!(inline.4, 1080);
+        assert_eq!(inline.5, 60);
+        assert_eq!(inline.6, 18_000);
+
+        preview.shutdown_all();
+    }
+
+    #[test]
+    fn mirrored_preview_profile_keeps_its_own_feed_id_but_uses_the_other_source() {
+        let preview = LauncherPreview::new("http://127.0.0.1:1".to_string()).unwrap();
+        let mut state = LauncherState::default();
+        state.set_feed_source_preset(0, FeedSourcePreset::OtherEye);
+
+        apply_preview_profiles(&preview, &state);
+
+        let inline = preview.profile_for_test(0, PreviewSurface::Inline).unwrap();
+        let window = preview.profile_for_test(0, PreviewSurface::Window).unwrap();
+        assert_eq!(inline.0, 1);
+        assert_eq!(window.0, 1);
+
+        preview.shutdown_all();
+    }
+
+    #[test]
+    fn off_preview_profile_disables_both_surfaces_instead_of_leaving_idle_feeds_running() {
+        let preview = LauncherPreview::new("http://127.0.0.1:1".to_string()).unwrap();
+        let mut state = LauncherState::default();
+        state.set_feed_source_preset(0, FeedSourcePreset::Off);
+
+        apply_preview_profiles(&preview, &state);
+
+        assert_eq!(
+            preview.feed_disabled_for_test(0, PreviewSurface::Inline),
+            Some(true)
+        );
+        assert_eq!(
+            preview.feed_disabled_for_test(0, PreviewSurface::Window),
+            Some(true)
+        );
+        assert_eq!(
+            preview.feed_disabled_for_test(1, PreviewSurface::Inline),
+            Some(false)
+        );
 
         preview.shutdown_all();
     }

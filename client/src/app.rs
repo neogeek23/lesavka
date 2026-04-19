@@ -425,7 +425,7 @@ impl LesavkaClientApp {
                         requested_width: 0,
                         requested_height: 0,
                         requested_fps: 0,
-                        prefer_reencode: false,
+                        source_id: None,
                     };
                     match cli.capture_video(Request::new(req)).await {
                         Ok(mut stream) => {
@@ -469,7 +469,7 @@ impl LesavkaClientApp {
                 requested_width: 0,
                 requested_height: 0,
                 requested_fps: 0,
-                prefer_reencode: false,
+                source_id: None,
             };
             match cli.capture_audio(Request::new(req)).await {
                 Ok(mut stream) => {

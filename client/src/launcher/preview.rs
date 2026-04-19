@@ -12,7 +12,6 @@ use gstreamer_app as gst_app;
 use gtk::prelude::WidgetExt;
 #[cfg(not(coverage))]
 use gtk::{gdk, glib};
-#[cfg(not(coverage))]
 use lesavka_common::lesavka::{MonitorRequest, VideoPacket, relay_client::RelayClient};
 #[cfg(not(coverage))]
 use std::collections::VecDeque;
@@ -32,17 +31,21 @@ const PREVIEW_WIDTH: i32 = 960;
 #[cfg(not(coverage))]
 const PREVIEW_HEIGHT: i32 = 540;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_REQUEST_WIDTH: i32 = 960;
+const INLINE_PREVIEW_REQUEST_WIDTH: i32 = DEFAULT_EYE_SOURCE_WIDTH;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_REQUEST_HEIGHT: i32 = 540;
+const INLINE_PREVIEW_REQUEST_HEIGHT: i32 = DEFAULT_EYE_SOURCE_HEIGHT;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_REQUEST_FPS: u32 = 24;
+const INLINE_PREVIEW_REQUEST_FPS: u32 = DEFAULT_EYE_SOURCE_FPS;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_MAX_KBIT: u32 = 4_000;
+const INLINE_PREVIEW_MAX_KBIT: u32 = DEFAULT_EYE_SOURCE_MAX_KBIT;
 #[cfg(not(coverage))]
 const DEFAULT_EYE_SOURCE_WIDTH: i32 = 1920;
 #[cfg(not(coverage))]
 const DEFAULT_EYE_SOURCE_HEIGHT: i32 = 1080;
+#[cfg(not(coverage))]
+const DEFAULT_EYE_SOURCE_FPS: u32 = 60;
+#[cfg(not(coverage))]
+const DEFAULT_EYE_SOURCE_MAX_KBIT: u32 = 18_000;
 #[cfg(not(coverage))]
 const PREVIEW_IDLE_STATUS: &str = "Connect relay to preview.";
 #[cfg(not(coverage))]
@@ -92,18 +95,19 @@ pub struct PreviewMetricsSnapshot {
     pub decoder_label: String,
     pub stream_caps_label: String,
     pub decoded_caps_label: String,
+    pub rendered_caps_label: String,
 }
 
 #[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug)]
 struct PreviewProfile {
+    source_monitor_id: u32,
     display_width: i32,
     display_height: i32,
     requested_width: i32,
     requested_height: i32,
     requested_fps: u32,
     max_bitrate_kbit: u32,
-    prefer_reencode: bool,
 }
 
 #[cfg(not(coverage))]
@@ -111,6 +115,7 @@ impl PreviewSurface {
     fn profile(self) -> PreviewProfile {
         match self {
             Self::Inline => PreviewProfile {
+                source_monitor_id: 0,
                 display_width: preview_dimension("LESAVKA_PREVIEW_WIDTH", PREVIEW_WIDTH),
                 display_height: preview_dimension("LESAVKA_PREVIEW_HEIGHT", PREVIEW_HEIGHT),
                 requested_width: preview_dimension(
@@ -129,9 +134,9 @@ impl PreviewSurface {
                     "LESAVKA_PREVIEW_MAX_KBIT",
                     INLINE_PREVIEW_MAX_KBIT,
                 ),
-                prefer_reencode: true,
             },
             Self::Window => PreviewProfile {
+                source_monitor_id: 0,
                 display_width: preview_dimension("LESAVKA_BREAKOUT_PREVIEW_WIDTH", 1280),
                 display_height: preview_dimension("LESAVKA_BREAKOUT_PREVIEW_HEIGHT", 720),
                 requested_width: preview_dimension(
@@ -142,9 +147,14 @@ impl PreviewSurface {
                     "LESAVKA_BREAKOUT_REQUEST_HEIGHT",
                     DEFAULT_EYE_SOURCE_HEIGHT,
                 ),
-                requested_fps: preview_bitrate("LESAVKA_BREAKOUT_REQUEST_FPS", 30),
-                max_bitrate_kbit: preview_bitrate("LESAVKA_BREAKOUT_PREVIEW_MAX_KBIT", 12_000),
-                prefer_reencode: true,
+                requested_fps: preview_bitrate(
+                    "LESAVKA_BREAKOUT_REQUEST_FPS",
+                    DEFAULT_EYE_SOURCE_FPS,
+                ),
+                max_bitrate_kbit: preview_bitrate(
+                    "LESAVKA_BREAKOUT_PREVIEW_MAX_KBIT",
+                    DEFAULT_EYE_SOURCE_MAX_KBIT,
+                ),
             },
         }
     }
@@ -277,34 +287,32 @@ impl LauncherPreview {
     pub fn set_capture_profile(
         &self,
         monitor_id: usize,
+        source_monitor_id: usize,
         requested_width: i32,
         requested_height: i32,
         requested_fps: u32,
         max_bitrate_kbit: u32,
-        prefer_reencode: bool,
     ) {
         let (
             inline_requested_width,
             inline_requested_height,
             inline_requested_fps,
             inline_max_bitrate_kbit,
-            inline_prefer_reencode,
-        ) = adapt_inline_preview_request(
+        ) = sanitize_preview_request(
             requested_width,
             requested_height,
             requested_fps,
             max_bitrate_kbit,
-            prefer_reencode,
         );
         self.rebuild_feed(
             &self.inline_feeds,
             monitor_id,
             Some((
+                source_monitor_id,
                 inline_requested_width,
                 inline_requested_height,
                 inline_requested_fps,
                 inline_max_bitrate_kbit,
-                inline_prefer_reencode,
             )),
             None,
         );
@@ -312,11 +320,11 @@ impl LauncherPreview {
             &self.window_feeds,
             monitor_id,
             Some((
+                source_monitor_id,
                 requested_width,
                 requested_height,
                 requested_fps,
                 max_bitrate_kbit,
-                prefer_reencode,
             )),
             None,
         );
@@ -331,21 +339,34 @@ impl LauncherPreview {
         &self,
         monitor_id: usize,
         surface: PreviewSurface,
-    ) -> Option<(i32, i32, i32, i32, u32, u32, bool)> {
+    ) -> Option<(u32, i32, i32, i32, i32, u32, u32)> {
         let feed = match surface {
             PreviewSurface::Inline => self.inline_feeds.lock().ok()?.get(monitor_id).cloned(),
             PreviewSurface::Window => self.window_feeds.lock().ok()?.get(monitor_id).cloned(),
         }?;
         let profile = feed.profile();
         Some((
+            profile.source_monitor_id,
             profile.display_width,
             profile.display_height,
             profile.requested_width,
             profile.requested_height,
             profile.requested_fps,
             profile.max_bitrate_kbit,
-            profile.prefer_reencode,
         ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn feed_disabled_for_test(
+        &self,
+        monitor_id: usize,
+        surface: PreviewSurface,
+    ) -> Option<bool> {
+        let feed = match surface {
+            PreviewSurface::Inline => self.inline_feeds.lock().ok()?.get(monitor_id).cloned(),
+            PreviewSurface::Window => self.window_feeds.lock().ok()?.get(monitor_id).cloned(),
+        }?;
+        Some(feed.is_disabled())
     }
 
     #[cfg(test)]
@@ -372,7 +393,7 @@ impl LauncherPreview {
         &self,
         feeds: &Arc<Mutex<[PreviewFeed; 2]>>,
         monitor_id: usize,
-        requested: Option<(i32, i32, u32, u32, bool)>,
+        requested: Option<(usize, i32, i32, u32, u32)>,
         display: Option<(i32, i32)>,
     ) {
         let Ok(mut feeds) = feeds.lock() else {
@@ -382,42 +403,94 @@ impl LauncherPreview {
             return;
         };
         let was_active = existing.is_active();
+        let keep_disabled = existing.is_disabled();
         let mut profile = existing.profile();
         if let Some((
+            source_monitor_id,
             requested_width,
             requested_height,
             requested_fps,
             max_bitrate_kbit,
-            prefer_reencode,
         )) = requested
         {
+            profile.source_monitor_id = source_monitor_id as u32;
             profile.requested_width = requested_width.max(2);
             profile.requested_height = requested_height.max(2);
             profile.requested_fps = requested_fps.max(1);
             profile.max_bitrate_kbit = max_bitrate_kbit.max(800);
-            profile.prefer_reencode = prefer_reencode;
         }
         if let Some((display_width, display_height)) = display {
             profile.display_width = display_width.max(2);
             profile.display_height = display_height.max(2);
         }
-        match PreviewFeed::spawn(
-            Arc::clone(&self.server_addr),
-            monitor_id as u32,
-            profile,
-            Arc::clone(&self.log_sink),
-        ) {
-            Ok(feed) => {
-                if was_active {
-                    feed.set_active(true);
+        let next_feed = if keep_disabled {
+            Some(PreviewFeed::spawn_disabled(profile))
+        } else {
+            match PreviewFeed::spawn(
+                Arc::clone(&self.server_addr),
+                monitor_id as u32,
+                profile,
+                Arc::clone(&self.log_sink),
+            ) {
+                Ok(feed) => Some(feed),
+                Err(err) => {
+                    warn!(monitor_id, ?err, "could not rebuild preview feed");
+                    None
                 }
-                existing.shutdown();
-                feeds[monitor_id] = feed;
             }
-            Err(err) => {
-                warn!(monitor_id, ?err, "could not rebuild preview feed");
+        };
+        if let Some(feed) = next_feed {
+            if was_active {
+                feed.set_active(true);
             }
+            existing.shutdown();
+            feeds[monitor_id] = feed;
         }
+    }
+
+    pub fn set_monitor_enabled(&self, monitor_id: usize, enabled: bool) {
+        self.set_feed_enabled(&self.inline_feeds, monitor_id, enabled);
+        self.set_feed_enabled(&self.window_feeds, monitor_id, enabled);
+    }
+
+    fn set_feed_enabled(
+        &self,
+        feeds: &Arc<Mutex<[PreviewFeed; 2]>>,
+        monitor_id: usize,
+        enabled: bool,
+    ) {
+        let Ok(mut feeds) = feeds.lock() else {
+            return;
+        };
+        let Some(existing) = feeds.get(monitor_id).cloned() else {
+            return;
+        };
+        if existing.is_disabled() == !enabled {
+            return;
+        }
+        let was_active = existing.is_active();
+        let profile = existing.profile();
+        let replacement = if enabled {
+            match PreviewFeed::spawn(
+                Arc::clone(&self.server_addr),
+                monitor_id as u32,
+                profile,
+                Arc::clone(&self.log_sink),
+            ) {
+                Ok(feed) => feed,
+                Err(err) => {
+                    warn!(monitor_id, ?err, "could not enable preview feed");
+                    return;
+                }
+            }
+        } else {
+            PreviewFeed::spawn_disabled(profile)
+        };
+        if was_active {
+            replacement.set_active(true);
+        }
+        existing.shutdown();
+        feeds[monitor_id] = replacement;
     }
 }
 
@@ -463,6 +536,7 @@ struct PreviewFeed {
     active_bindings: Arc<AtomicUsize>,
     running: Arc<AtomicBool>,
     profile: PreviewProfile,
+    disabled: bool,
 }
 
 #[cfg(not(coverage))]
@@ -542,6 +616,7 @@ struct PreviewTelemetry {
     decoder_label: String,
     stream_caps_label: String,
     decoded_caps_label: String,
+    rendered_caps_label: String,
 }
 
 #[cfg(not(coverage))]
@@ -655,6 +730,12 @@ impl PreviewTelemetry {
         }
     }
 
+    fn note_rendered_caps(&mut self, caps_label: &str) {
+        if !caps_label.is_empty() {
+            self.rendered_caps_label = caps_label.to_string();
+        }
+    }
+
     fn snapshot(&mut self) -> PreviewMetricsSnapshot {
         self.snapshot_at(Instant::now())
     }
@@ -700,6 +781,7 @@ impl PreviewTelemetry {
             decoder_label: self.decoder_label.clone(),
             stream_caps_label: self.stream_caps_label.clone(),
             decoded_caps_label: self.decoded_caps_label.clone(),
+            rendered_caps_label: self.rendered_caps_label.clone(),
         }
     }
 
@@ -750,11 +832,31 @@ impl PreviewFeed {
             active_bindings,
             running,
             profile,
+            disabled: false,
         })
+    }
+
+    fn spawn_disabled(profile: PreviewProfile) -> Self {
+        let shared = Arc::new(Mutex::new(SharedPreviewState::new()));
+        if let Ok(mut slot) = shared.lock() {
+            slot.set_status("Feed disabled.", true);
+        }
+        Self {
+            shared,
+            session_active: Arc::new(AtomicBool::new(false)),
+            active_bindings: Arc::new(AtomicUsize::new(0)),
+            running: Arc::new(AtomicBool::new(false)),
+            profile,
+            disabled: true,
+        }
     }
 
     fn profile(&self) -> PreviewProfile {
         self.profile
+    }
+
+    fn is_disabled(&self) -> bool {
+        self.disabled
     }
 
     fn is_active(&self) -> bool {
@@ -763,14 +865,21 @@ impl PreviewFeed {
 
     fn set_active(&self, active: bool) {
         self.session_active.store(active, Ordering::Relaxed);
-        if !active {
+        if !active && !self.disabled {
             self.replace_status(PREVIEW_IDLE_STATUS, true);
         }
     }
 
     fn shutdown(&self) {
         self.running.store(false, Ordering::Relaxed);
-        self.replace_status(PREVIEW_IDLE_STATUS, true);
+        self.replace_status(
+            if self.disabled {
+                "Feed disabled."
+            } else {
+                PREVIEW_IDLE_STATUS
+            },
+            true,
+        );
     }
 
     fn replace_status(&self, status: impl Into<String>, clear_picture: bool) {
@@ -907,6 +1016,14 @@ fn run_preview_feed(
                     if let Some(decoder) = decoder.as_ref() {
                         record_preview_caps(&shared, decoder, "src", PreviewCapsKind::Decoded);
                     }
+                    if let Some(caps) = sample.caps() {
+                        let caps_label = preview_caps_summary(&caps);
+                        if !caps_label.is_empty()
+                            && let Ok(mut slot) = shared.lock()
+                        {
+                            slot.telemetry.note_rendered_caps(&caps_label);
+                        }
+                    }
                     if let Some(frame) = sample_to_frame(&sample) {
                         if let Ok(mut slot) = shared.lock() {
                             slot.push_frame(frame);
@@ -1022,7 +1139,7 @@ fn run_preview_feed(
                 requested_width: profile.requested_width.max(0) as u32,
                 requested_height: profile.requested_height.max(0) as u32,
                 requested_fps: profile.requested_fps,
-                prefer_reencode: profile.prefer_reencode,
+                source_id: Some(profile.source_monitor_id),
             };
             match cli.capture_video(Request::new(req)).await {
                 Ok(mut stream) => {
@@ -1289,16 +1406,15 @@ fn looks_like_preview_problem(status: &str) -> bool {
 
 #[cfg(not(coverage))]
 fn build_preview_pipeline(
-    profile: PreviewProfile,
+    _profile: PreviewProfile,
 ) -> Result<(gst::Pipeline, gst_app::AppSrc, gst_app::AppSink, String)> {
     let decoder_name = pick_h264_decoder();
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-         h264parse name=preview_parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! videoscale ! \
-         video/x-raw,format=RGBA,width={},height={},pixel-aspect-ratio=1/1 ! \
+         h264parse name=preview_parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! \
+         video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
-        profile.display_width, profile.display_height
     );
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
@@ -1325,8 +1441,7 @@ fn build_preview_pipeline(
     appsink.set_caps(Some(
         &gst::Caps::builder("video/x-raw")
             .field("format", &"RGBA")
-            .field("width", &profile.display_width)
-            .field("height", &profile.display_height)
+            .field("pixel-aspect-ratio", &gst::Fraction::new(1, 1))
             .build(),
     ));
 
@@ -1375,10 +1490,8 @@ fn record_preview_caps(
 }
 
 #[cfg(not(coverage))]
-fn preview_caps_summary(caps: &gst::Caps) -> String {
-    caps.structure(0)
-        .map(|structure| structure.to_string())
-        .unwrap_or_else(|| caps.to_string())
+fn preview_caps_summary(caps: &impl std::fmt::Display) -> String {
+    caps.to_string()
 }
 
 #[cfg(not(coverage))]
@@ -1444,39 +1557,17 @@ fn preview_dimension(var: &str, default: i32) -> i32 {
 }
 
 #[cfg(not(coverage))]
-fn adapt_inline_preview_request(
+fn sanitize_preview_request(
     requested_width: i32,
     requested_height: i32,
     requested_fps: u32,
     max_bitrate_kbit: u32,
-    prefer_reencode: bool,
-) -> (i32, i32, u32, u32, bool) {
-    let inline_width = requested_width.max(2);
-    let inline_height = requested_height.max(2);
-    if !prefer_reencode {
-        return (
-            inline_width,
-            inline_height,
-            requested_fps.max(1),
-            max_bitrate_kbit.max(800),
-            false,
-        );
-    }
-    let inline_fps = requested_fps.max(1).min(preview_bitrate(
-        "LESAVKA_PREVIEW_REQUEST_FPS",
-        INLINE_PREVIEW_REQUEST_FPS,
-    ));
-    let inline_bitrate = max_bitrate_kbit.max(800).min(preview_bitrate(
-        "LESAVKA_PREVIEW_MAX_KBIT",
-        INLINE_PREVIEW_MAX_KBIT,
-    ));
-    let adapted = inline_fps != requested_fps.max(1) || inline_bitrate != max_bitrate_kbit.max(800);
+) -> (i32, i32, u32, u32) {
     (
-        inline_width,
-        inline_height,
-        inline_fps,
-        inline_bitrate,
-        prefer_reencode || adapted,
+        requested_width.max(2),
+        requested_height.max(2),
+        requested_fps.max(1),
+        max_bitrate_kbit.max(800),
     )
 }
 
@@ -1539,7 +1630,7 @@ mod tests {
         DEFAULT_EYE_SOURCE_HEIGHT, DEFAULT_EYE_SOURCE_WIDTH, INLINE_PREVIEW_MAX_KBIT,
         INLINE_PREVIEW_REQUEST_FPS, INLINE_PREVIEW_REQUEST_HEIGHT, INLINE_PREVIEW_REQUEST_WIDTH,
         LauncherPreview, PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewSurface, PreviewTelemetry,
-        adapt_inline_preview_request,
+        sanitize_preview_request,
     };
     use crate::launcher::state::{CaptureSizePreset, LauncherState};
     use futures::stream;
@@ -1691,20 +1782,20 @@ mod tests {
         assert_eq!(profile.display_height, 720);
         assert_eq!(profile.requested_width, DEFAULT_EYE_SOURCE_WIDTH);
         assert_eq!(profile.requested_height, DEFAULT_EYE_SOURCE_HEIGHT);
-        assert_eq!(profile.requested_fps, 30);
-        assert_eq!(profile.max_bitrate_kbit, 12_000);
+        assert_eq!(profile.requested_fps, 60);
+        assert_eq!(profile.max_bitrate_kbit, 18_000);
     }
 
     #[test]
-    fn inline_preview_request_caps_large_full_quality_streams() {
-        let adapted = adapt_inline_preview_request(1920, 1080, 30, 12_000, true);
-        assert_eq!(adapted, (1920, 1080, 24, 4_000, true));
+    fn preview_request_sanitizer_keeps_requested_source_geometry() {
+        let adapted = sanitize_preview_request(1920, 1080, 60, 18_000);
+        assert_eq!(adapted, (1920, 1080, 60, 18_000));
     }
 
     #[test]
-    fn inline_preview_request_keeps_source_stream_honest() {
-        let adapted = adapt_inline_preview_request(1920, 1080, 30, 12_000, false);
-        assert_eq!(adapted, (1920, 1080, 30, 12_000, false));
+    fn preview_request_sanitizer_clamps_invalid_values() {
+        let adapted = sanitize_preview_request(0, 0, 0, 0);
+        assert_eq!(adapted, (2, 2, 1, 800));
     }
 
     #[test]
@@ -1762,7 +1853,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn inline_preview_requests_selected_reencode_profile_on_wire() {
+    fn inline_preview_requests_selected_source_profile_on_wire() {
         let relay = ProbeRelay::default();
         let requests = relay.requests.clone();
         let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -1784,22 +1875,23 @@ mod tests {
         let capture = state.capture_size_choice(1);
         preview.set_capture_profile(
             1,
+            1,
             capture.width,
             capture.height,
             capture.fps,
             capture.max_bitrate_kbit,
-            capture.preset != CaptureSizePreset::Source,
         );
         preview.activate_surface_for_test(1, PreviewSurface::Inline);
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if let Some(request) = requests.lock().unwrap().last().cloned() {
+                assert_eq!(request.id, 1);
+                assert_eq!(request.source_id, Some(1));
                 assert_eq!(request.requested_width, 1920);
                 assert_eq!(request.requested_height, 1080);
-                assert_eq!(request.requested_fps, 24);
-                assert_eq!(request.max_bitrate, 4_000);
-                assert!(request.prefer_reencode);
+                assert_eq!(request.requested_fps, 60);
+                assert_eq!(request.max_bitrate, 18_000);
                 preview.shutdown_all();
                 return;
             }
@@ -1831,26 +1923,27 @@ mod tests {
 
         let preview = LauncherPreview::new(format!("http://{addr}")).expect("preview");
         let mut state = LauncherState::default();
-        state.set_capture_size_preset(1, CaptureSizePreset::Source);
+        state.set_capture_size_preset(1, CaptureSizePreset::P1080);
         let capture = state.capture_size_choice(1);
         preview.set_capture_profile(
+            1,
             1,
             capture.width,
             capture.height,
             capture.fps,
             capture.max_bitrate_kbit,
-            capture.preset != CaptureSizePreset::Source,
         );
         preview.activate_surface_for_test(1, PreviewSurface::Inline);
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if let Some(request) = requests.lock().unwrap().last().cloned() {
+                assert_eq!(request.id, 1);
+                assert_eq!(request.source_id, Some(1));
                 assert_eq!(request.requested_width, 1920);
                 assert_eq!(request.requested_height, 1080);
-                assert_eq!(request.requested_fps, 30);
-                assert_eq!(request.max_bitrate, 12_000);
-                assert!(!request.prefer_reencode);
+                assert_eq!(request.requested_fps, 60);
+                assert_eq!(request.max_bitrate, 18_000);
                 preview.shutdown_all();
                 return;
             }
@@ -1859,5 +1952,149 @@ mod tests {
 
         preview.shutdown_all();
         panic!("preview did not issue a source capture request within timeout");
+    }
+
+    #[test]
+    #[serial]
+    fn inline_preview_requests_native_720p_source_mode_on_wire() {
+        let relay = ProbeRelay::default();
+        let requests = relay.requests.clone();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let addr = rt.block_on(async move {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            drop(listener);
+            tokio::spawn(async move {
+                let _ = tonic::transport::Server::builder()
+                    .add_service(RelayServer::new(relay))
+                    .serve(addr)
+                    .await;
+            });
+            addr
+        });
+
+        let preview = LauncherPreview::new(format!("http://{addr}")).expect("preview");
+        let mut state = LauncherState::default();
+        state.set_capture_size_preset(1, CaptureSizePreset::P720);
+        let capture = state.capture_size_choice(1);
+        preview.set_capture_profile(
+            1,
+            1,
+            capture.width,
+            capture.height,
+            capture.fps,
+            capture.max_bitrate_kbit,
+        );
+        preview.activate_surface_for_test(1, PreviewSurface::Inline);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(request) = requests.lock().unwrap().last().cloned() {
+                assert_eq!(request.id, 1);
+                assert_eq!(request.source_id, Some(1));
+                assert_eq!(request.requested_width, 1280);
+                assert_eq!(request.requested_height, 720);
+                assert_eq!(request.requested_fps, 60);
+                assert_eq!(request.max_bitrate, 12_000);
+                preview.shutdown_all();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        preview.shutdown_all();
+        panic!("preview did not issue a 720p source capture request within timeout");
+    }
+
+    #[test]
+    #[serial]
+    fn inline_preview_requests_native_480p_source_mode_on_wire() {
+        let relay = ProbeRelay::default();
+        let requests = relay.requests.clone();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let addr = rt.block_on(async move {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            drop(listener);
+            tokio::spawn(async move {
+                let _ = tonic::transport::Server::builder()
+                    .add_service(RelayServer::new(relay))
+                    .serve(addr)
+                    .await;
+            });
+            addr
+        });
+
+        let preview = LauncherPreview::new(format!("http://{addr}")).expect("preview");
+        let mut state = LauncherState::default();
+        state.set_capture_size_preset(1, CaptureSizePreset::P480);
+        let capture = state.capture_size_choice(1);
+        preview.set_capture_profile(
+            1,
+            1,
+            capture.width,
+            capture.height,
+            capture.fps,
+            capture.max_bitrate_kbit,
+        );
+        preview.activate_surface_for_test(1, PreviewSurface::Inline);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(request) = requests.lock().unwrap().last().cloned() {
+                assert_eq!(request.id, 1);
+                assert_eq!(request.source_id, Some(1));
+                assert_eq!(request.requested_width, 720);
+                assert_eq!(request.requested_height, 480);
+                assert_eq!(request.requested_fps, 60);
+                assert_eq!(request.max_bitrate, 2_500);
+                preview.shutdown_all();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        preview.shutdown_all();
+        panic!("preview did not issue a 480p source capture request within timeout");
+    }
+
+    #[test]
+    #[serial]
+    fn preview_can_request_other_eye_as_a_distinct_stream() {
+        let relay = ProbeRelay::default();
+        let requests = relay.requests.clone();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let addr = rt.block_on(async move {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            drop(listener);
+            tokio::spawn(async move {
+                let _ = tonic::transport::Server::builder()
+                    .add_service(RelayServer::new(relay))
+                    .serve(addr)
+                    .await;
+            });
+            addr
+        });
+
+        let preview = LauncherPreview::new(format!("http://{addr}")).expect("preview");
+        preview.set_capture_profile(0, 1, 1920, 1080, 30, 12_000);
+        preview.activate_surface_for_test(0, PreviewSurface::Inline);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(request) = requests.lock().unwrap().last().cloned() {
+                assert_eq!(request.id, 0);
+                assert_eq!(request.source_id, Some(1));
+                assert_eq!(request.requested_width, 1920);
+                assert_eq!(request.requested_height, 1080);
+                preview.shutdown_all();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        preview.shutdown_all();
+        panic!("preview did not issue a mirrored capture request within timeout");
     }
 }

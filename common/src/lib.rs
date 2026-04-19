@@ -3,6 +3,7 @@
 // common/src/lib.rs
 
 pub mod cli;
+pub mod eye_source;
 pub mod hid;
 pub mod paste;
 pub mod process_metrics;

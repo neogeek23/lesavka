@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-use super::state::{InputRouting, LauncherState, ViewMode};
+use super::state::{CaptureSizeChoice, FeedSourcePreset, InputRouting, LauncherState, ViewMode};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceSample {
@@ -28,6 +28,7 @@ pub struct PerformanceSample {
     pub left_decoder_label: String,
     pub left_stream_caps_label: String,
     pub left_decoded_caps_label: String,
+    pub left_rendered_caps_label: String,
     pub right_receive_fps: f32,
     pub right_present_fps: f32,
     pub right_server_fps: f32,
@@ -43,6 +44,7 @@ pub struct PerformanceSample {
     pub right_decoder_label: String,
     pub right_stream_caps_label: String,
     pub right_decoded_caps_label: String,
+    pub right_rendered_caps_label: String,
     pub dropped_frames: u64,
     pub queue_depth: u32,
 }
@@ -100,6 +102,7 @@ pub struct SnapshotReport {
     pub preview_source: String,
     pub client_display_limit: String,
     pub left_surface: String,
+    pub left_feed_source: String,
     pub left_capture_profile: String,
     pub left_capture_transport: String,
     pub left_breakout_profile: String,
@@ -115,7 +118,9 @@ pub struct SnapshotReport {
     pub left_server_encoder_label: String,
     pub left_stream_caps_label: String,
     pub left_decoded_caps_label: String,
+    pub left_rendered_caps_label: String,
     pub right_surface: String,
+    pub right_feed_source: String,
     pub right_capture_profile: String,
     pub right_capture_transport: String,
     pub right_breakout_profile: String,
@@ -131,6 +136,7 @@ pub struct SnapshotReport {
     pub right_server_encoder_label: String,
     pub right_stream_caps_label: String,
     pub right_decoded_caps_label: String,
+    pub right_rendered_caps_label: String,
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
@@ -150,6 +156,12 @@ impl SnapshotReport {
         let left_breakout = state.breakout_size_choice(0);
         let right_breakout = state.breakout_size_choice(1);
         let latest = log.latest();
+        let left_stream_caps = latest
+            .map(|sample| sample.left_stream_caps_label.clone())
+            .unwrap_or_default();
+        let right_stream_caps = latest
+            .map(|sample| sample.right_stream_caps_label.clone())
+            .unwrap_or_default();
         Self {
             client_version: crate::VERSION.to_string(),
             server_version: state.server_version.clone(),
@@ -178,14 +190,12 @@ impl SnapshotReport {
                 state.breakout_display.width, state.breakout_display.height
             ),
             left_surface: state.display_surface(0).label().to_string(),
-            left_capture_profile: format!(
-                "{} | {}x{} | {} fps | {} kbit",
-                left_capture.preset.label(),
-                left_capture.width,
-                left_capture.height,
-                left_capture.fps,
-                left_capture.max_bitrate_kbit
-            ),
+            left_feed_source: match state.feed_source_preset(0) {
+                super::state::FeedSourcePreset::ThisEye => "Left Eye".to_string(),
+                super::state::FeedSourcePreset::OtherEye => "Right Eye (mirrored)".to_string(),
+                super::state::FeedSourcePreset::Off => "Off".to_string(),
+            },
+            left_capture_profile: capture_profile_label(&left_capture, &left_stream_caps),
             left_capture_transport: left_capture.preset.transport_label().to_string(),
             left_breakout_profile: format!(
                 "{} | {}x{}",
@@ -249,15 +259,22 @@ impl SnapshotReport {
                     }
                 })
                 .unwrap_or_else(|| "pending".to_string()),
+            left_rendered_caps_label: latest
+                .map(|sample| {
+                    if sample.left_rendered_caps_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.left_rendered_caps_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
             right_surface: state.display_surface(1).label().to_string(),
-            right_capture_profile: format!(
-                "{} | {}x{} | {} fps | {} kbit",
-                right_capture.preset.label(),
-                right_capture.width,
-                right_capture.height,
-                right_capture.fps,
-                right_capture.max_bitrate_kbit
-            ),
+            right_feed_source: match state.feed_source_preset(1) {
+                super::state::FeedSourcePreset::ThisEye => "Right Eye".to_string(),
+                super::state::FeedSourcePreset::OtherEye => "Left Eye (mirrored)".to_string(),
+                super::state::FeedSourcePreset::Off => "Off".to_string(),
+            },
+            right_capture_profile: capture_profile_label(&right_capture, &right_stream_caps),
             right_capture_transport: right_capture.preset.transport_label().to_string(),
             right_breakout_profile: format!(
                 "{} | {}x{}",
@@ -321,6 +338,15 @@ impl SnapshotReport {
                     }
                 })
                 .unwrap_or_else(|| "pending".to_string()),
+            right_rendered_caps_label: latest
+                .map(|sample| {
+                    if sample.right_rendered_caps_label.is_empty() {
+                        "pending".to_string()
+                    } else {
+                        sample.right_rendered_caps_label.clone()
+                    }
+                })
+                .unwrap_or_else(|| "pending".to_string()),
             selected_camera: state.devices.camera.clone(),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
@@ -364,6 +390,7 @@ impl SnapshotReport {
         let _ = writeln!(text);
         let _ = writeln!(text, "left eye");
         let _ = writeln!(text, "  surface: {}", self.left_surface);
+        let _ = writeln!(text, "  source: {}", self.left_feed_source);
         let _ = writeln!(text, "  capture: {}", self.left_capture_profile);
         let _ = writeln!(text, "  transport: {}", self.left_capture_transport);
         let _ = writeln!(text, "  breakout: {}", self.left_breakout_profile);
@@ -379,6 +406,7 @@ impl SnapshotReport {
         );
         let _ = writeln!(text, "  stream caps: {}", self.left_stream_caps_label);
         let _ = writeln!(text, "  decoded caps: {}", self.left_decoded_caps_label);
+        let _ = writeln!(text, "  rendered caps: {}", self.left_rendered_caps_label);
         let _ = writeln!(
             text,
             "  server: encoder={} cpu={:.1}% gaps={:.0}/{:.0}ms queue-peak={}",
@@ -390,6 +418,7 @@ impl SnapshotReport {
         );
         let _ = writeln!(text, "right eye");
         let _ = writeln!(text, "  surface: {}", self.right_surface);
+        let _ = writeln!(text, "  source: {}", self.right_feed_source);
         let _ = writeln!(text, "  capture: {}", self.right_capture_profile);
         let _ = writeln!(text, "  transport: {}", self.right_capture_transport);
         let _ = writeln!(text, "  breakout: {}", self.right_breakout_profile);
@@ -405,6 +434,7 @@ impl SnapshotReport {
         );
         let _ = writeln!(text, "  stream caps: {}", self.right_stream_caps_label);
         let _ = writeln!(text, "  decoded caps: {}", self.right_decoded_caps_label);
+        let _ = writeln!(text, "  rendered caps: {}", self.right_rendered_caps_label);
         let _ = writeln!(
             text,
             "  server: encoder={} cpu={:.1}% gaps={:.0}/{:.0}ms queue-peak={}",
@@ -510,6 +540,50 @@ pub fn quality_probe_command() -> &'static str {
     "scripts/ci/hygiene_gate.sh && scripts/ci/quality_gate.sh"
 }
 
+fn capture_profile_label(capture: &CaptureSizeChoice, stream_caps_label: &str) -> String {
+    if let Some((width, height, fps)) = parse_stream_caps_profile(stream_caps_label) {
+        return format!(
+            "{} | observed {}x{} @ {} fps | bitrate est ~{} kbit",
+            capture.preset.label(),
+            width,
+            height,
+            fps,
+            capture.max_bitrate_kbit
+        );
+    }
+    format!(
+        "{} | {}x{} | {} fps | bitrate est ~{} kbit",
+        capture.preset.label(),
+        capture.width,
+        capture.height,
+        capture.fps,
+        capture.max_bitrate_kbit
+    )
+}
+
+fn parse_stream_caps_profile(caps: &str) -> Option<(u32, u32, u32)> {
+    let width = parse_caps_u32(caps, "width=(int)")?;
+    let height = parse_caps_u32(caps, "height=(int)")?;
+    let fps = parse_caps_fraction_numerator(caps, "framerate=(fraction)")?;
+    Some((width, height, fps))
+}
+
+fn parse_caps_u32(caps: &str, needle: &str) -> Option<u32> {
+    let start = caps.find(needle)? + needle.len();
+    let tail = &caps[start..];
+    let end = tail.find([',', ';']).unwrap_or(tail.len());
+    tail[..end].trim().parse::<u32>().ok()
+}
+
+fn parse_caps_fraction_numerator(caps: &str, needle: &str) -> Option<u32> {
+    let start = caps.find(needle)? + needle.len();
+    let tail = &caps[start..];
+    let end = tail.find([',', ';']).unwrap_or(tail.len());
+    let value = tail[..end].trim();
+    let numerator = value.split('/').next()?;
+    numerator.parse::<u32>().ok()
+}
+
 fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<String> {
     let mut items = Vec::new();
     if !state.server_available {
@@ -533,7 +607,7 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
         }
         if sample.video_loss_pct >= 2.0 || sample.dropped_frames > 0 {
             items.push(
-                "Video packets are arriving with gaps or server-side drops. Try 900p or 720p capture first, then watch whether dropped frames and video-loss fall."
+                "Video packets are arriving with gaps or server-side drops. Stay on device H.264 pass-through for now and reduce concurrent load before trying more invasive changes."
                     .to_string(),
             );
         }
@@ -595,32 +669,18 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
         }
         if sample.server_process_cpu_pct >= 85.0 {
             items.push(
-                "Server process CPU is high. That makes re-encode stalls more likely, so compare Source against lighter re-encode profiles before assuming the WAN is the bottleneck."
+                "Server process CPU is high. On current hardware that is a strong reason to stay on device H.264 pass-through and avoid any server-side eye transcoding."
                     .to_string(),
             );
         }
     }
-    let heavy_capture = state.capture_sizes.iter().any(|preset| {
-        matches!(
-            preset,
-            super::state::CaptureSizePreset::Source
-                | super::state::CaptureSizePreset::P1080
-                | super::state::CaptureSizePreset::P1440
-        )
-    });
-    if heavy_capture {
-        items.push(
-            "If motion artifacting spikes, try a 900p or 720p capture profile before shrinking the breakout window; that usually lowers WAN pressure faster."
-                .to_string(),
-        );
-    }
     let source_passthrough = state
-        .capture_sizes
+        .feed_sources
         .iter()
-        .any(|preset| matches!(preset, super::state::CaptureSizePreset::Source));
+        .any(|preset| !matches!(preset, FeedSourcePreset::Off));
     if source_passthrough {
         items.push(
-            "Source capture uses the HDMI device's own H.264 stream. If motion damage lingers for seconds, switch that eye to 1080p, 900p, or 720p so the server re-encodes with a tighter keyframe cadence."
+            "Device H.264 pass-through is active. If we need it cheaper, use the eye device's real 1080p/720p/576p/480p/VGA source modes before considering codec-aware thinning."
                 .to_string(),
         );
     }
@@ -631,7 +691,7 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
             || (sample.right_server_fps - sample.right_receive_fps) > 6.0)
     {
         items.push(
-            "Receive fps is well below the target without packet loss. That usually points at source cadence or local decode pressure more than WAN loss, so compare Source against 1080p/900p and watch which side stays steadier."
+            "Receive fps is well below the target without packet loss. That usually points at source cadence or local decode pressure more than WAN loss."
                 .to_string(),
         );
     }
@@ -662,7 +722,7 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
             || sample.right_server_encoder_label.contains("x264"))
     {
         items.push(
-            "The server is leaning on `x264enc` while process CPU is already elevated. That makes `Source` or lighter re-encode settings more attractive than pushing the bitrate ceiling upward."
+            "At least one eye is still leaning on `x264enc`. That is now unexpected on the source-first path, so treat it as a bug or stale install rather than a normal operating mode."
                 .to_string(),
         );
     }
@@ -681,7 +741,7 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::state::{DeviceSelection, LauncherState};
+    use crate::launcher::state::{CaptureSizePreset, DeviceSelection, LauncherState};
 
     fn sample(n: u64) -> PerformanceSample {
         PerformanceSample {
@@ -705,9 +765,13 @@ mod tests {
             left_server_queue_peak: n as u32 + 1,
             left_server_encoder_label: "x264enc".to_string(),
             left_decoder_label: "decodebin".to_string(),
-            left_stream_caps_label: "video/x-h264, width=(int)1920, height=(int)1080".to_string(),
+            left_stream_caps_label:
+                "video/x-h264, width=(int)1920, height=(int)1080, framerate=(fraction)60/1"
+                    .to_string(),
             left_decoded_caps_label:
                 "video/x-raw, format=(string)NV12, width=(int)1920, height=(int)1080".to_string(),
+            left_rendered_caps_label:
+                "video/x-raw, format=(string)RGBA, width=(int)1920, height=(int)1080".to_string(),
             right_receive_fps: 30.0,
             right_present_fps: 28.0,
             right_server_fps: 30.0,
@@ -721,9 +785,13 @@ mod tests {
             right_server_queue_peak: n as u32 + 1,
             right_server_encoder_label: "source-pass-through".to_string(),
             right_decoder_label: "decodebin".to_string(),
-            right_stream_caps_label: "video/x-h264, width=(int)1920, height=(int)1080".to_string(),
+            right_stream_caps_label:
+                "video/x-h264, width=(int)1920, height=(int)1080, framerate=(fraction)60/1"
+                    .to_string(),
             right_decoded_caps_label:
                 "video/x-raw, format=(string)NV12, width=(int)1920, height=(int)1080".to_string(),
+            right_rendered_caps_label:
+                "video/x-raw, format=(string)RGBA, width=(int)1920, height=(int)1080".to_string(),
             dropped_frames: n,
             queue_depth: n as u32,
         }
@@ -781,11 +849,17 @@ mod tests {
         assert_eq!(report.notes, vec!["first note".to_string()]);
         assert!(report.status.contains("mode=remote"));
         assert!(report.client_version.starts_with("0."));
-        assert!(report.left_capture_profile.contains("fps"));
-        assert_eq!(report.left_capture_transport, "server re-encode");
+        assert_eq!(report.left_feed_source, "Left Eye");
+        assert!(
+            report
+                .left_capture_profile
+                .contains("observed 1920x1080 @ 60 fps")
+        );
+        assert_eq!(report.left_capture_transport, "device H.264 pass-through");
         assert_eq!(report.left_decoder_label, "decodebin");
         assert!(report.left_stream_caps_label.contains("video/x-h264"));
         assert!(report.left_decoded_caps_label.contains("video/x-raw"));
+        assert!(report.left_rendered_caps_label.contains("video/x-raw"));
     }
 
     #[test]
@@ -812,10 +886,12 @@ mod tests {
         assert!(text.contains("Lesavka Diagnostics"));
         assert!(text.contains("client: v"));
         assert!(text.contains("left eye"));
+        assert!(text.contains("source:"));
         assert!(text.contains("transport:"));
         assert!(text.contains("live: decoder="));
         assert!(text.contains("stream caps:"));
         assert!(text.contains("decoded caps:"));
+        assert!(text.contains("rendered caps:"));
         assert!(text.contains("recommendations"));
     }
 
@@ -824,5 +900,40 @@ mod tests {
         let cmd = quality_probe_command();
         assert!(cmd.contains("hygiene_gate.sh"));
         assert!(cmd.contains("quality_gate.sh"));
+    }
+
+    #[test]
+    fn source_capture_profile_prefers_observed_stream_caps_when_available() {
+        let capture = CaptureSizeChoice {
+            preset: CaptureSizePreset::P1080,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            max_bitrate_kbit: 18_000,
+        };
+        let label = capture_profile_label(
+            &capture,
+            "video/x-h264, width=(int)1920, height=(int)1080, framerate=(fraction)60/1",
+        );
+        assert_eq!(
+            label,
+            "1080p | observed 1920x1080 @ 60 fps | bitrate est ~18000 kbit"
+        );
+    }
+
+    #[test]
+    fn capture_profile_falls_back_when_stream_caps_are_incomplete() {
+        let capture = CaptureSizeChoice {
+            preset: CaptureSizePreset::P1080,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            max_bitrate_kbit: 18_000,
+        };
+        let label = capture_profile_label(&capture, "video/x-h264, width=(int)1920");
+        assert_eq!(
+            label,
+            "1080p | 1920x1080 | 60 fps | bitrate est ~18000 kbit"
+        );
     }
 }

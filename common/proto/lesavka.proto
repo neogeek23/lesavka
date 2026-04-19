@@ -11,7 +11,7 @@ message MonitorRequest {
   uint32 requested_width = 3;
   uint32 requested_height = 4;
   uint32 requested_fps = 5;
-  bool prefer_reencode = 6;
+  optional uint32 source_id = 6;
 }
 message VideoPacket    {
   uint32 id = 1;

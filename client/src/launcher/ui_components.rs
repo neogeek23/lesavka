@@ -9,7 +9,7 @@ use super::{
     preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::{
         BreakoutSizeChoice, BreakoutSizePreset, CaptureBitrateChoice, CaptureFpsChoice,
-        CaptureSizeChoice, CaptureSizePreset, LauncherState,
+        CaptureSizeChoice, CaptureSizePreset, FeedSourceChoice, FeedSourcePreset, LauncherState,
     },
 };
 
@@ -31,6 +31,7 @@ pub struct DisplayPaneWidgets {
     pub picture: gtk::Picture,
     pub stream_status: gtk::Label,
     pub placeholder: gtk::Label,
+    pub feed_source_combo: gtk::ComboBoxText,
     pub capture_resolution_combo: gtk::ComboBoxText,
     pub capture_fps_combo: gtk::ComboBoxText,
     pub capture_bitrate_combo: gtk::ComboBoxText,
@@ -529,60 +530,94 @@ pub fn build_launcher_view(
     let left_pane = left_pane;
     let right_pane = right_pane;
     if let Some(preview) = preview.as_ref() {
-        *left_pane.preview_binding.borrow_mut() = preview.install_on_picture(
-            0,
-            PreviewSurface::Inline,
-            &left_pane.picture,
-            &left_pane.stream_status,
-        );
-        *right_pane.preview_binding.borrow_mut() = preview.install_on_picture(
-            1,
-            PreviewSurface::Inline,
-            &right_pane.picture,
-            &right_pane.stream_status,
-        );
+        *left_pane.preview_binding.borrow_mut() =
+            if state.feed_source_preset(0) == FeedSourcePreset::Off {
+                None
+            } else {
+                preview.install_on_picture(
+                    0,
+                    PreviewSurface::Inline,
+                    &left_pane.picture,
+                    &left_pane.stream_status,
+                )
+            };
+        *right_pane.preview_binding.borrow_mut() =
+            if state.feed_source_preset(1) == FeedSourcePreset::Off {
+                None
+            } else {
+                preview.install_on_picture(
+                    1,
+                    PreviewSurface::Inline,
+                    &right_pane.picture,
+                    &right_pane.stream_status,
+                )
+            };
     } else {
         left_pane.stream_status.set_text("Preview unavailable");
         right_pane.stream_status.set_text("Preview unavailable");
     }
-    sync_capture_resolution_combo(
-        &left_pane.capture_resolution_combo,
-        state.capture_size_options(),
-        state.capture_size_preset(0),
+    sync_feed_source_combo(
+        &left_pane.feed_source_combo,
+        state.feed_source_options(0),
+        state.feed_source_preset(0),
     );
-    sync_capture_fps_combo(
-        &left_pane.capture_fps_combo,
-        state.capture_fps_options(),
-        state.capture_fps(0),
-        state.capture_size_preset(0) == CaptureSizePreset::Source,
-        state.capture_size_choice(0).fps,
+    sync_feed_source_combo(
+        &right_pane.feed_source_combo,
+        state.feed_source_options(1),
+        state.feed_source_preset(1),
     );
-    sync_capture_bitrate_combo(
-        &left_pane.capture_bitrate_combo,
-        state.capture_bitrate_options(),
-        state.capture_bitrate_kbit(0),
-        state.capture_size_preset(0) == CaptureSizePreset::Source,
-        state.capture_size_choice(0).max_bitrate_kbit,
-    );
-    sync_capture_resolution_combo(
-        &right_pane.capture_resolution_combo,
-        state.capture_size_options(),
-        state.capture_size_preset(1),
-    );
-    sync_capture_fps_combo(
-        &right_pane.capture_fps_combo,
-        state.capture_fps_options(),
-        state.capture_fps(1),
-        state.capture_size_preset(1) == CaptureSizePreset::Source,
-        state.capture_size_choice(1).fps,
-    );
-    sync_capture_bitrate_combo(
-        &right_pane.capture_bitrate_combo,
-        state.capture_bitrate_options(),
-        state.capture_bitrate_kbit(1),
-        state.capture_size_preset(1) == CaptureSizePreset::Source,
-        state.capture_size_choice(1).max_bitrate_kbit,
-    );
+    if state.feed_source_preset(0) != FeedSourcePreset::Off {
+        let choice = state.capture_size_choice(0);
+        sync_capture_resolution_combo(
+            &left_pane.capture_resolution_combo,
+            state.capture_size_options(),
+            state.capture_size_preset(0),
+        );
+        sync_capture_fps_combo(
+            &left_pane.capture_fps_combo,
+            state.capture_fps_options(),
+            state.capture_fps(0),
+            true,
+            choice.fps,
+        );
+        sync_capture_bitrate_combo(
+            &left_pane.capture_bitrate_combo,
+            state.capture_bitrate_options(),
+            state.capture_bitrate_kbit(0),
+            true,
+            choice.max_bitrate_kbit,
+        );
+    } else {
+        sync_capture_resolution_disabled(&left_pane.capture_resolution_combo);
+        sync_capture_fps_disabled(&left_pane.capture_fps_combo);
+        sync_capture_bitrate_disabled(&left_pane.capture_bitrate_combo);
+    }
+    if state.feed_source_preset(1) != FeedSourcePreset::Off {
+        let choice = state.capture_size_choice(1);
+        sync_capture_resolution_combo(
+            &right_pane.capture_resolution_combo,
+            state.capture_size_options(),
+            state.capture_size_preset(1),
+        );
+        sync_capture_fps_combo(
+            &right_pane.capture_fps_combo,
+            state.capture_fps_options(),
+            state.capture_fps(1),
+            true,
+            choice.fps,
+        );
+        sync_capture_bitrate_combo(
+            &right_pane.capture_bitrate_combo,
+            state.capture_bitrate_options(),
+            state.capture_bitrate_kbit(1),
+            true,
+            choice.max_bitrate_kbit,
+        );
+    } else {
+        sync_capture_resolution_disabled(&right_pane.capture_resolution_combo);
+        sync_capture_fps_disabled(&right_pane.capture_fps_combo);
+        sync_capture_bitrate_disabled(&right_pane.capture_bitrate_combo);
+    }
     sync_breakout_size_combo(
         &left_pane.breakout_combo,
         state.breakout_size_options(),
@@ -853,30 +888,45 @@ fn stabilize_chip(chip: &gtk::Box, width: i32) {
     chip.set_size_request(width, -1);
 }
 
+pub fn sync_feed_source_combo(
+    combo: &gtk::ComboBoxText,
+    options: Vec<FeedSourceChoice>,
+    selected: FeedSourcePreset,
+) {
+    combo.remove_all();
+    for option in options {
+        combo.append(Some(option.preset.as_id()), option.label);
+    }
+    combo.set_active_id(Some(selected.as_id()));
+    combo.set_sensitive(true);
+}
+
 pub fn sync_capture_resolution_combo(
     combo: &gtk::ComboBoxText,
     options: Vec<CaptureSizeChoice>,
     selected: CaptureSizePreset,
 ) {
     combo.remove_all();
+    let option_count = options.len();
     for option in options {
-        let label = match option.preset {
-            CaptureSizePreset::Source => format!(
-                "{} • {}x{} (Pass-through)",
-                option.preset.label(),
-                option.width,
-                option.height,
-            ),
-            _ => format!(
-                "{} • {}x{} (Re-encode)",
-                option.preset.label(),
-                option.width,
-                option.height,
-            ),
-        };
+        let label = format!(
+            "{} • {}x{} @ {} fps (Device H.264)",
+            option.preset.label(),
+            option.width,
+            option.height,
+            option.fps,
+        );
         combo.append(Some(option.preset.as_id()), &label);
     }
     combo.set_active_id(Some(selected.as_id()));
+    combo.set_sensitive(option_count > 1);
+}
+
+pub fn sync_capture_resolution_disabled(combo: &gtk::ComboBoxText) {
+    combo.remove_all();
+    combo.append(Some("off"), "Feed disabled");
+    combo.set_active_id(Some("off"));
+    combo.set_sensitive(false);
 }
 
 pub fn sync_capture_fps_combo(
@@ -888,7 +938,7 @@ pub fn sync_capture_fps_combo(
 ) {
     combo.remove_all();
     if locked_to_source {
-        combo.append(Some("source"), &format!("{source_fps} fps (Source)"));
+        combo.append(Some("source"), &format!("{source_fps} fps (Device mode)"));
         combo.set_active_id(Some("source"));
         combo.set_sensitive(false);
         return;
@@ -903,6 +953,13 @@ pub fn sync_capture_fps_combo(
     combo.set_sensitive(true);
 }
 
+pub fn sync_capture_fps_disabled(combo: &gtk::ComboBoxText) {
+    combo.remove_all();
+    combo.append(Some("off"), "Feed disabled");
+    combo.set_active_id(Some("off"));
+    combo.set_sensitive(false);
+}
+
 pub fn sync_capture_bitrate_combo(
     combo: &gtk::ComboBoxText,
     options: Vec<CaptureBitrateChoice>,
@@ -914,7 +971,7 @@ pub fn sync_capture_bitrate_combo(
     if locked_to_source {
         combo.append(
             Some("source"),
-            &format!("{source_bitrate_kbit} kbit (Source estimate)"),
+            &format!("~{source_bitrate_kbit} kbit (Estimated, device-managed)"),
         );
         combo.set_active_id(Some("source"));
         combo.set_sensitive(false);
@@ -928,6 +985,13 @@ pub fn sync_capture_bitrate_combo(
     }
     combo.set_active_id(Some(&selected.max(800).to_string()));
     combo.set_sensitive(true);
+}
+
+pub fn sync_capture_bitrate_disabled(combo: &gtk::ComboBoxText) {
+    combo.remove_all();
+    combo.append(Some("off"), "Feed disabled");
+    combo.set_active_id(Some("off"));
+    combo.set_sensitive(false);
 }
 
 pub fn sync_breakout_size_combo(
@@ -1105,19 +1169,24 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stream_status.set_single_line_mode(true);
     stream_status.set_max_width_chars(24);
     stream_status.set_tooltip_text(Some("Connect relay to preview."));
+    let feed_source_combo = gtk::ComboBoxText::new();
+    feed_source_combo.set_tooltip_text(Some(
+        "Choose which physical eye feed appears in this pane. Off disables the pane; the opposite-eye option mirrors the other physical feed while preserving a separate stream load for realistic validation.",
+    ));
+    feed_source_combo.set_size_request(150, -1);
     let capture_resolution_combo = gtk::ComboBoxText::new();
     capture_resolution_combo.set_tooltip_text(Some(
-        "Choose the server-side capture resolution for this eye feed. Source keeps the HDMI device's own H.264 stream; the standard sizes force a server re-encode.",
+        "Choose the eye-stream source mode for this feed. Source keeps the HDMI device's own H.264 stream; cheaper source-device modes will appear here once the hardware proves it supports them.",
     ));
     capture_resolution_combo.set_size_request(240, -1);
     let capture_fps_combo = gtk::ComboBoxText::new();
     capture_fps_combo.set_tooltip_text(Some(
-        "Choose the target server-side fps for re-encoded eye feeds. Source pass-through uses the HDMI device's own cadence.",
+        "Source pass-through uses the HDMI device's own cadence. This control will wake back up if we add a proven source-side fps option later.",
     ));
     capture_fps_combo.set_size_request(120, -1);
     let capture_bitrate_combo = gtk::ComboBoxText::new();
     capture_bitrate_combo.set_tooltip_text(Some(
-        "Choose the target server-side bitrate for re-encoded eye feeds. Source pass-through uses an estimated hardware bitrate tier.",
+        "Source pass-through uses the eye device's own H.264 bitrate behavior. This control stays disabled until the hardware exposes a real source-side bitrate mode we can trust.",
     ));
     capture_bitrate_combo.set_size_request(170, -1);
     let breakout_combo = gtk::ComboBoxText::new();
@@ -1129,6 +1198,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stabilize_button(&action_button, 104);
     action_button.set_halign(gtk::Align::End);
     let capture_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    capture_row.append(&feed_source_combo);
     capture_row.append(&capture_resolution_combo);
     capture_row.append(&capture_fps_combo);
     capture_row.append(&capture_bitrate_combo);
@@ -1146,6 +1216,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
         picture,
         stream_status,
         placeholder,
+        feed_source_combo,
         capture_resolution_combo,
         capture_fps_combo,
         capture_bitrate_combo,
