@@ -53,6 +53,7 @@ pub struct LauncherWidgets {
     pub status_label: gtk::Label,
     pub diagnostics_log: Rc<RefCell<DiagnosticsLog>>,
     pub diagnostics_buffer: gtk::TextBuffer,
+    pub diagnostics_scroll: gtk::ScrolledWindow,
     pub session_log_buffer: gtk::TextBuffer,
     pub session_log_view: gtk::TextView,
     pub summary: SummaryWidgets,
@@ -67,6 +68,7 @@ pub struct LauncherWidgets {
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
     pub probe_button: gtk::Button,
+    pub usb_recover_button: gtk::Button,
     pub swap_key_button: gtk::Button,
     pub camera_test_button: gtk::Button,
     pub microphone_test_button: gtk::Button,
@@ -386,8 +388,15 @@ pub fn build_launcher_view(
     probe_button.set_tooltip_text(Some(
         "Copy the hygiene/quality probe command into the local clipboard.",
     ));
+    let usb_recover_button = gtk::Button::with_label("Recover USB");
+    usb_recover_button.set_hexpand(true);
+    stabilize_button(&usb_recover_button, 108);
+    usb_recover_button.set_tooltip_text(Some(
+        "Force the remote USB gadget to re-enumerate when keyboard, mouse, webcam, or audio stop showing up on the host.",
+    ));
     live_actions_row.append(&clipboard_button);
     live_actions_row.append(&probe_button);
+    live_actions_row.append(&usb_recover_button);
     connection_body.append(&live_actions_row);
 
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -616,6 +625,7 @@ pub fn build_launcher_view(
         status_label: status_label.clone(),
         diagnostics_log: diagnostics_log.clone(),
         diagnostics_buffer: diagnostics_buffer.clone(),
+        diagnostics_scroll: diagnostics_scroll.clone(),
         session_log_buffer: session_log_buffer.clone(),
         session_log_view: session_log_view.clone(),
         summary: SummaryWidgets {
@@ -638,6 +648,7 @@ pub fn build_launcher_view(
         input_toggle_button: input_toggle_button.clone(),
         clipboard_button: clipboard_button.clone(),
         probe_button: probe_button.clone(),
+        usb_recover_button: usb_recover_button.clone(),
         swap_key_button: swap_key_button.clone(),
         camera_test_button: camera_test_button.clone(),
         microphone_test_button: microphone_test_button.clone(),

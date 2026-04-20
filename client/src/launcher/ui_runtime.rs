@@ -86,6 +86,9 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     }));
     widgets.clipboard_button.set_sensitive(relay_live);
     widgets.probe_button.set_sensitive(true);
+    widgets
+        .usb_recover_button
+        .set_sensitive(state.server_available);
     widgets.input_toggle_button.set_label("Change Routing");
     widgets
         .input_toggle_button
@@ -944,6 +947,16 @@ pub fn refresh_diagnostics_report(
     state: &LauncherState,
     child_running: bool,
 ) {
+    let diagnostics_adjustment = widgets.diagnostics_scroll.vadjustment();
+    let previous_max =
+        (diagnostics_adjustment.upper() - diagnostics_adjustment.page_size()).max(0.0);
+    let was_at_bottom =
+        previous_max <= 0.0 || diagnostics_adjustment.value() >= (previous_max - 4.0);
+    let previous_ratio = if previous_max > 0.0 {
+        (diagnostics_adjustment.value() / previous_max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let mut snapshot = SnapshotReport::from_state(
         state,
         &widgets.diagnostics_log.borrow(),
@@ -958,6 +971,15 @@ pub fn refresh_diagnostics_report(
     widgets
         .diagnostics_buffer
         .set_text(&snapshot.to_pretty_text());
+    glib::idle_add_local_once(move || {
+        let max = (diagnostics_adjustment.upper() - diagnostics_adjustment.page_size()).max(0.0);
+        let target = if was_at_bottom {
+            max
+        } else {
+            (previous_ratio * max).clamp(0.0, max)
+        };
+        diagnostics_adjustment.set_value(target);
+    });
 }
 
 pub fn open_session_log_popout(

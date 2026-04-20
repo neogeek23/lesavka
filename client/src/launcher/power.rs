@@ -36,9 +36,25 @@ pub fn set_capture_power_mode(
     })
 }
 
-fn with_runtime<F>(future: F) -> Result<CapturePowerStatus>
+pub fn reset_usb_gadget(server_addr: &str) -> Result<()> {
+    with_runtime(async move {
+        let mut client = connect(server_addr).await?;
+        let reply = client
+            .reset_usb(Request::new(Empty {}))
+            .await
+            .context("requesting USB gadget reset")?
+            .into_inner();
+        if reply.ok {
+            Ok(())
+        } else {
+            anyhow::bail!("relay reported USB reset failure");
+        }
+    })
+}
+
+fn with_runtime<F, T>(future: F) -> Result<T>
 where
-    F: std::future::Future<Output = Result<CapturePowerStatus>>,
+    F: std::future::Future<Output = Result<T>>,
 {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -590,6 +590,8 @@ fn parse_caps_fraction_numerator(caps: &str, needle: &str) -> Option<u32> {
 
 fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<String> {
     let mut items = Vec::new();
+    let hardware_decode_active = log.latest().is_some_and(sample_uses_hardware_decode);
+    let software_decode_active = log.latest().is_some_and(sample_uses_software_decode);
     if !state.server_available {
         items.push(
             "The server is not reachable from this launcher yet, so stream-quality results would not be meaningful."
@@ -618,10 +620,13 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
         if sample.left_present_fps + 1.0 < sample.left_receive_fps
             || sample.right_present_fps + 1.0 < sample.right_receive_fps
         {
-            items.push(
+            items.push(if hardware_decode_active {
+                "The client is receiving more frames than it is presenting. That points at local decode/render pressure, so prefer lighter breakout sizes or a cheaper source mode before adding bitrate."
+                    .to_string()
+            } else {
                 "The client is receiving more frames than it is presenting. That points at local decode/render pressure, so prefer lighter breakout sizes or hardware decode."
-                    .to_string(),
-            );
+                    .to_string()
+            });
         }
         if (sample.left_present_gap_peak_ms - sample.left_packet_gap_peak_ms) > 40.0
             || (sample.right_present_gap_peak_ms - sample.right_packet_gap_peak_ms) > 40.0
@@ -666,10 +671,13 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
             );
         }
         if sample.client_process_cpu_pct >= 85.0 {
-            items.push(
+            items.push(if hardware_decode_active {
+                "Client process CPU is high even though hardware decode is active. If motion still looks rough, favor lighter breakout layouts or a cheaper source mode before adding more bitrate."
+                    .to_string()
+            } else {
                 "Client process CPU is high. If motion still looks rough, favor lighter breakout layouts or a hardware decoder before adding more bitrate."
-                    .to_string(),
-            );
+                    .to_string()
+            });
         }
         if sample.server_process_cpu_pct >= 85.0 {
             items.push(
@@ -710,6 +718,7 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
         );
     }
     if let Some(sample) = log.latest()
+        && software_decode_active
         && ((sample.left_decoder_label.contains("avdec")
             && sample.left_present_fps + 1.0 < sample.left_receive_fps)
             || (sample.right_decoder_label.contains("avdec")
@@ -740,6 +749,26 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
         items.push("Session state looks stable. Collect a few real samples before changing capture settings.".to_string());
     }
     items
+}
+
+fn sample_uses_hardware_decode(sample: &PerformanceSample) -> bool {
+    decoder_label_is_hardware(&sample.left_decoder_label)
+        || decoder_label_is_hardware(&sample.right_decoder_label)
+}
+
+fn sample_uses_software_decode(sample: &PerformanceSample) -> bool {
+    sample.left_decoder_label.contains("avdec") || sample.right_decoder_label.contains("avdec")
+}
+
+fn decoder_label_is_hardware(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    lower.contains("nvh264dec")
+        || lower.contains("nvdec")
+        || lower.contains("vah264dec")
+        || lower.contains("vaapih264dec")
+        || lower.contains("v4l2slh264dec")
+        || lower.contains("d3d11")
+        || lower.contains("vtdec")
 }
 
 #[cfg(test)]
@@ -958,5 +987,31 @@ mod tests {
             label,
             "1080p | 1920x1080 | 60 fps | bitrate est ~18000 kbit"
         );
+    }
+
+    #[test]
+    fn recommendations_do_not_suggest_hardware_decode_when_nvdec_is_active() {
+        let mut log = DiagnosticsLog::new(1);
+        let mut sample = sample(1);
+        sample.client_process_cpu_pct = 96.0;
+        sample.left_receive_fps = 40.0;
+        sample.left_present_fps = 30.0;
+        sample.left_decoder_label = "nvh264dec".to_string();
+        sample.right_decoder_label = "nvh264dec".to_string();
+        log.record(sample);
+
+        let items = recommendations_for(&LauncherState::new(), &log);
+        let joined = items.join("\n");
+        assert!(!joined.contains("hardware decoder before adding more bitrate"));
+        assert!(!joined.contains("lighter breakout sizes or hardware decode"));
+        assert!(joined.contains("cheaper source mode"));
+    }
+
+    #[test]
+    fn hardware_decoder_detection_recognizes_nvdec_labels() {
+        let mut sample = sample(1);
+        sample.left_decoder_label = "nvh264dec".to_string();
+        assert!(sample_uses_hardware_decode(&sample));
+        assert!(!sample_uses_software_decode(&sample));
     }
 }

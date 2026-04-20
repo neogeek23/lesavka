@@ -8,7 +8,7 @@ use {
     super::diagnostics::{PerformanceSample, quality_probe_command},
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
-    super::power::{fetch_capture_power, set_capture_power_mode},
+    super::power::{fetch_capture_power, reset_usb_gadget, set_capture_power_mode},
     super::state::{
         BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,
         FeedSourcePreset, InputRouting, LauncherState,
@@ -1293,6 +1293,49 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             .status_label
                             .set_text("No desktop clipboard is available in this session.");
                     }
+                });
+            }
+
+            {
+                let widgets = widgets.clone();
+                let server_entry = server_entry.clone();
+                let server_addr_fallback = Rc::clone(&server_addr);
+                let widgets_for_click = widgets.clone();
+                widgets.usb_recover_button.connect_clicked(move |_| {
+                    let server_addr =
+                        selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                    widgets_for_click.status_label.set_text(
+                        "Requesting a forced USB gadget re-enumeration on the relay host...",
+                    );
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let result = reset_usb_gadget(&server_addr).map_err(|err| err.to_string());
+                        let _ = tx.send(result);
+                    });
+                    let widgets = widgets_for_click.clone();
+                    glib::timeout_add_local(Duration::from_millis(100), move || {
+                        match rx.try_recv() {
+                            Ok(Ok(())) => {
+                                widgets.status_label.set_text(
+                                    "USB gadget recovery requested. Give the host a few seconds to re-enumerate keyboard, mouse, webcam, and audio.",
+                                );
+                                glib::ControlFlow::Break
+                            }
+                            Ok(Err(err)) => {
+                                widgets
+                                    .status_label
+                                    .set_text(&format!("USB gadget recovery failed: {err}"));
+                                glib::ControlFlow::Break
+                            }
+                            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                widgets.status_label.set_text(
+                                    "USB gadget recovery ended unexpectedly before the relay answered.",
+                                );
+                                glib::ControlFlow::Break
+                            }
+                        }
+                    });
                 });
             }
 

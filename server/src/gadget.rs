@@ -122,10 +122,19 @@ impl UsbGadget {
     /// Hard-reset the gadget → identical to a physical cable re-plug
     #[cfg(coverage)]
     pub fn cycle(&self) -> Result<()> {
+        self.cycle_internal(env::var("LESAVKA_GADGET_FORCE_CYCLE").is_ok())
+    }
+
+    #[cfg(coverage)]
+    pub fn cycle_forced(&self) -> Result<()> {
+        self.cycle_internal(true)
+    }
+
+    #[cfg(coverage)]
+    fn cycle_internal(&self, force_cycle: bool) -> Result<()> {
         let ctrl = Self::find_controller().or_else(|_| {
             Self::probe_platform_udc()?.ok_or_else(|| anyhow::anyhow!("no UDC present"))
         })?;
-        let force_cycle = env::var("LESAVKA_GADGET_FORCE_CYCLE").is_ok();
 
         if !force_cycle {
             match Self::state(&ctrl) {
@@ -153,11 +162,20 @@ impl UsbGadget {
 
     #[cfg(not(coverage))]
     pub fn cycle(&self) -> Result<()> {
+        self.cycle_internal(env::var("LESAVKA_GADGET_FORCE_CYCLE").is_ok())
+    }
+
+    #[cfg(not(coverage))]
+    pub fn cycle_forced(&self) -> Result<()> {
+        self.cycle_internal(true)
+    }
+
+    #[cfg(not(coverage))]
+    fn cycle_internal(&self, force_cycle: bool) -> Result<()> {
         /* 0 - ensure we *know* the controller even after a previous crash */
         let ctrl = Self::find_controller().or_else(|_| {
             Self::probe_platform_udc()?.ok_or_else(|| anyhow::anyhow!("no UDC present"))
         })?;
-        let force_cycle = env::var("LESAVKA_GADGET_FORCE_CYCLE").is_ok();
         match Self::state(&ctrl) {
             Ok(state)
                 if !force_cycle

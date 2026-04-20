@@ -2,10 +2,12 @@
 // server/src/main.rs
 #[allow(clippy::useless_attribute)]
 #[forbid(unsafe_code)]
+use anyhow::Context;
 use futures_util::{Stream, StreamExt};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast};
@@ -321,11 +323,16 @@ impl Handler {
         #[cfg(not(coverage))]
         info!("🔴 explicit ResetUsb() called");
 
-        match self.gadget.cycle() {
+        match self.gadget.cycle_forced() {
             Ok(_) => {
                 if let Err(e) = self.reopen_hid().await {
                     #[cfg(not(coverage))]
                     error!("💥 reopen HID failed: {e:#}");
+                    return Err(Status::internal(e.to_string()));
+                }
+                if let Err(e) = restart_uvc_helper() {
+                    #[cfg(not(coverage))]
+                    error!("💥 restart UVC helper failed: {e:#}");
                     return Err(Status::internal(e.to_string()));
                 }
                 Ok(Response::new(ResetUsbReply { ok: true }))
@@ -367,6 +374,37 @@ impl Handler {
             self.with_detected_capture_devices(state).await,
         ))
     }
+}
+
+fn restart_uvc_helper() -> anyhow::Result<()> {
+    for args in [
+        ["reset-failed", "lesavka-uvc.service"].as_slice(),
+        ["restart", "lesavka-uvc.service"].as_slice(),
+    ] {
+        let output = Command::new("systemctl")
+            .args(args)
+            .output()
+            .with_context(|| format!("running systemctl {}", args.join(" ")))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            anyhow::bail!(
+                "systemctl {} failed: {}{}",
+                args.join(" "),
+                if stderr.is_empty() {
+                    stdout.as_str()
+                } else {
+                    stderr.as_str()
+                },
+                if stderr.is_empty() || stdout.is_empty() || stderr == stdout {
+                    ""
+                } else {
+                    " / also see stdout"
+                }
+            );
+        }
+    }
+    Ok(())
 }
 
 impl EyeHub {

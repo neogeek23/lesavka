@@ -10,6 +10,7 @@ enum CommandKind {
     Auto,
     On,
     Off,
+    ResetUsb,
 }
 
 impl CommandKind {
@@ -19,6 +20,7 @@ impl CommandKind {
             "auto" => Some(Self::Auto),
             "on" | "force-on" => Some(Self::On),
             "off" | "force-off" => Some(Self::Off),
+            "reset-usb" | "recover-usb" => Some(Self::ResetUsb),
             _ => None,
         }
     }
@@ -30,7 +32,7 @@ struct Config {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|auto|on|off>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|auto|on|off|reset-usb>"
 }
 
 fn parse_args() -> Result<Config> {
@@ -122,6 +124,15 @@ async fn main() -> Result<()> {
             .await
             .context("forcing capture power off")?
             .into_inner(),
+        CommandKind::ResetUsb => {
+            let reply = client
+                .reset_usb(Request::new(Empty {}))
+                .await
+                .context("forcing USB gadget recovery")?
+                .into_inner();
+            println!("ok={}", reply.ok);
+            return Ok(());
+        }
     };
 
     print_state(reply);
