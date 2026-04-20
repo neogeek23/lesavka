@@ -47,10 +47,16 @@ pub struct InputAggregator {
     quick_toggle_down: bool,
     quick_toggle_debounce: Duration,
     last_quick_toggle_at: Option<Instant>,
+    pending_release_started_at: Option<Instant>,
+    pending_release_timeout: Duration,
     #[cfg(not(coverage))]
     routing_control_path: Option<PathBuf>,
     #[cfg(not(coverage))]
-    routing_control_marker: u128,
+    last_routing_request_raw: Option<String>,
+    #[cfg(not(coverage))]
+    quick_toggle_control_path: Option<PathBuf>,
+    #[cfg(not(coverage))]
+    last_quick_toggle_request_raw: Option<String>,
     #[cfg(not(coverage))]
     clipboard_control_path: Option<PathBuf>,
     #[cfg(not(coverage))]
@@ -85,6 +91,9 @@ impl InputAggregator {
         #[cfg(not(coverage))]
         let routing_state_path = launcher_routing_path_from_env("LESAVKA_LAUNCHER_INPUT_STATE");
         #[cfg(not(coverage))]
+        let quick_toggle_control_path =
+            launcher_routing_path_from_env("LESAVKA_LAUNCHER_TOGGLE_KEY_CONTROL");
+        #[cfg(not(coverage))]
         let clipboard_control_path =
             launcher_routing_path_from_env("LESAVKA_LAUNCHER_CLIPBOARD_CONTROL");
         Self {
@@ -107,13 +116,20 @@ impl InputAggregator {
             quick_toggle_down: false,
             quick_toggle_debounce: quick_toggle_debounce_from_env(),
             last_quick_toggle_at: None,
+            pending_release_started_at: None,
+            pending_release_timeout: pending_release_timeout_from_env(),
             #[cfg(not(coverage))]
-            routing_control_marker: routing_control_path
+            last_routing_request_raw: routing_control_path
                 .as_deref()
-                .map(path_marker)
-                .unwrap_or_default(),
+                .and_then(read_launcher_control_snapshot),
             #[cfg(not(coverage))]
             routing_control_path,
+            #[cfg(not(coverage))]
+            last_quick_toggle_request_raw: quick_toggle_control_path
+                .as_deref()
+                .and_then(read_launcher_control_snapshot),
+            #[cfg(not(coverage))]
+            quick_toggle_control_path,
             #[cfg(not(coverage))]
             clipboard_control_marker: clipboard_control_path
                 .as_deref()
@@ -350,6 +366,7 @@ impl InputAggregator {
                 want_kill |= kbd.magic_kill();
             }
             self.poll_launcher_routing_request();
+            self.poll_launcher_quick_toggle_request();
             self.poll_launcher_clipboard_request();
             let quick_toggle_now = self.quick_toggle_active();
             self.observe_quick_toggle(quick_toggle_now);
@@ -381,6 +398,7 @@ impl InputAggregator {
                 }
                 self.pending_kill = true;
                 self.capture_pending_keys();
+                self.pending_release_started_at = Some(Instant::now());
             }
 
             if self.pending_release || self.pending_kill {
@@ -394,25 +412,17 @@ impl InputAggregator {
                         .iter()
                         .all(|key| !self.keyboards.iter().any(|k| k.has_key(*key)))
                 };
-                if chord_released {
-                    for k in &mut self.keyboards {
-                        k.set_grab(false);
-                        k.reset_state();
+                let timed_out = self.pending_release_timed_out();
+                if chord_released || timed_out {
+                    if timed_out {
+                        warn!(
+                            "⌛ local release timed out waiting for key-up events; forcing the handoff"
+                        );
                     }
-                    for m in &mut self.mice {
-                        m.set_grab(false);
-                        m.reset_state();
-                    }
-                    self.released = true;
-                    if !self.pending_kill {
-                        focus_launcher_on_local_if_enabled();
-                    }
-                    self.publish_routing_state_if_changed();
+                    self.finish_local_release(!self.pending_kill);
                     if self.pending_kill {
                         return Ok(());
                     }
-                    self.pending_release = false;
-                    self.pending_keys.clear();
                 }
             }
 
@@ -457,10 +467,17 @@ impl InputAggregator {
         }
         self.released = false;
         self.pending_release = false;
+        self.pending_release_started_at = None;
+        self.pending_keys.clear();
         self.last_keyboard_report = [0; 8];
     }
 
     fn begin_local_release(&mut self) {
+        if self.released && !self.pending_release {
+            #[cfg(not(coverage))]
+            self.publish_routing_state_if_changed();
+            return;
+        }
         self.remote_capture_enabled.store(false, Ordering::Relaxed);
         for k in &mut self.keyboards {
             k.send_empty_report();
@@ -471,8 +488,37 @@ impl InputAggregator {
             m.set_send(false);
         }
         self.pending_release = true;
+        self.pending_release_started_at = Some(Instant::now());
         self.last_keyboard_report = [0; 8];
         self.capture_pending_keys();
+    }
+
+    fn finish_local_release(&mut self, focus_launcher: bool) {
+        for k in &mut self.keyboards {
+            k.set_grab(false);
+            k.reset_state();
+        }
+        for m in &mut self.mice {
+            m.set_grab(false);
+            m.reset_state();
+        }
+        self.released = true;
+        self.pending_release = false;
+        self.pending_release_started_at = None;
+        self.pending_keys.clear();
+        if focus_launcher {
+            #[cfg(not(coverage))]
+            focus_launcher_on_local_if_enabled();
+        }
+        #[cfg(not(coverage))]
+        self.publish_routing_state_if_changed();
+    }
+
+    fn pending_release_timed_out(&self) -> bool {
+        (self.pending_release || self.pending_kill)
+            && self
+                .pending_release_started_at
+                .is_some_and(|started_at| started_at.elapsed() >= self.pending_release_timeout)
     }
 
     fn capture_pending_keys(&mut self) {
@@ -560,24 +606,57 @@ impl InputAggregator {
         let Some(path) = self.routing_control_path.as_deref() else {
             return;
         };
-        let marker = path_marker(path);
-        if marker <= self.routing_control_marker {
-            return;
-        }
-        self.routing_control_marker = marker;
-        let Some(remote_capture) = read_launcher_routing_request(path) else {
+        let Some(raw) = read_launcher_control_snapshot(path) else {
             return;
         };
-        if self.pending_release || self.pending_kill || remote_capture == !self.released {
+        if self.last_routing_request_raw.as_deref() == Some(raw.as_str()) {
+            return;
+        }
+        self.last_routing_request_raw = Some(raw.clone());
+        let Some(remote_capture) = parse_launcher_routing_request(&raw) else {
+            return;
+        };
+        if self.pending_kill {
             return;
         }
         if remote_capture {
+            if !self.released && !self.pending_release {
+                return;
+            }
             info!("🎛️ launcher requested remote input capture");
             self.enable_remote_capture();
             self.publish_routing_state_if_changed();
         } else {
+            if self.released && !self.pending_release {
+                return;
+            }
             info!("🎛️ launcher requested local input capture");
             self.begin_local_release();
+        }
+    }
+
+    #[cfg(not(coverage))]
+    fn poll_launcher_quick_toggle_request(&mut self) {
+        let Some(path) = self.quick_toggle_control_path.as_deref() else {
+            return;
+        };
+        let Some(raw) = read_launcher_control_snapshot(path) else {
+            return;
+        };
+        if self.last_quick_toggle_request_raw.as_deref() == Some(raw.as_str()) {
+            return;
+        }
+        self.last_quick_toggle_request_raw = Some(raw.clone());
+        let next_key = raw
+            .split_ascii_whitespace()
+            .next()
+            .and_then(parse_quick_toggle_key);
+        self.quick_toggle_key = next_key;
+        self.quick_toggle_down = false;
+        self.last_quick_toggle_at = None;
+        match next_key {
+            Some(key) => info!("🎛️ launcher updated the live swap key to {:?}", key),
+            None => info!("🎛️ launcher disabled the live swap key"),
         }
     }
 
@@ -852,6 +931,14 @@ fn quick_toggle_debounce_from_env() -> Duration {
     Duration::from_millis(millis.max(50))
 }
 
+fn pending_release_timeout_from_env() -> Duration {
+    let millis = std::env::var("LESAVKA_INPUT_RELEASE_TIMEOUT_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(750);
+    Duration::from_millis(millis.max(100))
+}
+
 #[cfg(not(coverage))]
 fn focus_launcher_on_local_if_enabled() {
     if std::env::var("LESAVKA_FOCUS_LAUNCHER_ON_LOCAL")
@@ -899,9 +986,20 @@ fn matches_selected_input_device(path: &std::path::Path, selected: Option<&str>)
 }
 
 #[cfg(not(coverage))]
-fn read_launcher_routing_request(path: &Path) -> Option<bool> {
+fn read_launcher_control_snapshot(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
-    match raw.trim().to_ascii_lowercase().as_str() {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+#[cfg(not(coverage))]
+fn parse_launcher_routing_request(raw: &str) -> Option<bool> {
+    match raw
+        .split_ascii_whitespace()
+        .next()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "remote" => Some(true),
         "local" => Some(false),
         _ => None,

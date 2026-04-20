@@ -143,18 +143,8 @@ fn pick_sink_element() -> Result<String> {
         return Ok(sink);
     }
     let sinks = list_pw_sinks();
-    for (n, st) in &sinks {
-        if *st == "RUNNING" {
-            info!("🔈 using default RUNNING sink '{}'", n);
-            return Ok(pulsesink_device_element(n));
-        }
-    }
-    if let Some((n, _)) = sinks.iter().find(|(_, st)| *st == "RUNNING") {
-        warn!("🏃 picking first RUNNING sink '{}'", n);
-        return Ok(pulsesink_device_element(n));
-    }
-    if let Some((n, _)) = sinks.first() {
-        warn!("🎲 picking first sink '{}'", n);
+    if let Some((n, st)) = sinks.first() {
+        info!("🔈 using PipeWire sink '{}' ({st})", n);
         return Ok(pulsesink_device_element(n));
     }
     warn!("🫣 no PipeWire sinks readable - falling back to autoaudiosink");
@@ -194,15 +184,81 @@ fn pulsesink_device_element(device: &str) -> String {
 }
 
 fn list_pw_sinks() -> Vec<(String, String)> {
-    if let Ok(info) = std::process::Command::new("pactl")
+    let default_sink = std::process::Command::new("pactl")
         .args(["info"])
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| parse_pactl_default_sink(&String::from_utf8_lossy(&output.stdout)));
+
+    if let Ok(output) = std::process::Command::new("pactl")
+        .args(["list", "short", "sinks"])
+        .output()
+        && output.status.success()
     {
-        if let Some(line) = info.lines().find(|l| l.starts_with("Default Sink:")) {
-            let def = line["Default Sink:".len()..].trim();
-            return vec![(def.to_string(), "UNKNOWN".to_string())];
-        }
+        return parse_pactl_short_sinks(
+            &String::from_utf8_lossy(&output.stdout),
+            default_sink.as_deref(),
+        );
     }
-    Vec::new()
+
+    default_sink
+        .map(|sink| vec![(sink, "DEFAULT".to_string())])
+        .unwrap_or_default()
+}
+
+fn parse_pactl_default_sink(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Default Sink:"))
+        .map(str::trim)
+        .filter(|sink| !sink.is_empty())
+        .map(str::to_string)
+}
+
+fn parse_pactl_short_sinks(stdout: &str, default_sink: Option<&str>) -> Vec<(String, String)> {
+    let mut sinks = Vec::new();
+    for line in stdout.lines() {
+        let columns: Vec<_> = line.split_whitespace().collect();
+        if columns.len() < 2 {
+            continue;
+        }
+        let name = columns[1].to_string();
+        let state = columns
+            .last()
+            .copied()
+            .unwrap_or("UNKNOWN")
+            .to_ascii_uppercase();
+        sinks.push((name, state));
+    }
+
+    sinks.sort_by_key(|(name, state)| {
+        (
+            sink_state_rank(state),
+            if Some(name.as_str()) == default_sink {
+                0
+            } else {
+                1
+            },
+            name.clone(),
+        )
+    });
+    sinks.dedup_by(|left, right| left.0 == right.0);
+
+    if let Some(default_sink) = default_sink
+        && sinks.iter().all(|(name, _)| name != default_sink)
+    {
+        sinks.insert(0, (default_sink.to_string(), "DEFAULT".to_string()));
+    }
+
+    sinks
+}
+
+fn sink_state_rank(state: &str) -> u8 {
+    match state {
+        "RUNNING" => 0,
+        "IDLE" => 1,
+        "SUSPENDED" => 2,
+        _ => 3,
+    }
 }

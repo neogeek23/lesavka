@@ -7,6 +7,7 @@ use std::{
     process::{Child, Command, Stdio},
     rc::Rc,
     sync::mpsc::Sender,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use super::{
@@ -22,8 +23,10 @@ use super::{
 
 pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
 pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
+pub const TOGGLE_KEY_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_TOGGLE_KEY_CONTROL";
 pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.control";
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
+pub const DEFAULT_TOGGLE_KEY_CONTROL_PATH: &str = "/tmp/lesavka-launcher-toggle-key.control";
 
 pub type RelayChild = Child;
 
@@ -745,18 +748,47 @@ pub fn input_state_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_INPUT_STATE_PATH))
 }
 
+pub fn input_toggle_control_path() -> PathBuf {
+    std::env::var(TOGGLE_KEY_CONTROL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_TOGGLE_KEY_CONTROL_PATH))
+}
+
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
-    std::fs::write(path, format!("{}\n", routing_name(routing)))?;
+    std::fs::write(
+        path,
+        format!("{} {}\n", routing_name(routing), control_request_nonce()),
+    )?;
+    Ok(())
+}
+
+pub fn write_input_toggle_key_request(path: &Path, swap_key: &str) -> Result<()> {
+    std::fs::write(
+        path,
+        format!("{} {}\n", swap_key.trim(), control_request_nonce()),
+    )?;
     Ok(())
 }
 
 pub fn read_input_routing_state(path: &Path) -> Option<InputRouting> {
     let raw = std::fs::read_to_string(path).ok()?;
-    match raw.trim().to_ascii_lowercase().as_str() {
+    match raw
+        .split_ascii_whitespace()
+        .next()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "local" => Some(InputRouting::Local),
         "remote" => Some(InputRouting::Remote),
         _ => None,
     }
+}
+
+fn control_request_nonce() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default()
 }
 
 pub fn routing_name(routing: InputRouting) -> &'static str {
@@ -866,6 +898,7 @@ pub fn spawn_client_process(
     input_toggle_key: &str,
     input_control_path: &Path,
     input_state_path: &Path,
+    input_toggle_control_path: &Path,
 ) -> Result<RelayChild> {
     let exe = std::env::current_exe()?;
     let mut command = Command::new(exe);
@@ -884,6 +917,7 @@ pub fn spawn_client_process(
     );
     command.env(INPUT_CONTROL_ENV, input_control_path);
     command.env(INPUT_STATE_ENV, input_state_path);
+    command.env(TOGGLE_KEY_CONTROL_ENV, input_toggle_control_path);
     command.env("LESAVKA_DISABLE_VIDEO_RENDER", "1");
     command.env("LESAVKA_CLIPBOARD_PASTE", "1");
     for (key, value) in runtime_env_vars(state) {

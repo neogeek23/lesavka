@@ -388,10 +388,29 @@ fn push_audio_candidate(out: &mut Vec<String>, seen: &mut BTreeSet<String>, cand
 
 #[cfg(not(coverage))]
 fn detect_uac_card_candidates() -> Vec<String> {
-    let Ok(cards) = fs::read_to_string("/proc/asound/cards") else {
-        return Vec::new();
-    };
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    let card_data = fs::read_to_string("/proc/asound/cards").ok();
+    let numeric_card_ids = card_data
+        .as_deref()
+        .map(parse_uac_numeric_card_ids)
+        .unwrap_or_default();
 
+    if let Some(cards) = card_data.as_deref() {
+        for candidate in parse_uac_named_card_candidates(cards) {
+            push_audio_candidate(&mut out, &mut seen, &candidate);
+        }
+    }
+    if let Ok(pcm) = fs::read_to_string("/proc/asound/pcm") {
+        for candidate in parse_uac_pcm_candidates(&pcm, &numeric_card_ids) {
+            push_audio_candidate(&mut out, &mut seen, &candidate);
+        }
+    }
+    out
+}
+
+#[cfg(not(coverage))]
+fn parse_uac_named_card_candidates(cards: &str) -> Vec<String> {
     cards
         .lines()
         .filter_map(|line| {
@@ -407,6 +426,52 @@ fn detect_uac_card_candidates() -> Vec<String> {
             let end = line[start + 1..].find(']')?;
             let card_id = line[start + 1..start + 1 + end].trim();
             (!card_id.is_empty()).then(|| format!("hw:{card_id},0"))
+        })
+        .collect()
+}
+
+#[cfg(not(coverage))]
+fn parse_uac_numeric_card_ids(cards: &str) -> BTreeSet<String> {
+    cards
+        .lines()
+        .filter_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if !(lower.contains("uac2")
+                || lower.contains("gadget")
+                || lower.contains("composite")
+                || lower.contains("lesavka"))
+            {
+                return None;
+            }
+            line.split_whitespace()
+                .next()
+                .filter(|candidate| candidate.chars().all(|ch| ch.is_ascii_digit()))
+                .map(|candidate| candidate.to_string())
+        })
+        .collect()
+}
+
+#[cfg(not(coverage))]
+fn parse_uac_pcm_candidates(pcm: &str, numeric_card_ids: &BTreeSet<String>) -> Vec<String> {
+    pcm.lines()
+        .filter_map(|line| {
+            let (prefix, _) = line.split_once(':')?;
+            let (card_id, device_id) = prefix.split_once('-')?;
+            let normalized_card = card_id.trim_start_matches('0');
+            let normalized_card = if normalized_card.is_empty() {
+                "0"
+            } else {
+                normalized_card
+            };
+            let normalized_device = device_id.trim_start_matches('0');
+            let normalized_device = if normalized_device.is_empty() {
+                "0"
+            } else {
+                normalized_device
+            };
+            numeric_card_ids
+                .contains(normalized_card)
+                .then(|| format!("hw:{normalized_card},{normalized_device}"))
         })
         .collect()
 }
@@ -477,9 +542,11 @@ pub async fn write_hid_report(
 mod tests {
     use super::{
         allow_gadget_cycle, detect_uac_card_candidates, next_stream_id, open_with_retry,
+        parse_uac_named_card_candidates, parse_uac_numeric_card_ids, parse_uac_pcm_candidates,
         preferred_uac_device_candidates, should_recover_hid_error, write_hid_report,
     };
     use serial_test::serial;
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use temp_env::with_var;
     use tempfile::NamedTempFile;
@@ -536,6 +603,37 @@ mod tests {
     fn detect_uac_card_candidates_returns_hw_names_only() {
         let live = detect_uac_card_candidates();
         assert!(live.iter().all(|value| value.starts_with("hw:")));
+    }
+
+    #[test]
+    fn parse_uac_card_helpers_collect_named_and_numeric_candidates() {
+        let cards = "\
+ 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n\
+ 2 [UAC2Gadget     ]: USB-Audio - UAC2Gadget\n\
+                      Lesavka USB Audio\n";
+
+        assert_eq!(
+            parse_uac_named_card_candidates(cards),
+            vec!["hw:UAC2Gadget,0"]
+        );
+        assert!(
+            parse_uac_numeric_card_ids(cards).contains("2"),
+            "expected numeric card index for the gadget card"
+        );
+    }
+
+    #[test]
+    fn parse_uac_pcm_candidates_expands_all_matching_device_indexes() {
+        let pcm = "\
+00-00: PCH device : playback 1 : capture 1\n\
+02-00: USB Audio : USB Audio : playback 1 : capture 1\n\
+02-01: USB Audio #1 : USB Audio #1 : playback 1 : capture 1\n";
+        let ids = BTreeSet::from(["2".to_string()]);
+
+        assert_eq!(
+            parse_uac_pcm_candidates(pcm, &ids),
+            vec!["hw:2,0", "hw:2,1"]
+        );
     }
 
     #[tokio::test]

@@ -17,12 +17,13 @@ use {
     super::ui_runtime::{
         RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
         capture_swap_key, copy_plain_text, copy_session_log, dock_all_displays_to_preview,
-        dock_display_to_preview, input_control_path, input_state_path, next_input_routing,
-        open_diagnostics_popout, open_popout_window, open_session_log_popout, path_marker,
-        present_popout_windows, read_input_routing_state, reap_exited_child, refresh_launcher_ui,
-        refresh_test_buttons, routing_name, selected_combo_value, selected_server_addr,
-        shutdown_launcher_runtime, spawn_client_process, stop_child_process, toggle_key_label,
-        update_test_action_result, write_input_routing_request,
+        dock_display_to_preview, input_control_path, input_state_path, input_toggle_control_path,
+        next_input_routing, open_diagnostics_popout, open_popout_window, open_session_log_popout,
+        path_marker, present_popout_windows, read_input_routing_state, reap_exited_child,
+        refresh_launcher_ui, refresh_test_buttons, routing_name, selected_combo_value,
+        selected_server_addr, shutdown_launcher_runtime, spawn_client_process, stop_child_process,
+        toggle_key_label, update_test_action_result, write_input_routing_request,
+        write_input_toggle_key_request,
     },
     crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
@@ -621,10 +622,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
     let clipboard_control_path = Rc::new(launcher_clipboard_control_path());
     let input_control_path = Rc::new(input_control_path());
     let input_state_path = Rc::new(input_state_path());
+    let input_toggle_control_path = Rc::new(input_toggle_control_path());
     let _ = std::fs::remove_file(focus_signal_path.as_path());
     let _ = std::fs::remove_file(clipboard_control_path.as_path());
     let _ = std::fs::remove_file(input_control_path.as_path());
     let _ = std::fs::remove_file(input_state_path.as_path());
+    let _ = std::fs::remove_file(input_toggle_control_path.as_path());
 
     {
         let child_proc = Rc::clone(&child_proc);
@@ -632,6 +635,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         let clipboard_control_path = Rc::clone(&clipboard_control_path);
         let input_control_path = Rc::clone(&input_control_path);
         let input_state_path = Rc::clone(&input_state_path);
+        let input_toggle_control_path = Rc::clone(&input_toggle_control_path);
         let tests = Rc::clone(&tests);
         app.connect_shutdown(move |_| {
             stop_child_process(&child_proc);
@@ -640,6 +644,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let _ = std::fs::remove_file(clipboard_control_path.as_path());
             let _ = std::fs::remove_file(input_control_path.as_path());
             let _ = std::fs::remove_file(input_state_path.as_path());
+            let _ = std::fs::remove_file(input_toggle_control_path.as_path());
         });
     }
 
@@ -652,6 +657,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         let focus_signal_path = Rc::clone(&focus_signal_path);
         let input_control_path = Rc::clone(&input_control_path);
         let input_state_path = Rc::clone(&input_state_path);
+        let input_toggle_control_path = Rc::clone(&input_toggle_control_path);
 
         app.connect_activate(move |app| {
             let (display_width, display_height) = largest_monitor_size();
@@ -1175,6 +1181,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let speaker_combo = speaker_combo.clone();
                 let input_control_path = Rc::clone(&input_control_path);
                 let input_state_path = Rc::clone(&input_state_path);
+                let input_toggle_control_path = Rc::clone(&input_toggle_control_path);
                 let server_addr_fallback = Rc::clone(&server_addr);
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
@@ -1245,10 +1252,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     let _ = std::fs::remove_file(input_control_path.as_path());
                     let _ = std::fs::remove_file(input_state_path.as_path());
+                    let _ = std::fs::remove_file(input_toggle_control_path.as_path());
                     let launch_state = state.borrow().clone();
                     let input_toggle_key = launch_state.swap_key.clone();
                     let input_control_path = input_control_path.as_ref().clone();
                     let input_state_path = input_state_path.as_ref().clone();
+                    let input_toggle_control_path = input_toggle_control_path.as_ref().clone();
                     relay_request_in_flight.set(true);
                     widgets_handle.status_label.set_text(&format!(
                         "Connecting relay with {} as the swap key...",
@@ -1267,6 +1276,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             &input_toggle_key,
                             input_control_path.as_path(),
                             input_state_path.as_path(),
+                            input_toggle_control_path.as_path(),
                         )
                         .map_err(|err| err.to_string());
                         let _ = relay_tx.send(RelayMessage::Spawned(result));
@@ -1739,6 +1749,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
                 let widgets = widgets.clone();
+                let input_toggle_control_path = Rc::clone(&input_toggle_control_path);
                 let key_controller = gtk::EventControllerKey::new();
                 key_controller.connect_key_pressed(move |_, key, _, _| {
                     if !state.borrow().swap_key_binding {
@@ -1763,10 +1774,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         state.complete_swap_key_binding(swap_key.clone());
                     }
                     let status_message = if relay_live {
-                        format!(
-                            "Swap key set to {}. Disconnect and reconnect the relay to use it live.",
-                            toggle_key_label(&swap_key)
-                        )
+                        match write_input_toggle_key_request(
+                            input_toggle_control_path.as_path(),
+                            &swap_key,
+                        ) {
+                            Ok(()) => format!(
+                                "Swap key set to {} and applied to the live relay.",
+                                toggle_key_label(&swap_key)
+                            ),
+                            Err(err) => format!(
+                                "Swap key set to {}, but Lesavka could not push it live: {err}",
+                                toggle_key_label(&swap_key)
+                            ),
+                        }
                     } else {
                         format!(
                             "Swap key set to {}. The next relay launch will use it.",
@@ -1792,8 +1812,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let server_addr_fallback = Rc::clone(&server_addr);
                 let last_focus_marker =
                     Rc::new(RefCell::new(path_marker(focus_signal_path.as_path())));
-                let last_state_marker =
-                    Rc::new(RefCell::new(path_marker(input_state_path.as_path())));
                 let power_request_in_flight = Rc::clone(&power_request_in_flight);
                 let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
                 let preview = preview.clone();
@@ -1846,19 +1864,16 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         );
                     }
 
-                    let next_state_marker = path_marker(input_state_path.as_path());
-                    let mut last_state = last_state_marker.borrow_mut();
-                    if next_state_marker > *last_state {
-                        *last_state = next_state_marker;
-                        if let Some(routing) = read_input_routing_state(input_state_path.as_path())
-                        {
-                            state.borrow_mut().set_routing(routing);
-                            refresh_launcher_ui(&widgets, &state.borrow(), child_running);
-                            if matches!(routing, InputRouting::Remote) {
-                                present_popout_windows(&popouts);
-                            } else {
-                                window.present();
-                            }
+                    if child_running
+                        && let Some(routing) = read_input_routing_state(input_state_path.as_path())
+                        && routing != state.borrow().routing
+                    {
+                        state.borrow_mut().set_routing(routing);
+                        refresh_launcher_ui(&widgets, &state.borrow(), child_running);
+                        if matches!(routing, InputRouting::Remote) {
+                            present_popout_windows(&popouts);
+                        } else {
+                            window.present();
                         }
                     }
 

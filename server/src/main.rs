@@ -6,7 +6,7 @@ use anyhow::Context;
 use futures_util::{Stream, StreamExt};
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::path::Path;
+use std::os::unix::fs::FileTypeExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc, time::Duration};
@@ -118,7 +118,11 @@ impl Handler {
     fn detected_capture_devices_from_symlinks() -> u32 {
         ["/dev/lesavka_l_eye", "/dev/lesavka_r_eye"]
             .into_iter()
-            .filter(|path| Path::new(path).exists())
+            .filter(|path| {
+                std::fs::metadata(path)
+                    .ok()
+                    .is_some_and(|metadata| metadata.file_type().is_char_device())
+            })
             .count() as u32
     }
 

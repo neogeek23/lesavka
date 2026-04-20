@@ -197,7 +197,8 @@ pub fn build_launcher_view(
 
     let staging_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     staging_row.set_hexpand(true);
-    staging_row.set_vexpand(false);
+    staging_row.set_vexpand(true);
+    staging_row.set_homogeneous(true);
     workspace.append(&staging_row);
 
     let device_refresh_button = gtk::Button::with_label("Refresh Devices");
@@ -208,8 +209,9 @@ pub fn build_launcher_view(
     let (devices_panel, devices_body) =
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
     devices_panel.set_hexpand(true);
-    devices_panel.set_vexpand(false);
+    devices_panel.set_vexpand(true);
     devices_body.set_spacing(8);
+    devices_body.set_vexpand(true);
 
     let control_group = build_subgroup("Control Inputs");
     let control_stack = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -315,10 +317,11 @@ pub fn build_launcher_view(
     devices_body.append(&media_group);
     staging_row.append(&devices_panel);
 
-    let (preview_panel, preview_body) = build_panel("Webcam Test");
+    let (preview_panel, preview_body) = build_panel("Device Testing");
     preview_panel.set_hexpand(true);
-    preview_panel.set_vexpand(false);
-    preview_body.set_spacing(6);
+    preview_panel.set_vexpand(true);
+    preview_body.set_spacing(8);
+    preview_body.set_vexpand(true);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
     camera_preview.set_hexpand(true);
@@ -343,7 +346,11 @@ pub fn build_launcher_view(
     camera_preview_frame.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
     camera_preview_frame.set_child(Some(&camera_preview));
     camera_preview_shell.append(&camera_preview_frame);
-    preview_body.append(&camera_preview_shell);
+    let webcam_group = build_subgroup("Webcam Preview");
+    webcam_group.set_vexpand(true);
+    webcam_group.append(&camera_preview_shell);
+    webcam_group.append(&camera_status);
+    preview_body.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
     let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -359,6 +366,7 @@ pub fn build_launcher_view(
     playback_row.append(&audio_preview_heading);
     playback_body.append(&playback_row);
     playback_body.append(&audio_check_meter);
+    playback_body.append(&audio_check_detail);
     playback_group.append(&playback_body);
     preview_body.append(&playback_group);
     staging_row.append(&preview_panel);
@@ -1217,7 +1225,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     controls_grid.set_column_spacing(8);
     controls_grid.set_row_spacing(8);
     controls_grid.set_hexpand(true);
-    let feed_row = build_inline_combo_row("Feed", &feed_source_combo, 4);
+    let feed_row = build_inline_combo_row("Feed", &feed_source_combo, 7);
     let capture_row = build_inline_combo_row("Capture", &capture_resolution_combo, 7);
     let breakout_row = build_inline_combo_row("Display", &breakout_combo, 7);
     feed_row.set_hexpand(true);

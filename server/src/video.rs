@@ -422,7 +422,7 @@ pub async fn eye_ball_with_request(
     let server_encoder_label = if use_test_src {
         "x264enc(testsrc)".to_string()
     } else {
-        "source-pass-through".to_string()
+        "source-pass-through(auto-caps)".to_string()
     };
     let server_process_cpu_tenths = server_process_cpu_metric();
     if !use_test_src {
@@ -444,12 +444,11 @@ pub async fn eye_ball_with_request(
     } else {
         format!(
             "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
-             video/x-h264,width={},height={},framerate={}/1 ! \
+             video/x-h264 ! \
              queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              h264parse disable-passthrough=true config-interval=-1 ! \
              video/x-h264,stream-format=byte-stream,alignment=au ! \
              appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
-            request.width, request.height, request.fps,
         )
     };
 
