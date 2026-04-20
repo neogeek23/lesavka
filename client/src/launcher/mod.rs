@@ -52,8 +52,6 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         "LESAVKA_VIEW_MODE".to_string(),
         state.view_mode.as_env().to_string(),
     );
-    envs.insert("LESAVKA_AUDIO_DISABLE".to_string(), "1".to_string());
-    envs.insert("LESAVKA_MIC_DISABLE".to_string(), "1".to_string());
     envs.insert("LESAVKA_CLIPBOARD_DELAY_MS".to_string(), "18".to_string());
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
@@ -157,8 +155,8 @@ mod tests {
         let envs = runtime_env_vars(&state);
         assert_eq!(envs.get("LESAVKA_CAPTURE_REMOTE"), Some(&"0".to_string()));
         assert_eq!(envs.get("LESAVKA_VIEW_MODE"), Some(&"unified".to_string()));
-        assert_eq!(envs.get("LESAVKA_AUDIO_DISABLE"), Some(&"1".to_string()));
-        assert_eq!(envs.get("LESAVKA_MIC_DISABLE"), Some(&"1".to_string()));
+        assert!(!envs.contains_key("LESAVKA_AUDIO_DISABLE"));
+        assert!(!envs.contains_key("LESAVKA_MIC_DISABLE"));
         assert_eq!(
             envs.get("LESAVKA_CLIPBOARD_DELAY_MS"),
             Some(&"18".to_string())
