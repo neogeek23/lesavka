@@ -89,6 +89,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .usb_recover_button
         .set_sensitive(state.server_available);
+    widgets.device_refresh_button.set_sensitive(true);
     widgets.input_toggle_button.set_label("Change Routing");
     widgets
         .input_toggle_button
@@ -947,6 +948,22 @@ pub fn refresh_diagnostics_report(
     state: &LauncherState,
     child_running: bool,
 ) {
+    let mut snapshot = SnapshotReport::from_state(
+        state,
+        &widgets.diagnostics_log.borrow(),
+        quality_probe_command().to_string(),
+    );
+    if child_running && !snapshot.remote_active {
+        snapshot.recommendations.insert(
+            0,
+            "The relay child is still alive while launcher state says inactive; give it a moment or reconnect before trusting throughput feel.".to_string(),
+        );
+    }
+    let rendered = snapshot.to_pretty_text();
+    if *widgets.diagnostics_rendered_text.borrow() == rendered {
+        return;
+    }
+
     let diagnostics_adjustment = widgets.diagnostics_scroll.vadjustment();
     let previous_value = diagnostics_adjustment.value();
     let previous_max =
@@ -963,36 +980,28 @@ pub fn refresh_diagnostics_report(
         let was_at_bottom = previous_max <= 0.0 || previous_value >= (previous_max - 4.0);
         (adjustment.clone(), previous_value, was_at_bottom)
     });
-    let mut snapshot = SnapshotReport::from_state(
-        state,
-        &widgets.diagnostics_log.borrow(),
-        quality_probe_command().to_string(),
-    );
-    if child_running && !snapshot.remote_active {
-        snapshot.recommendations.insert(
-            0,
-            "The relay child is still alive while launcher state says inactive; give it a moment or reconnect before trusting throughput feel.".to_string(),
-        );
-    }
-    widgets
-        .diagnostics_buffer
-        .set_text(&snapshot.to_pretty_text());
-    glib::idle_add_local_once(move || {
-        let max = (diagnostics_adjustment.upper() - diagnostics_adjustment.page_size()).max(0.0);
-        let target = if was_at_bottom {
-            max
-        } else {
-            previous_value.min(max)
-        };
-        diagnostics_adjustment.set_value(target);
-        if let Some((adjustment, previous_value, was_at_bottom)) = popout_state {
+    let restore_adjustment =
+        |adjustment: &gtk::Adjustment, previous_value: f64, was_at_bottom: bool| {
             let max = (adjustment.upper() - adjustment.page_size()).max(0.0);
             let target = if was_at_bottom {
                 max
             } else {
                 previous_value.min(max)
             };
-            adjustment.set_value(target);
+            if (adjustment.value() - target).abs() > 1.0 {
+                adjustment.set_value(target);
+            }
+        };
+    *widgets.diagnostics_rendered_text.borrow_mut() = rendered.clone();
+    widgets.diagnostics_buffer.set_text(&rendered);
+    restore_adjustment(&diagnostics_adjustment, previous_value, was_at_bottom);
+    if let Some((adjustment, previous_value, was_at_bottom)) = popout_state.as_ref() {
+        restore_adjustment(adjustment, *previous_value, *was_at_bottom);
+    }
+    glib::idle_add_local_once(move || {
+        restore_adjustment(&diagnostics_adjustment, previous_value, was_at_bottom);
+        if let Some((adjustment, previous_value, was_at_bottom)) = popout_state {
+            restore_adjustment(&adjustment, previous_value, was_at_bottom);
         }
     });
 }
@@ -1002,7 +1011,15 @@ pub fn open_session_log_popout(
     handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
     buffer: &gtk::TextBuffer,
 ) {
-    open_text_buffer_popout(app, handle, None, buffer, "Lesavka Log", "Copy Log");
+    open_text_buffer_popout(
+        app,
+        handle,
+        None,
+        buffer,
+        "Lesavka Log",
+        "Copy Log",
+        gtk::WrapMode::WordChar,
+    );
 }
 
 pub fn open_diagnostics_popout(
@@ -1018,6 +1035,7 @@ pub fn open_diagnostics_popout(
         buffer,
         "Lesavka Diagnostics",
         "Copy Report",
+        gtk::WrapMode::None,
     );
 }
 
@@ -1028,6 +1046,7 @@ fn open_text_buffer_popout(
     buffer: &gtk::TextBuffer,
     title: &str,
     copy_button_label: &str,
+    wrap_mode: gtk::WrapMode,
 ) {
     if let Some(window) = handle.borrow().as_ref() {
         window.present();
@@ -1059,7 +1078,7 @@ fn open_text_buffer_popout(
     view.set_editable(false);
     view.set_cursor_visible(false);
     view.set_monospace(true);
-    view.set_wrap_mode(gtk::WrapMode::WordChar);
+    view.set_wrap_mode(wrap_mode);
     let scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)

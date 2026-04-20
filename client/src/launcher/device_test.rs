@@ -13,7 +13,7 @@ use std::time::Duration;
 
 const CAMERA_PREVIEW_WIDTH: i32 = 360;
 const CAMERA_PREVIEW_HEIGHT: i32 = 202;
-const CAMERA_PREVIEW_IDLE: &str = "Select a camera and click Start Preview.";
+const CAMERA_PREVIEW_IDLE: &str = "Select a webcam and click Start Preview.";
 const MIC_MONITOR_RATE: i32 = 16_000;
 const MIC_MONITOR_CHANNELS: i32 = 1;
 const MIC_MONITOR_SAMPLE_BYTES: usize = 2;
@@ -345,7 +345,7 @@ impl LocalCameraPreview {
 
         self.set_status(match self.selected_device.as_deref() {
             Some(camera) => format!(
-                "Selected {camera}. Start Preview to confirm framing here before you launch the relay."
+                "Selected {camera}. Start Preview to confirm webcam framing here before you launch the relay."
             ),
             None => CAMERA_PREVIEW_IDLE.to_string(),
         });

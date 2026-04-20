@@ -55,6 +55,7 @@ pub struct LauncherWidgets {
     pub diagnostics_buffer: gtk::TextBuffer,
     pub diagnostics_scroll: gtk::ScrolledWindow,
     pub diagnostics_popout_scroll: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
+    pub diagnostics_rendered_text: Rc<RefCell<String>>,
     pub session_log_buffer: gtk::TextBuffer,
     pub session_log_view: gtk::TextView,
     pub summary: SummaryWidgets,
@@ -70,6 +71,7 @@ pub struct LauncherWidgets {
     pub clipboard_button: gtk::Button,
     pub probe_button: gtk::Button,
     pub usb_recover_button: gtk::Button,
+    pub device_refresh_button: gtk::Button,
     pub swap_key_button: gtk::Button,
     pub camera_test_button: gtk::Button,
     pub microphone_test_button: gtk::Button,
@@ -201,6 +203,15 @@ pub fn build_launcher_view(
     devices_panel.set_hexpand(true);
     devices_panel.set_vexpand(false);
     devices_body.set_spacing(8);
+    let devices_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    devices_actions.set_halign(gtk::Align::End);
+    let device_refresh_button = gtk::Button::with_label("Refresh Devices");
+    stabilize_button(&device_refresh_button, 132);
+    device_refresh_button.set_tooltip_text(Some(
+        "Re-scan webcams, microphones, speakers, keyboards, and mice without restarting Lesavka.",
+    ));
+    devices_actions.append(&device_refresh_button);
+    devices_body.append(&devices_actions);
 
     let control_group = build_subgroup("Control Inputs");
     let control_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -307,7 +318,7 @@ pub fn build_launcher_view(
     devices_body.append(&media_group);
     staging_row.append(&devices_panel);
 
-    let (preview_panel, preview_body) = build_panel("Selected Camera Preview");
+    let (preview_panel, preview_body) = build_panel("Webcam Test");
     preview_panel.set_hexpand(true);
     preview_panel.set_vexpand(false);
     preview_body.set_spacing(6);
@@ -321,7 +332,7 @@ pub fn build_launcher_view(
     );
     camera_preview.set_keep_aspect_ratio(true);
     camera_preview.add_css_class("camera-preview-frame");
-    let camera_status = gtk::Label::new(Some("Select a camera and click Start Preview."));
+    let camera_status = gtk::Label::new(Some("Select a webcam and click Start Preview."));
     camera_status.add_css_class("dim-label");
     camera_status.set_wrap(true);
     camera_status.set_xalign(0.0);
@@ -464,7 +475,7 @@ pub fn build_launcher_view(
     diagnostics_view.set_editable(false);
     diagnostics_view.set_cursor_visible(false);
     diagnostics_view.set_monospace(true);
-    diagnostics_view.set_wrap_mode(gtk::WrapMode::WordChar);
+    diagnostics_view.set_wrap_mode(gtk::WrapMode::None);
     let diagnostics_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(false)
@@ -629,6 +640,7 @@ pub fn build_launcher_view(
         diagnostics_buffer: diagnostics_buffer.clone(),
         diagnostics_scroll: diagnostics_scroll.clone(),
         diagnostics_popout_scroll: diagnostics_popout_scroll.clone(),
+        diagnostics_rendered_text: Rc::new(RefCell::new(String::new())),
         session_log_buffer: session_log_buffer.clone(),
         session_log_view: session_log_view.clone(),
         summary: SummaryWidgets {
@@ -652,6 +664,7 @@ pub fn build_launcher_view(
         clipboard_button: clipboard_button.clone(),
         probe_button: probe_button.clone(),
         usb_recover_button: usb_recover_button.clone(),
+        device_refresh_button: device_refresh_button.clone(),
         swap_key_button: swap_key_button.clone(),
         camera_test_button: camera_test_button.clone(),
         microphone_test_button: microphone_test_button.clone(),
@@ -974,6 +987,33 @@ pub fn sync_breakout_size_combo(
         combo.append(Some(option.preset.as_id()), &label);
     }
     combo.set_active_id(Some(selected.as_id()));
+}
+
+pub fn sync_stage_device_combo(
+    combo: &gtk::ComboBoxText,
+    values: &[String],
+    selected: Option<&str>,
+) {
+    combo.remove_all();
+    combo.append(Some("auto"), "auto");
+    for value in values {
+        append_stage_choice(combo, value);
+    }
+    super::ui_runtime::set_combo_active_text(combo, selected);
+}
+
+pub fn sync_input_device_combo(
+    combo: &gtk::ComboBoxText,
+    values: &[String],
+    selected: Option<&str>,
+    all_label: &str,
+) {
+    combo.remove_all();
+    combo.append(Some("all"), all_label);
+    for value in values {
+        append_input_choice(combo, value);
+    }
+    super::ui_runtime::set_combo_active_text(combo, selected);
 }
 
 fn attach_device_row(

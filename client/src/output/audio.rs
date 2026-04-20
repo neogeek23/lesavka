@@ -26,15 +26,21 @@ impl AudioOut {
         let mut pipe = format!(
             "appsrc name=src is-live=true format=time do-timestamp=true \
             block=false ! \
-            queue leaky=downstream ! \
-            aacparse ! avdec_aac ! audioresample ! audioconvert ! {}",
+            queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
+            aacparse ! avdec_aac ! \
+            audioconvert ! audioresample ! \
+            audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+            queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {}",
             sink,
         );
         if tee_dump {
             pipe = format!(
                 "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
                 tee name=t ! \
-                queue leaky=downstream ! aacparse ! avdec_aac ! audioresample ! audioconvert ! {} \
+                queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
+                aacparse ! avdec_aac ! audioconvert ! audioresample ! \
+                audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+                queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {} \
                 t. ! queue ! filesink location=/tmp/lesavka-audio.aac",
                 sink,
             );
@@ -177,7 +183,14 @@ fn normalize_sink_override(raw: &str) -> String {
 
 fn pulsesink_device_element(device: &str) -> String {
     let escaped = device.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("pulsesink device=\"{escaped}\"")
+    let (buffer_time, latency_time) = if device.starts_with("bluez_output.") {
+        (750_000, 250_000)
+    } else {
+        (350_000, 100_000)
+    };
+    format!(
+        "pulsesink device=\"{escaped}\" buffer-time={buffer_time} latency-time={latency_time} sync=true"
+    )
 }
 
 fn list_pw_sinks() -> Vec<(String, String)> {

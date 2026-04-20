@@ -56,7 +56,7 @@ mod audio_include_contract {
                 let sink = pick_sink_element().expect("device sink");
                 assert_eq!(
                     sink,
-                    "pulsesink device=\"alsa_output.pci-0000_00_1f.3.analog-stereo\""
+                    "pulsesink device=\"alsa_output.pci-0000_00_1f.3.analog-stereo\" buffer-time=350000 latency-time=100000 sync=true"
                 );
             },
         );
@@ -86,10 +86,26 @@ exit 0
                 let sink = pick_sink_element().expect("pick sink");
                 assert_eq!(
                     sink,
-                    "pulsesink device=\"alsa_output.usb-DAC_1234-00.analog-stereo\""
+                    "pulsesink device=\"alsa_output.usb-DAC_1234-00.analog-stereo\" buffer-time=350000 latency-time=100000 sync=true"
                 );
             });
         });
+    }
+
+    #[test]
+    #[serial]
+    fn bluetooth_sink_override_uses_more_headroom() {
+        with_var(
+            "LESAVKA_AUDIO_SINK",
+            Some("bluez_output.80_C3_BA_76_26_AB.1"),
+            || {
+                let sink = pick_sink_element().expect("bluetooth sink");
+                assert_eq!(
+                    sink,
+                    "pulsesink device=\"bluez_output.80_C3_BA_76_26_AB.1\" buffer-time=750000 latency-time=250000 sync=true"
+                );
+            },
+        );
     }
 
     #[test]

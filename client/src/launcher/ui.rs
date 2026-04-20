@@ -13,7 +13,7 @@ use {
         BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,
         FeedSourcePreset, InputRouting, LauncherState,
     },
-    super::ui_components::build_launcher_view,
+    super::ui_components::{build_launcher_view, sync_input_device_combo, sync_stage_device_combo},
     super::ui_runtime::{
         RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
         capture_swap_key, copy_session_log, dock_all_displays_to_preview, dock_display_to_preview,
@@ -123,6 +123,21 @@ impl NetworkTelemetry {
             }
         }
     }
+}
+
+#[cfg(not(coverage))]
+fn retained_stage_selection(current: Option<&str>, values: &[String]) -> Option<String> {
+    current
+        .filter(|selected| values.iter().any(|value| value == *selected))
+        .map(str::to_string)
+        .or_else(|| values.first().cloned())
+}
+
+#[cfg(not(coverage))]
+fn retained_input_selection(current: Option<&str>, values: &[String]) -> Option<String> {
+    current
+        .filter(|selected| values.iter().any(|value| value == *selected))
+        .map(str::to_string)
 }
 
 #[cfg(not(coverage))]
@@ -1037,6 +1052,104 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let widgets_handle = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
+                let camera_combo = camera_combo.clone();
+                let microphone_combo = microphone_combo.clone();
+                let speaker_combo = speaker_combo.clone();
+                let keyboard_combo = keyboard_combo.clone();
+                let mouse_combo = mouse_combo.clone();
+                widgets.device_refresh_button.connect_clicked(move |_| {
+                    let catalog = DeviceCatalog::discover();
+                    let (
+                        selected_camera,
+                        selected_microphone,
+                        selected_speaker,
+                        selected_keyboard,
+                        selected_mouse,
+                    ) = {
+                        let state = state.borrow();
+                        (
+                            retained_stage_selection(
+                                state.devices.camera.as_deref(),
+                                &catalog.cameras,
+                            ),
+                            retained_stage_selection(
+                                state.devices.microphone.as_deref(),
+                                &catalog.microphones,
+                            ),
+                            retained_stage_selection(
+                                state.devices.speaker.as_deref(),
+                                &catalog.speakers,
+                            ),
+                            retained_input_selection(
+                                state.devices.keyboard.as_deref(),
+                                &catalog.keyboards,
+                            ),
+                            retained_input_selection(state.devices.mouse.as_deref(), &catalog.mice),
+                        )
+                    };
+                    {
+                        let mut state = state.borrow_mut();
+                        state.select_camera(selected_camera);
+                        state.select_microphone(selected_microphone);
+                        state.select_speaker(selected_speaker);
+                        state.select_keyboard(selected_keyboard);
+                        state.select_mouse(selected_mouse);
+                    }
+                    let state_snapshot = state.borrow().clone();
+                    sync_stage_device_combo(
+                        &camera_combo,
+                        &catalog.cameras,
+                        state_snapshot.devices.camera.as_deref(),
+                    );
+                    sync_stage_device_combo(
+                        &microphone_combo,
+                        &catalog.microphones,
+                        state_snapshot.devices.microphone.as_deref(),
+                    );
+                    sync_stage_device_combo(
+                        &speaker_combo,
+                        &catalog.speakers,
+                        state_snapshot.devices.speaker.as_deref(),
+                    );
+                    sync_input_device_combo(
+                        &keyboard_combo,
+                        &catalog.keyboards,
+                        state_snapshot.devices.keyboard.as_deref(),
+                        "all keyboards",
+                    );
+                    sync_input_device_combo(
+                        &mouse_combo,
+                        &catalog.mice,
+                        state_snapshot.devices.mouse.as_deref(),
+                        "all mice",
+                    );
+                    if let Err(err) = tests
+                        .borrow_mut()
+                        .set_camera_selection(state_snapshot.devices.camera.as_deref())
+                    {
+                        widgets_handle
+                            .status_label
+                            .set_text(&format!("Device refresh succeeded, but the webcam test could not switch cleanly: {err}"));
+                    } else {
+                        widgets_handle.status_label.set_text(
+                            "Device staging refreshed. Newly attached devices are ready for local tests; reconnect the relay if you want the live session to use a new webcam, mic, or speaker.",
+                        );
+                    }
+                    refresh_launcher_ui(
+                        &widgets_handle,
+                        &state.borrow(),
+                        child_proc.borrow().is_some(),
+                    );
+                    refresh_test_buttons(&widgets_handle, &mut tests.borrow_mut());
                 });
             }
 
