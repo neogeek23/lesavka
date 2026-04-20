@@ -212,9 +212,8 @@ pub fn build_launcher_view(
     devices_body.set_spacing(8);
 
     let control_group = build_subgroup("Control Inputs");
-    let control_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    control_row.set_homogeneous(true);
-    control_group.append(&control_row);
+    let control_stack = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    control_group.append(&control_stack);
 
     let camera_combo = gtk::ComboBoxText::new();
     camera_combo.append(Some("auto"), "auto");
@@ -249,8 +248,8 @@ pub fn build_launcher_view(
     keyboard_combo.set_tooltip_text(Some(
         "Leave this on all keyboards to relay every keyboard, or pick one specific device.",
     ));
-    let keyboard_block = build_selector_block("Keyboard", &keyboard_combo);
-    control_row.append(&keyboard_block);
+    let keyboard_row = build_inline_selector_row("Keyboard", &keyboard_combo);
+    control_stack.append(&keyboard_row);
 
     let mouse_combo = gtk::ComboBoxText::new();
     mouse_combo.append(Some("all"), "all mice");
@@ -261,8 +260,8 @@ pub fn build_launcher_view(
     mouse_combo.set_tooltip_text(Some(
         "Leave this on all mice to relay every pointer, or pick one specific device.",
     ));
-    let mouse_block = build_selector_block("Mouse", &mouse_combo);
-    control_row.append(&mouse_block);
+    let mouse_row = build_inline_selector_row("Mouse", &mouse_combo);
+    control_stack.append(&mouse_row);
     devices_body.append(&control_group);
 
     let media_group = build_subgroup("Media Controls");
@@ -1050,15 +1049,33 @@ fn attach_device_row(
     grid.attach(test_button, 2, row, 1, 1);
 }
 
-fn build_selector_block(label: &str, combo: &gtk::ComboBoxText) -> gtk::Box {
-    let block = gtk::Box::new(gtk::Orientation::Vertical, 6);
+fn build_inline_selector_row(label: &str, combo: &gtk::ComboBoxText) -> gtk::Box {
+    let block = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let label_widget = gtk::Label::new(Some(label));
     label_widget.set_halign(gtk::Align::Start);
+    label_widget.set_width_chars(9);
+    label_widget.set_xalign(0.0);
     combo.set_hexpand(true);
     combo.set_size_request(0, -1);
     block.append(&label_widget);
     block.append(combo);
     block
+}
+
+fn build_inline_combo_row(
+    label: &str,
+    combo: &impl IsA<gtk::Widget>,
+    min_label_chars: i32,
+) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let label_widget = gtk::Label::new(Some(label));
+    label_widget.add_css_class("dim-label");
+    label_widget.set_width_chars(min_label_chars);
+    label_widget.set_xalign(0.0);
+    label_widget.set_halign(gtk::Align::Start);
+    row.append(&label_widget);
+    row.append(combo);
+    row
 }
 
 fn append_input_choice(combo: &gtk::ComboBoxText, value: &str) {
@@ -1178,7 +1195,8 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     feed_source_combo.set_tooltip_text(Some(
         "Choose which physical eye feed appears in this pane. Off disables the pane; the opposite-eye option mirrors the other physical feed while preserving a separate stream load for realistic validation.",
     ));
-    feed_source_combo.set_size_request(118, -1);
+    feed_source_combo.set_hexpand(true);
+    feed_source_combo.set_size_request(0, -1);
     let capture_resolution_combo = gtk::ComboBoxText::new();
     capture_resolution_combo.set_tooltip_text(Some(
         "Choose the eye-stream source mode for this feed. Source keeps the HDMI device's own H.264 stream; cheaper source-device modes will appear here once the hardware proves it supports them.",
@@ -1199,9 +1217,15 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     controls_grid.set_column_spacing(8);
     controls_grid.set_row_spacing(8);
     controls_grid.set_hexpand(true);
-    controls_grid.attach(&feed_source_combo, 0, 0, 1, 1);
-    controls_grid.attach(&capture_resolution_combo, 1, 0, 1, 1);
-    controls_grid.attach(&breakout_combo, 0, 1, 1, 1);
+    let feed_row = build_inline_combo_row("Feed", &feed_source_combo, 4);
+    let capture_row = build_inline_combo_row("Capture", &capture_resolution_combo, 7);
+    let breakout_row = build_inline_combo_row("Display", &breakout_combo, 7);
+    feed_row.set_hexpand(true);
+    capture_row.set_hexpand(true);
+    breakout_row.set_hexpand(true);
+    controls_grid.attach(&feed_row, 0, 0, 1, 1);
+    controls_grid.attach(&capture_row, 1, 0, 1, 1);
+    controls_grid.attach(&breakout_row, 0, 1, 1, 1);
     controls_grid.attach(&action_button, 1, 1, 1, 1);
     footer_shell.append(&controls_grid);
     root.append(&footer_shell);

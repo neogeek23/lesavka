@@ -62,6 +62,15 @@ enum ClipboardMessage {
 const NETWORK_TELEMETRY_WINDOW: Duration = Duration::from_secs(8);
 
 #[cfg(not(coverage))]
+fn usb_audio_kernel_support_missing() -> bool {
+    Command::new("modinfo")
+        .arg("snd_usb_audio")
+        .status()
+        .map(|status| !status.success())
+        .unwrap_or(true)
+}
+
+#[cfg(not(coverage))]
 #[derive(Default)]
 struct NetworkTelemetry {
     rtt_samples: VecDeque<(Instant, f32)>,
@@ -1140,9 +1149,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             .status_label
                             .set_text(&format!("Device refresh succeeded, but the webcam test could not switch cleanly: {err}"));
                     } else {
-                        widgets_handle.status_label.set_text(
-                            "Device staging refreshed. Newly attached devices are ready for local tests; reconnect the relay if you want the live session to use a new webcam, mic, or speaker.",
-                        );
+                        let message = if usb_audio_kernel_support_missing() {
+                            "Device staging refreshed. USB audio devices may still stay invisible until the host boots a kernel with snd_usb_audio available; reconnect the relay if you want the live session to use a new webcam, mic, or speaker."
+                        } else {
+                            "Device staging refreshed. Newly attached devices are ready for local tests; reconnect the relay if you want the live session to use a new webcam, mic, or speaker."
+                        };
+                        widgets_handle.status_label.set_text(message);
                     }
                     refresh_launcher_ui(
                         &widgets_handle,

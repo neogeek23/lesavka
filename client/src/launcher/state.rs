@@ -650,12 +650,6 @@ impl LauncherState {
         if self.devices.camera.is_none() {
             self.devices.camera = catalog.cameras.first().cloned();
         }
-        if self.devices.microphone.is_none() {
-            self.devices.microphone = catalog.microphones.first().cloned();
-        }
-        if self.devices.speaker.is_none() {
-            self.devices.speaker = catalog.speakers.first().cloned();
-        }
     }
 
     pub fn set_swap_key(&mut self, swap_key: impl Into<String>) {
@@ -1078,8 +1072,8 @@ mod tests {
         state.apply_catalog_defaults(&catalog);
 
         assert_eq!(state.devices.camera.as_deref(), Some("/dev/video-special"));
-        assert_eq!(state.devices.microphone.as_deref(), Some("alsa_input.usb"));
-        assert_eq!(state.devices.speaker.as_deref(), Some("alsa_output.usb"));
+        assert!(state.devices.microphone.is_none());
+        assert!(state.devices.speaker.is_none());
     }
 
     #[test]

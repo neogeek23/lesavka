@@ -36,6 +36,28 @@ require_linkable() {
   fi
 }
 
+require_gst_element() {
+  local element=$1
+  if gst-inspect-1.0 "$element" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "❌ required GStreamer element '$element' is unavailable after install." >&2
+  exit 1
+}
+
+require_kernel_module() {
+  local module=$1
+  local why=$2
+  if modinfo "$module" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "❌ required kernel module '$module' is unavailable for the running kernel $(uname -r)." >&2
+  echo "   Lesavka needs it for $why." >&2
+  echo "   This usually means the machine booted an older kernel than the modules that are currently installed." >&2
+  echo "   Reboot into the freshly installed kernel, then rerun the installer." >&2
+  exit 1
+}
+
 run_as_user() {
   sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
 }
@@ -48,11 +70,9 @@ fi
 REPO_URL=${REPO_URL:-$DEFAULT_REPO_URL}
 
 log "1. Installing base packages"
-# Intentionally leave the host audio stack alone. Workstations often carry
-# tightly versioned PipeWire packages, and Lesavka should not force an audio
-# stack upgrade just to install the client.
 sudo pacman -Sq --needed --noconfirm \
   git rustup protobuf abseil-cpp gcc clang llvm-libs compiler-rt evtest base-devel libpulse \
+  pipewire pipewire-pulse wireplumber alsa-utils gst-plugin-pipewire \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils
 
@@ -85,6 +105,9 @@ sudo usermod -aG input "$ORIG_USER"
 
 log "1d. Verifying runtime tools"
 require_command pactl "libpulse"
+require_command gst-inspect-1.0 "gstreamer"
+require_command arecord "alsa-utils"
+require_command speaker-test "alsa-utils"
 require_command wmctrl "wmctrl"
 require_command qdbus6 "qt6-tools"
 require_command protoc "protobuf"
@@ -98,6 +121,15 @@ require_linkable "$(command -v protoc)" "protoc"
 if [[ -e /usr/lib/libclang.so ]]; then
   require_linkable /usr/lib/libclang.so "libclang"
 fi
+if [[ ! -d /lib/modules/$(uname -r) ]]; then
+  echo "❌ no kernel module tree exists for the running kernel $(uname -r)." >&2
+  echo "   Reboot into the freshly installed kernel, then rerun the installer." >&2
+  exit 1
+fi
+require_kernel_module snd_usb_audio "USB microphones and USB headsets"
+require_gst_element pulsesrc
+require_gst_element pulsesink
+require_gst_element pipewiresrc
 protoc --version >/dev/null
 if ! run_as_user pactl info >/dev/null 2>&1; then
   echo "⚠️  pactl is installed, but no PulseAudio/PipeWire Pulse server is reachable right now."

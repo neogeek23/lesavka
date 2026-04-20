@@ -222,6 +222,17 @@ mod tests {
     }
 
     #[test]
+    fn runtime_env_vars_leave_auto_audio_devices_unset() {
+        let mut state = LauncherState::new();
+        state.select_microphone(Some("auto".to_string()));
+        state.select_speaker(Some("auto".to_string()));
+
+        let envs = runtime_env_vars(&state);
+        assert!(!envs.contains_key("LESAVKA_MIC_SOURCE"));
+        assert!(!envs.contains_key("LESAVKA_AUDIO_SINK"));
+    }
+
+    #[test]
     fn maybe_run_launcher_returns_false_with_explicit_opt_out() {
         let args = vec!["--no-launcher".to_string()];
         assert!(!maybe_run_launcher(&args).expect("launcher check"));
