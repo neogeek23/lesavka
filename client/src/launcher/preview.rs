@@ -1763,6 +1763,7 @@ mod tests {
                 detail: "active/running".to_string(),
                 active_leases: 1,
                 mode: "auto".to_string(),
+                detected_devices: 2,
             }))
         }
 

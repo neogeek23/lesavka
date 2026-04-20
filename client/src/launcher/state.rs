@@ -272,6 +272,7 @@ pub struct CapturePowerStatus {
     pub detail: String,
     pub active_leases: u32,
     pub mode: String,
+    pub detected_devices: u32,
 }
 
 impl Default for CapturePowerStatus {
@@ -283,6 +284,7 @@ impl Default for CapturePowerStatus {
             detail: "unknown".to_string(),
             active_leases: 0,
             mode: "auto".to_string(),
+            detected_devices: 0,
         }
     }
 }
@@ -1131,6 +1133,7 @@ mod tests {
             detail: "active/running".to_string(),
             active_leases: 2,
             mode: "forced-on".to_string(),
+            detected_devices: 2,
         });
 
         assert!(state.capture_power.available);

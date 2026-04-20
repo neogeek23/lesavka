@@ -156,10 +156,6 @@ pub fn build_launcher_view(
         build_status_chip_with_light("Inputs", "Local");
     let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Unknown");
     let (shortcut_chip, shortcut_value) = build_status_chip("Swap Key", "Pause");
-    stabilize_chip(&relay_chip, 102);
-    stabilize_chip(&routing_chip, 84);
-    stabilize_chip(&gpio_chip, 84);
-    stabilize_chip(&shortcut_chip, 88);
     chips.append(&relay_chip);
     chips.append(&routing_chip);
     chips.append(&gpio_chip);
@@ -721,7 +717,7 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(91, 179, 162, 0.12);
             border: 1px solid rgba(91, 179, 162, 0.25);
             border-radius: 999px;
-            padding: 7px 10px;
+            padding: 6px 9px;
         }
         box.status-light {
             min-width: 10px;
@@ -735,11 +731,18 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         box.status-light-idle {
             background: rgba(214, 81, 81, 0.92);
         }
+        box.status-light-warning {
+            background: rgba(242, 143, 54, 0.95);
+        }
+        box.status-light-caution {
+            background: rgba(227, 201, 73, 0.95);
+        }
         label.status-chip-label {
             font-size: 0.78rem;
             opacity: 0.72;
         }
         label.status-chip-value {
+            font-size: 0.93rem;
             font-weight: 700;
         }
         box.display-card {
@@ -837,6 +840,7 @@ fn build_subgroup(title: &str) -> gtk::Box {
 fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
     let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
     chip.add_css_class("status-chip");
+    chip.set_hexpand(false);
 
     let label_widget = gtk::Label::new(Some(label));
     label_widget.add_css_class("status-chip-label");
@@ -852,6 +856,7 @@ fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
 fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box, gtk::Label) {
     let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
     chip.add_css_class("status-chip");
+    chip.set_hexpand(false);
 
     let meta = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     meta.add_css_class("status-chip-meta");
@@ -869,10 +874,6 @@ fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box
     chip.append(&meta);
     chip.append(&value_widget);
     (chip, light, value_widget)
-}
-
-fn stabilize_chip(chip: &gtk::Box, width: i32) {
-    chip.set_size_request(width, -1);
 }
 
 pub fn sync_feed_source_combo(

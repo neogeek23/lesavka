@@ -44,6 +44,7 @@ message CapturePowerState {
   string detail = 4;
   uint32 active_leases = 5;
   string mode = 6;
+  uint32 detected_devices = 7;
 }
 enum CapturePowerCommand {
   CAPTURE_POWER_COMMAND_UNSPECIFIED = 0;

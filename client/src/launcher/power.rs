@@ -65,5 +65,6 @@ fn map_state(reply: lesavka_common::lesavka::CapturePowerState) -> CapturePowerS
         detail: reply.detail,
         active_leases: reply.active_leases,
         mode: reply.mode,
+        detected_devices: reply.detected_devices,
     }
 }

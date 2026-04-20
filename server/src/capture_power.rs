@@ -186,6 +186,7 @@ impl CapturePowerManager {
                 Some(false) => "forced-off".to_string(),
                 None => "auto".to_string(),
             },
+            detected_devices: 0,
         })
     }
 
@@ -442,6 +443,7 @@ impl CapturePowerManager {
             } else {
                 "forced-off".to_string()
             },
+            detected_devices: 0,
         })
     }
 
@@ -453,6 +455,7 @@ impl CapturePowerManager {
             detail: "inactive/dead".to_string(),
             active_leases: 0,
             mode: "auto".to_string(),
+            detected_devices: 0,
         })
     }
 
@@ -464,6 +467,7 @@ impl CapturePowerManager {
             detail: "inactive/dead".to_string(),
             active_leases: 0,
             mode: "auto".to_string(),
+            detected_devices: 0,
         })
     }
 }

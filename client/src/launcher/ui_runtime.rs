@@ -29,7 +29,10 @@ pub type RelayChild = Child;
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
-    set_status_light(&widgets.summary.relay_light, state.server_available);
+    set_status_light(
+        &widgets.summary.relay_light,
+        StatusLightState::from_active(state.server_available),
+    );
     widgets.summary.relay_value.set_text(
         state
             .server_version
@@ -48,7 +51,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     );
     set_status_light(
         &widgets.summary.routing_light,
-        matches!(state.routing, InputRouting::Remote),
+        StatusLightState::from_active(matches!(state.routing, InputRouting::Remote)),
     );
     widgets
         .summary
@@ -56,7 +59,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .set_text(&capitalize(routing_name(state.routing)));
     set_status_light(
         &widgets.summary.gpio_light,
-        state.capture_power.available && state.capture_power.enabled,
+        gpio_light_state(&state.capture_power),
     );
     widgets
         .summary
@@ -455,10 +458,13 @@ pub fn gpio_power_label(power: &CapturePowerStatus) -> String {
     if !power.available {
         return "Unavailable".to_string();
     }
-    if power.enabled {
-        "Power On".to_string()
-    } else {
-        "Power Off".to_string()
+    if !power.enabled {
+        return "Power Off".to_string();
+    }
+    match power.detected_devices {
+        0 => "No Eyes".to_string(),
+        1 => "1 Eye".to_string(),
+        count => format!("{count} Eyes"),
     }
 }
 
@@ -466,19 +472,66 @@ pub fn capture_power_detail(power: &CapturePowerStatus) -> String {
     if !power.available {
         return format!("{} is unavailable: {}", power.unit, power.detail);
     }
+    let detected = if power.enabled {
+        format!(" • {}", gpio_detection_detail(power.detected_devices))
+    } else {
+        String::new()
+    };
     match power.mode.as_str() {
         "forced-on" => format!(
-            "{} • awake • {} • leases {}",
-            power.unit, power.detail, power.active_leases
+            "{} • awake • {}{} • leases {}",
+            power.unit, power.detail, detected, power.active_leases
         ),
         "forced-off" => format!(
-            "{} • dark • {} • leases {}",
-            power.unit, power.detail, power.active_leases
+            "{} • dark • {}{} • leases {}",
+            power.unit, power.detail, detected, power.active_leases
         ),
         _ => format!(
-            "{} • auto • {} • leases {}",
-            power.unit, power.detail, power.active_leases
+            "{} • auto • {}{} • leases {}",
+            power.unit, power.detail, detected, power.active_leases
         ),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StatusLightState {
+    Idle,
+    Live,
+    Warning,
+    Caution,
+}
+
+impl StatusLightState {
+    fn from_active(active: bool) -> Self {
+        if active { Self::Live } else { Self::Idle }
+    }
+
+    fn css_class(self) -> &'static str {
+        match self {
+            Self::Idle => "status-light-idle",
+            Self::Live => "status-light-live",
+            Self::Warning => "status-light-warning",
+            Self::Caution => "status-light-caution",
+        }
+    }
+}
+
+fn gpio_light_state(power: &CapturePowerStatus) -> StatusLightState {
+    if !power.available || !power.enabled {
+        return StatusLightState::Idle;
+    }
+    match power.detected_devices {
+        0 => StatusLightState::Warning,
+        1 => StatusLightState::Caution,
+        _ => StatusLightState::Live,
+    }
+}
+
+fn gpio_detection_detail(detected_devices: u32) -> String {
+    match detected_devices {
+        0 => "no eyes detected".to_string(),
+        1 => "1 eye detected".to_string(),
+        count => format!("{count} eyes detected"),
     }
 }
 
@@ -1070,14 +1123,12 @@ pub fn next_input_routing(routing: InputRouting) -> InputRouting {
     }
 }
 
-fn set_status_light(light: &gtk::Box, active: bool) {
+fn set_status_light(light: &gtk::Box, state: StatusLightState) {
     light.remove_css_class("status-light-live");
     light.remove_css_class("status-light-idle");
-    light.add_css_class(if active {
-        "status-light-live"
-    } else {
-        "status-light-idle"
-    });
+    light.remove_css_class("status-light-warning");
+    light.remove_css_class("status-light-caution");
+    light.add_css_class(state.css_class());
 }
 
 fn classify_log_tags(message: &str) -> Vec<&'static str> {
@@ -1161,6 +1212,35 @@ mod tests {
         let running = local_test_detail(true, true, false, false);
         assert!(running.contains("camera preview"));
         assert!(running.contains("mic monitor"));
+    }
+
+    #[test]
+    fn gpio_power_label_tracks_detected_devices() {
+        let mut power = CapturePowerStatus::default();
+        assert_eq!(gpio_power_label(&power), "Unavailable");
+
+        power.available = true;
+        assert_eq!(gpio_power_label(&power), "Power Off");
+
+        power.enabled = true;
+        assert_eq!(gpio_power_label(&power), "No Eyes");
+
+        power.detected_devices = 1;
+        assert_eq!(gpio_power_label(&power), "1 Eye");
+
+        power.detected_devices = 2;
+        assert_eq!(gpio_power_label(&power), "2 Eyes");
+    }
+
+    #[test]
+    fn capture_power_detail_mentions_detected_eyes_when_powered() {
+        let mut power = CapturePowerStatus::default();
+        power.available = true;
+        power.enabled = true;
+        power.detail = "active/running".to_string();
+        power.detected_devices = 1;
+
+        assert!(capture_power_detail(&power).contains("1 eye detected"));
     }
 
     #[test]

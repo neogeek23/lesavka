@@ -198,6 +198,7 @@ fn unavailable_capture_power(detail: String) -> CapturePowerStatus {
         detail,
         active_leases: 0,
         mode: "auto".to_string(),
+        detected_devices: 0,
     }
 }
 
@@ -2076,6 +2077,7 @@ mod tests {
             detail: "inactive/dead".to_string(),
             active_leases: 1,
             mode: "forced-off".to_string(),
+            detected_devices: 0,
         });
 
         assert!(!session_preview_active(&state, true));

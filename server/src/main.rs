@@ -4,6 +4,7 @@
 #[forbid(unsafe_code)]
 use futures_util::{Stream, StreamExt};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast};
@@ -109,6 +110,18 @@ impl Handler {
         *self.kb.lock().await = kb_new;
         *self.ms.lock().await = ms_new;
         Ok(())
+    }
+
+    fn detected_capture_devices() -> u32 {
+        ["/dev/lesavka_l_eye", "/dev/lesavka_r_eye"]
+            .into_iter()
+            .filter(|path| Path::new(path).exists())
+            .count() as u32
+    }
+
+    fn with_detected_capture_devices(mut state: CapturePowerState) -> CapturePowerState {
+        state.detected_devices = Self::detected_capture_devices();
+        state
     }
 
     async fn capture_video_reply(
@@ -285,6 +298,7 @@ impl Handler {
         self.capture_power
             .snapshot()
             .await
+            .map(Self::with_detected_capture_devices)
             .map(Response::new)
             .map_err(|e| Status::internal(format!("{e:#}")))
     }
@@ -303,6 +317,7 @@ impl Handler {
             CapturePowerCommand::Unspecified => self.capture_power.set_manual(req.enabled).await,
         };
         result
+            .map(Self::with_detected_capture_devices)
             .map(Response::new)
             .map_err(|e| Status::internal(format!("{e:#}")))
     }
