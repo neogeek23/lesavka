@@ -154,7 +154,9 @@ fn parse_args() -> Result<(String, UvcConfig)> {
         .or_else(|| {
             args.iter()
                 .rev()
-                .find(|arg| arg.as_str() != "--device" && arg.as_str() != "-d")
+                .find(|arg| {
+                    arg.as_str() != "--device" && arg.as_str() != "-d" && arg.starts_with('/')
+                })
                 .cloned()
         });
 

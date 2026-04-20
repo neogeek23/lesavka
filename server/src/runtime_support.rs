@@ -4,6 +4,7 @@ use anyhow::Context as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
+use std::{collections::BTreeSet, fs};
 use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
@@ -226,34 +227,170 @@ pub async fn open_voice_with_retry(uac_dev: &str) -> anyhow::Result<audio::Voice
 
 #[cfg(not(coverage))]
 pub async fn open_voice_with_retry(uac_dev: &str) -> anyhow::Result<audio::Voice> {
-    let attempts = std::env::var("LESAVKA_MIC_INIT_ATTEMPTS")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(5)
-        .max(1);
-    let delay_ms = std::env::var("LESAVKA_MIC_INIT_DELAY_MS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(250);
+    let candidates = preferred_uac_device_candidates(uac_dev);
+    let (attempts, delay_ms) = audio_init_retry_policy();
     let mut last_error: Option<anyhow::Error> = None;
 
     for attempt in 1..=attempts {
-        match audio::Voice::new(uac_dev).await {
-            Ok(voice) => {
-                if attempt > 1 {
-                    info!(%uac_dev, attempt, "🎤 microphone sink recovered");
+        for candidate in &candidates {
+            match audio::Voice::new(candidate).await {
+                Ok(voice) => {
+                    if attempt > 1 || candidate != uac_dev {
+                        info!(
+                            requested = %uac_dev,
+                            resolved = %candidate,
+                            attempt,
+                            "🎤 microphone sink recovered"
+                        );
+                    }
+                    return Ok(voice);
                 }
-                return Ok(voice);
-            }
-            Err(error) => {
-                warn!(%uac_dev, attempt, "⚠️  microphone sink init failed: {error:#}");
-                last_error = Some(error);
-                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                Err(error) => {
+                    warn!(
+                        requested = %uac_dev,
+                        candidate = %candidate,
+                        attempt,
+                        "⚠️  microphone sink init failed: {error:#}"
+                    );
+                    last_error = Some(error);
+                }
             }
         }
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
     }
 
     Err(last_error.unwrap_or_else(|| anyhow::anyhow!("microphone sink init failed")))
+}
+
+/// Open the UAC capture source with retry logic.
+///
+/// Inputs: the preferred ALSA device string plus the logical stream id.
+/// Outputs: a ready-to-stream AAC capture pipeline.
+/// Why: the USB gadget card name is not always stable, so the server should
+/// retry both the preferred name and any discovered aliases before failing.
+#[cfg(coverage)]
+pub async fn open_ear_with_retry(alsa_dev: &str, id: u32) -> anyhow::Result<audio::AudioStream> {
+    audio::ear(alsa_dev, id).await
+}
+
+#[cfg(not(coverage))]
+pub async fn open_ear_with_retry(alsa_dev: &str, id: u32) -> anyhow::Result<audio::AudioStream> {
+    let candidates = preferred_uac_device_candidates(alsa_dev);
+    let (attempts, delay_ms) = audio_init_retry_policy();
+    let mut last_error: Option<anyhow::Error> = None;
+
+    for attempt in 1..=attempts {
+        for candidate in &candidates {
+            match audio::ear(candidate, id).await {
+                Ok(stream) => {
+                    if attempt > 1 || candidate != alsa_dev {
+                        info!(
+                            requested = %alsa_dev,
+                            resolved = %candidate,
+                            attempt,
+                            "🔊 audio source recovered"
+                        );
+                    }
+                    return Ok(stream);
+                }
+                Err(error) => {
+                    warn!(
+                        requested = %alsa_dev,
+                        candidate = %candidate,
+                        attempt,
+                        "⚠️  audio source init failed: {error:#}"
+                    );
+                    last_error = Some(error);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    }
+
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("audio source init failed")))
+}
+
+#[cfg(not(coverage))]
+fn audio_init_retry_policy() -> (u32, u64) {
+    let attempts = std::env::var("LESAVKA_AUDIO_INIT_ATTEMPTS")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .or_else(|| {
+            std::env::var("LESAVKA_MIC_INIT_ATTEMPTS")
+                .ok()
+                .and_then(|value| value.parse::<u32>().ok())
+        })
+        .unwrap_or(20)
+        .max(1);
+    let delay_ms = std::env::var("LESAVKA_AUDIO_INIT_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| {
+            std::env::var("LESAVKA_MIC_INIT_DELAY_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+        })
+        .unwrap_or(250);
+    (attempts, delay_ms)
+}
+
+#[cfg(not(coverage))]
+fn preferred_uac_device_candidates(preferred: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    let auto_family = [
+        "hw:UAC2Gadget,0",
+        "hw:UAC2_Gadget,0",
+        "hw:Composite,0",
+        "hw:Lesavka,0",
+    ];
+    let allow_aliases = auto_family.contains(&preferred);
+    push_audio_candidate(&mut out, &mut seen, preferred);
+    if allow_aliases {
+        for alias in auto_family {
+            push_audio_candidate(&mut out, &mut seen, alias);
+        }
+        for detected in detect_uac_card_candidates() {
+            push_audio_candidate(&mut out, &mut seen, &detected);
+        }
+    }
+    out
+}
+
+#[cfg(not(coverage))]
+fn push_audio_candidate(out: &mut Vec<String>, seen: &mut BTreeSet<String>, candidate: &str) {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if seen.insert(trimmed.to_string()) {
+        out.push(trimmed.to_string());
+    }
+}
+
+#[cfg(not(coverage))]
+fn detect_uac_card_candidates() -> Vec<String> {
+    let Ok(cards) = fs::read_to_string("/proc/asound/cards") else {
+        return Vec::new();
+    };
+
+    cards
+        .lines()
+        .filter_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if !(lower.contains("uac2")
+                || lower.contains("gadget")
+                || lower.contains("composite")
+                || lower.contains("lesavka"))
+            {
+                return None;
+            }
+            let start = line.find('[')?;
+            let end = line[start + 1..].find(']')?;
+            let card_id = line[start + 1..start + 1 + end].trim();
+            (!card_id.is_empty()).then(|| format!("hw:{card_id},0"))
+        })
+        .collect()
 }
 
 /// Allocate a stream identifier for logging and correlation.
@@ -321,8 +458,8 @@ pub async fn write_hid_report(
 #[cfg(test)]
 mod tests {
     use super::{
-        allow_gadget_cycle, next_stream_id, open_with_retry, should_recover_hid_error,
-        write_hid_report,
+        allow_gadget_cycle, detect_uac_card_candidates, next_stream_id, open_with_retry,
+        preferred_uac_device_candidates, should_recover_hid_error, write_hid_report,
     };
     use serial_test::serial;
     use std::sync::Arc;
@@ -356,6 +493,26 @@ mod tests {
         let first = next_stream_id();
         let second = next_stream_id();
         assert!(second > first);
+    }
+
+    #[test]
+    fn preferred_uac_device_candidates_keeps_custom_override_only() {
+        let candidates = preferred_uac_device_candidates("hw:7,0");
+        assert_eq!(candidates, vec!["hw:7,0"]);
+    }
+
+    #[test]
+    fn preferred_uac_device_candidates_expands_known_aliases() {
+        let candidates = preferred_uac_device_candidates("hw:UAC2Gadget,0");
+        assert!(candidates.iter().any(|value| value == "hw:UAC2Gadget,0"));
+        assert!(candidates.iter().any(|value| value == "hw:UAC2_Gadget,0"));
+        assert!(candidates.iter().any(|value| value == "hw:Composite,0"));
+    }
+
+    #[test]
+    fn detect_uac_card_candidates_returns_hw_names_only() {
+        let live = detect_uac_card_candidates();
+        assert!(live.iter().all(|value| value.starts_with("hw:")));
     }
 
     #[tokio::test]

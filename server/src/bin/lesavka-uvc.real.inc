@@ -151,18 +151,41 @@ fn main() -> Result<()> {
     let mut dq_err_last: Option<i32> = None;
 
     loop {
-        let file = open_with_retry(&dev)?;
+        let file = match open_with_retry(&dev) {
+            Ok(file) => file,
+            Err(err) => {
+                eprintln!("[lesavka-uvc] open failed: {err:#}");
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+        };
         let fd = file.as_raw_fd();
         let vidioc_subscribe = ioctl_write::<V4l2EventSubscription>(b'V', 90);
         let vidioc_dqevent = ioctl_read::<V4l2Event>(b'V', 89);
         let uvc_send_response = ioctl_write::<UvcRequestData>(b'U', 1);
 
-        subscribe_event(fd, vidioc_subscribe, UVC_EVENT_SETUP)?;
-        subscribe_event(fd, vidioc_subscribe, UVC_EVENT_DATA)?;
-        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_CONNECT);
-        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_DISCONNECT);
-        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_STREAMON);
-        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_STREAMOFF);
+        if let Err(err) = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_SETUP)
+            .and_then(|_| subscribe_event(fd, vidioc_subscribe, UVC_EVENT_DATA))
+        {
+            if should_retry_uvc_error(&err) {
+                eprintln!("[lesavka-uvc] subscribe failed: {err:#}");
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            return Err(err);
+        }
+        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_CONNECT).map_err(|err| {
+            eprintln!("[lesavka-uvc] connect-subscribe failed: {err:#}");
+        });
+        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_DISCONNECT).map_err(|err| {
+            eprintln!("[lesavka-uvc] disconnect-subscribe failed: {err:#}");
+        });
+        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_STREAMON).map_err(|err| {
+            eprintln!("[lesavka-uvc] streamon-subscribe failed: {err:#}");
+        });
+        let _ = subscribe_event(fd, vidioc_subscribe, UVC_EVENT_STREAMOFF).map_err(|err| {
+            eprintln!("[lesavka-uvc] streamoff-subscribe failed: {err:#}");
+        });
 
         let mut state = UvcState::new(cfg);
         let mut pending: Option<PendingRequest> = None;
@@ -254,6 +277,21 @@ fn main() -> Result<()> {
     }
 }
 
+fn should_retry_uvc_error(err: &anyhow::Error) -> bool {
+    err.chain()
+        .find_map(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(|error| error.raw_os_error())
+        })
+        .is_some_and(|code| {
+            matches!(
+                code,
+                libc::ENOENT | libc::ENODEV | libc::EIO | libc::EBADF | libc::EAGAIN
+            )
+        })
+}
+
 fn parse_args() -> Result<(String, UvcConfig)> {
     let mut args = env::args().skip(1);
     let mut dev: Option<String> = None;
@@ -261,7 +299,8 @@ fn parse_args() -> Result<(String, UvcConfig)> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--device" | "-d" => dev = args.next(),
-            _ => dev = Some(arg),
+            _ if arg.starts_with('/') => dev = Some(arg),
+            _ => {}
         }
     }
 

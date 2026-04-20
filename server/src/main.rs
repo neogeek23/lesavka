@@ -3,8 +3,8 @@
 #[allow(clippy::useless_attribute)]
 #[forbid(unsafe_code)]
 use futures_util::{Stream, StreamExt};
-use std::collections::HashSet;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::{backtrace::Backtrace, panic, pin::Pin, sync::Arc, time::Duration};
@@ -22,9 +22,9 @@ use lesavka_common::lesavka::{
 };
 
 use lesavka_server::{
-    audio, camera, camera_runtime::CameraRuntime, capture_power::CapturePowerManager,
-    gadget::UsbGadget, handshake::HandshakeSvc, paste, runtime_support,
-    runtime_support::init_tracing, uvc_runtime, video,
+    camera, camera_runtime::CameraRuntime, capture_power::CapturePowerManager, gadget::UsbGadget,
+    handshake::HandshakeSvc, paste, runtime_support, runtime_support::init_tracing, uvc_runtime,
+    video,
 };
 
 /*──────────────── constants ────────────────*/
@@ -152,17 +152,16 @@ impl Handler {
             .lock()
             .await
             .iter()
-            .filter_map(|(key, hub)| {
-                hub.running
-                    .load(Ordering::Relaxed)
-                    .then_some(key.source_id)
-            })
+            .filter_map(|(key, hub)| hub.running.load(Ordering::Relaxed).then_some(key.source_id))
             .collect::<HashSet<_>>()
             .len()
             .min(2) as u32
     }
 
-    async fn with_detected_capture_devices(&self, mut state: CapturePowerState) -> CapturePowerState {
+    async fn with_detected_capture_devices(
+        &self,
+        mut state: CapturePowerState,
+    ) -> CapturePowerState {
         state.detected_devices = Self::detected_capture_devices_from_udev()
             .max(Self::detected_capture_devices_from_symlinks())
             .max(self.active_eye_source_count().await);
@@ -345,7 +344,9 @@ impl Handler {
             .snapshot()
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
-        Ok(Response::new(self.with_detected_capture_devices(state).await))
+        Ok(Response::new(
+            self.with_detected_capture_devices(state).await,
+        ))
     }
 
     async fn set_capture_power_reply(
@@ -362,7 +363,9 @@ impl Handler {
             CapturePowerCommand::Unspecified => self.capture_power.set_manual(req.enabled).await,
         };
         let state = result.map_err(|e| Status::internal(format!("{e:#}")))?;
-        Ok(Response::new(self.with_detected_capture_devices(state).await))
+        Ok(Response::new(
+            self.with_detected_capture_devices(state).await,
+        ))
     }
 }
 
@@ -637,7 +640,7 @@ impl Relay for Handler {
         let dev = std::env::var("LESAVKA_ALSA_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
         info!(rpc_id, %dev, "🔊 capture_audio opened");
 
-        let s = audio::ear(&dev, 0)
+        let s = runtime_support::open_ear_with_retry(&dev, 0)
             .await
             .map_err(|e| Status::internal(format!("{e:#}")))?;
 
