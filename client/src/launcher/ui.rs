@@ -1359,7 +1359,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let diagnostics_popout = Rc::clone(&diagnostics_popout);
                 widgets.diagnostics_popout_button.connect_clicked(move |_| {
-                    open_diagnostics_popout(&app, &diagnostics_popout, &widgets.diagnostics_buffer);
+                    open_diagnostics_popout(
+                        &app,
+                        &diagnostics_popout,
+                        &widgets.diagnostics_popout_scroll,
+                        &widgets.diagnostics_buffer,
+                    );
                     widgets
                         .status_label
                         .set_text("Diagnostics report moved into its own window.");

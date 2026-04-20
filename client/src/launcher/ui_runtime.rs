@@ -948,15 +948,21 @@ pub fn refresh_diagnostics_report(
     child_running: bool,
 ) {
     let diagnostics_adjustment = widgets.diagnostics_scroll.vadjustment();
+    let previous_value = diagnostics_adjustment.value();
     let previous_max =
         (diagnostics_adjustment.upper() - diagnostics_adjustment.page_size()).max(0.0);
-    let was_at_bottom =
-        previous_max <= 0.0 || diagnostics_adjustment.value() >= (previous_max - 4.0);
-    let previous_ratio = if previous_max > 0.0 {
-        (diagnostics_adjustment.value() / previous_max).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let was_at_bottom = previous_max <= 0.0 || previous_value >= (previous_max - 4.0);
+    let popout_adjustment = widgets
+        .diagnostics_popout_scroll
+        .borrow()
+        .as_ref()
+        .map(|scroll| scroll.vadjustment());
+    let popout_state = popout_adjustment.as_ref().map(|adjustment| {
+        let previous_value = adjustment.value();
+        let previous_max = (adjustment.upper() - adjustment.page_size()).max(0.0);
+        let was_at_bottom = previous_max <= 0.0 || previous_value >= (previous_max - 4.0);
+        (adjustment.clone(), previous_value, was_at_bottom)
+    });
     let mut snapshot = SnapshotReport::from_state(
         state,
         &widgets.diagnostics_log.borrow(),
@@ -976,9 +982,18 @@ pub fn refresh_diagnostics_report(
         let target = if was_at_bottom {
             max
         } else {
-            (previous_ratio * max).clamp(0.0, max)
+            previous_value.min(max)
         };
         diagnostics_adjustment.set_value(target);
+        if let Some((adjustment, previous_value, was_at_bottom)) = popout_state {
+            let max = (adjustment.upper() - adjustment.page_size()).max(0.0);
+            let target = if was_at_bottom {
+                max
+            } else {
+                previous_value.min(max)
+            };
+            adjustment.set_value(target);
+        }
     });
 }
 
@@ -987,20 +1002,29 @@ pub fn open_session_log_popout(
     handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
     buffer: &gtk::TextBuffer,
 ) {
-    open_text_buffer_popout(app, handle, buffer, "Lesavka Log", "Copy Log");
+    open_text_buffer_popout(app, handle, None, buffer, "Lesavka Log", "Copy Log");
 }
 
 pub fn open_diagnostics_popout(
     app: &gtk::Application,
     handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    scroll_handle: &Rc<RefCell<Option<gtk::ScrolledWindow>>>,
     buffer: &gtk::TextBuffer,
 ) {
-    open_text_buffer_popout(app, handle, buffer, "Lesavka Diagnostics", "Copy Report");
+    open_text_buffer_popout(
+        app,
+        handle,
+        Some(scroll_handle),
+        buffer,
+        "Lesavka Diagnostics",
+        "Copy Report",
+    );
 }
 
 fn open_text_buffer_popout(
     app: &gtk::Application,
     handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    scroll_handle: Option<&Rc<RefCell<Option<gtk::ScrolledWindow>>>>,
     buffer: &gtk::TextBuffer,
     title: &str,
     copy_button_label: &str,
@@ -1041,6 +1065,9 @@ fn open_text_buffer_popout(
         .vexpand(true)
         .child(&view)
         .build();
+    if let Some(scroll_handle) = scroll_handle {
+        *scroll_handle.borrow_mut() = Some(scroll.clone());
+    }
     root.append(&scroll);
     window.set_child(Some(&root));
     window.maximize();
@@ -1054,8 +1081,12 @@ fn open_text_buffer_popout(
 
     {
         let handle = Rc::clone(handle);
+        let scroll_handle = scroll_handle.cloned();
         window.connect_close_request(move |_| {
             handle.borrow_mut().take();
+            if let Some(scroll_handle) = &scroll_handle {
+                scroll_handle.borrow_mut().take();
+            }
             glib::Propagation::Proceed
         });
     }
@@ -1115,6 +1146,7 @@ pub fn shutdown_launcher_runtime(
     }
 
     if let Some(window) = diagnostics_popout.borrow_mut().take() {
+        widgets.diagnostics_popout_scroll.borrow_mut().take();
         window.set_child(Option::<&gtk::Widget>::None);
         window.hide();
     }

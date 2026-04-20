@@ -54,6 +54,7 @@ pub struct LauncherWidgets {
     pub diagnostics_log: Rc<RefCell<DiagnosticsLog>>,
     pub diagnostics_buffer: gtk::TextBuffer,
     pub diagnostics_scroll: gtk::ScrolledWindow,
+    pub diagnostics_popout_scroll: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
     pub session_log_buffer: gtk::TextBuffer,
     pub session_log_view: gtk::TextView,
     pub summary: SummaryWidgets,
@@ -620,12 +621,14 @@ pub fn build_launcher_view(
         state.breakout_size_options(1),
         state.breakout_size_preset(1),
     );
+    let diagnostics_popout_scroll = Rc::new(RefCell::new(None));
 
     let widgets = LauncherWidgets {
         status_label: status_label.clone(),
         diagnostics_log: diagnostics_log.clone(),
         diagnostics_buffer: diagnostics_buffer.clone(),
         diagnostics_scroll: diagnostics_scroll.clone(),
+        diagnostics_popout_scroll: diagnostics_popout_scroll.clone(),
         session_log_buffer: session_log_buffer.clone(),
         session_log_view: session_log_view.clone(),
         summary: SummaryWidgets {
