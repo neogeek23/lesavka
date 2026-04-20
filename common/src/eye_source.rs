@@ -5,7 +5,7 @@ pub struct EyeSourceMode {
     pub fps: u32,
 }
 
-const GC311_H264_SOURCE_MODES: [EyeSourceMode; 5] = [
+const GC311_H264_SOURCE_MODES: [EyeSourceMode; 2] = [
     EyeSourceMode {
         width: 1920,
         height: 1080,
@@ -14,21 +14,6 @@ const GC311_H264_SOURCE_MODES: [EyeSourceMode; 5] = [
     EyeSourceMode {
         width: 1280,
         height: 720,
-        fps: 60,
-    },
-    EyeSourceMode {
-        width: 720,
-        height: 576,
-        fps: 50,
-    },
-    EyeSourceMode {
-        width: 720,
-        height: 480,
-        fps: 60,
-    },
-    EyeSourceMode {
-        width: 640,
-        height: 480,
         fps: 60,
     },
 ];
@@ -100,8 +85,8 @@ mod tests {
         assert_eq!(
             eye_source_mode_for_request(960, 540),
             EyeSourceMode {
-                width: 720,
-                height: 480,
+                width: 1280,
+                height: 720,
                 fps: 60,
             }
         );
@@ -124,30 +109,6 @@ mod tests {
                 fps: 60,
             }),
             (1280, 720)
-        );
-        assert_eq!(
-            display_size_for_source_mode(EyeSourceMode {
-                width: 720,
-                height: 576,
-                fps: 50,
-            }),
-            (1024, 576)
-        );
-        assert_eq!(
-            display_size_for_source_mode(EyeSourceMode {
-                width: 720,
-                height: 480,
-                fps: 60,
-            }),
-            (854, 480)
-        );
-        assert_eq!(
-            display_size_for_source_mode(EyeSourceMode {
-                width: 640,
-                height: 480,
-                fps: 60,
-            }),
-            (640, 480)
         );
     }
 }

@@ -2019,7 +2019,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn inline_preview_requests_native_480p_source_mode_on_wire() {
+    fn inline_preview_legacy_low_modes_fall_forward_to_720p_on_wire() {
         let relay = ProbeRelay::default();
         let requests = relay.requests.clone();
         let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -2055,10 +2055,10 @@ mod tests {
             if let Some(request) = requests.lock().unwrap().last().cloned() {
                 assert_eq!(request.id, 1);
                 assert_eq!(request.source_id, Some(1));
-                assert_eq!(request.requested_width, 720);
-                assert_eq!(request.requested_height, 480);
+                assert_eq!(request.requested_width, 1280);
+                assert_eq!(request.requested_height, 720);
                 assert_eq!(request.requested_fps, 60);
-                assert_eq!(request.max_bitrate, 2_500);
+                assert_eq!(request.max_bitrate, 12_000);
                 preview.shutdown_all();
                 return;
             }
@@ -2066,7 +2066,7 @@ mod tests {
         }
 
         preview.shutdown_all();
-        panic!("preview did not issue a 480p source capture request within timeout");
+        panic!("preview did not issue a 720p fallback source capture request within timeout");
     }
 
     #[test]
