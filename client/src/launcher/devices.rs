@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceCatalog {
@@ -26,8 +27,8 @@ impl DeviceCatalog {
 
     fn discover_with_camera_override(override_dir: Option<String>) -> Self {
         let cameras = discover_camera_devices(override_dir);
-        let microphones = discover_pactl_devices("sources");
-        let speakers = discover_pactl_devices("sinks");
+        let microphones = discover_microphone_devices();
+        let speakers = discover_speaker_devices();
         let keyboards = discover_input_devices(InputDeviceKind::Keyboard);
         let mice = discover_input_devices(InputDeviceKind::Mouse);
         Self {
@@ -38,6 +39,32 @@ impl DeviceCatalog {
             mice,
         }
     }
+}
+
+fn discover_microphone_devices() -> Vec<String> {
+    let mut set = BTreeSet::new();
+    for source in discover_pactl_devices("sources") {
+        if !source.ends_with(".monitor") {
+            set.insert(source);
+        }
+    }
+    for source in discover_pipewire_audio_nodes("Audio/Source") {
+        if !source.ends_with(".monitor") {
+            set.insert(source);
+        }
+    }
+    set.into_iter().collect()
+}
+
+fn discover_speaker_devices() -> Vec<String> {
+    let mut set = BTreeSet::new();
+    for sink in discover_pactl_devices("sinks") {
+        set.insert(sink);
+    }
+    for sink in discover_pipewire_audio_nodes("Audio/Sink") {
+        set.insert(sink);
+    }
+    set.into_iter().collect()
 }
 
 fn discover_camera_devices(override_dir: Option<String>) -> Vec<String> {
@@ -78,6 +105,49 @@ pub fn parse_pactl_short(stdout: &str) -> Vec<String> {
         let mut cols = line.split_whitespace();
         let _id = cols.next();
         if let Some(name) = cols.next() {
+            set.insert(name.to_string());
+        }
+    }
+    set.into_iter().collect()
+}
+
+fn discover_pipewire_audio_nodes(media_class: &str) -> Vec<String> {
+    let output = std::process::Command::new("pw-dump").output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parse_pipewire_audio_nodes(&output.stdout, media_class)
+}
+
+pub fn parse_pipewire_audio_nodes(stdout: &[u8], media_class: &str) -> Vec<String> {
+    let Ok(Value::Array(objects)) = serde_json::from_slice::<Value>(stdout) else {
+        return Vec::new();
+    };
+
+    let mut set = BTreeSet::new();
+    for object in objects {
+        let Some(props) = object
+            .get("info")
+            .and_then(|info| info.get("props"))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        if props.get("media.class").and_then(Value::as_str) != Some(media_class) {
+            continue;
+        }
+        let Some(name) = props
+            .get("node.name")
+            .or_else(|| props.get("node.nick"))
+            .or_else(|| props.get("device.name"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if !name.trim().is_empty() {
             set.insert(name.to_string());
         }
     }
@@ -230,5 +300,49 @@ mod tests {
         assert!(catalog.is_empty());
         catalog.speakers.push("sink-1".to_string());
         assert!(!catalog.is_empty());
+    }
+
+    #[test]
+    fn parse_pipewire_audio_nodes_collects_named_audio_nodes() {
+        let sample = br#"
+[
+  {
+    "info": {
+      "props": {
+        "media.class": "Audio/Source",
+        "node.name": "alsa_input.usb-TestMic-00.mono-fallback"
+      }
+    }
+  },
+  {
+    "info": {
+      "props": {
+        "media.class": "Audio/Source",
+        "node.name": "bluez_input.80:C3:BA:76:26:AB"
+      }
+    }
+  },
+  {
+    "info": {
+      "props": {
+        "media.class": "Audio/Sink",
+        "node.name": "alsa_output.pci-0000_00_1f.3.analog-stereo"
+      }
+    }
+  }
+]
+"#;
+        assert_eq!(
+            parse_pipewire_audio_nodes(sample, "Audio/Source"),
+            vec![
+                "alsa_input.usb-TestMic-00.mono-fallback".to_string(),
+                "bluez_input.80:C3:BA:76:26:AB".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_pipewire_audio_nodes_ignores_invalid_payloads() {
+        assert!(parse_pipewire_audio_nodes(b"not json", "Audio/Source").is_empty());
     }
 }

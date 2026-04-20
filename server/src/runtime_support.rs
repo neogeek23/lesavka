@@ -345,16 +345,34 @@ fn preferred_uac_device_candidates(preferred: &str) -> Vec<String> {
         "hw:Lesavka,0",
     ];
     let allow_aliases = auto_family.contains(&preferred);
-    push_audio_candidate(&mut out, &mut seen, preferred);
+    push_audio_candidate_family(&mut out, &mut seen, preferred);
     if allow_aliases {
         for alias in auto_family {
-            push_audio_candidate(&mut out, &mut seen, alias);
+            push_audio_candidate_family(&mut out, &mut seen, alias);
         }
         for detected in detect_uac_card_candidates() {
-            push_audio_candidate(&mut out, &mut seen, &detected);
+            push_audio_candidate_family(&mut out, &mut seen, &detected);
         }
     }
     out
+}
+
+#[cfg(not(coverage))]
+fn push_audio_candidate_family(
+    out: &mut Vec<String>,
+    seen: &mut BTreeSet<String>,
+    candidate: &str,
+) {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    push_audio_candidate(out, seen, trimmed);
+    if let Some(rest) = trimmed.strip_prefix("hw:") {
+        push_audio_candidate(out, seen, &format!("plughw:{rest}"));
+    } else if let Some(rest) = trimmed.strip_prefix("plughw:") {
+        push_audio_candidate(out, seen, &format!("hw:{rest}"));
+    }
 }
 
 #[cfg(not(coverage))]
@@ -498,13 +516,18 @@ mod tests {
     #[test]
     fn preferred_uac_device_candidates_keeps_custom_override_only() {
         let candidates = preferred_uac_device_candidates("hw:7,0");
-        assert_eq!(candidates, vec!["hw:7,0"]);
+        assert_eq!(candidates, vec!["hw:7,0", "plughw:7,0"]);
     }
 
     #[test]
     fn preferred_uac_device_candidates_expands_known_aliases() {
         let candidates = preferred_uac_device_candidates("hw:UAC2Gadget,0");
         assert!(candidates.iter().any(|value| value == "hw:UAC2Gadget,0"));
+        assert!(
+            candidates
+                .iter()
+                .any(|value| value == "plughw:UAC2Gadget,0")
+        );
         assert!(candidates.iter().any(|value| value == "hw:UAC2_Gadget,0"));
         assert!(candidates.iter().any(|value| value == "hw:Composite,0"));
     }

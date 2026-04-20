@@ -52,8 +52,9 @@ pub struct PopoutWindowHandle {
 pub struct LauncherWidgets {
     pub status_label: gtk::Label,
     pub diagnostics_log: Rc<RefCell<DiagnosticsLog>>,
-    pub diagnostics_buffer: gtk::TextBuffer,
+    pub diagnostics_label: gtk::Label,
     pub diagnostics_scroll: gtk::ScrolledWindow,
+    pub diagnostics_popout_label: Rc<RefCell<Option<gtk::Label>>>,
     pub diagnostics_popout_scroll: Rc<RefCell<Option<gtk::ScrolledWindow>>>,
     pub diagnostics_rendered_text: Rc<RefCell<String>>,
     pub session_log_buffer: gtk::TextBuffer,
@@ -199,19 +200,16 @@ pub fn build_launcher_view(
     staging_row.set_vexpand(false);
     workspace.append(&staging_row);
 
-    let (devices_panel, devices_body) = build_panel("Device Staging");
-    devices_panel.set_hexpand(true);
-    devices_panel.set_vexpand(false);
-    devices_body.set_spacing(8);
-    let devices_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    devices_actions.set_halign(gtk::Align::End);
     let device_refresh_button = gtk::Button::with_label("Refresh Devices");
     stabilize_button(&device_refresh_button, 132);
     device_refresh_button.set_tooltip_text(Some(
         "Re-scan webcams, microphones, speakers, keyboards, and mice without restarting Lesavka.",
     ));
-    devices_actions.append(&device_refresh_button);
-    devices_body.append(&devices_actions);
+    let (devices_panel, devices_body) =
+        build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
+    devices_panel.set_hexpand(true);
+    devices_panel.set_vexpand(false);
+    devices_body.set_spacing(8);
 
     let control_group = build_subgroup("Control Inputs");
     let control_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -469,18 +467,24 @@ pub fn build_launcher_view(
     diagnostics_toolbar.append(&diagnostics_copy_button);
     diagnostics_toolbar.append(&diagnostics_popout_button);
     let diagnostics_log = Rc::new(RefCell::new(DiagnosticsLog::new(16)));
-    let diagnostics_buffer = gtk::TextBuffer::new(None);
-    let diagnostics_view = gtk::TextView::with_buffer(&diagnostics_buffer);
-    diagnostics_view.add_css_class("status-log");
-    diagnostics_view.set_editable(false);
-    diagnostics_view.set_cursor_visible(false);
-    diagnostics_view.set_monospace(true);
-    diagnostics_view.set_wrap_mode(gtk::WrapMode::None);
+    let diagnostics_label = gtk::Label::new(None);
+    diagnostics_label.add_css_class("status-log");
+    diagnostics_label.set_selectable(true);
+    diagnostics_label.set_xalign(0.0);
+    diagnostics_label.set_yalign(0.0);
+    diagnostics_label.set_wrap(false);
+    diagnostics_label.set_halign(gtk::Align::Start);
+    diagnostics_label.set_valign(gtk::Align::Start);
+    diagnostics_label.set_hexpand(true);
+    let diagnostics_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    diagnostics_shell.set_hexpand(true);
+    diagnostics_shell.set_vexpand(false);
+    diagnostics_shell.append(&diagnostics_label);
     let diagnostics_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(false)
         .min_content_height(190)
-        .child(&diagnostics_view)
+        .child(&diagnostics_shell)
         .build();
     diagnostics_body.append(&diagnostics_toolbar);
     diagnostics_body.append(&diagnostics_scroll);
@@ -632,13 +636,15 @@ pub fn build_launcher_view(
         state.breakout_size_options(1),
         state.breakout_size_preset(1),
     );
+    let diagnostics_popout_label = Rc::new(RefCell::new(None));
     let diagnostics_popout_scroll = Rc::new(RefCell::new(None));
 
     let widgets = LauncherWidgets {
         status_label: status_label.clone(),
         diagnostics_log: diagnostics_log.clone(),
-        diagnostics_buffer: diagnostics_buffer.clone(),
+        diagnostics_label: diagnostics_label.clone(),
         diagnostics_scroll: diagnostics_scroll.clone(),
+        diagnostics_popout_label: diagnostics_popout_label.clone(),
         diagnostics_popout_scroll: diagnostics_popout_scroll.clone(),
         diagnostics_rendered_text: Rc::new(RefCell::new(String::new())),
         session_log_buffer: session_log_buffer.clone(),
@@ -792,7 +798,8 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         label.status-line {
             opacity: 0.9;
         }
-        textview.status-log {
+        textview.status-log,
+        label.status-log {
             font-family: monospace;
             background: rgba(0, 0, 0, 0.22);
             border-radius: 14px;
@@ -841,13 +848,25 @@ pub fn install_window_icon(window: &impl IsA<gtk::Window>) {
 }
 
 fn build_panel(title: &str) -> (gtk::Box, gtk::Box) {
+    build_panel_with_action(title, None)
+}
+
+fn build_panel_with_action(title: &str, action: Option<&gtk::Widget>) -> (gtk::Box, gtk::Box) {
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
     panel.add_css_class("panel");
 
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header.set_hexpand(true);
+    header.set_halign(gtk::Align::Fill);
     let heading = gtk::Label::new(Some(title));
     heading.add_css_class("panel-title");
     heading.set_halign(gtk::Align::Start);
-    panel.append(&heading);
+    heading.set_hexpand(true);
+    header.append(&heading);
+    if let Some(action) = action {
+        header.append(action);
+    }
+    panel.append(&header);
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     panel.append(&body);

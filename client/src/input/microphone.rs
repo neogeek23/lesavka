@@ -21,20 +21,18 @@ impl MicrophoneCapture {
     pub fn new() -> Result<Self> {
         gst::init().ok(); // idempotent
 
-        /* pulsesrc (default mic) → AAC/ADTS → appsink  -------------------*/
-        // Optional override: LESAVKA_MIC_SOURCE=<pulse‑device‑name>
-        // If not provided or not found, fall back to first non-monitor source.
-        let device_arg = match std::env::var("LESAVKA_MIC_SOURCE") {
-            Ok(s) if !s.is_empty() => match Self::pulse_source_by_substr(&s) {
-                Some(full) => format!("device={}", escape(full.into())),
+        /* preferred path: pipewiresrc; fallback: pulsesrc ----------------*/
+        let source_desc = match std::env::var("LESAVKA_MIC_SOURCE") {
+            Ok(s) if !s.is_empty() => match Self::resolve_source_desc(&s) {
+                Some(desc) => desc,
                 None => {
                     warn!("🎤 requested mic '{s}' not found; using default");
-                    Self::default_source_arg()
+                    Self::default_source_desc()
                 }
             },
-            _ => Self::default_source_arg(),
+            _ => Self::default_source_desc(),
         };
-        debug!("🎤 device: {device_arg}");
+        debug!("🎤 source: {source_desc}");
         let aac = ["avenc_aac", "fdkaacenc", "faac", "opusenc"]
             .into_iter()
             .find(|e| gst::ElementFactory::find(e).is_some())
@@ -47,7 +45,7 @@ impl MicrophoneCapture {
             "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2"
         };
         let desc = format!(
-            "pulsesrc {device_arg} do-timestamp=true ! \
+            "{source_desc} ! \
              audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
              audioconvert ! audioresample ! {aac} bitrate=128000 ! \
              {parser} ! \
@@ -70,7 +68,7 @@ impl MicrophoneCapture {
                             if s.current() == gst::State::Playing
                                 && msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) =>
                         {
-                            info!("🎤 mic pipeline ▶️ (source=pulsesrc)")
+                            info!("🎤 mic pipeline ▶️")
                         }
                         Error(e) => error!(
                             "🎤💥 mic: {} ({})",
@@ -120,6 +118,64 @@ impl MicrophoneCapture {
         }
     }
 
+    fn resolve_source_desc(fragment: &str) -> Option<String> {
+        if Self::pipewire_source_available()
+            && let Some(full) = Self::pipewire_source_by_substr(fragment)
+        {
+            return Some(Self::pipewire_source_desc(Some(&full)));
+        }
+        Self::pulse_source_by_substr(fragment).map(|full| Self::pulse_source_desc(Some(&full)))
+    }
+
+    fn pipewire_source_available() -> bool {
+        gst::ElementFactory::find("pipewiresrc").is_some()
+    }
+
+    fn pipewire_source_desc(source: Option<&str>) -> String {
+        match source {
+            Some(source) if !source.trim().is_empty() => {
+                format!(
+                    "pipewiresrc target-object={} do-timestamp=true",
+                    escape(source.to_string().into())
+                )
+            }
+            _ => "pipewiresrc do-timestamp=true".to_string(),
+        }
+    }
+
+    fn pulse_source_desc(source: Option<&str>) -> String {
+        match source {
+            Some(source) if !source.trim().is_empty() => {
+                format!(
+                    "pulsesrc device={} do-timestamp=true",
+                    escape(source.to_string().into())
+                )
+            }
+            _ => "pulsesrc do-timestamp=true".to_string(),
+        }
+    }
+
+    fn pipewire_source_by_substr(fragment: &str) -> Option<String> {
+        let out = std::process::Command::new("pw-dump").output().ok()?;
+        let list = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok()?;
+        let objects = list.as_array()?;
+        objects.iter().find_map(|object| {
+            let props = object.get("info")?.get("props")?.as_object()?;
+            if props.get("media.class")?.as_str()? != "Audio/Source" {
+                return None;
+            }
+            let name = props
+                .get("node.name")
+                .or_else(|| props.get("node.nick"))?
+                .as_str()?;
+            if name.contains(fragment) && !name.ends_with(".monitor") {
+                Some(name.to_owned())
+            } else {
+                None
+            }
+        })
+    }
+
     fn pulse_source_by_substr(fragment: &str) -> Option<String> {
         use std::process::Command;
         let out = Command::new("pactl")
@@ -139,23 +195,11 @@ impl MicrophoneCapture {
         })
     }
 
-    /// Pick the first non-monitor Pulse source if available; otherwise empty.
-    fn default_source_arg() -> String {
-        use std::process::Command;
-        let out = Command::new("pactl")
-            .args(["list", "short", "sources"])
-            .output();
-        if let Ok(out) = out {
-            let list = String::from_utf8_lossy(&out.stdout);
-            if let Some(name) = list
-                .lines()
-                .filter_map(|ln| ln.split_whitespace().nth(1))
-                .find(|name| !name.ends_with(".monitor"))
-            {
-                return format!("device={}", escape(name.into()));
-            }
+    fn default_source_desc() -> String {
+        if Self::pipewire_source_available() {
+            return Self::pipewire_source_desc(None);
         }
-        String::new()
+        Self::pulse_source_desc(None)
     }
 }
 

@@ -323,6 +323,9 @@ impl Voice {
             .context("make alsasink")?;
 
         alsa_sink.set_property("device", &alsa_dev);
+        alsa_sink.set_property("sync", false);
+        alsa_sink.set_property("async", false);
+        alsa_sink.set_property("enable-last-sample", false);
 
         pipeline.add_many(&[
             appsrc.upcast_ref(),

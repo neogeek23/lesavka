@@ -937,9 +937,13 @@ pub fn copy_session_log(buffer: &gtk::TextBuffer) -> Result<()> {
     let text = buffer
         .text(&buffer.start_iter(), &buffer.end_iter(), false)
         .to_string();
+    copy_plain_text(&text)
+}
+
+pub fn copy_plain_text(text: &str) -> Result<()> {
     let display = gtk::gdk::Display::default()
         .ok_or_else(|| anyhow::anyhow!("no desktop clipboard is available in this session"))?;
-    display.clipboard().set_text(&text);
+    display.clipboard().set_text(text);
     Ok(())
 }
 
@@ -993,14 +997,30 @@ pub fn refresh_diagnostics_report(
             }
         };
     *widgets.diagnostics_rendered_text.borrow_mut() = rendered.clone();
-    widgets.diagnostics_buffer.set_text(&rendered);
-    restore_adjustment(&diagnostics_adjustment, previous_value, was_at_bottom);
-    if let Some((adjustment, previous_value, was_at_bottom)) = popout_state.as_ref() {
+    let update_docked = was_at_bottom || widgets.diagnostics_label.text().is_empty();
+    if update_docked {
+        widgets.diagnostics_label.set_text(&rendered);
+        restore_adjustment(&diagnostics_adjustment, previous_value, was_at_bottom);
+    }
+    let update_popout = popout_state
+        .as_ref()
+        .map(|(_, _, was_at_bottom)| *was_at_bottom)
+        .unwrap_or(false);
+    if let Some(label) = widgets.diagnostics_popout_label.borrow().as_ref()
+        && (update_popout || label.text().is_empty())
+    {
+        label.set_text(&rendered);
+    }
+    if update_popout
+        && let Some((adjustment, previous_value, was_at_bottom)) = popout_state.as_ref()
+    {
         restore_adjustment(adjustment, *previous_value, *was_at_bottom);
     }
     glib::idle_add_local_once(move || {
-        restore_adjustment(&diagnostics_adjustment, previous_value, was_at_bottom);
-        if let Some((adjustment, previous_value, was_at_bottom)) = popout_state {
+        if update_docked {
+            restore_adjustment(&diagnostics_adjustment, previous_value, was_at_bottom);
+        }
+        if update_popout && let Some((adjustment, previous_value, was_at_bottom)) = popout_state {
             restore_adjustment(&adjustment, previous_value, was_at_bottom);
         }
     });
@@ -1025,18 +1045,82 @@ pub fn open_session_log_popout(
 pub fn open_diagnostics_popout(
     app: &gtk::Application,
     handle: &Rc<RefCell<Option<gtk::ApplicationWindow>>>,
+    label_handle: &Rc<RefCell<Option<gtk::Label>>>,
     scroll_handle: &Rc<RefCell<Option<gtk::ScrolledWindow>>>,
-    buffer: &gtk::TextBuffer,
+    rendered_text: &Rc<RefCell<String>>,
 ) {
-    open_text_buffer_popout(
-        app,
-        handle,
-        Some(scroll_handle),
-        buffer,
-        "Lesavka Diagnostics",
-        "Copy Report",
-        gtk::WrapMode::None,
-    );
+    if let Some(window) = handle.borrow().as_ref() {
+        window.present();
+        return;
+    }
+
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("Lesavka Diagnostics")
+        .default_width(980)
+        .default_height(680)
+        .build();
+    super::ui_components::install_css(&window);
+    super::ui_components::install_window_icon(&window);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    root.set_margin_start(14);
+    root.set_margin_end(14);
+    root.set_margin_top(14);
+    root.set_margin_bottom(14);
+
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let copy_button = gtk::Button::with_label("Copy Report");
+    toolbar.append(&copy_button);
+    root.append(&toolbar);
+
+    let current_text = rendered_text.borrow().clone();
+    let label = gtk::Label::new(Some(&current_text));
+    label.add_css_class("status-log");
+    label.set_selectable(true);
+    label.set_xalign(0.0);
+    label.set_yalign(0.0);
+    label.set_wrap(false);
+    label.set_halign(gtk::Align::Start);
+    label.set_valign(gtk::Align::Start);
+    label.set_hexpand(true);
+    let shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    shell.set_hexpand(true);
+    shell.set_vexpand(false);
+    shell.append(&label);
+    let scroll = gtk::ScrolledWindow::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .child(&shell)
+        .build();
+    *label_handle.borrow_mut() = Some(label.clone());
+    *scroll_handle.borrow_mut() = Some(scroll.clone());
+    root.append(&scroll);
+    window.set_child(Some(&root));
+    window.maximize();
+
+    {
+        let rendered_text = Rc::clone(rendered_text);
+        copy_button.connect_clicked(move |_| {
+            let current_text = rendered_text.borrow().clone();
+            let _ = copy_plain_text(&current_text);
+        });
+    }
+
+    {
+        let handle = Rc::clone(handle);
+        let label_handle = Rc::clone(label_handle);
+        let scroll_handle = Rc::clone(scroll_handle);
+        window.connect_close_request(move |_| {
+            handle.borrow_mut().take();
+            label_handle.borrow_mut().take();
+            scroll_handle.borrow_mut().take();
+            glib::Propagation::Proceed
+        });
+    }
+
+    *handle.borrow_mut() = Some(window.clone());
+    window.present();
 }
 
 fn open_text_buffer_popout(
@@ -1165,6 +1249,7 @@ pub fn shutdown_launcher_runtime(
     }
 
     if let Some(window) = diagnostics_popout.borrow_mut().take() {
+        widgets.diagnostics_popout_label.borrow_mut().take();
         widgets.diagnostics_popout_scroll.borrow_mut().take();
         window.set_child(Option::<&gtk::Widget>::None);
         window.hide();

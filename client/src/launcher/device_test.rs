@@ -621,13 +621,19 @@ fn camera_preview_pipeline_desc(device: &str) -> String {
 }
 
 fn microphone_monitor_pipeline_desc(source: &str, sink: Option<&str>) -> String {
-    let source = gst_quote(source);
+    let source_element = if gst::ElementFactory::find("pipewiresrc").is_some() {
+        let source = gst_quote(source);
+        format!("pipewiresrc target-object=\"{source}\" do-timestamp=true")
+    } else {
+        let source = gst_quote(source);
+        format!("pulsesrc device=\"{source}\" do-timestamp=true")
+    };
     let sink_prop = sink
         .map(gst_quote)
         .map(|value| format!(" device=\"{value}\""))
         .unwrap_or_default();
     format!(
-        "pulsesrc device=\"{source}\" ! \
+        "{source_element} ! \
          audioconvert ! audioresample ! \
          audio/x-raw,format=S16LE,rate={MIC_MONITOR_RATE},channels={MIC_MONITOR_CHANNELS} ! \
          tee name=t \
