@@ -738,6 +738,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let caps_request_in_flight = Rc::new(Cell::new(false));
             let diagnostics_network = Rc::new(RefCell::new(NetworkTelemetry::default()));
             let diagnostics_process = Rc::new(RefCell::new(ProcessCpuSampler::new()));
+            let next_power_probe =
+                Rc::new(Cell::new(Instant::now() + Duration::from_millis(500)));
             let next_diagnostics_probe =
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(250)));
             let next_diagnostics_sample =
@@ -1891,6 +1893,21 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
 
                     let now = Instant::now();
+                    let child_running = child_proc.borrow().is_some();
+
+                    if now >= next_power_probe.get()
+                        && !power_request_in_flight.get()
+                        && (child_running
+                            || state.borrow().capture_power.enabled
+                            || state.borrow().remote_active)
+                    {
+                        power_request_in_flight.set(true);
+                        let server_addr =
+                            selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                        request_capture_power_refresh(power_tx.clone(), server_addr, Duration::ZERO);
+                        next_power_probe.set(now + Duration::from_secs(2));
+                    }
+
                     if now >= next_diagnostics_probe.get() && !caps_request_in_flight.get() {
                         caps_request_in_flight.set(true);
                         let server_addr =
@@ -1915,7 +1932,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         next_diagnostics_sample.set(now + Duration::from_secs(1));
                     }
 
-                    let child_running = child_proc.borrow().is_some();
                     refresh_launcher_ui(&widgets, &state.borrow(), child_running);
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                     glib::ControlFlow::Continue

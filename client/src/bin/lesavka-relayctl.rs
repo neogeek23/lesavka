@@ -81,6 +81,7 @@ fn print_state(state: lesavka_common::lesavka::CapturePowerState) {
     println!("available={}", state.available);
     println!("enabled={}", state.enabled);
     println!("mode={}", state.mode);
+    println!("detected_devices={}", state.detected_devices);
     println!("active_leases={}", state.active_leases);
     println!("unit={}", state.unit);
     println!("detail={}", state.detail);
