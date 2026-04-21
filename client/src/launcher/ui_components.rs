@@ -111,8 +111,8 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 168;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 300;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 144;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 256;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -322,7 +322,7 @@ pub fn build_launcher_view(
     preview_panel.set_hexpand(true);
     preview_panel.set_vexpand(false);
     preview_panel.set_valign(gtk::Align::Start);
-    preview_body.set_spacing(8);
+    preview_body.set_spacing(6);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
     camera_preview.set_hexpand(true);
@@ -335,7 +335,8 @@ pub fn build_launcher_view(
     camera_preview.add_css_class("camera-preview-frame");
     let camera_status = gtk::Label::new(Some("Select a webcam and click Start Preview."));
     camera_status.add_css_class("dim-label");
-    camera_status.set_wrap(true);
+    camera_status.set_wrap(false);
+    camera_status.set_ellipsize(pango::EllipsizeMode::End);
     camera_status.set_xalign(0.0);
     camera_status.set_visible(true);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -354,7 +355,7 @@ pub fn build_launcher_view(
     preview_body.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
-    let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let playback_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     playback_row.set_homogeneous(false);
     let microphone_replay_button = gtk::Button::with_label("Replay Last 3s");

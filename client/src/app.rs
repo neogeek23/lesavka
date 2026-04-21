@@ -510,9 +510,44 @@ impl LesavkaClientApp {
             };
             match cli.capture_audio(Request::new(req)).await {
                 Ok(mut stream) => {
-                    while let Some(res) = stream.get_mut().message().await.transpose() {
-                        if let Ok(pkt) = res {
-                            out.push(pkt);
+                    tracing::info!("🔊 audio stream opened");
+                    let mut packet_count: u64 = 0;
+                    let mut warned_no_packets = false;
+                    loop {
+                        match tokio::time::timeout(
+                            Duration::from_secs(1),
+                            stream.get_mut().message(),
+                        )
+                        .await
+                        {
+                            Ok(Ok(Some(pkt))) => {
+                                packet_count = packet_count.saturating_add(1);
+                                if packet_count <= 8 || packet_count % 600 == 0 {
+                                    tracing::info!(
+                                        packet = packet_count,
+                                        bytes = pkt.data.len(),
+                                        remote_pts_us = pkt.pts,
+                                        "🔊 audio packet received"
+                                    );
+                                }
+                                out.push(pkt);
+                            }
+                            Ok(Ok(None)) => {
+                                tracing::warn!(packets = packet_count, "⚠️🔊 audio stream ended");
+                                break;
+                            }
+                            Ok(Err(err)) => {
+                                tracing::warn!("❌🔊 audio stream recv error: {err}");
+                                break;
+                            }
+                            Err(_) => {
+                                if packet_count == 0 && !warned_no_packets {
+                                    warned_no_packets = true;
+                                    tracing::warn!(
+                                        "⚠️🔊 audio stream connected but no packets received yet; source may be idle or unavailable"
+                                    );
+                                }
+                            }
                         }
                     }
                 }
