@@ -16,27 +16,31 @@ fn pick_h264_decoder() -> String {
         if name.eq_ignore_ascii_case("decodebin") {
             return "decodebin".to_string();
         }
-        if !name.is_empty() && gst::ElementFactory::find(name).is_some() {
+        if !name.is_empty() && buildable_decoder(name) {
             return name.to_string();
         }
     }
 
     for name in [
+        "avdec_h264",
+        "openh264dec",
         "nvh264dec",
         "nvh264sldec",
         "vah264dec",
         "vaapih264dec",
         "v4l2h264dec",
         "v4l2slh264dec",
-        "openh264dec",
-        "avdec_h264",
     ] {
-        if gst::ElementFactory::find(name).is_some() {
+        if buildable_decoder(name) {
             return name.to_string();
         }
     }
 
     "decodebin".to_string()
+}
+
+fn buildable_decoder(name: &str) -> bool {
+    gst::ElementFactory::find(name).is_some() && gst::ElementFactory::make(name).build().is_ok()
 }
 
 pub struct MonitorWindow {
