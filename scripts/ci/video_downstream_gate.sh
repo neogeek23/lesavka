@@ -14,7 +14,7 @@ VIDEO_TESTS=(
   --test server_video_sink_smoke_contract
 )
 
-VIDEO_IGNORE_REGEX='(/common/src/(hid|paste|process_metrics)\.rs|/server/src/(audio|camera|gadget|paste|runtime_support|uvc_runtime)\.rs)'
+VIDEO_IGNORE_REGEX='(/common/src/(hid|paste|process_metrics)\.rs|/server/src/(audio|camera|camera_runtime|capture_power|gadget|paste|runtime_support|uvc_runtime)\.rs)'
 
 cargo fmt --all -- --check
 cargo check -q --bin lesavka-client --bin lesavka-server

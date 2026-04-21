@@ -109,11 +109,13 @@ pub struct LauncherView {
 
 pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
-const LAUNCHER_DEFAULT_WIDTH: i32 = 1188;
-const LAUNCHER_DEFAULT_HEIGHT: i32 = 710;
+const LAUNCHER_DEFAULT_WIDTH: i32 = 1360;
+const LAUNCHER_DEFAULT_HEIGHT: i32 = 780;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 72;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 128;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 158;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 280;
+const EYE_PREVIEW_MIN_HEIGHT: i32 = 226;
+const EYE_PREVIEW_MIN_WIDTH: i32 = 402;
 const SIDE_LOG_HEIGHT: i32 = 104;
 
 pub fn build_launcher_view(
@@ -338,8 +340,10 @@ pub fn build_launcher_view(
     device_body_height_group.add_widget(&testing_row);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
-    camera_preview.set_hexpand(false);
-    camera_preview.set_vexpand(false);
+    camera_preview.set_hexpand(true);
+    camera_preview.set_vexpand(true);
+    camera_preview.set_halign(gtk::Align::Fill);
+    camera_preview.set_valign(gtk::Align::Fill);
     camera_preview.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
@@ -353,16 +357,19 @@ pub fn build_launcher_view(
     camera_status.set_xalign(0.0);
     camera_status.set_visible(false);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    camera_preview_shell.set_hexpand(false);
-    camera_preview_shell.set_vexpand(false);
-    camera_preview_shell.set_halign(gtk::Align::Center);
+    camera_preview_shell.set_hexpand(true);
+    camera_preview_shell.set_vexpand(true);
+    camera_preview_shell.set_halign(gtk::Align::Fill);
+    camera_preview_shell.set_valign(gtk::Align::Fill);
     camera_preview_shell.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
     );
     let camera_preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
-    camera_preview_frame.set_hexpand(false);
-    camera_preview_frame.set_vexpand(false);
+    camera_preview_frame.set_hexpand(true);
+    camera_preview_frame.set_vexpand(true);
+    camera_preview_frame.set_halign(gtk::Align::Fill);
+    camera_preview_frame.set_valign(gtk::Align::Fill);
     camera_preview_frame.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
@@ -1174,14 +1181,19 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     root.set_hexpand(true);
     root.set_vexpand(true);
 
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header.set_hexpand(true);
     let title_label = gtk::Label::new(Some(title));
     title_label.add_css_class("title-4");
     title_label.set_halign(gtk::Align::Start);
+    title_label.set_hexpand(true);
     let capture_label = gtk::Label::new(Some(capture_path));
     capture_label.add_css_class("dim-label");
-    capture_label.set_halign(gtk::Align::Start);
-    root.append(&title_label);
-    root.append(&capture_label);
+    capture_label.set_halign(gtk::Align::End);
+    capture_label.set_ellipsize(pango::EllipsizeMode::Start);
+    header.append(&title_label);
+    header.append(&capture_label);
+    root.append(&header);
 
     let picture = gtk::Picture::new();
     picture.set_hexpand(true);
@@ -1190,20 +1202,20 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     picture.set_valign(gtk::Align::Fill);
     picture.set_can_shrink(true);
     picture.set_keep_aspect_ratio(true);
-    picture.set_size_request(220, 124);
+    picture.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
     let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     preview_box.set_hexpand(true);
     preview_box.set_vexpand(true);
     preview_box.set_halign(gtk::Align::Fill);
     preview_box.set_valign(gtk::Align::Fill);
-    preview_box.set_size_request(220, 124);
+    preview_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     let preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     preview_frame.set_hexpand(true);
     preview_frame.set_vexpand(true);
     preview_frame.set_halign(gtk::Align::Fill);
     preview_frame.set_valign(gtk::Align::Fill);
-    preview_frame.set_size_request(220, 124);
+    preview_frame.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     preview_frame.set_child(Some(&picture));
     preview_box.append(&preview_frame);
 
@@ -1219,7 +1231,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     placeholder_box.add_css_class("display-placeholder");
     placeholder_box.set_hexpand(true);
     placeholder_box.set_vexpand(true);
-    placeholder_box.set_size_request(220, 124);
+    placeholder_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     placeholder_box.append(&placeholder);
 
     let stack = gtk::Stack::new();

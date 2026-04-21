@@ -1027,7 +1027,7 @@ fn remote_failsafe_timeout_from_env() -> Duration {
     let millis = std::env::var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok())
-        .unwrap_or(60_000);
+        .unwrap_or(0);
     Duration::from_millis(millis)
 }
 

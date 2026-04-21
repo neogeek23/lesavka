@@ -346,6 +346,14 @@ async fn inspect_unit(unit: &str) -> Result<UnitSnapshot> {
 
 #[cfg(not(coverage))]
 fn inspect_unit_blocking(unit: &str) -> Result<UnitSnapshot> {
+    if capture_power_unit_disabled(unit) {
+        return Ok(UnitSnapshot {
+            available: false,
+            enabled: false,
+            detail: "disabled".to_string(),
+        });
+    }
+
     let output = Command::new("systemctl")
         .args([
             "show",
@@ -393,6 +401,10 @@ async fn sync_unit_state(unit: &str, enabled: bool) -> Result<()> {
 
 #[cfg(not(coverage))]
 fn sync_unit_state_blocking(unit: &str, enabled: bool) -> Result<()> {
+    if capture_power_unit_disabled(unit) {
+        return Ok(());
+    }
+
     let action = if enabled { "start" } else { "stop" };
     let status = Command::new("systemctl")
         .args([action, unit])
@@ -403,6 +415,14 @@ fn sync_unit_state_blocking(unit: &str, enabled: bool) -> Result<()> {
     } else {
         Err(anyhow!("systemctl {action} {unit} failed with {status}"))
     }
+}
+
+#[cfg(not(coverage))]
+fn capture_power_unit_disabled(unit: &str) -> bool {
+    matches!(
+        unit.trim().to_ascii_lowercase().as_str(),
+        "0" | "off" | "none" | "disabled"
+    )
 }
 
 #[cfg(coverage)]

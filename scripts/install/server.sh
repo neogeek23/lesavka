@@ -237,6 +237,7 @@ Environment=LESAVKA_EYE_MIN_FPS=12
 Environment=LESAVKA_EYE_FPS=20
 Environment=LESAVKA_MIC_INIT_ATTEMPTS=5
 Environment=LESAVKA_MIC_INIT_DELAY_MS=250
+Environment=LESAVKA_ALLOW_GADGET_CYCLE=1
 Restart=always
 RestartSec=5
 StandardError=append:/tmp/lesavka-server.stderr

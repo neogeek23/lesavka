@@ -45,6 +45,10 @@ mod server_main_binary_extra {
         });
     }
 
+    fn with_capture_power_disabled(f: impl FnOnce()) {
+        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), f);
+    }
+
     fn build_fake_gadget_tree(base: &Path, ctrl: &str, gadget_name: &str, state: &str) {
         write_file(
             &base.join(format!("sys/class/udc/{ctrl}/state")),
@@ -54,6 +58,8 @@ mod server_main_binary_extra {
             &base.join(format!("cfg/{gadget_name}/UDC")),
             &format!("{ctrl}\n"),
         );
+        write_file(&base.join("sys/bus/platform/drivers/dwc3/unbind"), "");
+        write_file(&base.join("sys/bus/platform/drivers/dwc3/bind"), "");
     }
 
     fn build_handler_for_tests_with_modes(
@@ -148,52 +154,54 @@ mod server_main_binary_extra {
     #[serial]
     fn stream_keyboard_writes_reports_to_hid_file() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let (dir, handler) = build_handler_for_tests();
-            let kb_path = dir.path().join("hidg0.bin");
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let (dir, handler) = build_handler_for_tests();
+                let kb_path = dir.path().join("hidg0.bin");
 
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-            let addr = listener.local_addr().expect("addr");
-            drop(listener);
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+                let addr = listener.local_addr().expect("addr");
+                drop(listener);
 
-            let server = tokio::spawn(async move {
-                let _ = tonic::transport::Server::builder()
-                    .add_service(RelayServer::new(handler))
-                    .serve(addr)
-                    .await;
+                let server = tokio::spawn(async move {
+                    let _ = tonic::transport::Server::builder()
+                        .add_service(RelayServer::new(handler))
+                        .serve(addr)
+                        .await;
+                });
+
+                let channel = connect_with_retry(addr).await;
+                let mut cli = RelayClient::new(channel);
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                tx.send(KeyboardReport {
+                    data: vec![1, 2, 3, 4, 5, 6, 7, 8],
+                })
+                .await
+                .expect("send keyboard packet");
+                drop(tx);
+
+                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                let mut resp = cli
+                    .stream_keyboard(tonic::Request::new(outbound))
+                    .await
+                    .expect("stream keyboard");
+                let echoed = resp
+                    .get_mut()
+                    .message()
+                    .await
+                    .expect("grpc result")
+                    .expect("echo packet");
+                assert_eq!(echoed.data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                let written = std::fs::read(&kb_path).expect("read hidg0 file");
+                assert!(
+                    !written.is_empty(),
+                    "keyboard stream should write HID bytes to target file"
+                );
+
+                server.abort();
             });
-
-            let channel = connect_with_retry(addr).await;
-            let mut cli = RelayClient::new(channel);
-            let (tx, rx) = tokio::sync::mpsc::channel(4);
-            tx.send(KeyboardReport {
-                data: vec![1, 2, 3, 4, 5, 6, 7, 8],
-            })
-            .await
-            .expect("send keyboard packet");
-            drop(tx);
-
-            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-            let mut resp = cli
-                .stream_keyboard(tonic::Request::new(outbound))
-                .await
-                .expect("stream keyboard");
-            let echoed = resp
-                .get_mut()
-                .message()
-                .await
-                .expect("grpc result")
-                .expect("echo packet");
-            assert_eq!(echoed.data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
-
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-            let written = std::fs::read(&kb_path).expect("read hidg0 file");
-            assert!(
-                !written.is_empty(),
-                "keyboard stream should write HID bytes to target file"
-            );
-
-            server.abort();
         });
     }
 
@@ -201,52 +209,54 @@ mod server_main_binary_extra {
     #[serial]
     fn stream_mouse_writes_reports_to_hid_file() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let (dir, handler) = build_handler_for_tests();
-            let ms_path = dir.path().join("hidg1.bin");
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let (dir, handler) = build_handler_for_tests();
+                let ms_path = dir.path().join("hidg1.bin");
 
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-            let addr = listener.local_addr().expect("addr");
-            drop(listener);
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+                let addr = listener.local_addr().expect("addr");
+                drop(listener);
 
-            let server = tokio::spawn(async move {
-                let _ = tonic::transport::Server::builder()
-                    .add_service(RelayServer::new(handler))
-                    .serve(addr)
-                    .await;
+                let server = tokio::spawn(async move {
+                    let _ = tonic::transport::Server::builder()
+                        .add_service(RelayServer::new(handler))
+                        .serve(addr)
+                        .await;
+                });
+
+                let channel = connect_with_retry(addr).await;
+                let mut cli = RelayClient::new(channel);
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                tx.send(MouseReport {
+                    data: vec![8, 7, 6, 5, 4, 3, 2, 1],
+                })
+                .await
+                .expect("send mouse packet");
+                drop(tx);
+
+                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                let mut resp = cli
+                    .stream_mouse(tonic::Request::new(outbound))
+                    .await
+                    .expect("stream mouse");
+                let echoed = resp
+                    .get_mut()
+                    .message()
+                    .await
+                    .expect("grpc result")
+                    .expect("echo packet");
+                assert_eq!(echoed.data, vec![8, 7, 6, 5, 4, 3, 2, 1]);
+
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                let written = std::fs::read(&ms_path).expect("read hidg1 file");
+                assert!(
+                    !written.is_empty(),
+                    "mouse stream should write HID bytes to target file"
+                );
+
+                server.abort();
             });
-
-            let channel = connect_with_retry(addr).await;
-            let mut cli = RelayClient::new(channel);
-            let (tx, rx) = tokio::sync::mpsc::channel(4);
-            tx.send(MouseReport {
-                data: vec![8, 7, 6, 5, 4, 3, 2, 1],
-            })
-            .await
-            .expect("send mouse packet");
-            drop(tx);
-
-            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-            let mut resp = cli
-                .stream_mouse(tonic::Request::new(outbound))
-                .await
-                .expect("stream mouse");
-            let echoed = resp
-                .get_mut()
-                .message()
-                .await
-                .expect("grpc result")
-                .expect("echo packet");
-            assert_eq!(echoed.data, vec![8, 7, 6, 5, 4, 3, 2, 1]);
-
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-            let written = std::fs::read(&ms_path).expect("read hidg1 file");
-            assert!(
-                !written.is_empty(),
-                "mouse stream should write HID bytes to target file"
-            );
-
-            server.abort();
         });
     }
 
@@ -254,44 +264,46 @@ mod server_main_binary_extra {
     #[serial]
     fn stream_keyboard_recovers_when_hid_write_fails() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let (_dir, handler) = build_handler_for_tests_with_modes(false, true);
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let (_dir, handler) = build_handler_for_tests_with_modes(false, true);
 
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-            let addr = listener.local_addr().expect("addr");
-            drop(listener);
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+                let addr = listener.local_addr().expect("addr");
+                drop(listener);
 
-            let server = tokio::spawn(async move {
-                let _ = tonic::transport::Server::builder()
-                    .add_service(RelayServer::new(handler))
-                    .serve(addr)
-                    .await;
+                let server = tokio::spawn(async move {
+                    let _ = tonic::transport::Server::builder()
+                        .add_service(RelayServer::new(handler))
+                        .serve(addr)
+                        .await;
+                });
+
+                let channel = connect_with_retry(addr).await;
+                let mut cli = RelayClient::new(channel);
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                tx.send(KeyboardReport {
+                    data: vec![11, 12, 13, 14, 15, 16, 17, 18],
+                })
+                .await
+                .expect("send keyboard packet");
+                drop(tx);
+
+                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                let mut resp = cli
+                    .stream_keyboard(tonic::Request::new(outbound))
+                    .await
+                    .expect("stream keyboard");
+                let echoed = resp
+                    .get_mut()
+                    .message()
+                    .await
+                    .expect("grpc result")
+                    .expect("echo packet");
+                assert_eq!(echoed.data, vec![11, 12, 13, 14, 15, 16, 17, 18]);
+
+                server.abort();
             });
-
-            let channel = connect_with_retry(addr).await;
-            let mut cli = RelayClient::new(channel);
-            let (tx, rx) = tokio::sync::mpsc::channel(4);
-            tx.send(KeyboardReport {
-                data: vec![11, 12, 13, 14, 15, 16, 17, 18],
-            })
-            .await
-            .expect("send keyboard packet");
-            drop(tx);
-
-            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-            let mut resp = cli
-                .stream_keyboard(tonic::Request::new(outbound))
-                .await
-                .expect("stream keyboard");
-            let echoed = resp
-                .get_mut()
-                .message()
-                .await
-                .expect("grpc result")
-                .expect("echo packet");
-            assert_eq!(echoed.data, vec![11, 12, 13, 14, 15, 16, 17, 18]);
-
-            server.abort();
         });
     }
 
@@ -299,44 +311,46 @@ mod server_main_binary_extra {
     #[serial]
     fn stream_mouse_recovers_when_hid_write_fails() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let (_dir, handler) = build_handler_for_tests_with_modes(true, false);
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let (_dir, handler) = build_handler_for_tests_with_modes(true, false);
 
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-            let addr = listener.local_addr().expect("addr");
-            drop(listener);
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+                let addr = listener.local_addr().expect("addr");
+                drop(listener);
 
-            let server = tokio::spawn(async move {
-                let _ = tonic::transport::Server::builder()
-                    .add_service(RelayServer::new(handler))
-                    .serve(addr)
-                    .await;
+                let server = tokio::spawn(async move {
+                    let _ = tonic::transport::Server::builder()
+                        .add_service(RelayServer::new(handler))
+                        .serve(addr)
+                        .await;
+                });
+
+                let channel = connect_with_retry(addr).await;
+                let mut cli = RelayClient::new(channel);
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                tx.send(MouseReport {
+                    data: vec![21, 22, 23, 24, 25, 26, 27, 28],
+                })
+                .await
+                .expect("send mouse packet");
+                drop(tx);
+
+                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                let mut resp = cli
+                    .stream_mouse(tonic::Request::new(outbound))
+                    .await
+                    .expect("stream mouse");
+                let echoed = resp
+                    .get_mut()
+                    .message()
+                    .await
+                    .expect("grpc result")
+                    .expect("echo packet");
+                assert_eq!(echoed.data, vec![21, 22, 23, 24, 25, 26, 27, 28]);
+
+                server.abort();
             });
-
-            let channel = connect_with_retry(addr).await;
-            let mut cli = RelayClient::new(channel);
-            let (tx, rx) = tokio::sync::mpsc::channel(4);
-            tx.send(MouseReport {
-                data: vec![21, 22, 23, 24, 25, 26, 27, 28],
-            })
-            .await
-            .expect("send mouse packet");
-            drop(tx);
-
-            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-            let mut resp = cli
-                .stream_mouse(tonic::Request::new(outbound))
-                .await
-                .expect("stream mouse");
-            let echoed = resp
-                .get_mut()
-                .message()
-                .await
-                .expect("grpc result")
-                .expect("echo packet");
-            assert_eq!(echoed.data, vec![21, 22, 23, 24, 25, 26, 27, 28]);
-
-            server.abort();
         });
     }
 
@@ -433,7 +447,7 @@ mod server_main_binary_extra {
         std::fs::create_dir_all(&hid_dir).expect("create hid dir");
         std::fs::write(hid_dir.join("hidg0"), "").expect("create hidg0");
         std::fs::write(hid_dir.join("hidg1"), "").expect("create hidg1");
-        build_fake_gadget_tree(dir.path(), "fake-ctrl.usb", "lesavka", "configured");
+        build_fake_gadget_tree(dir.path(), "fake-ctrl.usb", "lesavka", "not attached");
 
         with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
             with_var(
@@ -479,93 +493,99 @@ mod server_main_binary_extra {
     #[test]
     fn shared_eye_hub_forwards_inner_packets() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let lease = CapturePowerManager::new().acquire().await;
-            let packet = VideoPacket {
-                id: 2,
-                pts: 42,
-                data: vec![9, 8, 7],
-                ..Default::default()
-            };
-            let hub = EyeHub::spawn(stream::iter(vec![Ok(packet.clone())]), lease);
-            hub.subscribers
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-            let mut rx = hub.tx.subscribe();
-            let observed = rx.recv().await.expect("hub packet");
-            assert_eq!(observed.id, packet.id);
-            assert_eq!(observed.pts, packet.pts);
-            assert_eq!(observed.data, packet.data);
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let lease = CapturePowerManager::new().acquire().await;
+                let packet = VideoPacket {
+                    id: 2,
+                    pts: 42,
+                    data: vec![9, 8, 7],
+                    ..Default::default()
+                };
+                let hub = EyeHub::spawn(stream::iter(vec![Ok(packet.clone())]), lease);
+                hub.subscribers
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                let mut rx = hub.tx.subscribe();
+                let observed = rx.recv().await.expect("hub packet");
+                assert_eq!(observed.id, packet.id);
+                assert_eq!(observed.pts, packet.pts);
+                assert_eq!(observed.data, packet.data);
+            });
         });
     }
 
     #[test]
     fn conflicting_eye_hubs_for_the_same_source_are_pruned_before_reopen() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let requested_key = EyeHubKey {
-                source_id: 1,
-                requested_width: 1280,
-                requested_height: 720,
-                requested_fps: 60,
-            };
-            let stale_same_source_key = EyeHubKey {
-                source_id: 1,
-                requested_width: 1920,
-                requested_height: 1080,
-                requested_fps: 60,
-            };
-            let keep_other_source_key = EyeHubKey {
-                source_id: 0,
-                requested_width: 1920,
-                requested_height: 1080,
-                requested_fps: 60,
-            };
-            let stale_same_source = EyeHub::spawn(
-                stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                CapturePowerManager::new().acquire().await,
-            );
-            let stopped_other_source = EyeHub::spawn(
-                stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                CapturePowerManager::new().acquire().await,
-            );
-            stopped_other_source.shutdown();
-            let keep_other_source = EyeHub::spawn(
-                stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                CapturePowerManager::new().acquire().await,
-            );
-
-            let mut hubs = std::collections::HashMap::new();
-            hubs.insert(stale_same_source_key, stale_same_source.clone());
-            hubs.insert(
-                EyeHubKey {
-                    source_id: 0,
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let requested_key = EyeHubKey {
+                    source_id: 1,
                     requested_width: 1280,
                     requested_height: 720,
                     requested_fps: 60,
-                },
-                stopped_other_source,
-            );
-            hubs.insert(keep_other_source_key, keep_other_source.clone());
+                };
+                let stale_same_source_key = EyeHubKey {
+                    source_id: 1,
+                    requested_width: 1920,
+                    requested_height: 1080,
+                    requested_fps: 60,
+                };
+                let keep_other_source_key = EyeHubKey {
+                    source_id: 0,
+                    requested_width: 1920,
+                    requested_height: 1080,
+                    requested_fps: 60,
+                };
+                let stale_same_source = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
+                let stopped_other_source = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
+                stopped_other_source.shutdown();
+                let keep_other_source = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
 
-            let removed = take_conflicting_eye_hubs(&mut hubs, requested_key);
+                let mut hubs = std::collections::HashMap::new();
+                hubs.insert(stale_same_source_key, stale_same_source.clone());
+                hubs.insert(
+                    EyeHubKey {
+                        source_id: 0,
+                        requested_width: 1280,
+                        requested_height: 720,
+                        requested_fps: 60,
+                    },
+                    stopped_other_source,
+                );
+                hubs.insert(keep_other_source_key, keep_other_source.clone());
 
-            assert_eq!(removed.len(), 2);
-            assert!(!hubs.contains_key(&stale_same_source_key));
-            assert!(hubs.contains_key(&keep_other_source_key));
+                let removed = take_conflicting_eye_hubs(&mut hubs, requested_key);
+
+                assert_eq!(removed.len(), 2);
+                assert!(!hubs.contains_key(&stale_same_source_key));
+                assert!(hubs.contains_key(&keep_other_source_key));
+            });
         });
     }
 
     #[test]
     fn eye_hub_shutdown_marks_the_hub_as_not_running() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        rt.block_on(async {
-            let hub = EyeHub::spawn(
-                stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                CapturePowerManager::new().acquire().await,
-            );
-            assert!(hub.running.load(std::sync::atomic::Ordering::Relaxed));
-            hub.shutdown();
-            assert!(!hub.running.load(std::sync::atomic::Ordering::Relaxed));
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let hub = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
+                assert!(hub.running.load(std::sync::atomic::Ordering::Relaxed));
+                hub.shutdown();
+                assert!(!hub.running.load(std::sync::atomic::Ordering::Relaxed));
+            });
         });
     }
 }

@@ -462,15 +462,18 @@ mod inputs_contract {
 
     #[test]
     #[serial]
-    fn remote_failsafe_timeout_env_uses_default_and_allows_disable() {
+    fn remote_failsafe_timeout_env_is_opt_in_and_allows_disable() {
         with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", None::<&str>, || {
+            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("0"), || {
+            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("60000"), || {
             assert_eq!(
                 remote_failsafe_timeout_from_env(),
                 Duration::from_millis(60_000)
             );
-        });
-        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("0"), || {
-            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
         });
         with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("1500"), || {
             assert_eq!(
@@ -498,6 +501,22 @@ mod inputs_contract {
             agg.remote_failsafe_started_at.is_none(),
             "returning control locally should clear the failsafe timer"
         );
+    }
+
+    #[test]
+    fn enable_remote_capture_does_not_auto_cutoff_when_failsafe_is_disabled() {
+        let mut agg = new_aggregator();
+        agg.released = true;
+        agg.pending_release = false;
+        agg.remote_failsafe_timeout = Duration::ZERO;
+
+        agg.enable_remote_capture();
+        assert!(
+            agg.remote_failsafe_started_at.is_none(),
+            "normal remote input sessions should not silently flip back to local"
+        );
+        assert!(agg.remote_capture_enabled.load(Ordering::Relaxed));
+        assert!(!agg.released);
     }
 
     #[tokio::test(flavor = "current_thread")]

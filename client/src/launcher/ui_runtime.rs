@@ -93,7 +93,10 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .usb_recover_button
         .set_sensitive(state.server_available);
     widgets.device_refresh_button.set_sensitive(true);
-    widgets.input_toggle_button.set_label("Change Routing");
+    widgets.input_toggle_button.set_label(match state.routing {
+        InputRouting::Remote => "Route Local",
+        InputRouting::Local => "Route Remote",
+    });
     widgets
         .input_toggle_button
         .set_tooltip_text(Some(match state.routing {
