@@ -171,13 +171,17 @@ pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestCon
         microphone_replay_running,
     ));
     if microphone_running {
+        let level = tests.microphone_level_fraction().clamp(0.0, 1.0);
+        widgets.audio_check_meter.set_fraction(level);
         widgets
             .audio_check_meter
-            .set_fraction(tests.microphone_level_fraction());
+            .set_text(Some(&format!("Mic {:>3}%", (level * 100.0).round() as u32)));
     } else if speaker_running || microphone_replay_running {
+        widgets.audio_check_meter.set_text(Some("Playback"));
         widgets.audio_check_meter.pulse();
     } else {
         widgets.audio_check_meter.set_fraction(0.0);
+        widgets.audio_check_meter.set_text(Some("Idle"));
     }
 }
 

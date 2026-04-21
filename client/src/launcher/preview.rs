@@ -13,7 +13,7 @@ use gtk::prelude::WidgetExt;
 #[cfg(not(coverage))]
 use gtk::{gdk, glib};
 use lesavka_common::{
-    eye_source::{display_size_for_source_mode, eye_source_mode_for_request},
+    eye_source::eye_source_mode_for_request,
     lesavka::{MonitorRequest, VideoPacket, relay_client::RelayClient},
 };
 #[cfg(not(coverage))]
@@ -1416,7 +1416,8 @@ fn build_preview_pipeline(
         profile.requested_width.max(2) as u32,
         profile.requested_height.max(2) as u32,
     );
-    let (render_width, render_height) = display_size_for_source_mode(source_mode);
+    let (render_width, render_height) =
+        preview_render_size(profile, source_mode.width, source_mode.height);
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
@@ -1457,6 +1458,27 @@ fn build_preview_pipeline(
     ));
 
     Ok((pipeline, appsrc, appsink, decoder_name))
+}
+
+#[cfg(not(coverage))]
+fn preview_render_size(
+    profile: PreviewProfile,
+    source_width: u32,
+    source_height: u32,
+) -> (i32, i32) {
+    fn round_down_even(value: i32) -> i32 {
+        let clamped = value.max(2);
+        clamped - (clamped % 2)
+    }
+
+    let source_w = source_width.max(2) as f32;
+    let source_h = source_height.max(2) as f32;
+    let max_w = profile.display_width.max(2) as f32;
+    let max_h = profile.display_height.max(2) as f32;
+    let scale = (max_w / source_w).min(max_h / source_h).min(1.0).max(0.01);
+    let render_w = round_down_even((source_w * scale).round() as i32);
+    let render_h = round_down_even((source_h * scale).round() as i32);
+    (render_w.max(2), render_h.max(2))
 }
 
 #[cfg(not(coverage))]
@@ -1641,7 +1663,7 @@ mod tests {
         DEFAULT_EYE_SOURCE_HEIGHT, DEFAULT_EYE_SOURCE_WIDTH, INLINE_PREVIEW_MAX_KBIT,
         INLINE_PREVIEW_REQUEST_FPS, INLINE_PREVIEW_REQUEST_HEIGHT, INLINE_PREVIEW_REQUEST_WIDTH,
         LauncherPreview, PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewSurface, PreviewTelemetry,
-        sanitize_preview_request,
+        preview_render_size, sanitize_preview_request,
     };
     use crate::launcher::state::{CaptureSizePreset, LauncherState};
     use futures::stream;
@@ -1796,6 +1818,18 @@ mod tests {
         assert_eq!(profile.requested_height, DEFAULT_EYE_SOURCE_HEIGHT);
         assert_eq!(profile.requested_fps, 60);
         assert_eq!(profile.max_bitrate_kbit, 18_000);
+    }
+
+    #[test]
+    fn preview_render_size_fits_source_into_display_budget() {
+        let profile = PreviewSurface::Inline.profile();
+        assert_eq!(preview_render_size(profile, 1920, 1080), (960, 540));
+    }
+
+    #[test]
+    fn preview_render_size_never_upscales_beyond_source_geometry() {
+        let profile = PreviewSurface::Window.profile();
+        assert_eq!(preview_render_size(profile, 1280, 720), (1280, 720));
     }
 
     #[test]

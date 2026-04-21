@@ -774,6 +774,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(250)));
             let next_diagnostics_sample =
                 Rc::new(Cell::new(Instant::now() + Duration::from_secs(1)));
+            let preview_session_active = Rc::new(Cell::new(false));
             let (clipboard_tx, clipboard_rx) = std::sync::mpsc::channel::<ClipboardMessage>();
             let (log_tx, log_rx) = std::sync::mpsc::channel::<String>();
 
@@ -1822,9 +1823,20 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let diagnostics_process = Rc::clone(&diagnostics_process);
                 let next_diagnostics_probe = Rc::clone(&next_diagnostics_probe);
                 let next_diagnostics_sample = Rc::clone(&next_diagnostics_sample);
+                let preview_session_active = Rc::clone(&preview_session_active);
                 let log_tx = log_tx.clone();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
                     let child_running = reap_exited_child(&child_proc);
+                    if let Some(preview) = preview.as_ref() {
+                        let desired_preview_active = {
+                            let state_snapshot = state.borrow();
+                            session_preview_active(&state_snapshot, child_running)
+                        };
+                        if preview_session_active.get() != desired_preview_active {
+                            preview.set_session_active(desired_preview_active);
+                            preview_session_active.set(desired_preview_active);
+                        }
+                    }
                     if !child_running && state.borrow().remote_active {
                         let power_mode = {
                             let mut state = state.borrow_mut();

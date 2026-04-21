@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const CAMERA_PREVIEW_WIDTH: i32 = 360;
-const CAMERA_PREVIEW_HEIGHT: i32 = 202;
+const CAMERA_PREVIEW_WIDTH: i32 = 300;
+const CAMERA_PREVIEW_HEIGHT: i32 = 168;
 const CAMERA_PREVIEW_IDLE: &str = "Select a webcam and click Start Preview.";
 const MIC_MONITOR_RATE: i32 = 16_000;
 const MIC_MONITOR_CHANNELS: i32 = 1;

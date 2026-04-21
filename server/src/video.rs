@@ -444,12 +444,12 @@ pub async fn eye_ball_with_request(
     } else {
         format!(
             "v4l2src name=cam_{eye} device=\"{dev}\" io-mode=mmap do-timestamp=true ! \
-             video/x-h264,width={},height={},framerate={}/1 ! \
+             video/x-h264,width={},height={} ! \
              queue max-size-buffers={queue_buffers} max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              h264parse disable-passthrough=true config-interval=-1 ! \
              video/x-h264,stream-format=byte-stream,alignment=au ! \
              appsink name=sink emit-signals=true max-buffers={appsink_buffers} drop=true",
-            request.width, request.height, request.fps,
+            request.width, request.height,
         )
     };
 

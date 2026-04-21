@@ -111,8 +111,8 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 202;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 360;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 168;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 300;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -326,7 +326,7 @@ pub fn build_launcher_view(
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
     camera_preview.set_hexpand(true);
-    camera_preview.set_vexpand(true);
+    camera_preview.set_vexpand(false);
     camera_preview.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
@@ -337,7 +337,7 @@ pub fn build_launcher_view(
     camera_status.add_css_class("dim-label");
     camera_status.set_wrap(true);
     camera_status.set_xalign(0.0);
-    camera_status.set_visible(false);
+    camera_status.set_visible(true);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
     camera_preview_shell.set_hexpand(true);
     camera_preview_shell.set_vexpand(false);
@@ -356,17 +356,15 @@ pub fn build_launcher_view(
     let playback_group = build_subgroup("Mic Playback");
     let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let playback_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    playback_row.set_homogeneous(true);
+    playback_row.set_homogeneous(false);
     let microphone_replay_button = gtk::Button::with_label("Replay Last 3s");
     stabilize_button(&microphone_replay_button, 124);
-    let audio_preview_heading = gtk::Label::new(Some("Local Playback / Activity"));
-    audio_preview_heading.add_css_class("subgroup-title");
-    audio_preview_heading.set_hexpand(true);
-    audio_preview_heading.set_halign(gtk::Align::Start);
+    audio_check_meter.set_hexpand(true);
+    audio_check_meter.set_show_text(true);
+    audio_check_meter.set_text(Some("Idle"));
     playback_row.append(&microphone_replay_button);
-    playback_row.append(&audio_preview_heading);
+    playback_row.append(&audio_check_meter);
     playback_body.append(&playback_row);
-    playback_body.append(&audio_check_meter);
     audio_check_detail.set_visible(false);
     playback_body.append(&audio_check_detail);
     playback_group.append(&playback_body);
@@ -1195,12 +1193,14 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     root.append(&stack);
 
     let stream_status = gtk::Label::new(Some("Connect relay to preview."));
+    stream_status.add_css_class("status-line");
     stream_status.set_halign(gtk::Align::Start);
     stream_status.set_hexpand(true);
     stream_status.set_ellipsize(pango::EllipsizeMode::End);
     stream_status.set_single_line_mode(true);
     stream_status.set_max_width_chars(24);
     stream_status.set_tooltip_text(Some("Connect relay to preview."));
+    root.append(&stream_status);
     let feed_source_combo = gtk::ComboBoxText::new();
     feed_source_combo.set_tooltip_text(Some(
         "Choose which physical eye feed appears in this pane. Off disables the pane; the opposite-eye option mirrors the other physical feed while preserving a separate stream load for realistic validation.",
