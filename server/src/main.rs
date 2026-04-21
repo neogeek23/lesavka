@@ -345,6 +345,30 @@ impl Handler {
                     error!("💥 restart UVC helper failed: {e:#}");
                     return Err(Status::internal(e.to_string()));
                 }
+                match UsbGadget::current_controller_state() {
+                    Ok((ctrl, state)) if UsbGadget::host_attached_state(&state) => {
+                        #[cfg(not(coverage))]
+                        info!(
+                            "✅ USB host enumerated gadget after recovery ctrl={ctrl} state={state}"
+                        );
+                    }
+                    Ok((ctrl, state)) => {
+                        let message = format!(
+                            "USB gadget recovery ran, but UDC {ctrl} is still {state}; the controlled host has not enumerated the relay HID/audio/video gadget"
+                        );
+                        #[cfg(not(coverage))]
+                        warn!("⚠️ {message}");
+                        return Err(Status::failed_precondition(message));
+                    }
+                    Err(err) => {
+                        let message = format!(
+                            "USB gadget recovery ran, but the relay cannot read UDC state: {err:#}"
+                        );
+                        #[cfg(not(coverage))]
+                        warn!("⚠️ {message}");
+                        return Err(Status::failed_precondition(message));
+                    }
+                }
                 Ok(Response::new(ResetUsbReply { ok: true }))
             }
             Err(e) => {

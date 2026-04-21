@@ -463,23 +463,48 @@ mod inputs_contract {
     #[test]
     #[serial]
     fn remote_failsafe_timeout_env_is_opt_in_and_allows_disable() {
-        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", None::<&str>, || {
-            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", None::<&str>, || {
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", None::<&str>, || {
+                assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+            });
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("0"), || {
+                assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+            });
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("60000"), || {
+                assert_eq!(
+                    remote_failsafe_timeout_from_env(),
+                    Duration::from_millis(60_000)
+                );
+            });
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("1500"), || {
+                assert_eq!(
+                    remote_failsafe_timeout_from_env(),
+                    Duration::from_millis(1_500)
+                );
+            });
         });
-        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("0"), || {
-            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("0"), || {
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("60000"), || {
+                assert_eq!(remote_failsafe_timeout_from_env(), Duration::ZERO);
+            });
         });
-        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("60000"), || {
-            assert_eq!(
-                remote_failsafe_timeout_from_env(),
-                Duration::from_millis(60_000)
-            );
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("60"), || {
+            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_secs(60));
         });
-        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("1500"), || {
-            assert_eq!(
-                remote_failsafe_timeout_from_env(),
-                Duration::from_millis(1_500)
-            );
+    }
+
+    #[test]
+    #[serial]
+    fn boot_remote_capture_only_arms_failsafe_when_launch_option_is_nonzero() {
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("0"), || {
+            let agg = new_aggregator();
+            assert_eq!(agg.remote_failsafe_timeout, Duration::ZERO);
+            assert!(agg.remote_failsafe_started_at.is_none());
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("60"), || {
+            let agg = new_aggregator();
+            assert_eq!(agg.remote_failsafe_timeout, Duration::from_secs(60));
+            assert!(agg.remote_failsafe_started_at.is_some());
         });
     }
 

@@ -15,6 +15,8 @@ INPUT_TESTS=(
   --test client_keyboard_include_extra_contract
   --test client_mouse_include_contract
   --test client_mouse_include_extra_contract
+  --test server_gadget_include_contract
+  --test server_main_binary_extra_contract
   --test server_runtime_smoke_contract
 )
 

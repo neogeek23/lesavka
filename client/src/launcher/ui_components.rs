@@ -110,13 +110,13 @@ pub struct LauncherView {
 pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1360;
-const LAUNCHER_DEFAULT_HEIGHT: i32 = 780;
+const LAUNCHER_DEFAULT_HEIGHT: i32 = 820;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 158;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 280;
-const EYE_PREVIEW_MIN_HEIGHT: i32 = 226;
-const EYE_PREVIEW_MIN_WIDTH: i32 = 402;
-const SIDE_LOG_HEIGHT: i32 = 104;
+const EYE_PREVIEW_MIN_HEIGHT: i32 = 258;
+const EYE_PREVIEW_MIN_WIDTH: i32 = 460;
+const SIDE_LOG_HEIGHT: i32 = 124;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -188,8 +188,8 @@ pub fn build_launcher_view(
     let operations = gtk::Box::new(gtk::Orientation::Vertical, 8);
     operations.set_size_request(OPERATIONS_RAIL_WIDTH, -1);
     operations.set_hexpand(false);
-    operations.set_vexpand(false);
-    operations.set_valign(gtk::Align::Start);
+    operations.set_vexpand(true);
+    operations.set_valign(gtk::Align::Fill);
     content.append(&operations);
 
     let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);

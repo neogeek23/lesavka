@@ -65,6 +65,29 @@ mod gadget_include_contract {
     }
 
     #[test]
+    fn host_attached_state_matches_udc_states_that_can_accept_hid() {
+        for state in ["configured", "addressed", "default", "suspended", "unknown"] {
+            assert!(UsbGadget::host_attached_state(state), "{state}");
+        }
+        assert!(!UsbGadget::host_attached_state("not attached"));
+        assert!(!UsbGadget::host_attached_state("broken"));
+    }
+
+    #[test]
+    #[serial]
+    fn current_controller_state_reads_fake_udc_tree() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "configured");
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            let (found_ctrl, state) = UsbGadget::current_controller_state().expect("current state");
+            assert_eq!(found_ctrl, ctrl);
+            assert_eq!(state, "configured");
+        });
+    }
+
+    #[test]
     fn wait_state_any_times_out_for_missing_controller() {
         let result = UsbGadget::wait_state_any("definitely-missing-udc", 0);
         assert!(result.is_err());

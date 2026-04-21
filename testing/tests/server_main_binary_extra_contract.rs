@@ -441,7 +441,7 @@ mod server_main_binary_extra {
 
     #[test]
     #[serial]
-    fn reset_usb_succeeds_with_fake_cycle_and_override_hid_paths() {
+    fn reset_usb_reports_host_not_attached_after_fake_cycle() {
         let dir = tempdir().expect("tempdir");
         let hid_dir = dir.path().join("hid");
         std::fs::create_dir_all(&hid_dir).expect("create hid dir");
@@ -480,11 +480,15 @@ mod server_main_binary_extra {
                         )),
                     };
                     let rt = tokio::runtime::Runtime::new().expect("runtime");
-                    let reply = rt
+                    let err = rt
                         .block_on(async { handler.reset_usb(tonic::Request::new(Empty {})).await })
-                        .expect("reset usb should succeed on fake gadget tree")
-                        .into_inner();
-                    assert!(reply.ok);
+                        .expect_err("reset usb should report a host that never enumerates");
+                    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+                    assert!(
+                        err.message().contains("still not attached"),
+                        "unexpected reset error: {}",
+                        err.message()
+                    );
                 },
             );
         });

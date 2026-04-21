@@ -102,6 +102,7 @@ impl InputAggregator {
         #[cfg(not(coverage))]
         let clipboard_control_path =
             launcher_routing_path_from_env("LESAVKA_LAUNCHER_CLIPBOARD_CONTROL");
+        let remote_failsafe_timeout = remote_failsafe_timeout_from_env();
         Self {
             kbd_tx,
             mou_tx,
@@ -126,8 +127,9 @@ impl InputAggregator {
             last_quick_toggle_at: None,
             pending_release_started_at: None,
             pending_release_timeout: pending_release_timeout_from_env(),
-            remote_failsafe_started_at: capture_remote_boot.then(Instant::now),
-            remote_failsafe_timeout: remote_failsafe_timeout_from_env(),
+            remote_failsafe_started_at: (capture_remote_boot && !remote_failsafe_timeout.is_zero())
+                .then(Instant::now),
+            remote_failsafe_timeout,
             #[cfg(not(coverage))]
             last_routing_request_raw: routing_control_path
                 .as_deref()
@@ -1024,6 +1026,12 @@ fn pending_release_timeout_from_env() -> Duration {
 }
 
 fn remote_failsafe_timeout_from_env() -> Duration {
+    if let Some(secs) = std::env::var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+    {
+        return Duration::from_secs(secs);
+    }
     let millis = std::env::var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok())

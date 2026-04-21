@@ -27,6 +27,8 @@ pub const LAUNCHER_FOCUS_SIGNAL_ENV: &str = "LESAVKA_LAUNCHER_FOCUS_SIGNAL";
 pub const DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH: &str = "/tmp/lesavka-launcher-focus.signal";
 pub const LAUNCHER_CLIPBOARD_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_CLIPBOARD_CONTROL";
 pub const DEFAULT_LAUNCHER_CLIPBOARD_CONTROL_PATH: &str = "/tmp/lesavka-launcher-clipboard.control";
+pub const REMOTE_INPUT_FAILSAFE_SECONDS_ENV: &str = "LESAVKA_INPUT_REMOTE_FAILSAFE_SECS";
+pub const DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS: &str = "0";
 
 pub fn maybe_run_launcher(args: &[String]) -> Result<bool> {
     if should_run_launcher(args) {
@@ -53,6 +55,13 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         state.view_mode.as_env().to_string(),
     );
     envs.insert("LESAVKA_CLIPBOARD_DELAY_MS".to_string(), "18".to_string());
+    envs.insert(
+        REMOTE_INPUT_FAILSAFE_SECONDS_ENV.to_string(),
+        std::env::var(REMOTE_INPUT_FAILSAFE_SECONDS_ENV)
+            .ok()
+            .filter(|value| value.trim().parse::<u64>().is_ok())
+            .unwrap_or_else(|| DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string()),
+    );
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
     }
@@ -166,6 +175,10 @@ mod tests {
             Some(&"18".to_string())
         );
         assert_eq!(
+            envs.get(REMOTE_INPUT_FAILSAFE_SECONDS_ENV),
+            Some(&DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string())
+        );
+        assert_eq!(
             envs.get("LESAVKA_DISABLE_VIDEO_RENDER"),
             Some(&"1".to_string())
         );
@@ -214,6 +227,30 @@ mod tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn runtime_env_vars_passes_through_remote_failsafe_launch_option() {
+        temp_env::with_var(REMOTE_INPUT_FAILSAFE_SECONDS_ENV, Some("60"), || {
+            let state = LauncherState::new();
+            let envs = runtime_env_vars(&state);
+            assert_eq!(
+                envs.get(REMOTE_INPUT_FAILSAFE_SECONDS_ENV),
+                Some(&"60".to_string())
+            );
+        });
+    }
+
+    #[test]
+    fn runtime_env_vars_keeps_remote_failsafe_disabled_for_invalid_launch_option() {
+        temp_env::with_var(REMOTE_INPUT_FAILSAFE_SECONDS_ENV, Some("later"), || {
+            let state = LauncherState::new();
+            let envs = runtime_env_vars(&state);
+            assert_eq!(
+                envs.get(REMOTE_INPUT_FAILSAFE_SECONDS_ENV),
+                Some(&DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string())
+            );
+        });
     }
 
     #[test]

@@ -38,6 +38,19 @@ impl UsbGadget {
         Ok(std::fs::read_to_string(p)?.trim().to_owned())
     }
 
+    pub fn current_controller_state() -> anyhow::Result<(String, String)> {
+        let ctrl = Self::find_controller()?;
+        let state = Self::state(&ctrl)?;
+        Ok((ctrl, state))
+    }
+
+    pub fn host_attached_state(state: &str) -> bool {
+        matches!(
+            state,
+            "configured" | "addressed" | "default" | "suspended" | "unknown"
+        )
+    }
+
     /*---- helpers ----*/
 
     /// Find the first controller in /sys/class/udc (e.g. `1000480000.usb`)

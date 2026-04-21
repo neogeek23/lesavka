@@ -6,6 +6,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
 
 VIDEO_TESTS=(
+  --test client_launcher_layout_contract
   --test video_downstream_feed_contract
   --test server_video_include_contract
   --test video_support_contract
