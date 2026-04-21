@@ -64,11 +64,29 @@ mod server_main_rpc {
 
     #[test]
     #[serial]
-    fn reopen_hid_returns_error_without_hid_endpoints() {
+    fn reopen_hid_tolerates_missing_hid_endpoints() {
         let (_dir, handler) = build_handler_for_tests();
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        let result = rt.block_on(handler.reopen_hid());
-        assert!(result.is_err(), "reopen_hid should fail without /dev/hidg*");
+        let missing_dir = tempdir().expect("missing hid dir");
+        let hid_dir = missing_dir.path().join("missing");
+        with_var(
+            "LESAVKA_HID_DIR",
+            Some(hid_dir.to_string_lossy().to_string()),
+            || {
+                let rt = tokio::runtime::Runtime::new().expect("runtime");
+                let result = rt.block_on(handler.reopen_hid());
+                assert!(
+                    result.is_ok(),
+                    "reopen_hid should keep the server alive while HID endpoints are absent"
+                );
+                let endpoints = rt.block_on(async {
+                    (
+                        handler.kb.lock().await.is_none(),
+                        handler.ms.lock().await.is_none(),
+                    )
+                });
+                assert_eq!(endpoints, (true, true));
+            },
+        );
     }
 
     #[test]
@@ -361,7 +379,7 @@ mod server_main_rpc {
     #[test]
     #[cfg(coverage)]
     #[serial]
-    fn reset_usb_returns_internal_error_when_reopen_fails_after_successful_cycle() {
+    fn reset_usb_tolerates_missing_hid_after_successful_cycle() {
         let dir = tempdir().expect("tempdir");
         std::fs::write(dir.path().join("hidg0.bin"), "").expect("create kb file");
         std::fs::write(dir.path().join("hidg1.bin"), "").expect("create ms file");
@@ -417,12 +435,13 @@ mod server_main_rpc {
                             Some(dir.path().join("missing").to_string_lossy().to_string()),
                             || {
                                 let rt = tokio::runtime::Runtime::new().expect("runtime");
-                                let err = rt
+                                let reply = rt
                                     .block_on(async {
                                         handler.reset_usb(tonic::Request::new(Empty {})).await
                                     })
-                                    .expect_err("reopen hid should fail after successful cycle");
-                                assert_eq!(err.code(), tonic::Code::Internal);
+                                    .expect("missing HID should not fail USB reset")
+                                    .into_inner();
+                                assert!(reply.ok);
                             },
                         );
                     },

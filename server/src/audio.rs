@@ -9,6 +9,7 @@ use gst::MessageView::*;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
+use std::fs;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -71,6 +72,7 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     //   NB: one *logical* speaker → id==0.  A 2nd logical stream could be
     //   added later (for multi‑channel) without changing the client.
     gst::init().context("gst init")?;
+    ensure_remote_usb_audio_ready(alsa_dev)?;
 
     /*──────────── pipeline description ────────────
      *
@@ -214,8 +216,7 @@ fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
 
     Ok(format!(
         concat!(
-            "alsasrc device=\"{dev}\" do-timestamp=true provide-clock=false ",
-            "use-driver-timestamps=false buffer-time=200000 latency-time=10000 ! ",
+            "alsasrc device=\"{dev}\" do-timestamp=true ! ",
             "audio/x-raw,format=S16LE,channels=2,rate=48000 ! ",
             "level name=source_level interval=1000000000 message=true ! ",
             "audioconvert ! audioresample ! {enc} bitrate=192000 ! ",
@@ -228,6 +229,49 @@ fn build_pipeline_desc(dev: &str) -> anyhow::Result<String> {
         dev = dev,
         enc = enc
     ))
+}
+
+#[cfg(not(coverage))]
+fn ensure_remote_usb_audio_ready(alsa_dev: &str) -> anyhow::Result<()> {
+    if !alsa_dev_uses_remote_uac_gadget(alsa_dev) {
+        return Ok(());
+    }
+
+    let Some((controller, state)) = current_usb_gadget_state()? else {
+        return Ok(());
+    };
+    if state == "not attached" {
+        return Err(anyhow!(
+            "remote USB gadget is not attached (UDC {controller} state={state}); remote speaker audio cannot stream until the controlled PC enumerates Lesavka USB"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(coverage))]
+fn alsa_dev_uses_remote_uac_gadget(alsa_dev: &str) -> bool {
+    matches!(alsa_dev, "hw:UAC2Gadget,0" | "hw:UAC2_Gadget,0")
+        || alsa_dev.contains("UAC2Gadget")
+        || alsa_dev.contains("UAC2_Gadget")
+}
+
+#[cfg(not(coverage))]
+fn current_usb_gadget_state() -> anyhow::Result<Option<(String, String)>> {
+    let configfs_root = std::env::var("LESAVKA_GADGET_CONFIGFS_ROOT")
+        .unwrap_or_else(|_| "/sys/kernel/config/usb_gadget".to_string());
+    let sysfs_root = std::env::var("LESAVKA_GADGET_SYSFS_ROOT").unwrap_or_else(|_| "/sys".into());
+    let udc = fs::read_to_string(format!("{configfs_root}/lesavka/UDC"))
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let Some(controller) = udc else {
+        return Ok(None);
+    };
+    let state = fs::read_to_string(format!("{sysfs_root}/class/udc/{controller}/state"))
+        .with_context(|| format!("reading UDC state for {controller}"))?
+        .trim()
+        .to_string();
+    Ok(Some((controller, state)))
 }
 
 #[cfg(not(coverage))]
@@ -565,5 +609,50 @@ mod tests {
     async fn coverage_voice_constructor_starts_stub_pipeline() {
         let mut voice = Voice::new("coverage-audio").await.expect("voice");
         voice.finish();
+    }
+}
+
+#[cfg(all(test, not(coverage)))]
+mod tests {
+    use super::ensure_remote_usb_audio_ready;
+    use temp_env::with_vars;
+    use tempfile::tempdir;
+
+    #[test]
+    fn remote_usb_audio_reports_not_attached_gadget() {
+        let dir = tempdir().expect("tempdir");
+        let cfg_root = dir.path().join("cfg");
+        let sys_root = dir.path().join("sys");
+        let udc_dir = sys_root.join("class/udc/fake-ctrl.usb");
+        std::fs::create_dir_all(cfg_root.join("lesavka")).expect("cfg");
+        std::fs::create_dir_all(&udc_dir).expect("udc");
+        std::fs::write(cfg_root.join("lesavka/UDC"), "fake-ctrl.usb\n").expect("udc file");
+        std::fs::write(udc_dir.join("state"), "not attached\n").expect("state");
+
+        with_vars(
+            [
+                (
+                    "LESAVKA_GADGET_CONFIGFS_ROOT",
+                    Some(cfg_root.to_string_lossy().to_string()),
+                ),
+                (
+                    "LESAVKA_GADGET_SYSFS_ROOT",
+                    Some(sys_root.to_string_lossy().to_string()),
+                ),
+            ],
+            || {
+                let err = ensure_remote_usb_audio_ready("hw:UAC2Gadget,0")
+                    .expect_err("not attached gadget should block remote speaker audio");
+                assert!(
+                    err.to_string()
+                        .contains("remote USB gadget is not attached")
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn remote_usb_audio_allows_non_gadget_override() {
+        ensure_remote_usb_audio_ready("hw:Loopback,0").expect("non-gadget override");
     }
 }

@@ -111,8 +111,10 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 144;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 256;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 108;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 192;
+const DEVICE_PANEL_HEIGHT: i32 = 236;
+const SIDE_LOG_HEIGHT: i32 = 132;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -201,6 +203,7 @@ pub fn build_launcher_view(
     staging_row.set_vexpand(false);
     staging_row.set_valign(gtk::Align::Start);
     staging_row.set_homogeneous(true);
+    staging_row.set_size_request(-1, DEVICE_PANEL_HEIGHT);
     workspace.append(&staging_row);
 
     let device_refresh_button = gtk::Button::with_label("Refresh Devices");
@@ -213,6 +216,7 @@ pub fn build_launcher_view(
     devices_panel.set_hexpand(true);
     devices_panel.set_vexpand(false);
     devices_panel.set_valign(gtk::Align::Fill);
+    devices_panel.set_size_request(-1, DEVICE_PANEL_HEIGHT);
     devices_body.set_spacing(8);
 
     let control_group = build_subgroup("Control Inputs");
@@ -321,14 +325,15 @@ pub fn build_launcher_view(
 
     let (preview_panel, preview_body) = build_panel("Device Testing");
     preview_panel.set_hexpand(true);
-    preview_panel.set_vexpand(true);
+    preview_panel.set_vexpand(false);
     preview_panel.set_valign(gtk::Align::Fill);
-    preview_body.set_vexpand(true);
+    preview_panel.set_size_request(-1, DEVICE_PANEL_HEIGHT);
+    preview_body.set_vexpand(false);
     preview_body.set_spacing(8);
     let testing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     testing_row.set_hexpand(true);
-    testing_row.set_vexpand(true);
-    testing_row.set_valign(gtk::Align::Fill);
+    testing_row.set_vexpand(false);
+    testing_row.set_valign(gtk::Align::Start);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
     camera_preview.set_hexpand(false);
@@ -364,15 +369,15 @@ pub fn build_launcher_view(
     camera_preview_shell.append(&camera_preview_frame);
     let webcam_group = build_subgroup("Webcam Preview");
     webcam_group.set_hexpand(true);
-    webcam_group.set_vexpand(true);
-    webcam_group.set_valign(gtk::Align::Fill);
+    webcam_group.set_vexpand(false);
+    webcam_group.set_valign(gtk::Align::Start);
     webcam_group.append(&camera_preview_shell);
     testing_row.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
     playback_group.set_hexpand(false);
-    playback_group.set_vexpand(true);
-    playback_group.set_valign(gtk::Align::Fill);
+    playback_group.set_vexpand(false);
+    playback_group.set_valign(gtk::Align::Start);
     playback_group.set_size_request(72, -1);
     let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playback_body.set_halign(gtk::Align::Center);
@@ -384,7 +389,7 @@ pub fn build_launcher_view(
     audio_check_meter.set_hexpand(false);
     audio_check_meter.set_vexpand(false);
     audio_check_meter.set_halign(gtk::Align::Center);
-    audio_check_meter.set_size_request(20, CAMERA_PREVIEW_VIEWPORT_HEIGHT - 40);
+    audio_check_meter.set_size_request(20, CAMERA_PREVIEW_VIEWPORT_HEIGHT - 28);
     audio_check_meter.set_show_text(false);
     audio_check_meter.set_text(Some("Idle"));
     playback_body.append(&audio_check_meter);
@@ -513,8 +518,8 @@ pub fn build_launcher_view(
     let diagnostics_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(false)
-        .min_content_height(150)
-        .max_content_height(150)
+        .min_content_height(SIDE_LOG_HEIGHT)
+        .max_content_height(SIDE_LOG_HEIGHT)
         .child(&diagnostics_shell)
         .build();
     diagnostics_body.append(&diagnostics_toolbar);
@@ -553,8 +558,8 @@ pub fn build_launcher_view(
     let log_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(false)
-        .min_content_height(150)
-        .max_content_height(150)
+        .min_content_height(SIDE_LOG_HEIGHT)
+        .max_content_height(SIDE_LOG_HEIGHT)
         .child(&session_log_view)
         .build();
     console_body.append(&console_toolbar);

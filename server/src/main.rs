@@ -717,7 +717,7 @@ impl Relay for Handler {
 
         let s = runtime_support::open_ear_with_retry(&dev, 0)
             .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
+            .map_err(|e| remote_audio_status(format!("{e:#}")))?;
 
         Ok(Response::new(Box::pin(s)))
     }
@@ -743,6 +743,14 @@ impl Relay for Handler {
         req: Request<SetCapturePowerRequest>,
     ) -> Result<Response<CapturePowerState>, Status> {
         self.set_capture_power_reply(req).await
+    }
+}
+
+fn remote_audio_status(message: String) -> Status {
+    if message.contains("remote USB gadget is not attached") {
+        Status::unavailable(message)
+    } else {
+        Status::internal(message)
     }
 }
 

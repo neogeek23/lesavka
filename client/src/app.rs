@@ -733,7 +733,7 @@ fn audio_usb_auto_recover_enabled() -> bool {
                 "0" | "false" | "no" | "off"
             )
         })
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 #[cfg(not(coverage))]

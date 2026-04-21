@@ -35,4 +35,5 @@ tonic-reflection = "0.13"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "ansi"] }
+udev = "0.8"
 v4l = "0.14"
