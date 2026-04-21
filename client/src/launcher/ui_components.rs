@@ -113,9 +113,9 @@ const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 72;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 128;
-const DEVICE_PANEL_HEIGHT: i32 = 228;
-const DEVICE_TEST_GROUP_HEIGHT: i32 = 188;
-const SIDE_LOG_HEIGHT: i32 = 124;
+const DEVICE_PANEL_HEIGHT: i32 = 204;
+const DEVICE_TEST_GROUP_HEIGHT: i32 = 156;
+const SIDE_LOG_HEIGHT: i32 = 104;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -853,7 +853,7 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(255, 255, 255, 0.08);
         }
         progressbar.audio-check-meter.vertical trough {
-            min-height: 96px;
+            min-height: 72px;
         }
         progressbar.audio-check-meter progress {
             border-radius: 999px;
