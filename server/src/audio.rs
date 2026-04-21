@@ -614,9 +614,31 @@ mod tests {
 
 #[cfg(all(test, not(coverage)))]
 mod tests {
-    use super::ensure_remote_usb_audio_ready;
+    use super::{build_pipeline_desc, ensure_remote_usb_audio_ready};
     use temp_env::with_vars;
     use tempfile::tempdir;
+
+    #[test]
+    fn speaker_downlink_pipeline_keeps_aac_adts_transport_and_level_probe() {
+        let _ = super::gst::init();
+        let result = build_pipeline_desc("hw:Loopback,0");
+        match result {
+            Ok(desc) => {
+                assert!(desc.contains("alsasrc device=\"hw:Loopback,0\""));
+                assert!(desc.contains("audio/x-raw,format=S16LE,channels=2,rate=48000"));
+                assert!(desc.contains("aacparse"));
+                assert!(desc.contains("stream-format=adts"));
+                assert!(desc.contains("level name=source_level"));
+                assert!(desc.contains("appsink name=asink"));
+            }
+            Err(err) => {
+                assert!(
+                    err.to_string().contains("no AAC encoder plugin available"),
+                    "unexpected build failure: {err:#}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn remote_usb_audio_reports_not_attached_gadget() {

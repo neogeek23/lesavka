@@ -363,7 +363,6 @@ fn audio_init_retry_policy() -> (u32, u64) {
     (attempts, delay_ms)
 }
 
-#[cfg(not(coverage))]
 fn preferred_uac_device_candidates(preferred: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
@@ -386,7 +385,6 @@ fn preferred_uac_device_candidates(preferred: &str) -> Vec<String> {
     out
 }
 
-#[cfg(not(coverage))]
 fn push_audio_candidate_family(
     out: &mut Vec<String>,
     seen: &mut BTreeSet<String>,
@@ -404,7 +402,6 @@ fn push_audio_candidate_family(
     }
 }
 
-#[cfg(not(coverage))]
 fn push_audio_candidate(out: &mut Vec<String>, seen: &mut BTreeSet<String>, candidate: &str) {
     let trimmed = candidate.trim();
     if trimmed.is_empty() {
@@ -415,7 +412,6 @@ fn push_audio_candidate(out: &mut Vec<String>, seen: &mut BTreeSet<String>, cand
     }
 }
 
-#[cfg(not(coverage))]
 fn detect_uac_card_candidates() -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
@@ -438,7 +434,6 @@ fn detect_uac_card_candidates() -> Vec<String> {
     out
 }
 
-#[cfg(not(coverage))]
 fn parse_uac_named_card_candidates(cards: &str) -> Vec<String> {
     cards
         .lines()
@@ -459,7 +454,6 @@ fn parse_uac_named_card_candidates(cards: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(not(coverage))]
 fn parse_uac_numeric_card_ids(cards: &str) -> BTreeSet<String> {
     cards
         .lines()
@@ -480,7 +474,6 @@ fn parse_uac_numeric_card_ids(cards: &str) -> BTreeSet<String> {
         .collect()
 }
 
-#[cfg(not(coverage))]
 fn parse_uac_pcm_candidates(pcm: &str, numeric_card_ids: &BTreeSet<String>) -> Vec<String> {
     pcm.lines()
         .filter_map(|line| {

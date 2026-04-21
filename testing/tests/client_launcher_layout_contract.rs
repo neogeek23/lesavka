@@ -82,3 +82,12 @@ fn operations_column_fills_height_and_splits_extra_space_between_logs() {
         2
     );
 }
+
+#[test]
+fn remote_audio_gain_control_stays_in_the_operations_rail() {
+    assert!(UI_SRC.contains("let audio_heading = gtk::Label::new(Some(\"Remote Audio\"));"));
+    assert!(UI_SRC.contains("let audio_gain_scale ="));
+    assert!(UI_SRC.contains("audio_gain_scale.set_draw_value(false);"));
+    assert!(UI_SRC.contains("audio_gain_value.set_width_chars(5);"));
+    assert!(UI_SRC.contains("connection_body.append(&audio_gain_row);"));
+}

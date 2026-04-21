@@ -56,7 +56,7 @@ exit 0
 
     #[test]
     #[serial]
-    fn default_source_arg_prefers_non_monitor_source() {
+    fn pulse_source_desc_formats_selected_non_monitor_source() {
         let script = r#"#!/usr/bin/env sh
 if [ "$1" = "list" ] && [ "$2" = "short" ] && [ "$3" = "sources" ]; then
   echo "0 alsa_input.pci.monitor module-alsa-card.c s16le 2ch 48000Hz RUNNING"
@@ -66,20 +66,25 @@ fi
 exit 0
 "#;
         with_fake_pactl(script, || {
-            let arg = MicrophoneCapture::default_source_arg();
+            let source =
+                MicrophoneCapture::pulse_source_by_substr("DeskMic_5678").expect("matching source");
+            let desc = MicrophoneCapture::pulse_source_desc(Some(&source));
             assert!(
-                arg.contains("device=alsa_input.usb-DeskMic_5678-00.analog-stereo"),
-                "expected escaped non-monitor source argument"
+                desc.contains("pulsesrc device=alsa_input.usb-DeskMic_5678-00.analog-stereo"),
+                "expected escaped non-monitor source argument: {desc}"
             );
         });
     }
 
     #[test]
     #[serial]
-    fn default_source_arg_returns_empty_when_pactl_is_unavailable() {
+    fn pulse_source_by_substr_returns_none_when_pactl_is_unavailable() {
         with_var("PATH", Some("/definitely/missing/path"), || {
-            let arg = MicrophoneCapture::default_source_arg();
-            assert!(arg.is_empty());
+            assert!(MicrophoneCapture::pulse_source_by_substr("anything").is_none());
+            assert_eq!(
+                MicrophoneCapture::pulse_source_desc(None),
+                "pulsesrc do-timestamp=true"
+            );
         });
     }
 

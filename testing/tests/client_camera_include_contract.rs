@@ -39,7 +39,7 @@ mod camera_include_contract {
             ),
             "unexpected encoder: {enc}"
         );
-        let (enc, key_prop, key_val) = CameraCapture::choose_encoder();
+        let (enc, key_prop) = CameraCapture::choose_encoder();
         assert!(
             matches!(
                 enc,
@@ -47,8 +47,9 @@ mod camera_include_contract {
             ),
             "unexpected encoder: {enc}"
         );
-        assert!(!key_prop.is_empty());
-        assert!(!key_val.is_empty());
+        if let Some(key_prop) = key_prop {
+            assert!(!key_prop.is_empty());
+        }
     }
 
     #[test]

@@ -5,6 +5,9 @@ use lesavka_common::eye_source::{
     EyeSourceMode, default_eye_source_mode, display_size_for_source_mode, native_eye_source_modes,
 };
 
+pub const DEFAULT_AUDIO_GAIN_PERCENT: u32 = 200;
+pub const MAX_AUDIO_GAIN_PERCENT: u32 = 800;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputRouting {
     Local,
@@ -314,6 +317,7 @@ pub struct LauncherState {
     pub capture_bitrates_kbit: [u32; 2],
     pub breakout_sizes: [BreakoutSizePreset; 2],
     pub devices: DeviceSelection,
+    pub audio_gain_percent: u32,
     pub swap_key: String,
     pub swap_key_binding: bool,
     pub swap_key_binding_token: u64,
@@ -339,6 +343,7 @@ impl Default for LauncherState {
             capture_bitrates_kbit: [18_000, 18_000],
             breakout_sizes: [BreakoutSizePreset::Source, BreakoutSizePreset::Source],
             devices: DeviceSelection::default(),
+            audio_gain_percent: DEFAULT_AUDIO_GAIN_PERCENT,
             swap_key: "pause".to_string(),
             swap_key_binding: false,
             swap_key_binding_token: 0,
@@ -638,6 +643,22 @@ impl LauncherState {
         self.devices.speaker = normalize_selection(speaker);
     }
 
+    pub fn set_audio_gain_percent(&mut self, percent: u32) {
+        self.audio_gain_percent = normalize_audio_gain_percent(percent);
+    }
+
+    pub fn audio_gain_multiplier(&self) -> f64 {
+        self.audio_gain_percent as f64 / 100.0
+    }
+
+    pub fn audio_gain_env_value(&self) -> String {
+        format!("{:.3}", self.audio_gain_multiplier())
+    }
+
+    pub fn audio_gain_label(&self) -> String {
+        format_audio_gain_percent(self.audio_gain_percent)
+    }
+
     pub fn select_keyboard(&mut self, keyboard: Option<String>) {
         self.devices.keyboard = normalize_selection(keyboard);
     }
@@ -704,7 +725,7 @@ impl LauncherState {
 
     pub fn status_line(&self) -> String {
         format!(
-            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} mic={} speaker={} kbd={} mouse={} swap={}",
+            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} mic={} speaker={} audio_gain={} kbd={} mouse={} swap={}",
             self.server_available,
             match self.routing {
                 InputRouting::Local => "local",
@@ -729,11 +750,20 @@ impl LauncherState {
             self.devices.camera.as_deref().unwrap_or("auto"),
             self.devices.microphone.as_deref().unwrap_or("auto"),
             self.devices.speaker.as_deref().unwrap_or("auto"),
+            self.audio_gain_label(),
             self.devices.keyboard.as_deref().unwrap_or("all"),
             self.devices.mouse.as_deref().unwrap_or("all"),
             self.swap_key,
         )
     }
+}
+
+pub fn normalize_audio_gain_percent(percent: u32) -> u32 {
+    percent.min(MAX_AUDIO_GAIN_PERCENT)
+}
+
+pub fn format_audio_gain_percent(percent: u32) -> String {
+    format!("{}%", normalize_audio_gain_percent(percent))
 }
 
 fn breakout_size_choice(
@@ -981,6 +1011,9 @@ mod tests {
         assert!(state.devices.speaker.is_none());
         assert!(state.devices.keyboard.is_none());
         assert!(state.devices.mouse.is_none());
+        assert_eq!(state.audio_gain_percent, DEFAULT_AUDIO_GAIN_PERCENT);
+        assert_eq!(state.audio_gain_env_value(), "2.000");
+        assert_eq!(state.audio_gain_label(), "200%");
         assert_eq!(state.capture_power.unit, "relay.service");
         assert_eq!(state.capture_power.mode, "auto");
     }
@@ -1081,6 +1114,20 @@ mod tests {
     }
 
     #[test]
+    fn audio_gain_is_clamped_and_formatted_for_launcher_and_runtime() {
+        let mut state = LauncherState::new();
+        state.set_audio_gain_percent(350);
+        assert_eq!(state.audio_gain_percent, 350);
+        assert_eq!(state.audio_gain_label(), "350%");
+        assert_eq!(state.audio_gain_env_value(), "3.500");
+
+        state.set_audio_gain_percent(10_000);
+        assert_eq!(state.audio_gain_percent, MAX_AUDIO_GAIN_PERCENT);
+        assert_eq!(state.audio_gain_label(), "800%");
+        assert_eq!(state.audio_gain_env_value(), "8.000");
+    }
+
+    #[test]
     fn start_and_stop_remote_only_report_changes_once() {
         let mut state = LauncherState::new();
         assert!(state.start_remote());
@@ -1117,6 +1164,7 @@ mod tests {
         assert!(status.contains("camera=/dev/video0"));
         assert!(status.contains("mic=alsa_input.usb"));
         assert!(status.contains("speaker=alsa_output.usb"));
+        assert!(status.contains("audio_gain=200%"));
         assert!(status.contains("kbd=/dev/input/event-kbd"));
         assert!(status.contains("mouse=/dev/input/event-mouse"));
     }

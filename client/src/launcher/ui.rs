@@ -11,19 +11,19 @@ use {
     super::power::{fetch_capture_power, reset_usb_gadget, set_capture_power_mode},
     super::state::{
         BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,
-        FeedSourcePreset, InputRouting, LauncherState,
+        FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
     },
     super::ui_components::{build_launcher_view, sync_input_device_combo, sync_stage_device_combo},
     super::ui_runtime::{
         RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
-        capture_swap_key, copy_plain_text, copy_session_log, dock_all_displays_to_preview,
-        dock_display_to_preview, input_control_path, input_state_path, input_toggle_control_path,
-        next_input_routing, open_diagnostics_popout, open_popout_window, open_session_log_popout,
-        path_marker, present_popout_windows, read_input_routing_state, reap_exited_child,
-        refresh_launcher_ui, refresh_test_buttons, routing_name, selected_combo_value,
-        selected_server_addr, shutdown_launcher_runtime, spawn_client_process, stop_child_process,
-        toggle_key_label, update_test_action_result, write_input_routing_request,
-        write_input_toggle_key_request,
+        audio_gain_control_path, capture_swap_key, copy_plain_text, copy_session_log,
+        dock_all_displays_to_preview, dock_display_to_preview, input_control_path,
+        input_state_path, input_toggle_control_path, next_input_routing, open_diagnostics_popout,
+        open_popout_window, open_session_log_popout, path_marker, present_popout_windows,
+        read_input_routing_state, reap_exited_child, refresh_launcher_ui, refresh_test_buttons,
+        routing_name, selected_combo_value, selected_server_addr, shutdown_launcher_runtime,
+        spawn_client_process, stop_child_process, toggle_key_label, update_test_action_result,
+        write_audio_gain_request, write_input_routing_request, write_input_toggle_key_request,
     },
     crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
@@ -1068,6 +1068,45 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let audio_gain_scale = widgets.audio_gain_scale.clone();
+                audio_gain_scale.connect_value_changed(move |scale| {
+                    let percent = scale
+                        .value()
+                        .round()
+                        .clamp(0.0, MAX_AUDIO_GAIN_PERCENT as f64)
+                        as u32;
+                    let label = {
+                        let mut state = state.borrow_mut();
+                        if state.audio_gain_percent == percent {
+                            return;
+                        }
+                        state.set_audio_gain_percent(percent);
+                        state.audio_gain_label()
+                    };
+                    widgets.audio_gain_value.set_text(&label);
+                    if child_proc.borrow().is_some() {
+                        let path = audio_gain_control_path();
+                        match write_audio_gain_request(&path, percent) {
+                            Ok(()) => widgets
+                                .status_label
+                                .set_text(&format!("Remote audio gain set to {label}.")),
+                            Err(err) => widgets.status_label.set_text(&format!(
+                                "Remote audio gain set to {label} for the next relay launch, but live gain control could not be written: {err}"
+                            )),
+                        }
+                    } else {
+                        widgets.status_label.set_text(&format!(
+                            "Remote audio gain set to {label} for the next relay launch."
+                        ));
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                 });
             }
 

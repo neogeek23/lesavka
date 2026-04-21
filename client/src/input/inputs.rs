@@ -355,6 +355,10 @@ impl InputAggregator {
             let quick_toggle_now = self.quick_toggle_active();
             self.observe_quick_toggle(quick_toggle_now);
 
+            if self.remote_failsafe_expired() {
+                self.begin_local_release();
+            }
+
             if self.pending_release || self.pending_kill {
                 let chord_released = if self.pending_keys.is_empty() {
                     !self
@@ -368,18 +372,9 @@ impl InputAggregator {
                 };
 
                 if chord_released {
-                    for k in &mut self.keyboards {
-                        k.set_grab(false);
-                        k.reset_state();
-                    }
-                    for m in &mut self.mice {
-                        m.set_grab(false);
-                        m.reset_state();
-                    }
-                    self.released = true;
-                    self.pending_release = false;
-                    self.pending_keys.clear();
-                    if self.pending_kill {
+                    let pending_kill = self.pending_kill;
+                    self.finish_local_release(!pending_kill);
+                    if pending_kill {
                         return Ok(());
                     }
                 }

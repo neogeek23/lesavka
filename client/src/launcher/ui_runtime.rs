@@ -24,9 +24,11 @@ use super::{
 pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
 pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
 pub const TOGGLE_KEY_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_TOGGLE_KEY_CONTROL";
+pub const AUDIO_GAIN_CONTROL_ENV: &str = "LESAVKA_AUDIO_GAIN_CONTROL";
 pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.control";
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
 pub const DEFAULT_TOGGLE_KEY_CONTROL_PATH: &str = "/tmp/lesavka-launcher-toggle-key.control";
+pub const DEFAULT_AUDIO_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-audio-gain.control";
 
 pub type RelayChild = Child;
 
@@ -76,6 +78,12 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .power_detail
         .set_text(&capture_power_detail(&state.capture_power));
+    if (widgets.audio_gain_scale.value() - state.audio_gain_percent as f64).abs() > f64::EPSILON {
+        widgets
+            .audio_gain_scale
+            .set_value(state.audio_gain_percent as f64);
+    }
+    widgets.audio_gain_value.set_text(&state.audio_gain_label());
     widgets.start_button.set_label(if relay_live {
         "Disconnect Relay"
     } else {
@@ -761,11 +769,23 @@ pub fn input_toggle_control_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_TOGGLE_KEY_CONTROL_PATH))
 }
 
+pub fn audio_gain_control_path() -> PathBuf {
+    std::env::var(AUDIO_GAIN_CONTROL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_AUDIO_GAIN_CONTROL_PATH))
+}
+
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
     std::fs::write(
         path,
         format!("{} {}\n", routing_name(routing), control_request_nonce()),
     )?;
+    Ok(())
+}
+
+pub fn write_audio_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
+    let gain = gain_percent.min(super::state::MAX_AUDIO_GAIN_PERCENT) as f64 / 100.0;
+    std::fs::write(path, format!("{gain:.3} {}\n", control_request_nonce()))?;
     Ok(())
 }
 
@@ -927,6 +947,9 @@ pub fn spawn_client_process(
     command.env(TOGGLE_KEY_CONTROL_ENV, input_toggle_control_path);
     command.env("LESAVKA_DISABLE_VIDEO_RENDER", "1");
     command.env("LESAVKA_CLIPBOARD_PASTE", "1");
+    let audio_gain_path = audio_gain_control_path();
+    let _ = write_audio_gain_request(&audio_gain_path, state.audio_gain_percent);
+    command.env(AUDIO_GAIN_CONTROL_ENV, audio_gain_path);
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }
@@ -1459,6 +1482,15 @@ mod tests {
         let tags = classify_log_tags("[relay] WARN pipeline failed");
         assert!(tags.contains(&"log-relay"));
         assert!(tags.contains(&"log-error") || tags.contains(&"log-warn"));
+    }
+
+    #[test]
+    fn write_audio_gain_request_formats_live_control_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("gain.control");
+        write_audio_gain_request(&path, 425).expect("write gain");
+        let raw = std::fs::read_to_string(path).expect("read gain");
+        assert!(raw.starts_with("4.250 "), "{raw}");
     }
 
     #[gtk::test]

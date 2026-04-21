@@ -42,20 +42,19 @@ mod server_main_rpc {
                 .expect("open ms"),
         );
 
-        (
-            dir,
-            Handler {
-                kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
-                ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
-                gadget: UsbGadget::new("lesavka"),
-                did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                camera_rt: std::sync::Arc::new(CameraRuntime::new()),
-                capture_power: CapturePowerManager::new(),
-                eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
-                    std::collections::HashMap::new(),
-                )),
-            },
-        )
+        let handler = with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || Handler {
+            kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
+            ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
+            gadget: UsbGadget::new("lesavka"),
+            did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+            capture_power: CapturePowerManager::new(),
+            eye_hubs: std::sync::Arc::new(
+                tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            ),
+        });
+
+        (dir, handler)
     }
 
     fn build_handler_for_tests() -> (tempfile::TempDir, Handler) {

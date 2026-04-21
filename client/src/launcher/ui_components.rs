@@ -68,6 +68,8 @@ pub struct LauncherWidgets {
     pub power_auto_button: gtk::Button,
     pub power_on_button: gtk::Button,
     pub power_off_button: gtk::Button,
+    pub audio_gain_scale: gtk::Scale,
+    pub audio_gain_value: gtk::Label,
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
     pub probe_button: gtk::Button,
@@ -481,6 +483,39 @@ pub fn build_launcher_view(
     power_row.append(&power_off_button);
     power_shell.append(&power_row);
     connection_body.append(&power_shell);
+    let audio_heading = gtk::Label::new(Some("Remote Audio"));
+    audio_heading.add_css_class("subgroup-title");
+    audio_heading.set_halign(gtk::Align::Start);
+    connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    connection_body.append(&audio_heading);
+    let audio_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    audio_gain_row.set_hexpand(true);
+    let audio_gain_label = gtk::Label::new(Some("Gain"));
+    audio_gain_label.add_css_class("dim-label");
+    audio_gain_label.set_halign(gtk::Align::Start);
+    let audio_gain_adjustment = gtk::Adjustment::new(
+        state.audio_gain_percent as f64,
+        0.0,
+        super::state::MAX_AUDIO_GAIN_PERCENT as f64,
+        25.0,
+        100.0,
+        0.0,
+    );
+    let audio_gain_scale =
+        gtk::Scale::new(gtk::Orientation::Horizontal, Some(&audio_gain_adjustment));
+    audio_gain_scale.set_draw_value(false);
+    audio_gain_scale.set_hexpand(true);
+    audio_gain_scale.set_tooltip_text(Some(
+        "Boost or lower remote speaker playback on this client. Changes apply live while the relay is connected.",
+    ));
+    let audio_gain_value = gtk::Label::new(Some(&state.audio_gain_label()));
+    audio_gain_value.add_css_class("dim-label");
+    audio_gain_value.set_width_chars(5);
+    audio_gain_value.set_xalign(1.0);
+    audio_gain_row.append(&audio_gain_label);
+    audio_gain_row.append(&audio_gain_scale);
+    audio_gain_row.append(&audio_gain_value);
+    connection_body.append(&audio_gain_row);
     let routing_heading = gtk::Label::new(Some("Input Routing"));
     routing_heading.add_css_class("subgroup-title");
     routing_heading.set_halign(gtk::Align::Start);
@@ -713,6 +748,8 @@ pub fn build_launcher_view(
         power_auto_button: power_auto_button.clone(),
         power_on_button: power_on_button.clone(),
         power_off_button: power_off_button.clone(),
+        audio_gain_scale: audio_gain_scale.clone(),
+        audio_gain_value: audio_gain_value.clone(),
         input_toggle_button: input_toggle_button.clone(),
         clipboard_button: clipboard_button.clone(),
         probe_button: probe_button.clone(),

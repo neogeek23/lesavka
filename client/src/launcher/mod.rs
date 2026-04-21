@@ -62,6 +62,10 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
             .filter(|value| value.trim().parse::<u64>().is_ok())
             .unwrap_or_else(|| DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string()),
     );
+    envs.insert(
+        "LESAVKA_AUDIO_GAIN".to_string(),
+        state.audio_gain_env_value(),
+    );
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
     }
@@ -174,6 +178,7 @@ mod tests {
             envs.get("LESAVKA_CLIPBOARD_DELAY_MS"),
             Some(&"18".to_string())
         );
+        assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"2.000".to_string()));
         assert_eq!(
             envs.get(REMOTE_INPUT_FAILSAFE_SECONDS_ENV),
             Some(&DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string())
@@ -271,6 +276,15 @@ mod tests {
         let envs = runtime_env_vars(&state);
         assert!(!envs.contains_key("LESAVKA_MIC_SOURCE"));
         assert!(!envs.contains_key("LESAVKA_AUDIO_SINK"));
+    }
+
+    #[test]
+    fn runtime_env_vars_emit_selected_audio_gain() {
+        let mut state = LauncherState::new();
+        state.set_audio_gain_percent(425);
+
+        let envs = runtime_env_vars(&state);
+        assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"4.250".to_string()));
     }
 
     #[test]

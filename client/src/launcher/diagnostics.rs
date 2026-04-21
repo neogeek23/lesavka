@@ -140,6 +140,7 @@ pub struct SnapshotReport {
     pub selected_camera: Option<String>,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
+    pub audio_gain_label: String,
     pub selected_keyboard: Option<String>,
     pub selected_mouse: Option<String>,
     pub status: String,
@@ -354,6 +355,7 @@ impl SnapshotReport {
             selected_camera: state.devices.camera.clone(),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
+            audio_gain_label: state.audio_gain_label(),
             selected_keyboard: state.devices.keyboard.clone(),
             selected_mouse: state.devices.mouse.clone(),
             status: state.status_line(),
@@ -465,6 +467,7 @@ impl SnapshotReport {
             "  speaker: {}",
             self.selected_speaker.as_deref().unwrap_or("auto")
         );
+        let _ = writeln!(text, "  audio gain: {}", self.audio_gain_label);
         let _ = writeln!(
             text,
             "  keyboard: {}",
@@ -875,6 +878,7 @@ mod tests {
             Some("alsa_input.usb")
         );
         assert_eq!(report.selected_speaker.as_deref(), Some("alsa_output.usb"));
+        assert_eq!(report.audio_gain_label, "200%");
         assert_eq!(
             report.selected_keyboard.as_deref(),
             Some("/dev/input/event10")

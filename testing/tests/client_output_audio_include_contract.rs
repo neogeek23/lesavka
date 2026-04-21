@@ -135,18 +135,20 @@ exit 0
     #[serial]
     fn audio_out_new_and_push_are_stable_with_sink_override() {
         with_var("LESAVKA_AUDIO_SINK", Some("fakesink sync=false"), || {
-            with_var("LESAVKA_TAP_AUDIO", Some("1"), || match AudioOut::new() {
-                Ok(out) => {
-                    out.push(AudioPacket {
-                        id: 0,
-                        pts: 1_234,
-                        data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
-                    });
-                    drop(out);
-                }
-                Err(err) => {
-                    assert!(!err.to_string().trim().is_empty());
-                }
+            with_var("LESAVKA_AUDIO_GAIN", Some("2.5"), || {
+                with_var("LESAVKA_TAP_AUDIO", Some("1"), || match AudioOut::new() {
+                    Ok(out) => {
+                        out.push(AudioPacket {
+                            id: 0,
+                            pts: 1_234,
+                            data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+                        });
+                        drop(out);
+                    }
+                    Err(err) => {
+                        assert!(!err.to_string().trim().is_empty());
+                    }
+                });
             });
         });
     }
@@ -184,5 +186,49 @@ exit 0
 
         assert_eq!(buffer.pts(), None);
         assert_eq!(timeline.lock().expect("timeline").packets, 1);
+    }
+
+    #[test]
+    #[serial]
+    fn downstream_audio_pipeline_keeps_working_aac_transport_with_gain_stage() {
+        with_var("LESAVKA_AUDIO_GAIN", Some("3.25"), || {
+            assert_eq!(audio_gain_from_env(), 3.25);
+        });
+        let desc = audio_output_pipeline_desc("fakesink sync=false", 3.25, false);
+        assert!(desc.contains("aacparse ! avdec_aac"));
+        assert!(desc.contains("volume name=remote_audio_gain volume=3.250"));
+        assert!(desc.contains("level name=remote_audio_level"));
+        assert!(desc.contains("fakesink sync=false"));
+    }
+
+    #[test]
+    #[serial]
+    fn audio_gain_env_defaults_and_clamps_for_soft_remote_audio() {
+        with_var("LESAVKA_AUDIO_GAIN", None::<&str>, || {
+            assert_eq!(audio_gain_from_env(), 2.0);
+        });
+        with_var("LESAVKA_AUDIO_GAIN", Some("99"), || {
+            assert_eq!(audio_gain_from_env(), 8.0);
+        });
+        with_var("LESAVKA_AUDIO_GAIN", Some("-1"), || {
+            assert_eq!(audio_gain_from_env(), 0.0);
+        });
+        with_var("LESAVKA_AUDIO_GAIN", Some("nope"), || {
+            assert_eq!(audio_gain_from_env(), 2.0);
+        });
+    }
+
+    #[test]
+    fn audio_gain_control_reads_first_token_and_clamps() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("gain.control");
+        fs::write(&path, "4.500 nonce\n").expect("write gain");
+        assert_eq!(read_audio_gain_control(&path), Some(4.5));
+
+        fs::write(&path, "20.0 nonce\n").expect("write clamped gain");
+        assert_eq!(read_audio_gain_control(&path), Some(8.0));
+
+        fs::write(&path, "bad nonce\n").expect("write invalid gain");
+        assert_eq!(read_audio_gain_control(&path), None);
     }
 }

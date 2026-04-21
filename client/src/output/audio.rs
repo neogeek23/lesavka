@@ -5,10 +5,21 @@ use gst::MessageView::*;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
-use std::sync::Mutex;
+use std::{
+    fs as std_fs,
+    path::{Path as StdPath, PathBuf},
+    sync::Mutex,
+    thread,
+    time::Duration,
+};
 use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::AudioPacket;
+
+const AUDIO_GAIN_ENV: &str = "LESAVKA_AUDIO_GAIN";
+const AUDIO_GAIN_CONTROL_ENV: &str = "LESAVKA_AUDIO_GAIN_CONTROL";
+const DEFAULT_AUDIO_GAIN: f64 = 2.0;
+const MAX_AUDIO_GAIN: f64 = 8.0;
 
 pub struct AudioOut {
     pipeline: gst::Pipeline,
@@ -29,31 +40,10 @@ impl AudioOut {
         let tee_dump = std::env::var("LESAVKA_TAP_AUDIO")
             .ok()
             .as_deref()
-            .map(|v| v == "1")
-            .unwrap_or(false);
-        let mut pipe = format!(
-            "appsrc name=src is-live=true format=time do-timestamp=true \
-            block=false ! \
-            queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
-            aacparse ! avdec_aac ! \
-            audioconvert ! audioresample ! \
-            audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
-            level name=remote_audio_level interval=1000000000 message=true ! \
-            queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {}",
-            sink,
-        );
+            .is_some_and(|v| v == "1");
+        let gain = audio_gain_from_env();
+        let pipe = audio_output_pipeline_desc(&sink, gain, tee_dump);
         if tee_dump {
-            pipe = format!(
-                "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
-                tee name=t ! \
-                queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
-                aacparse ! avdec_aac ! audioconvert ! audioresample ! \
-                audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
-                level name=remote_audio_level interval=1000000000 message=true ! \
-                queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {} \
-                t. ! queue ! filesink location=/tmp/lesavka-audio.aac",
-                sink,
-            );
             warn!("💾 tee to /tmp/lesavka-audio.aac enabled (LESAVKA_TAP_AUDIO=1)");
         }
         let pipeline: gst::Pipeline = gst::parse::launch(&pipe)?
@@ -65,16 +55,20 @@ impl AudioOut {
             .expect("no src element")
             .downcast::<gst_app::AppSrc>()
             .expect("src not an AppSrc");
+        let volume = pipeline
+            .by_name("remote_audio_gain")
+            .expect("remote_audio_gain");
 
         src.set_caps(Some(
             &gst::Caps::builder("audio/mpeg")
-                .field("mpegversion", &4i32) // AAC
-                .field("stream-format", &"adts") // ADTS frames
-                .field("rate", &48_000i32) // 48 kHz
-                .field("channels", &2i32) // stereo
+                .field("mpegversion", 4i32) // AAC
+                .field("stream-format", "adts") // ADTS frames
+                .field("rate", 48_000i32) // 48 kHz
+                .field("channels", 2i32) // stereo
                 .build(),
         ));
         src.set_format(gst::Format::Time);
+        maybe_spawn_audio_gain_control(volume);
 
         #[cfg(not(coverage))]
         {
@@ -84,13 +78,13 @@ impl AudioOut {
                     match msg.view() {
                         Error(e) => error!(
                             "💥 gst error from {:?}: {} ({})",
-                            msg.src().map(|s| s.path_string()),
+                            msg.src().map(gst::prelude::GstObjectExt::path_string),
                             e.error(),
                             e.debug().unwrap_or_default()
                         ),
                         Warning(w) => warn!(
                             "⚠️ gst warning from {:?}: {} ({})",
-                            msg.src().map(|s| s.path_string()),
+                            msg.src().map(gst::prelude::GstObjectExt::path_string),
                             w.error(),
                             w.debug().unwrap_or_default()
                         ),
@@ -104,12 +98,14 @@ impl AudioOut {
                             }
                         }
                         StateChanged(s) if s.current() == gst::State::Playing => {
-                            if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
-                                info!("🔊 audio pipeline ▶️ (sink='{}')", sink);
+                            if msg.src().is_some_and(|s| s.is::<gst::Pipeline>()) {
+                                info!("🔊 audio pipeline ▶️ (sink='{sink}' gain={gain:.2}x)");
                             } else {
                                 debug!(
                                     "🔊 element {} now ▶️",
-                                    msg.src().map(|s| s.name()).unwrap_or_default()
+                                    msg.src()
+                                        .map(gst::prelude::GstObjectExt::name)
+                                        .unwrap_or_default()
                                 );
                             }
                         }
@@ -140,6 +136,80 @@ impl AudioOut {
             let _ = self.src.push_buffer(buf);
         }
     }
+}
+
+fn audio_output_pipeline_desc(sink: &str, gain: f64, tee_dump: bool) -> String {
+    let gain = format_audio_gain_for_gst(gain);
+    if tee_dump {
+        return format!(
+            "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
+            tee name=t ! \
+            queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
+            aacparse ! avdec_aac ! audioconvert ! audioresample ! \
+            audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+            volume name=remote_audio_gain volume={gain} ! \
+            level name=remote_audio_level interval=1000000000 message=true ! \
+            queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {sink} \
+            t. ! queue ! filesink location=/tmp/lesavka-audio.aac"
+        );
+    }
+    format!(
+        "appsrc name=src is-live=true format=time do-timestamp=true \
+        block=false ! \
+        queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
+        aacparse ! avdec_aac ! \
+        audioconvert ! audioresample ! \
+        audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+        volume name=remote_audio_gain volume={gain} ! \
+        level name=remote_audio_level interval=1000000000 message=true ! \
+        queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {sink}"
+    )
+}
+
+fn audio_gain_from_env() -> f64 {
+    std::env::var(AUDIO_GAIN_ENV)
+        .ok()
+        .and_then(|raw| parse_audio_gain(&raw))
+        .unwrap_or(DEFAULT_AUDIO_GAIN)
+}
+
+fn parse_audio_gain(raw: &str) -> Option<f64> {
+    let value = raw.split_ascii_whitespace().next()?.parse::<f64>().ok()?;
+    value.is_finite().then_some(clamp_audio_gain(value))
+}
+
+fn clamp_audio_gain(value: f64) -> f64 {
+    value.clamp(0.0, MAX_AUDIO_GAIN)
+}
+
+fn format_audio_gain_for_gst(gain: f64) -> String {
+    format!("{:.3}", clamp_audio_gain(gain))
+}
+
+fn maybe_spawn_audio_gain_control(volume: gst::Element) {
+    let Ok(path) = std::env::var(AUDIO_GAIN_CONTROL_ENV) else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    thread::spawn(move || {
+        let mut last_gain = None;
+        loop {
+            if let Some(gain) = read_audio_gain_control(&path)
+                && last_gain != Some(gain)
+            {
+                volume.set_property("volume", gain);
+                last_gain = Some(gain);
+                info!("🔊 remote audio gain set to {gain:.2}x");
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    });
+}
+
+fn read_audio_gain_control(path: &StdPath) -> Option<f64> {
+    std_fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| parse_audio_gain(&raw))
 }
 
 fn live_audio_buffer(pkt: AudioPacket, timeline: &Mutex<AudioTimeline>) -> gst::Buffer {
