@@ -111,8 +111,8 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 108;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 192;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 144;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 256;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -306,11 +306,10 @@ pub fn build_launcher_view(
         &microphone_test_button,
     );
 
-    let audio_check_detail = gtk::Label::new(Some(
-        "Monitor Mic listens locally, Replay Last 3s replays the latest captured mic audio, and Play Tone verifies the speaker path.",
-    ));
+    let audio_check_detail = gtk::Label::new(Some("Idle"));
     audio_check_detail.add_css_class("dim-label");
-    audio_check_detail.set_wrap(true);
+    audio_check_detail.set_wrap(false);
+    audio_check_detail.set_ellipsize(pango::EllipsizeMode::End);
     audio_check_detail.set_xalign(0.0);
     let audio_check_meter = gtk::ProgressBar::new();
     audio_check_meter.add_css_class("audio-check-meter");
@@ -322,11 +321,15 @@ pub fn build_launcher_view(
     preview_panel.set_hexpand(true);
     preview_panel.set_vexpand(false);
     preview_panel.set_valign(gtk::Align::Fill);
-    preview_body.set_vexpand(true);
-    preview_body.set_spacing(6);
+    preview_body.set_vexpand(false);
+    preview_body.set_spacing(8);
+    let testing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    testing_row.set_hexpand(true);
+    testing_row.set_vexpand(false);
+    testing_row.set_valign(gtk::Align::Start);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
-    camera_preview.set_hexpand(true);
+    camera_preview.set_hexpand(false);
     camera_preview.set_vexpand(false);
     camera_preview.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
@@ -339,40 +342,56 @@ pub fn build_launcher_view(
     camera_status.set_wrap(false);
     camera_status.set_ellipsize(pango::EllipsizeMode::End);
     camera_status.set_xalign(0.0);
-    camera_status.set_visible(true);
+    camera_status.set_visible(false);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    camera_preview_shell.set_hexpand(true);
+    camera_preview_shell.set_hexpand(false);
     camera_preview_shell.set_vexpand(false);
-    camera_preview_shell.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
+    camera_preview_shell.set_halign(gtk::Align::Center);
+    camera_preview_shell.set_size_request(
+        CAMERA_PREVIEW_VIEWPORT_WIDTH,
+        CAMERA_PREVIEW_VIEWPORT_HEIGHT,
+    );
     let camera_preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
-    camera_preview_frame.set_hexpand(true);
+    camera_preview_frame.set_hexpand(false);
     camera_preview_frame.set_vexpand(false);
-    camera_preview_frame.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
+    camera_preview_frame.set_size_request(
+        CAMERA_PREVIEW_VIEWPORT_WIDTH,
+        CAMERA_PREVIEW_VIEWPORT_HEIGHT,
+    );
     camera_preview_frame.set_child(Some(&camera_preview));
     camera_preview_shell.append(&camera_preview_frame);
     let webcam_group = build_subgroup("Webcam Preview");
+    webcam_group.set_hexpand(true);
+    webcam_group.set_vexpand(false);
+    webcam_group.set_valign(gtk::Align::Start);
     webcam_group.append(&camera_preview_shell);
-    webcam_group.append(&camera_status);
-    preview_body.append(&webcam_group);
+    testing_row.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
-    playback_group.set_vexpand(true);
-    playback_group.set_valign(gtk::Align::Fill);
-    let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let playback_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    playback_row.set_homogeneous(false);
+    playback_group.set_hexpand(false);
+    playback_group.set_vexpand(false);
+    playback_group.set_valign(gtk::Align::Start);
+    playback_group.set_size_request(148, -1);
+    let playback_body = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    playback_body.set_vexpand(false);
+    let playback_controls = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    playback_controls.set_hexpand(true);
     let microphone_replay_button = gtk::Button::with_label("Replay Last 3s");
     stabilize_button(&microphone_replay_button, 124);
-    audio_check_meter.set_hexpand(true);
-    audio_check_meter.set_show_text(true);
+    audio_check_meter.set_orientation(gtk::Orientation::Vertical);
+    audio_check_meter.set_inverted(true);
+    audio_check_meter.set_hexpand(false);
+    audio_check_meter.set_vexpand(false);
+    audio_check_meter.set_size_request(20, CAMERA_PREVIEW_VIEWPORT_HEIGHT - 38);
+    audio_check_meter.set_show_text(false);
     audio_check_meter.set_text(Some("Idle"));
-    playback_row.append(&microphone_replay_button);
-    playback_row.append(&audio_check_meter);
-    playback_body.append(&playback_row);
-    audio_check_detail.set_visible(false);
-    playback_body.append(&audio_check_detail);
+    playback_controls.append(&microphone_replay_button);
+    playback_controls.append(&audio_check_detail);
+    playback_body.append(&audio_check_meter);
+    playback_body.append(&playback_controls);
     playback_group.append(&playback_body);
-    preview_body.append(&playback_group);
+    testing_row.append(&playback_group);
+    preview_body.append(&testing_row);
     staging_row.append(&preview_panel);
 
     let (connection_panel, connection_body) = build_panel("Session");
@@ -817,9 +836,13 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             padding: 10px;
         }
         progressbar.audio-check-meter trough {
+            min-width: 14px;
             min-height: 10px;
             border-radius: 999px;
             background: rgba(255, 255, 255, 0.08);
+        }
+        progressbar.audio-check-meter.vertical trough {
+            min-height: 96px;
         }
         progressbar.audio-check-meter progress {
             border-radius: 999px;
