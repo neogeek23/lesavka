@@ -343,7 +343,7 @@ impl CameraCapture {
 
     #[cfg(not(coverage))]
     fn choose_encoder() -> (&'static str, Option<&'static str>) {
-        if gst::ElementFactory::find("nvh264enc").is_some() {
+        if buildable_encoder("nvh264enc") {
             return (
                 "nvh264enc",
                 supported_encoder_property(
@@ -352,13 +352,13 @@ impl CameraCapture {
                 ),
             );
         }
-        if gst::ElementFactory::find("vaapih264enc").is_some() {
+        if buildable_encoder("vaapih264enc") {
             return (
                 "vaapih264enc",
                 supported_encoder_property("vaapih264enc", &["keyframe-period"]),
             );
         }
-        if gst::ElementFactory::find("v4l2h264enc").is_some() {
+        if buildable_encoder("v4l2h264enc") {
             return (
                 "v4l2h264enc",
                 supported_encoder_property("v4l2h264enc", &["idrcount"]),
@@ -380,6 +380,12 @@ impl CameraCapture {
             _ => ("x264enc", Some("key-int-max")),
         }
     }
+}
+
+#[cfg(not(coverage))]
+fn buildable_encoder(encoder: &'static str) -> bool {
+    gst::ElementFactory::find(encoder).is_some()
+        && gst::ElementFactory::make(encoder).build().is_ok()
 }
 
 #[cfg(not(coverage))]

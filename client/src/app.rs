@@ -263,33 +263,52 @@ impl LesavkaClientApp {
                     "📸 using camera settings from server"
                 );
             }
-            match CameraCapture::new(
-                std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref(),
-                camera_cfg,
-            ) {
-                Ok(cam) => {
-                    let cam = Arc::new(cam);
-                    tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
+            let ep = vid_ep.clone();
+            let cam_source = std::env::var("LESAVKA_CAM_SOURCE").ok();
+            tokio::spawn(async move {
+                let result = tokio::task::spawn_blocking(move || {
+                    CameraCapture::new(cam_source.as_deref(), camera_cfg)
+                })
+                .await;
+                match result {
+                    Ok(Ok(cam)) => {
+                        let cam = Arc::new(cam);
+                        tokio::spawn(Self::cam_loop(ep, cam));
+                    }
+                    Ok(Err(err)) => {
+                        warn!(
+                            "📸 webcam uplink is unavailable for this relay session; continuing without StreamCamera: {err:#}"
+                        );
+                    }
+                    Err(err) => {
+                        warn!(
+                            "📸 webcam uplink setup task failed before StreamCamera could start: {err}"
+                        );
+                    }
                 }
-                Err(err) => {
-                    warn!(
-                        "📸 webcam uplink is unavailable for this relay session; continuing without StreamCamera: {err:#}"
-                    );
-                }
-            }
+            });
         }
         if caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err() {
-            match MicrophoneCapture::new() {
-                Ok(mic) => {
-                    let mic = Arc::new(mic);
-                    tokio::spawn(Self::voice_loop(vid_ep.clone(), mic)); // renamed
+            let ep = vid_ep.clone();
+            tokio::spawn(async move {
+                let result = tokio::task::spawn_blocking(MicrophoneCapture::new).await;
+                match result {
+                    Ok(Ok(mic)) => {
+                        let mic = Arc::new(mic);
+                        tokio::spawn(Self::voice_loop(ep, mic));
+                    }
+                    Ok(Err(err)) => {
+                        warn!(
+                            "🎤 microphone uplink is unavailable for this relay session; continuing without StreamMicrophone: {err:#}"
+                        );
+                    }
+                    Err(err) => {
+                        warn!(
+                            "🎤 microphone uplink setup task failed before StreamMicrophone could start: {err}"
+                        );
+                    }
                 }
-                Err(err) => {
-                    warn!(
-                        "🎤 microphone uplink is unavailable for this relay session; continuing without StreamMicrophone: {err:#}"
-                    );
-                }
-            }
+            });
         }
 
         /*────────── central reactor ───────────────────*/

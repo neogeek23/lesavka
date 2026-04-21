@@ -198,6 +198,7 @@ pub fn build_launcher_view(
     let staging_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     staging_row.set_hexpand(true);
     staging_row.set_vexpand(false);
+    staging_row.set_valign(gtk::Align::Start);
     staging_row.set_homogeneous(true);
     workspace.append(&staging_row);
 
@@ -210,6 +211,7 @@ pub fn build_launcher_view(
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
     devices_panel.set_hexpand(true);
     devices_panel.set_vexpand(false);
+    devices_panel.set_valign(gtk::Align::Start);
     devices_body.set_spacing(8);
 
     let control_group = build_subgroup("Control Inputs");
@@ -319,6 +321,7 @@ pub fn build_launcher_view(
     let (preview_panel, preview_body) = build_panel("Device Testing");
     preview_panel.set_hexpand(true);
     preview_panel.set_vexpand(false);
+    preview_panel.set_valign(gtk::Align::Start);
     preview_body.set_spacing(8);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
@@ -337,11 +340,11 @@ pub fn build_launcher_view(
     camera_status.set_visible(false);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
     camera_preview_shell.set_hexpand(true);
-    camera_preview_shell.set_vexpand(true);
+    camera_preview_shell.set_vexpand(false);
     camera_preview_shell.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
     let camera_preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     camera_preview_frame.set_hexpand(true);
-    camera_preview_frame.set_vexpand(true);
+    camera_preview_frame.set_vexpand(false);
     camera_preview_frame.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
     camera_preview_frame.set_child(Some(&camera_preview));
     camera_preview_shell.append(&camera_preview_frame);

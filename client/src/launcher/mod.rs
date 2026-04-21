@@ -58,9 +58,13 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
     }
     if let Some(camera) = state.devices.camera.as_ref() {
         envs.insert("LESAVKA_CAM_SOURCE".to_string(), camera.clone());
+    } else {
+        envs.insert("LESAVKA_CAM_DISABLE".to_string(), "1".to_string());
     }
     if let Some(microphone) = state.devices.microphone.as_ref() {
         envs.insert("LESAVKA_MIC_SOURCE".to_string(), microphone.clone());
+    } else {
+        envs.insert("LESAVKA_MIC_DISABLE".to_string(), "1".to_string());
     }
     if let Some(speaker) = state.devices.speaker.as_ref() {
         envs.insert("LESAVKA_AUDIO_SINK".to_string(), speaker.clone());
@@ -230,6 +234,17 @@ mod tests {
         let envs = runtime_env_vars(&state);
         assert!(!envs.contains_key("LESAVKA_MIC_SOURCE"));
         assert!(!envs.contains_key("LESAVKA_AUDIO_SINK"));
+    }
+
+    #[test]
+    fn runtime_env_vars_disable_uplink_media_when_unstaged() {
+        let state = LauncherState::new();
+
+        let envs = runtime_env_vars(&state);
+        assert_eq!(envs.get("LESAVKA_CAM_DISABLE"), Some(&"1".to_string()));
+        assert_eq!(envs.get("LESAVKA_MIC_DISABLE"), Some(&"1".to_string()));
+        assert!(!envs.contains_key("LESAVKA_CAM_SOURCE"));
+        assert!(!envs.contains_key("LESAVKA_MIC_SOURCE"));
     }
 
     #[test]

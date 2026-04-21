@@ -137,9 +137,17 @@ mod inputs_contract {
     }
 
     fn build_keyboard_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
+        build_keyboard_pair_with_keys(name, &[evdev::KeyCode::KEY_A, evdev::KeyCode::KEY_ENTER])
+    }
+
+    fn build_keyboard_pair_with_keys(
+        name: &str,
+        supported_keys: &[evdev::KeyCode],
+    ) -> Option<(VirtualDevice, evdev::Device)> {
         let mut keys = AttributeSet::<evdev::KeyCode>::new();
-        keys.insert(evdev::KeyCode::KEY_A);
-        keys.insert(evdev::KeyCode::KEY_ENTER);
+        for key in supported_keys {
+            keys.insert(*key);
+        }
 
         let mut vdev = VirtualDevice::builder()
             .ok()?
@@ -515,6 +523,49 @@ mod inputs_contract {
         assert!(
             agg.remote_failsafe_started_at.is_none(),
             "failsafe timer should clear once local control is restored"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn quick_toggle_tap_flips_routing_when_processed_through_input_aggregator() {
+        let Some((mut vdev, dev)) = build_keyboard_pair_with_keys(
+            "lesavka-input-toggle-pause",
+            &[
+                evdev::KeyCode::KEY_A,
+                evdev::KeyCode::KEY_ENTER,
+                evdev::KeyCode::KEY_PAUSE,
+            ],
+        ) else {
+            return;
+        };
+
+        let (kbd_tx, _) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let keyboard = KeyboardAggregator::new(dev, false, kbd_tx.clone(), None);
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.quick_toggle_key = Some(evdev::KeyCode::KEY_PAUSE);
+        agg.quick_toggle_debounce = Duration::from_millis(0);
+        agg.keyboards.push(keyboard);
+
+        vdev.emit(&[
+            evdev::InputEvent::new(evdev::EventType::KEY.0, evdev::KeyCode::KEY_PAUSE.0, 1),
+            evdev::InputEvent::new(evdev::EventType::KEY.0, evdev::KeyCode::KEY_PAUSE.0, 0),
+        ])
+        .expect("emit pause tap");
+        thread::sleep(std::time::Duration::from_millis(20));
+
+        agg.process_keyboard_updates();
+        let quick_toggle_now = agg.quick_toggle_active();
+        agg.observe_quick_toggle(quick_toggle_now);
+
+        assert!(
+            agg.pending_release,
+            "a quick swap-key tap should start the local handoff path"
+        );
+        assert!(
+            !agg.released,
+            "the relay should still be in pending-release until the local handoff completes"
         );
     }
 

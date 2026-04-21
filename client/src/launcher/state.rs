@@ -647,9 +647,7 @@ impl LauncherState {
     }
 
     pub fn apply_catalog_defaults(&mut self, catalog: &DeviceCatalog) {
-        if self.devices.camera.is_none() {
-            self.devices.camera = catalog.cameras.first().cloned();
-        }
+        let _ = catalog;
     }
 
     pub fn set_swap_key(&mut self, swap_key: impl Into<String>) {
@@ -1057,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_defaults_fill_only_missing_values() {
+    fn catalog_defaults_do_not_auto_stage_media_devices() {
         let mut state = LauncherState::new();
         state.select_camera(Some("/dev/video-special".to_string()));
 
@@ -1074,6 +1072,12 @@ mod tests {
         assert_eq!(state.devices.camera.as_deref(), Some("/dev/video-special"));
         assert!(state.devices.microphone.is_none());
         assert!(state.devices.speaker.is_none());
+
+        let mut fresh = LauncherState::new();
+        fresh.apply_catalog_defaults(&catalog);
+        assert!(fresh.devices.camera.is_none());
+        assert!(fresh.devices.microphone.is_none());
+        assert!(fresh.devices.speaker.is_none());
     }
 
     #[test]

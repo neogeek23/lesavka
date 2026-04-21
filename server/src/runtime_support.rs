@@ -347,11 +347,11 @@ fn preferred_uac_device_candidates(preferred: &str) -> Vec<String> {
     let allow_aliases = auto_family.contains(&preferred);
     push_audio_candidate_family(&mut out, &mut seen, preferred);
     if allow_aliases {
-        for alias in auto_family {
-            push_audio_candidate_family(&mut out, &mut seen, alias);
-        }
         for detected in detect_uac_card_candidates() {
             push_audio_candidate_family(&mut out, &mut seen, &detected);
+        }
+        for alias in auto_family {
+            push_audio_candidate_family(&mut out, &mut seen, alias);
         }
     }
     out
