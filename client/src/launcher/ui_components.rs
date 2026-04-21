@@ -111,8 +111,8 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 144;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 256;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 108;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 192;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -211,7 +211,7 @@ pub fn build_launcher_view(
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
     devices_panel.set_hexpand(true);
     devices_panel.set_vexpand(false);
-    devices_panel.set_valign(gtk::Align::Start);
+    devices_panel.set_valign(gtk::Align::Fill);
     devices_body.set_spacing(8);
 
     let control_group = build_subgroup("Control Inputs");
@@ -321,7 +321,8 @@ pub fn build_launcher_view(
     let (preview_panel, preview_body) = build_panel("Device Testing");
     preview_panel.set_hexpand(true);
     preview_panel.set_vexpand(false);
-    preview_panel.set_valign(gtk::Align::Start);
+    preview_panel.set_valign(gtk::Align::Fill);
+    preview_body.set_vexpand(true);
     preview_body.set_spacing(6);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
@@ -355,6 +356,8 @@ pub fn build_launcher_view(
     preview_body.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
+    playback_group.set_vexpand(true);
+    playback_group.set_valign(gtk::Align::Fill);
     let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let playback_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     playback_row.set_homogeneous(false);

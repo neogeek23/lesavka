@@ -18,8 +18,7 @@ pub struct AudioOut {
 
 #[derive(Default)]
 struct AudioTimeline {
-    first_remote_pts_us: Option<u64>,
-    last_local_pts_us: u64,
+    last_remote_pts_us: Option<u64>,
     packets: u64,
 }
 
@@ -39,6 +38,7 @@ impl AudioOut {
             aacparse ! avdec_aac ! \
             audioconvert ! audioresample ! \
             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+            level name=remote_audio_level interval=1000000000 message=true ! \
             queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {}",
             sink,
         );
@@ -49,6 +49,7 @@ impl AudioOut {
                 queue max-size-time=500000000 max-size-bytes=0 max-size-buffers=0 ! \
                 aacparse ! avdec_aac ! audioconvert ! audioresample ! \
                 audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+                level name=remote_audio_level interval=1000000000 message=true ! \
                 queue max-size-time=400000000 max-size-bytes=0 max-size-buffers=0 ! {} \
                 t. ! queue ! filesink location=/tmp/lesavka-audio.aac",
                 sink,
@@ -93,10 +94,15 @@ impl AudioOut {
                             w.error(),
                             w.debug().unwrap_or_default()
                         ),
-                        Element(e) => debug!(
-                            "🔎 gst element message: {}",
-                            e.structure().map(|s| s.to_string()).unwrap_or_default()
-                        ),
+                        Element(e) => {
+                            if let Some(structure) = e.structure() {
+                                if structure.name() == "level" {
+                                    info!("🔊 decoded audio level {}", structure);
+                                } else {
+                                    debug!("🔎 gst element message: {}", structure);
+                                }
+                            }
+                        }
                         StateChanged(s) if s.current() == gst::State::Playing => {
                             if msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) {
                                 info!("🔊 audio pipeline ▶️ (sink='{}')", sink);
@@ -123,28 +129,7 @@ impl AudioOut {
     }
 
     pub fn push(&self, pkt: AudioPacket) {
-        let mut buf = gst::Buffer::from_slice(pkt.data);
-        if let Ok(mut timeline) = self.timeline.lock() {
-            let base = timeline.first_remote_pts_us.get_or_insert(pkt.pts);
-            let mut local_pts_us = pkt.pts.saturating_sub(*base);
-            if local_pts_us < timeline.last_local_pts_us {
-                local_pts_us = timeline.last_local_pts_us.saturating_add(1);
-            }
-            timeline.last_local_pts_us = local_pts_us;
-            timeline.packets = timeline.packets.saturating_add(1);
-            if timeline.packets <= 8 || timeline.packets % 600 == 0 {
-                debug!(
-                    packet = timeline.packets,
-                    remote_pts_us = pkt.pts,
-                    local_pts_us,
-                    bytes = buf.size(),
-                    "🔊 audio packet queued"
-                );
-            }
-            buf.get_mut()
-                .unwrap()
-                .set_pts(Some(gst::ClockTime::from_useconds(local_pts_us)));
-        }
+        let buf = live_audio_buffer(pkt, &self.timeline);
         #[cfg(not(coverage))]
         if let Err(e) = self.src.push_buffer(buf) {
             warn!("📉 AppSrc push failed: {e:?}");
@@ -155,6 +140,27 @@ impl AudioOut {
             let _ = self.src.push_buffer(buf);
         }
     }
+}
+
+fn live_audio_buffer(pkt: AudioPacket, timeline: &Mutex<AudioTimeline>) -> gst::Buffer {
+    let buf = gst::Buffer::from_slice(pkt.data);
+    if let Ok(mut timeline) = timeline.lock() {
+        let remote_gap_us = timeline
+            .last_remote_pts_us
+            .map(|last| pkt.pts.saturating_sub(last));
+        timeline.last_remote_pts_us = Some(pkt.pts);
+        timeline.packets = timeline.packets.saturating_add(1);
+        if timeline.packets <= 8 || timeline.packets % 600 == 0 {
+            debug!(
+                packet = timeline.packets,
+                remote_pts_us = pkt.pts,
+                remote_gap_us,
+                bytes = buf.size(),
+                "🔊 audio packet queued for live appsrc timestamping"
+            );
+        }
+    }
+    buf
 }
 
 impl Drop for AudioOut {

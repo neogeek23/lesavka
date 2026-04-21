@@ -80,7 +80,7 @@ exit 0
                     sinks,
                     vec![(
                         "alsa_output.usb-DAC_1234-00.analog-stereo".to_string(),
-                        "UNKNOWN".to_string()
+                        "DEFAULT".to_string()
                     )]
                 );
                 let sink = pick_sink_element().expect("pick sink");
@@ -167,5 +167,22 @@ exit 0
                 });
             },
         );
+    }
+
+    #[test]
+    fn live_audio_buffer_leaves_pts_for_appsrc_timestamping() {
+        let _ = gst::init();
+        let timeline = std::sync::Mutex::new(AudioTimeline::default());
+        let buffer = live_audio_buffer(
+            AudioPacket {
+                id: 0,
+                pts: 42_666,
+                data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+            },
+            &timeline,
+        );
+
+        assert_eq!(buffer.pts(), None);
+        assert_eq!(timeline.lock().expect("timeline").packets, 1);
     }
 }

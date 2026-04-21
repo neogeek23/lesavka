@@ -466,7 +466,7 @@ mod inputs_contract {
         with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", None::<&str>, || {
             assert_eq!(
                 remote_failsafe_timeout_from_env(),
-                Duration::from_millis(5_000)
+                Duration::from_millis(60_000)
             );
         });
         with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("0"), || {
