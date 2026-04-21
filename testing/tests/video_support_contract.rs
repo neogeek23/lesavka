@@ -29,6 +29,7 @@ fn contains_idr_handles_short_and_multi_nal_annex_b_streams() {
     assert!(contains_idr(&[0, 0, 1, 0x65, 0x00]));
     assert!(contains_idr(&[0, 0, 0, 1, 0x41, 0x00, 0, 0, 1, 0x65, 0x00]));
     assert!(!contains_idr(&[0, 0, 0, 1, 0x41, 0x00, 0x00]));
+    assert!(!contains_idr(&[0, 0, 2, 0x65, 0, 0, 0, 2, 0x65]));
 }
 
 #[test]

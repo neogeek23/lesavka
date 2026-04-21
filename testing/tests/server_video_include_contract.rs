@@ -31,6 +31,30 @@ mod video_include_contract {
         let _ = gst::init();
     }
 
+    #[test]
+    fn eye_profile_and_telemetry_helpers_are_stable() {
+        assert_eq!(eye_source_profile(), (1920, 1080, 60));
+
+        let metric = server_process_cpu_metric();
+        metric.store(123, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(metric.load(std::sync::atomic::Ordering::Relaxed), 123);
+
+        let last_window = AtomicU64::new(5);
+        let source_gap = AtomicU32::new(99);
+        let send_gap = AtomicU32::new(88);
+        let queue_peak = AtomicU32::new(77);
+
+        reset_stream_telemetry_window(&last_window, 5, &source_gap, &send_gap, &queue_peak);
+        assert_eq!(source_gap.load(Ordering::Relaxed), 99);
+        assert_eq!(send_gap.load(Ordering::Relaxed), 88);
+        assert_eq!(queue_peak.load(Ordering::Relaxed), 77);
+
+        reset_stream_telemetry_window(&last_window, 6, &source_gap, &send_gap, &queue_peak);
+        assert_eq!(source_gap.load(Ordering::Relaxed), 0);
+        assert_eq!(send_gap.load(Ordering::Relaxed), 0);
+        assert_eq!(queue_peak.load(Ordering::Relaxed), 0);
+    }
+
     #[tokio::test]
     async fn video_stream_forwards_inner_packets() {
         init_gst();
@@ -244,6 +268,26 @@ mod video_include_contract {
                         .expect_err("missing eye device should time out");
                     let rendered = format!("{err:#}");
                     assert!(rendered.contains("was not ready within 50 ms"));
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn wait_for_eye_device_reports_non_character_paths() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let regular_file = dir.path().join("not-a-video-device");
+        std::fs::write(&regular_file, "not a device").expect("write marker file");
+        with_var("LESAVKA_EYE_DEVICE_WAIT_MS", Some("50"), || {
+            with_var("LESAVKA_EYE_DEVICE_POLL_MS", Some("25"), || {
+                rt.block_on(async {
+                    let err = wait_for_eye_device(regular_file.to_str().expect("utf8 path"), "l")
+                        .await
+                        .expect_err("regular files should not count as eye devices");
+                    let rendered = format!("{err:#}");
+                    assert!(rendered.contains("not a character device"));
                 });
             });
         });

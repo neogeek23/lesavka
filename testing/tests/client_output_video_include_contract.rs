@@ -97,6 +97,33 @@ mod video_include_contract {
 
     #[test]
     #[serial]
+    fn h264_decoder_selection_honors_env_and_fallbacks() {
+        gst::init().expect("initialize gstreamer");
+        with_var("LESAVKA_H264_DECODER", Some("decodebin"), || {
+            assert_eq!(pick_h264_decoder(), "decodebin");
+        });
+        with_var("LESAVKA_H264_DECODER", Some("fakesink"), || {
+            assert_eq!(pick_h264_decoder(), "fakesink");
+        });
+        with_var(
+            "LESAVKA_H264_DECODER",
+            Some("definitely-not-a-decoder"),
+            || {
+                assert_ne!(pick_h264_decoder(), "definitely-not-a-decoder");
+            },
+        );
+        with_var("LESAVKA_H264_DECODER", Some("   "), || {
+            assert!(!pick_h264_decoder().trim().is_empty());
+        });
+        with_var("LESAVKA_H264_DECODER", None::<&str>, || {
+            assert!(!pick_h264_decoder().trim().is_empty());
+        });
+        assert!(buildable_decoder("fakesink"));
+        assert!(!buildable_decoder("definitely-not-a-real-gst-element"));
+    }
+
+    #[test]
+    #[serial]
     fn monitor_window_new_covers_x11_backend_path() {
         with_var("GDK_BACKEND", Some("x11"), || {
             with_var("DISPLAY", Some(":99"), || {

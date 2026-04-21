@@ -49,6 +49,22 @@ fn native_downstream_eye_modes_stay_widescreen_and_square_pixel() {
             (mode.width, mode.height)
         );
     }
+    assert_eq!(
+        display_size_for_source_mode(EyeSourceMode {
+            width: 720,
+            height: 576,
+            fps: 50,
+        }),
+        (1024, 576)
+    );
+    assert_eq!(
+        display_size_for_source_mode(EyeSourceMode {
+            width: 720,
+            height: 480,
+            fps: 60,
+        }),
+        (854, 480)
+    );
 }
 
 #[test]

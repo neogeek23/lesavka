@@ -336,12 +336,17 @@ pub async fn eye_ball_with_request(
     let pipeline = gst::Pipeline::new();
     let (tx, rx) = tokio::sync::mpsc::channel(64);
 
-    let _ = tx.try_send(Ok(VideoPacket {
-        id: id.min(1),
-        pts: 0,
-        data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
-        ..Default::default()
-    }));
+    for seq in 0..8 {
+        let _ = tx.try_send(Ok(VideoPacket {
+            id: id.min(1),
+            pts: seq * 16_666,
+            data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
+            seq: seq + 1,
+            effective_fps: 60,
+            server_encoder_label: "coverage-testsrc".to_string(),
+            ..Default::default()
+        }));
+    }
 
     Ok(VideoStream {
         _pipeline: pipeline,
