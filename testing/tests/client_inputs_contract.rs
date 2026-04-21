@@ -453,6 +453,72 @@ mod inputs_contract {
     }
 
     #[test]
+    #[serial]
+    fn remote_failsafe_timeout_env_uses_default_and_allows_disable() {
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", None::<&str>, || {
+            assert_eq!(
+                remote_failsafe_timeout_from_env(),
+                Duration::from_millis(5_000)
+            );
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("0"), || {
+            assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_millis(0));
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("1500"), || {
+            assert_eq!(
+                remote_failsafe_timeout_from_env(),
+                Duration::from_millis(1_500)
+            );
+        });
+    }
+
+    #[test]
+    fn enable_remote_capture_arms_failsafe_and_local_release_clears_it() {
+        let mut agg = new_aggregator();
+        agg.released = true;
+        agg.pending_release = false;
+        agg.remote_failsafe_timeout = Duration::from_millis(5_000);
+
+        agg.enable_remote_capture();
+        assert!(
+            agg.remote_failsafe_started_at.is_some(),
+            "remote capture should arm the temporary failsafe window"
+        );
+
+        agg.begin_local_release();
+        assert!(
+            agg.remote_failsafe_started_at.is_none(),
+            "returning control locally should clear the failsafe timer"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn run_remote_failsafe_returns_control_to_local_machine() {
+        let mut agg = new_aggregator();
+        agg.remote_failsafe_timeout = Duration::from_millis(1);
+        agg.remote_failsafe_started_at =
+            Some(std::time::Instant::now() - Duration::from_millis(10));
+
+        let result = tokio::time::timeout(Duration::from_millis(120), agg.run()).await;
+        assert!(
+            result.is_err(),
+            "run should keep looping after the failsafe returns control locally"
+        );
+        assert!(
+            agg.released,
+            "failsafe expiry should release devices back to the local machine"
+        );
+        assert!(
+            !agg.pending_release,
+            "failsafe expiry should complete the local-release handoff"
+        );
+        assert!(
+            agg.remote_failsafe_started_at.is_none(),
+            "failsafe timer should clear once local control is restored"
+        );
+    }
+
+    #[test]
     fn observe_quick_toggle_uses_rising_edge_to_avoid_repeat_toggling() {
         let mut agg = new_aggregator();
         agg.quick_toggle_debounce = Duration::from_millis(0);

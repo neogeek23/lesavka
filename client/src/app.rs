@@ -263,15 +263,33 @@ impl LesavkaClientApp {
                     "📸 using camera settings from server"
                 );
             }
-            let cam = Arc::new(CameraCapture::new(
+            match CameraCapture::new(
                 std::env::var("LESAVKA_CAM_SOURCE").ok().as_deref(),
                 camera_cfg,
-            )?);
-            tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
+            ) {
+                Ok(cam) => {
+                    let cam = Arc::new(cam);
+                    tokio::spawn(Self::cam_loop(vid_ep.clone(), cam));
+                }
+                Err(err) => {
+                    warn!(
+                        "📸 webcam uplink is unavailable for this relay session; continuing without StreamCamera: {err:#}"
+                    );
+                }
+            }
         }
         if caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err() {
-            let mic = Arc::new(MicrophoneCapture::new()?);
-            tokio::spawn(Self::voice_loop(vid_ep.clone(), mic)); // renamed
+            match MicrophoneCapture::new() {
+                Ok(mic) => {
+                    let mic = Arc::new(mic);
+                    tokio::spawn(Self::voice_loop(vid_ep.clone(), mic)); // renamed
+                }
+                Err(err) => {
+                    warn!(
+                        "🎤 microphone uplink is unavailable for this relay session; continuing without StreamMicrophone: {err:#}"
+                    );
+                }
+            }
         }
 
         /*────────── central reactor ───────────────────*/

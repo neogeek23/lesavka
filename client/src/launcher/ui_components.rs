@@ -111,8 +111,8 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1380;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 860;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 178;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 316;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 202;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 360;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -197,7 +197,7 @@ pub fn build_launcher_view(
 
     let staging_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     staging_row.set_hexpand(true);
-    staging_row.set_vexpand(true);
+    staging_row.set_vexpand(false);
     staging_row.set_homogeneous(true);
     workspace.append(&staging_row);
 
@@ -209,9 +209,8 @@ pub fn build_launcher_view(
     let (devices_panel, devices_body) =
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
     devices_panel.set_hexpand(true);
-    devices_panel.set_vexpand(true);
+    devices_panel.set_vexpand(false);
     devices_body.set_spacing(8);
-    devices_body.set_vexpand(true);
 
     let control_group = build_subgroup("Control Inputs");
     let control_stack = gtk::Box::new(gtk::Orientation::Vertical, 10);
@@ -319,9 +318,8 @@ pub fn build_launcher_view(
 
     let (preview_panel, preview_body) = build_panel("Device Testing");
     preview_panel.set_hexpand(true);
-    preview_panel.set_vexpand(true);
+    preview_panel.set_vexpand(false);
     preview_body.set_spacing(8);
-    preview_body.set_vexpand(true);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
     camera_preview.set_hexpand(true);
@@ -336,18 +334,18 @@ pub fn build_launcher_view(
     camera_status.add_css_class("dim-label");
     camera_status.set_wrap(true);
     camera_status.set_xalign(0.0);
+    camera_status.set_visible(false);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
     camera_preview_shell.set_hexpand(true);
-    camera_preview_shell.set_vexpand(false);
+    camera_preview_shell.set_vexpand(true);
     camera_preview_shell.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
     let camera_preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     camera_preview_frame.set_hexpand(true);
-    camera_preview_frame.set_vexpand(false);
+    camera_preview_frame.set_vexpand(true);
     camera_preview_frame.set_size_request(-1, CAMERA_PREVIEW_VIEWPORT_HEIGHT);
     camera_preview_frame.set_child(Some(&camera_preview));
     camera_preview_shell.append(&camera_preview_frame);
     let webcam_group = build_subgroup("Webcam Preview");
-    webcam_group.set_vexpand(true);
     webcam_group.append(&camera_preview_shell);
     webcam_group.append(&camera_status);
     preview_body.append(&webcam_group);
@@ -366,6 +364,7 @@ pub fn build_launcher_view(
     playback_row.append(&audio_preview_heading);
     playback_body.append(&playback_row);
     playback_body.append(&audio_check_meter);
+    audio_check_detail.set_visible(false);
     playback_body.append(&audio_check_detail);
     playback_group.append(&playback_body);
     preview_body.append(&playback_group);

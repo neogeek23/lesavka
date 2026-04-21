@@ -49,6 +49,8 @@ pub struct InputAggregator {
     last_quick_toggle_at: Option<Instant>,
     pending_release_started_at: Option<Instant>,
     pending_release_timeout: Duration,
+    remote_failsafe_started_at: Option<Instant>,
+    remote_failsafe_timeout: Duration,
     #[cfg(not(coverage))]
     routing_control_path: Option<PathBuf>,
     #[cfg(not(coverage))]
@@ -118,6 +120,8 @@ impl InputAggregator {
             last_quick_toggle_at: None,
             pending_release_started_at: None,
             pending_release_timeout: pending_release_timeout_from_env(),
+            remote_failsafe_started_at: capture_remote_boot.then(Instant::now),
+            remote_failsafe_timeout: remote_failsafe_timeout_from_env(),
             #[cfg(not(coverage))]
             last_routing_request_raw: routing_control_path
                 .as_deref()
@@ -401,6 +405,14 @@ impl InputAggregator {
                 self.pending_release_started_at = Some(Instant::now());
             }
 
+            if self.remote_failsafe_expired() {
+                warn!(
+                    "🛟 remote input failsafe expired after {} ms; returning control to this machine",
+                    self.remote_failsafe_timeout.as_millis()
+                );
+                self.begin_local_release();
+            }
+
             if self.pending_release || self.pending_kill {
                 let chord_released = if self.pending_keys.is_empty() {
                     !self
@@ -469,6 +481,14 @@ impl InputAggregator {
         self.pending_release = false;
         self.pending_release_started_at = None;
         self.pending_keys.clear();
+        self.remote_failsafe_started_at =
+            (!self.remote_failsafe_timeout.is_zero()).then(Instant::now);
+        if !self.remote_failsafe_timeout.is_zero() {
+            info!(
+                "🛟 remote input failsafe armed for {} ms while the swap key path is being re-validated",
+                self.remote_failsafe_timeout.as_millis()
+            );
+        }
         self.last_keyboard_report = [0; 8];
     }
 
@@ -478,6 +498,7 @@ impl InputAggregator {
             self.publish_routing_state_if_changed();
             return;
         }
+        self.remote_failsafe_started_at = None;
         self.remote_capture_enabled.store(false, Ordering::Relaxed);
         for k in &mut self.keyboards {
             k.send_empty_report();
@@ -506,6 +527,7 @@ impl InputAggregator {
         self.pending_release = false;
         self.pending_release_started_at = None;
         self.pending_keys.clear();
+        self.remote_failsafe_started_at = None;
         if focus_launcher {
             #[cfg(not(coverage))]
             focus_launcher_on_local_if_enabled();
@@ -519,6 +541,16 @@ impl InputAggregator {
             && self
                 .pending_release_started_at
                 .is_some_and(|started_at| started_at.elapsed() >= self.pending_release_timeout)
+    }
+
+    fn remote_failsafe_expired(&self) -> bool {
+        !self.released
+            && !self.pending_release
+            && !self.pending_kill
+            && !self.remote_failsafe_timeout.is_zero()
+            && self
+                .remote_failsafe_started_at
+                .is_some_and(|started_at| started_at.elapsed() >= self.remote_failsafe_timeout)
     }
 
     fn capture_pending_keys(&mut self) {
@@ -937,6 +969,14 @@ fn pending_release_timeout_from_env() -> Duration {
         .and_then(|raw| raw.parse::<u64>().ok())
         .unwrap_or(750);
     Duration::from_millis(millis.max(100))
+}
+
+fn remote_failsafe_timeout_from_env() -> Duration {
+    let millis = std::env::var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(5_000);
+    Duration::from_millis(millis)
 }
 
 #[cfg(not(coverage))]

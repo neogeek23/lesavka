@@ -92,7 +92,7 @@ impl CameraCapture {
             .max(1);
         let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps);
         let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
-            ("x264enc", "key-int-max")
+            ("x264enc", Some("key-int-max"))
         } else {
             Self::choose_encoder()
         };
@@ -101,11 +101,16 @@ impl CameraCapture {
         }
         let _enc_opts = if enc == "x264enc" {
             let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
+            let keyframe_opt = kf_prop
+                .map(|property| format!(" {property}={keyframe_interval}"))
+                .unwrap_or_default();
             format!(
-                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit} {kf_prop}={keyframe_interval}"
+                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit}{keyframe_opt}"
             )
+        } else if let Some(property) = kf_prop {
+            format!("{enc} {property}={keyframe_interval}")
         } else {
-            format!("{enc} {kf_prop}={keyframe_interval}")
+            enc.to_string()
         };
         if output_mjpeg {
             tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
@@ -337,30 +342,56 @@ impl CameraCapture {
     }
 
     #[cfg(not(coverage))]
-    fn choose_encoder() -> (&'static str, &'static str) {
-        match () {
-            _ if gst::ElementFactory::find("nvh264enc").is_some() => ("nvh264enc", "gop-size"),
-            _ if gst::ElementFactory::find("vaapih264enc").is_some() => {
-                ("vaapih264enc", "keyframe-period")
-            }
-            _ if gst::ElementFactory::find("v4l2h264enc").is_some() => ("v4l2h264enc", "idrcount"),
-            _ => ("x264enc", "key-int-max"),
+    fn choose_encoder() -> (&'static str, Option<&'static str>) {
+        if gst::ElementFactory::find("nvh264enc").is_some() {
+            return (
+                "nvh264enc",
+                supported_encoder_property(
+                    "nvh264enc",
+                    &["iframeinterval", "idrinterval", "gop-size"],
+                ),
+            );
         }
+        if gst::ElementFactory::find("vaapih264enc").is_some() {
+            return (
+                "vaapih264enc",
+                supported_encoder_property("vaapih264enc", &["keyframe-period"]),
+            );
+        }
+        if gst::ElementFactory::find("v4l2h264enc").is_some() {
+            return (
+                "v4l2h264enc",
+                supported_encoder_property("v4l2h264enc", &["idrcount"]),
+            );
+        }
+        ("x264enc", Some("key-int-max"))
     }
 
     #[cfg(coverage)]
-    fn choose_encoder() -> (&'static str, &'static str) {
+    fn choose_encoder() -> (&'static str, Option<&'static str>) {
         match std::env::var("LESAVKA_CAM_TEST_ENCODER")
             .ok()
             .as_deref()
             .map(str::trim)
         {
-            Some("nvh264enc") => ("nvh264enc", "gop-size"),
-            Some("vaapih264enc") => ("vaapih264enc", "keyframe-period"),
-            Some("v4l2h264enc") => ("v4l2h264enc", "idrcount"),
-            _ => ("x264enc", "key-int-max"),
+            Some("nvh264enc") => ("nvh264enc", None),
+            Some("vaapih264enc") => ("vaapih264enc", Some("keyframe-period")),
+            Some("v4l2h264enc") => ("v4l2h264enc", Some("idrcount")),
+            _ => ("x264enc", Some("key-int-max")),
         }
     }
+}
+
+#[cfg(not(coverage))]
+fn supported_encoder_property(
+    encoder: &'static str,
+    properties: &[&'static str],
+) -> Option<&'static str> {
+    let element = gst::ElementFactory::make(encoder).build().ok()?;
+    properties
+        .iter()
+        .copied()
+        .find(|property| element.find_property(property).is_some())
 }
 
 impl Drop for CameraCapture {
