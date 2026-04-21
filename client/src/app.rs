@@ -621,7 +621,7 @@ impl LesavkaClientApp {
                 }
             }
             Err(err) => {
-                tracing::warn!("🔊🛟 USB gadget recovery failed: {err}");
+                tracing::warn!("🔊🛟 USB gadget recovery failed: {err:#}");
             }
         }
     }

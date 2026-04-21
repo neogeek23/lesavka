@@ -254,6 +254,15 @@ sudo systemctl enable lesavka-core lesavka-server
 
 UDC_STATE=$(udc_state)
 if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || ! is_attached_state "$UDC_STATE"; then
+  echo "⚠️  UDC state is '$UDC_STATE' - forcing a Lesavka gadget rebuild before server start."
+  sudo env \
+    LESAVKA_ALLOW_GADGET_RESET=1 \
+    LESAVKA_ATTACH_WRITE_UDC=1 \
+    LESAVKA_DETACH_CLEAR_UDC=1 \
+    LESAVKA_RELOAD_UVCVIDEO=1 \
+    LESAVKA_UVC_FALLBACK=1 \
+    LESAVKA_UVC_CODEC=mjpeg \
+    /usr/local/bin/lesavka-core.sh
   sudo systemctl restart lesavka-core
   echo "✅  lesavka-core installed and restarted..."
 else

@@ -214,11 +214,11 @@ pub async fn recover_hid_if_needed(
     let allow_cycle = allow_gadget_cycle();
     tokio::spawn(async move {
         if allow_cycle {
-            warn!("🔁 HID transport down (errno={code:?}) - cycling gadget");
-            match tokio::task::spawn_blocking(move || gadget.cycle()).await {
-                Ok(Ok(())) => info!("✅ USB gadget cycle complete (auto-recover)"),
-                Ok(Err(error)) => error!("💥 USB gadget cycle failed: {error:#}"),
-                Err(error) => error!("💥 USB gadget cycle task panicked: {error:#}"),
+            warn!("🔁 HID transport down (errno={code:?}) - aggressively recovering gadget");
+            match tokio::task::spawn_blocking(move || gadget.recover_enumeration()).await {
+                Ok(Ok(())) => info!("✅ USB gadget recovery complete (auto-recover)"),
+                Ok(Err(error)) => error!("💥 USB gadget recovery failed: {error:#}"),
+                Err(error) => error!("💥 USB gadget recovery task panicked: {error:#}"),
             }
         } else {
             warn!(

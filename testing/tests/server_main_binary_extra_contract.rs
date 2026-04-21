@@ -13,6 +13,7 @@ mod server_main_binary_extra {
     use futures_util::stream;
     use lesavka_common::lesavka::relay_client::RelayClient;
     use serial_test::serial;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use temp_env::with_var;
     use tempfile::tempdir;
@@ -60,6 +61,26 @@ mod server_main_binary_extra {
         );
         write_file(&base.join("sys/bus/platform/drivers/dwc3/unbind"), "");
         write_file(&base.join("sys/bus/platform/drivers/dwc3/bind"), "");
+    }
+
+    fn write_helper(path: &Path, body: &str) {
+        write_file(path, body);
+        let mut perms = std::fs::metadata(path)
+            .expect("helper metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).expect("chmod helper");
+    }
+
+    fn with_fast_usb_recovery(helper: &Path, f: impl FnOnce()) {
+        let helper = helper.to_string_lossy().to_string();
+        with_var("LESAVKA_CORE_HELPER", Some(helper), || {
+            with_var("LESAVKA_USB_RECOVERY_CYCLE_WAIT_MS", Some("0"), || {
+                with_var("LESAVKA_USB_RECOVERY_REBUILD_WAIT_MS", Some("0"), || {
+                    with_var("LESAVKA_USB_RECOVERY_FINAL_WAIT_MS", Some("0"), f);
+                })
+            })
+        });
     }
 
     fn build_handler_for_tests_with_modes(
@@ -448,47 +469,127 @@ mod server_main_binary_extra {
         std::fs::write(hid_dir.join("hidg0"), "").expect("create hidg0");
         std::fs::write(hid_dir.join("hidg1"), "").expect("create hidg1");
         build_fake_gadget_tree(dir.path(), "fake-ctrl.usb", "lesavka", "not attached");
+        let helper = dir.path().join("noop-core.sh");
+        write_helper(
+            &helper,
+            r#"#!/usr/bin/env bash
+set -euo pipefail
+echo noop core helper >&2
+"#,
+        );
 
         with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
             with_var(
                 "LESAVKA_HID_DIR",
                 Some(hid_dir.to_string_lossy().to_string()),
                 || {
-                    let kb = tokio::fs::File::from_std(
-                        std::fs::OpenOptions::new()
-                            .read(true)
-                            .write(true)
-                            .open(hid_dir.join("hidg0"))
-                            .expect("open hidg0"),
-                    );
-                    let ms = tokio::fs::File::from_std(
-                        std::fs::OpenOptions::new()
-                            .read(true)
-                            .write(true)
-                            .open(hid_dir.join("hidg1"))
-                            .expect("open hidg1"),
-                    );
-                    let handler = Handler {
-                        kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
-                        ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
-                        gadget: UsbGadget::new("lesavka"),
-                        did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                        camera_rt: std::sync::Arc::new(CameraRuntime::new()),
-                        capture_power: CapturePowerManager::new(),
-                        eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
-                            std::collections::HashMap::new(),
-                        )),
-                    };
-                    let rt = tokio::runtime::Runtime::new().expect("runtime");
-                    let err = rt
-                        .block_on(async { handler.reset_usb(tonic::Request::new(Empty {})).await })
-                        .expect_err("reset usb should report a host that never enumerates");
-                    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
-                    assert!(
-                        err.message().contains("still not attached"),
-                        "unexpected reset error: {}",
-                        err.message()
-                    );
+                    with_fast_usb_recovery(&helper, || {
+                        let kb = tokio::fs::File::from_std(
+                            std::fs::OpenOptions::new()
+                                .read(true)
+                                .write(true)
+                                .open(hid_dir.join("hidg0"))
+                                .expect("open hidg0"),
+                        );
+                        let ms = tokio::fs::File::from_std(
+                            std::fs::OpenOptions::new()
+                                .read(true)
+                                .write(true)
+                                .open(hid_dir.join("hidg1"))
+                                .expect("open hidg1"),
+                        );
+                        let handler = Handler {
+                            kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
+                            ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
+                            gadget: UsbGadget::new("lesavka"),
+                            did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                                false,
+                            )),
+                            camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+                            capture_power: CapturePowerManager::new(),
+                            eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                                std::collections::HashMap::new(),
+                            )),
+                        };
+                        let rt = tokio::runtime::Runtime::new().expect("runtime");
+                        let err = rt
+                            .block_on(async {
+                                handler.reset_usb(tonic::Request::new(Empty {})).await
+                            })
+                            .expect_err("reset usb should report a host that never enumerates");
+                        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+                        assert!(
+                            err.message().contains("still not attached"),
+                            "unexpected reset error: {}",
+                            err.message()
+                        );
+                    });
+                },
+            );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn reset_usb_forced_rebuild_can_recover_unattached_fake_udc() {
+        let dir = tempdir().expect("tempdir");
+        let hid_dir = dir.path().join("hid");
+        std::fs::create_dir_all(&hid_dir).expect("create hid dir");
+        std::fs::write(hid_dir.join("hidg0"), "").expect("create hidg0");
+        std::fs::write(hid_dir.join("hidg1"), "").expect("create hidg1");
+        build_fake_gadget_tree(dir.path(), "fake-ctrl.usb", "lesavka", "not attached");
+        let helper = dir.path().join("recover-core.sh");
+        write_helper(
+            &helper,
+            r#"#!/usr/bin/env bash
+set -euo pipefail
+echo recover core helper >&2
+printf 'configured\n' > "$LESAVKA_GADGET_SYSFS_ROOT/class/udc/fake-ctrl.usb/state"
+"#,
+        );
+
+        with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(hid_dir.to_string_lossy().to_string()),
+                || {
+                    with_fast_usb_recovery(&helper, || {
+                        let kb = tokio::fs::File::from_std(
+                            std::fs::OpenOptions::new()
+                                .read(true)
+                                .write(true)
+                                .open(hid_dir.join("hidg0"))
+                                .expect("open hidg0"),
+                        );
+                        let ms = tokio::fs::File::from_std(
+                            std::fs::OpenOptions::new()
+                                .read(true)
+                                .write(true)
+                                .open(hid_dir.join("hidg1"))
+                                .expect("open hidg1"),
+                        );
+                        let handler = Handler {
+                            kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
+                            ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
+                            gadget: UsbGadget::new("lesavka"),
+                            did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                                false,
+                            )),
+                            camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+                            capture_power: CapturePowerManager::new(),
+                            eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
+                                std::collections::HashMap::new(),
+                            )),
+                        };
+                        let rt = tokio::runtime::Runtime::new().expect("runtime");
+                        let reply = rt
+                            .block_on(async {
+                                handler.reset_usb(tonic::Request::new(Empty {})).await
+                            })
+                            .expect("reset usb should recover fake host")
+                            .into_inner();
+                        assert!(reply.ok);
+                    });
                 },
             );
         });

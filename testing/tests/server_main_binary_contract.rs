@@ -76,21 +76,55 @@ mod server_main_binary {
 
     #[test]
     #[serial]
-    fn main_returns_error_without_hid_nodes() {
+    fn handler_new_tolerates_missing_hid_nodes_without_cycle() {
+        let dir = tempdir().expect("tempdir");
         with_var("LESAVKA_DISABLE_UVC", Some("1"), || {
             with_var("LESAVKA_ALLOW_GADGET_CYCLE", None::<&str>, || {
-                let _ = std::panic::catch_unwind(main);
+                with_var(
+                    "LESAVKA_HID_DIR",
+                    Some(dir.path().join("missing").to_string_lossy().to_string()),
+                    || {
+                        let rt = tokio::runtime::Runtime::new().expect("runtime");
+                        let handler = rt
+                            .block_on(Handler::new(UsbGadget::new("lesavka")))
+                            .expect("server should stay up while HID endpoints appear");
+                        let endpoints = rt.block_on(async {
+                            (
+                                handler.kb.lock().await.is_none(),
+                                handler.ms.lock().await.is_none(),
+                            )
+                        });
+                        assert_eq!(endpoints, (true, true));
+                    },
+                );
             });
         });
     }
 
     #[test]
     #[serial]
-    fn main_covers_external_uvc_helper_branch_before_failing_without_hid_nodes() {
+    fn handler_new_tolerates_missing_hid_nodes_with_external_uvc() {
+        let dir = tempdir().expect("tempdir");
         with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
             with_var("LESAVKA_UVC_EXTERNAL", Some("1"), || {
                 with_var("LESAVKA_ALLOW_GADGET_CYCLE", None::<&str>, || {
-                    let _ = std::panic::catch_unwind(main);
+                    with_var(
+                        "LESAVKA_HID_DIR",
+                        Some(dir.path().join("missing").to_string_lossy().to_string()),
+                        || {
+                            let rt = tokio::runtime::Runtime::new().expect("runtime");
+                            let handler = rt
+                                .block_on(Handler::new(UsbGadget::new("lesavka")))
+                                .expect("external UVC mode should still tolerate missing HID");
+                            let endpoints = rt.block_on(async {
+                                (
+                                    handler.kb.lock().await.is_none(),
+                                    handler.ms.lock().await.is_none(),
+                                )
+                            });
+                            assert_eq!(endpoints, (true, true));
+                        },
+                    );
                 });
             });
         });
@@ -98,7 +132,8 @@ mod server_main_binary {
 
     #[test]
     #[serial]
-    fn main_spawns_uvc_supervisor_branch_before_failing_without_hid_nodes() {
+    fn handler_new_tolerates_missing_hid_nodes_when_cycle_is_enabled() {
+        let dir = tempdir().expect("tempdir");
         with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
             with_var("LESAVKA_UVC_EXTERNAL", None::<&str>, || {
                 with_var(
@@ -106,7 +141,25 @@ mod server_main_binary {
                     Some("/definitely/missing/uvc-helper"),
                     || {
                         with_var("LESAVKA_ALLOW_GADGET_CYCLE", Some("1"), || {
-                            let _ = std::panic::catch_unwind(main);
+                            with_var(
+                                "LESAVKA_HID_DIR",
+                                Some(dir.path().join("missing").to_string_lossy().to_string()),
+                                || {
+                                    let rt = tokio::runtime::Runtime::new().expect("runtime");
+                                    let handler = rt
+                                        .block_on(Handler::new(UsbGadget::new("lesavka")))
+                                        .expect(
+                                            "cycle-enabled startup should tolerate missing HID",
+                                        );
+                                    let endpoints = rt.block_on(async {
+                                        (
+                                            handler.kb.lock().await.is_none(),
+                                            handler.ms.lock().await.is_none(),
+                                        )
+                                    });
+                                    assert_eq!(endpoints, (true, true));
+                                },
+                            );
                         });
                     },
                 );
@@ -116,28 +169,50 @@ mod server_main_binary {
 
     #[test]
     #[serial]
-    fn handler_new_fails_fast_without_hid_endpoints() {
+    fn handler_new_opens_missing_hid_endpoints_as_lazy_none() {
+        let dir = tempdir().expect("tempdir");
         with_var("LESAVKA_ALLOW_GADGET_CYCLE", None::<&str>, || {
-            let rt = tokio::runtime::Runtime::new().expect("runtime");
-            let result = rt.block_on(Handler::new(UsbGadget::new("lesavka")));
-            let err = match result {
-                Ok(_) => panic!("missing hid nodes should fail startup"),
-                Err(err) => err,
-            };
-            let msg = err.to_string();
-            assert!(msg.contains("/dev/hidg0") || msg.contains("No such file"));
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(dir.path().join("missing").to_string_lossy().to_string()),
+                || {
+                    let rt = tokio::runtime::Runtime::new().expect("runtime");
+                    let handler = rt
+                        .block_on(Handler::new(UsbGadget::new("lesavka")))
+                        .expect("missing hid nodes should be lazy-opened later");
+                    let endpoints = rt.block_on(async {
+                        (
+                            handler.kb.lock().await.is_none(),
+                            handler.ms.lock().await.is_none(),
+                        )
+                    });
+                    assert_eq!(endpoints, (true, true));
+                },
+            );
         });
     }
 
     #[test]
     #[serial]
     fn handler_new_attempts_cycle_when_explicitly_enabled() {
+        let dir = tempdir().expect("tempdir");
         with_var("LESAVKA_ALLOW_GADGET_CYCLE", Some("1"), || {
-            let rt = tokio::runtime::Runtime::new().expect("runtime");
-            let result = rt.block_on(Handler::new(UsbGadget::new("lesavka")));
-            assert!(
-                result.is_err(),
-                "startup should still fail without hid endpoints even after cycle attempt"
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(dir.path().join("missing").to_string_lossy().to_string()),
+                || {
+                    let rt = tokio::runtime::Runtime::new().expect("runtime");
+                    let handler = rt
+                        .block_on(Handler::new(UsbGadget::new("lesavka")))
+                        .expect("cycle-enabled startup should still tolerate lazy HID");
+                    let endpoints = rt.block_on(async {
+                        (
+                            handler.kb.lock().await.is_none(),
+                            handler.ms.lock().await.is_none(),
+                        )
+                    });
+                    assert_eq!(endpoints, (true, true));
+                },
             );
         });
     }

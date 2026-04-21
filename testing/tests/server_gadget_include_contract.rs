@@ -11,6 +11,7 @@ mod gadget_include_contract {
     include!(env!("LESAVKA_SERVER_GADGET_SRC"));
 
     use serial_test::serial;
+    use std::os::unix::fs::PermissionsExt;
     use temp_env::with_var;
     use tempfile::{NamedTempFile, tempdir};
 
@@ -52,6 +53,26 @@ mod gadget_include_contract {
         );
     }
 
+    fn write_helper(path: &Path, body: &str) {
+        write_file(path, body);
+        let mut perms = std::fs::metadata(path)
+            .expect("helper metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).expect("chmod helper");
+    }
+
+    fn with_fast_recovery_env(helper: &Path, f: impl FnOnce()) {
+        let helper = helper.to_string_lossy().to_string();
+        with_var("LESAVKA_CORE_HELPER", Some(helper), || {
+            with_var("LESAVKA_USB_RECOVERY_CYCLE_WAIT_MS", Some("0"), || {
+                with_var("LESAVKA_USB_RECOVERY_REBUILD_WAIT_MS", Some("0"), || {
+                    with_var("LESAVKA_USB_RECOVERY_FINAL_WAIT_MS", Some("0"), f);
+                })
+            })
+        });
+    }
+
     #[test]
     fn new_builds_expected_udc_path() {
         let gadget = UsbGadget::new("lesavka-test");
@@ -71,6 +92,15 @@ mod gadget_include_contract {
         }
         assert!(!UsbGadget::host_attached_state("not attached"));
         assert!(!UsbGadget::host_attached_state("broken"));
+    }
+
+    #[test]
+    fn host_enumerated_state_excludes_unknown_and_not_attached() {
+        for state in ["configured", "addressed", "default", "suspended"] {
+            assert!(UsbGadget::host_enumerated_state(state), "{state}");
+        }
+        assert!(!UsbGadget::host_enumerated_state("unknown"));
+        assert!(!UsbGadget::host_enumerated_state("not attached"));
     }
 
     #[test]
@@ -242,6 +272,67 @@ mod gadget_include_contract {
         });
 
         writer.join().expect("join state writer");
+    }
+
+    #[test]
+    #[serial]
+    fn recover_enumeration_runs_forced_core_rebuild_after_stuck_soft_cycle() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "not attached");
+        let helper = dir.path().join("fake-core.sh");
+        write_helper(
+            &helper,
+            r#"#!/usr/bin/env bash
+set -euo pipefail
+echo forced core helper >&2
+printf 'configured\n' > "$LESAVKA_GADGET_SYSFS_ROOT/class/udc/fake-ctrl.usb/state"
+"#,
+        );
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_fast_recovery_env(&helper, || {
+                let gadget = UsbGadget::new("lesavka-test");
+                gadget
+                    .recover_enumeration()
+                    .expect("forced rebuild should recover fake UDC");
+            });
+        });
+
+        let state = std::fs::read_to_string(dir.path().join(format!("sys/class/udc/{ctrl}/state")))
+            .expect("read state");
+        assert_eq!(state.trim(), "configured");
+    }
+
+    #[test]
+    #[serial]
+    fn recover_enumeration_reports_clear_failure_when_helper_leaves_udc_unattached() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "not attached");
+        let helper = dir.path().join("fake-core-noop.sh");
+        write_helper(
+            &helper,
+            r#"#!/usr/bin/env bash
+set -euo pipefail
+echo noop core helper >&2
+"#,
+        );
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_fast_recovery_env(&helper, || {
+                let gadget = UsbGadget::new("lesavka-test");
+                let err = gadget
+                    .recover_enumeration()
+                    .expect_err("still-unattached UDC should fail recovery");
+                let message = format!("{err:#}");
+                assert!(message.contains("still not attached"), "{message}");
+                assert!(
+                    message.contains("forced gadget rebuild helper"),
+                    "{message}"
+                );
+            });
+        });
     }
 
     #[test]

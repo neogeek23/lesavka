@@ -79,8 +79,22 @@ impl Handler {
     async fn new(gadget: UsbGadget) -> anyhow::Result<Self> {
         #[cfg(not(coverage))]
         if runtime_support::allow_gadget_cycle() {
-            info!("🛠️  Initial USB reset…");
-            let _ = gadget.cycle(); // ignore failure - may boot without host
+            info!("🛠️  Initial USB recovery…");
+            match UsbGadget::current_controller_state() {
+                Ok((ctrl, state)) if !UsbGadget::host_enumerated_state(&state) => {
+                    warn!("⚠️ UDC {ctrl} is {state}; forcing gadget recovery before opening HID");
+                    if let Err(error) = gadget.recover_enumeration() {
+                        warn!("⚠️ initial USB recovery did not enumerate the host: {error:#}");
+                    }
+                }
+                Ok(_) => {
+                    let _ = gadget.cycle(); // ignore failure - may boot without host
+                }
+                Err(error) => {
+                    warn!("⚠️ UDC state unavailable during startup: {error:#}");
+                    let _ = gadget.cycle(); // preserve the old best-effort startup path
+                }
+            }
         }
         #[cfg(not(coverage))]
         {
@@ -333,7 +347,7 @@ impl Handler {
         #[cfg(not(coverage))]
         info!("🔴 explicit ResetUsb() called");
 
-        match self.gadget.cycle_forced() {
+        match self.gadget.recover_enumeration() {
             Ok(_) => {
                 if let Err(e) = self.reopen_hid().await {
                     #[cfg(not(coverage))]
@@ -346,7 +360,7 @@ impl Handler {
                     return Err(Status::internal(e.to_string()));
                 }
                 match UsbGadget::current_controller_state() {
-                    Ok((ctrl, state)) if UsbGadget::host_attached_state(&state) => {
+                    Ok((ctrl, state)) if UsbGadget::host_enumerated_state(&state) => {
                         #[cfg(not(coverage))]
                         info!(
                             "✅ USB host enumerated gadget after recovery ctrl={ctrl} state={state}"
@@ -373,8 +387,13 @@ impl Handler {
             }
             Err(e) => {
                 #[cfg(not(coverage))]
-                error!("💥 cycle failed: {e:#}");
-                Err(Status::internal(e.to_string()))
+                error!("💥 USB recovery failed: {e:#}");
+                let message = format!("{e:#}");
+                if message.contains("still not attached") || message.contains("not attached") {
+                    Err(Status::failed_precondition(message))
+                } else {
+                    Err(Status::internal(message))
+                }
             }
         }
     }

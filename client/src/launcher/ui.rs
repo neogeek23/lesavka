@@ -1445,7 +1445,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     );
                     let (tx, rx) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
-                        let result = reset_usb_gadget(&server_addr).map_err(|err| err.to_string());
+                        let result =
+                            reset_usb_gadget(&server_addr).map_err(|err| format!("{err:#}"));
                         let _ = tx.send(result);
                     });
                     let widgets = widgets_for_click.clone();
