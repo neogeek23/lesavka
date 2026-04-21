@@ -242,6 +242,29 @@ mod keyboard_contract_extra {
 
     #[test]
     #[serial]
+    fn ctrl_v_reaches_remote_when_lesavka_paste_chord_requires_alt() {
+        let Some(dev) =
+            open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-ctrl-v-app"))
+        else {
+            return;
+        };
+        let (mut agg, _) = new_aggregator(dev);
+        agg.paste_enabled = true;
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTCTRL);
+        agg.pressed_keys.insert(evdev::KeyCode::KEY_V);
+
+        with_var("LESAVKA_CLIPBOARD_CHORD", Some("ctrl+alt+v"), || {
+            assert!(
+                !agg.try_handle_paste_event(evdev::KeyCode::KEY_V, 1),
+                "plain Ctrl+V should relay as an app shortcut, not trigger Lesavka paste"
+            );
+        });
+        assert!(!agg.paste_chord_armed);
+        assert!(!agg.paste_chord_consumed);
+    }
+
+    #[test]
+    #[serial]
     fn paste_via_rpc_returns_false_without_sender() {
         let Some(dev) =
             open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-rpc-none"))

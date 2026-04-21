@@ -152,9 +152,9 @@ pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestCon
     widgets
         .microphone_replay_button
         .set_label(if microphone_replay_running {
-            "Stop Replay"
+            "Stop"
         } else {
-            "Replay Last 3s"
+            "Replay"
         });
     widgets
         .microphone_replay_button
@@ -586,7 +586,7 @@ fn local_test_detail(
     }
 
     if active.is_empty() {
-        "Local checks are idle. Use Start Preview, Monitor Mic, Replay Last 3s, or Play Tone before you launch."
+        "Local checks are idle. Use Start Preview, Monitor Mic, Replay, or Play Tone before you launch."
             .to_string()
     } else {
         format!(

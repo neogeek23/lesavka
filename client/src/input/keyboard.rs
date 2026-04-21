@@ -269,13 +269,9 @@ impl KeyboardAggregator {
             return false;
         }
 
-        // If V is pressed with any paste modifier down, arm a possible paste chord.
-        // This prevents leaking Ctrl+V / Alt+V while user is completing chord order.
-        if code == KeyCode::KEY_V
-            && value == 1
-            && ((self.has_key(KeyCode::KEY_LEFTCTRL) || self.has_key(KeyCode::KEY_RIGHTCTRL))
-                || (self.has_key(KeyCode::KEY_LEFTALT) || self.has_key(KeyCode::KEY_RIGHTALT)))
-        {
+        // Only intercept the complete configured Lesavka paste chord. Plain
+        // app shortcuts such as Ctrl+V must keep travelling to the remote HID.
+        if code == KeyCode::KEY_V && value == 1 && self.paste_chord_active() {
             self.paste_chord_armed = true;
         }
 

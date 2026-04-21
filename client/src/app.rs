@@ -3,7 +3,7 @@
 use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{
     StreamExt,
@@ -18,7 +18,7 @@ use winit::{
 };
 
 use lesavka_common::lesavka::{
-    AudioPacket, KeyboardReport, MonitorRequest, MouseReport, VideoPacket,
+    AudioPacket, Empty, KeyboardReport, MonitorRequest, MouseReport, VideoPacket,
     relay_client::RelayClient,
 };
 
@@ -498,6 +498,8 @@ impl LesavkaClientApp {
     /*──────────────── audio stream ───────────────*/
     #[cfg(not(coverage))]
     async fn audio_loop(ep: Channel, out: AudioOut) {
+        let mut consecutive_source_failures = 0_u32;
+        let mut last_usb_recovery_at: Option<Instant> = None;
         loop {
             let mut cli = RelayClient::new(ep.clone());
             let req = MonitorRequest {
@@ -537,7 +539,15 @@ impl LesavkaClientApp {
                                 break;
                             }
                             Ok(Err(err)) => {
-                                tracing::warn!("❌🔊 audio stream recv error: {err}");
+                                let message = err.to_string();
+                                tracing::warn!("❌🔊 audio stream recv error: {message}");
+                                Self::maybe_recover_audio_usb(
+                                    &ep,
+                                    &mut consecutive_source_failures,
+                                    &mut last_usb_recovery_at,
+                                    &message,
+                                )
+                                .await;
                                 break;
                             }
                             Err(_) => {
@@ -551,9 +561,68 @@ impl LesavkaClientApp {
                         }
                     }
                 }
-                Err(e) => tracing::warn!("❌🔊 audio stream err: {e}"),
+                Err(e) => {
+                    let message = e.to_string();
+                    tracing::warn!("❌🔊 audio stream err: {message}");
+                    Self::maybe_recover_audio_usb(
+                        &ep,
+                        &mut consecutive_source_failures,
+                        &mut last_usb_recovery_at,
+                        &message,
+                    )
+                    .await;
+                }
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    #[cfg(not(coverage))]
+    async fn maybe_recover_audio_usb(
+        ep: &Channel,
+        consecutive_source_failures: &mut u32,
+        last_usb_recovery_at: &mut Option<Instant>,
+        message: &str,
+    ) {
+        if !audio_usb_auto_recover_enabled() || !is_recoverable_remote_audio_error(message) {
+            return;
+        }
+
+        *consecutive_source_failures = consecutive_source_failures.saturating_add(1);
+        let threshold = audio_usb_recover_after();
+        if *consecutive_source_failures < threshold {
+            tracing::warn!(
+                failures = *consecutive_source_failures,
+                threshold,
+                "🔊🛟 remote speaker capture is unhealthy; waiting before USB recovery"
+            );
+            return;
+        }
+
+        let cooldown = audio_usb_recover_cooldown();
+        if last_usb_recovery_at.is_some_and(|last| last.elapsed() < cooldown) {
+            tracing::warn!(
+                cooldown_ms = cooldown.as_millis(),
+                "🔊🛟 remote speaker capture is still unhealthy, but USB recovery is cooling down"
+            );
+            return;
+        }
+
+        *consecutive_source_failures = 0;
+        *last_usb_recovery_at = Some(Instant::now());
+        tracing::warn!("🔊🛟 requesting USB gadget recovery for stalled remote speaker capture");
+        let mut cli = RelayClient::new(ep.clone());
+        match cli.reset_usb(Request::new(Empty {})).await {
+            Ok(reply) => {
+                if reply.into_inner().ok {
+                    tracing::warn!("🔊🛟 USB gadget recovery completed; audio will reconnect");
+                } else {
+                    tracing::warn!("🔊🛟 USB gadget recovery returned ok=false");
+                }
+            }
+            Err(err) => {
+                tracing::warn!("🔊🛟 USB gadget recovery failed: {err}");
+            }
         }
     }
 
@@ -653,6 +722,43 @@ impl LesavkaClientApp {
             tokio::time::sleep(delay).await;
         }
     }
+}
+
+#[cfg(not(coverage))]
+fn audio_usb_auto_recover_enabled() -> bool {
+    std::env::var("LESAVKA_AUDIO_AUTO_RECOVER_USB")
+        .map(|raw| {
+            !matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            )
+        })
+        .unwrap_or(true)
+}
+
+#[cfg(not(coverage))]
+fn audio_usb_recover_after() -> u32 {
+    std::env::var("LESAVKA_AUDIO_AUTO_RECOVER_AFTER")
+        .ok()
+        .and_then(|raw| raw.parse::<u32>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(3)
+}
+
+#[cfg(not(coverage))]
+fn audio_usb_recover_cooldown() -> Duration {
+    let millis = std::env::var("LESAVKA_AUDIO_AUTO_RECOVER_COOLDOWN_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(60_000);
+    Duration::from_millis(millis)
+}
+
+#[cfg(not(coverage))]
+fn is_recoverable_remote_audio_error(message: &str) -> bool {
+    message.contains("remote speaker capture produced no audio samples")
+        || message.contains("remote speaker capture stalled")
+        || message.contains("remote speaker capture cadence is too low")
 }
 
 pub(crate) fn keyboard_stream_report(

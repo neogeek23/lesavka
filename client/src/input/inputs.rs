@@ -42,6 +42,8 @@ pub struct InputAggregator {
     mice: Vec<MouseAggregator>,
     selected_keyboard_path: Option<String>,
     selected_mouse_path: Option<String>,
+    #[cfg(not(coverage))]
+    known_input_paths: HashSet<PathBuf>,
     capture_remote_boot: bool,
     quick_toggle_key: Option<KeyCode>,
     quick_toggle_down: bool,
@@ -113,6 +115,8 @@ impl InputAggregator {
             mice: Vec::new(),
             selected_keyboard_path: input_device_override_from_env("LESAVKA_KEYBOARD_DEVICE"),
             selected_mouse_path: input_device_override_from_env("LESAVKA_MOUSE_DEVICE"),
+            #[cfg(not(coverage))]
+            known_input_paths: HashSet::new(),
             capture_remote_boot,
             quick_toggle_key,
             quick_toggle_down: false,
@@ -210,8 +214,18 @@ impl InputAggregator {
 
     #[cfg(not(coverage))]
     pub fn init(&mut self) -> Result<()> {
-        let paths = std::fs::read_dir("/dev/input").context("Failed to read /dev/input")?;
+        let found_any = self.scan_input_devices(self.capture_remote_boot, true)?;
 
+        if !found_any {
+            bail!("No suitable keyboard/mouse devices found or none grabbed.");
+        }
+
+        Ok(())
+    }
+
+    #[cfg(not(coverage))]
+    fn scan_input_devices(&mut self, remote_active: bool, fail_grab: bool) -> Result<bool> {
+        let paths = std::fs::read_dir("/dev/input").context("Failed to read /dev/input")?;
         let mut found_any = false;
 
         for entry in paths {
@@ -222,6 +236,9 @@ impl InputAggregator {
                 .file_name()
                 .map_or(false, |f| f.to_string_lossy().starts_with("event"))
             {
+                continue;
+            }
+            if self.known_input_paths.contains(&path) {
                 continue;
             }
 
@@ -240,18 +257,25 @@ impl InputAggregator {
                 DeviceKind::Keyboard => {
                     if !matches_selected_input_device(&path, self.selected_keyboard_path.as_deref())
                     {
+                        self.known_input_paths.insert(path);
                         continue;
                     }
-                    if self.capture_remote_boot {
-                        dev.grab()
-                            .with_context(|| format!("grabbing keyboard {path:?}"))?;
+                    if remote_active {
+                        if let Err(err) = dev.grab() {
+                            if fail_grab {
+                                return Err(err)
+                                    .with_context(|| format!("grabbing keyboard {path:?}"));
+                            }
+                            warn!("❌ grab keyboard {}: {err}", path.display());
+                            continue;
+                        }
                         info!(
                             "🤏🖱️ Grabbed keyboard {:?}",
                             dev.name().unwrap_or("UNKNOWN")
                         );
                     } else {
                         info!(
-                            "⌨️ local-input boot mode; keyboard left ungrabbed {:?}",
+                            "⌨️ local-input mode; keyboard staged ungrabbed {:?}",
                             dev.name().unwrap_or("UNKNOWN")
                         );
                     }
@@ -262,54 +286,57 @@ impl InputAggregator {
                         self.kbd_tx.clone(),
                         self.paste_tx.clone(),
                     );
-                    kbd_agg.set_send(self.capture_remote_boot);
-                    if !self.capture_remote_boot {
+                    kbd_agg.set_send(remote_active);
+                    if !remote_active {
                         kbd_agg.set_grab(false);
                     }
+                    self.known_input_paths.insert(path);
                     self.keyboards.push(kbd_agg);
                     found_any = true;
-                    continue;
                 }
                 DeviceKind::Mouse => {
                     if !matches_selected_input_device(&path, self.selected_mouse_path.as_deref()) {
+                        self.known_input_paths.insert(path);
                         continue;
                     }
-                    if self.capture_remote_boot {
-                        dev.grab()
-                            .with_context(|| format!("grabbing mouse {path:?}"))?;
+                    if remote_active {
+                        if let Err(err) = dev.grab() {
+                            if fail_grab {
+                                return Err(err)
+                                    .with_context(|| format!("grabbing mouse {path:?}"));
+                            }
+                            warn!("❌ grab mouse {}: {err}", path.display());
+                            continue;
+                        }
                         info!("🤏⌨️ Grabbed mouse {:?}", dev.name().unwrap_or("UNKNOWN"));
                     } else {
                         info!(
-                            "🖱️ local-input boot mode; mouse left ungrabbed {:?}",
+                            "🖱️ local-input mode; mouse staged ungrabbed {:?}",
                             dev.name().unwrap_or("UNKNOWN")
                         );
                     }
 
                     let mut mouse_agg =
                         MouseAggregator::new(dev, self.dev_mode, self.mou_tx.clone());
-                    mouse_agg.set_send(self.capture_remote_boot);
-                    if !self.capture_remote_boot {
+                    mouse_agg.set_send(remote_active);
+                    if !remote_active {
                         mouse_agg.set_grab(false);
                     }
+                    self.known_input_paths.insert(path);
                     self.mice.push(mouse_agg);
                     found_any = true;
-                    continue;
                 }
                 DeviceKind::Other => {
                     debug!(
                         "Skipping non-kbd/mouse device: {:?}",
                         dev.name().unwrap_or("UNKNOWN")
                     );
-                    continue;
+                    self.known_input_paths.insert(path);
                 }
             }
         }
 
-        if !found_any {
-            bail!("No suitable keyboard/mouse devices found or none grabbed.");
-        }
-
-        Ok(())
+        Ok(found_any)
     }
 
     #[cfg(coverage)]
@@ -362,10 +389,21 @@ impl InputAggregator {
         // Example approach: poll each aggregator in a simple loop
         let mut tick = interval(Duration::from_millis(10));
         let mut current = Layout::SideBySide;
+        let input_rescan_interval = input_rescan_interval_from_env();
+        let mut last_input_rescan_at = Instant::now();
         self.publish_routing_state_if_changed();
         loop {
             let mut want_kill = false;
             self.process_keyboard_updates();
+            if !input_rescan_interval.is_zero()
+                && last_input_rescan_at.elapsed() >= input_rescan_interval
+            {
+                last_input_rescan_at = Instant::now();
+                let remote_active = self.remote_capture_active();
+                if let Err(err) = self.scan_input_devices(remote_active, false) {
+                    warn!("⚠️ input device rescan failed: {err:#}");
+                }
+            }
             for kbd in &self.keyboards {
                 want_kill |= kbd.magic_kill();
             }
@@ -551,6 +589,13 @@ impl InputAggregator {
             && self
                 .remote_failsafe_started_at
                 .is_some_and(|started_at| started_at.elapsed() >= self.remote_failsafe_timeout)
+    }
+
+    fn remote_capture_active(&self) -> bool {
+        !self.released
+            && !self.pending_release
+            && !self.pending_kill
+            && self.remote_capture_enabled.load(Ordering::Relaxed)
     }
 
     fn capture_pending_keys(&mut self) {
@@ -977,6 +1022,19 @@ fn remote_failsafe_timeout_from_env() -> Duration {
         .and_then(|raw| raw.parse::<u64>().ok())
         .unwrap_or(60_000);
     Duration::from_millis(millis)
+}
+
+#[cfg(not(coverage))]
+fn input_rescan_interval_from_env() -> Duration {
+    let millis = std::env::var("LESAVKA_INPUT_RESCAN_MS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(1_000);
+    if millis == 0 {
+        Duration::ZERO
+    } else {
+        Duration::from_millis(millis.max(250))
+    }
 }
 
 #[cfg(not(coverage))]

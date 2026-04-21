@@ -381,34 +381,53 @@ impl Handler {
 }
 
 fn restart_uvc_helper() -> anyhow::Result<()> {
-    for args in [
-        ["reset-failed", "lesavka-uvc.service"].as_slice(),
-        ["restart", "lesavka-uvc.service"].as_slice(),
-    ] {
-        let output = Command::new("systemctl")
-            .args(args)
-            .output()
-            .with_context(|| format!("running systemctl {}", args.join(" ")))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            anyhow::bail!(
-                "systemctl {} failed: {}{}",
-                args.join(" "),
-                if stderr.is_empty() {
-                    stdout.as_str()
-                } else {
-                    stderr.as_str()
-                },
-                if stderr.is_empty() || stdout.is_empty() || stderr == stdout {
-                    ""
-                } else {
-                    " / also see stdout"
-                }
-            );
-        }
+    if std::env::var("LESAVKA_GADGET_SYSFS_ROOT").is_ok()
+        || std::env::var("LESAVKA_GADGET_CONFIGFS_ROOT").is_ok()
+    {
+        return Ok(());
     }
-    Ok(())
+
+    run_systemctl(&["reset-failed", "lesavka-uvc.service"])?;
+    match run_systemctl(&["restart", "lesavka-uvc.service"]) {
+        Ok(()) => Ok(()),
+        Err(err) if uvc_helper_restart_was_dependency_refused(&err.to_string()) => {
+            warn!(
+                "lesavka-uvc.service refused a direct restart because it is dependency-managed; USB reset already cycled the gadget"
+            );
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn run_systemctl(args: &[&str]) -> anyhow::Result<()> {
+    let output = Command::new("systemctl")
+        .args(args)
+        .output()
+        .with_context(|| format!("running systemctl {}", args.join(" ")))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    anyhow::bail!(
+        "systemctl {} failed: {}{}",
+        args.join(" "),
+        if stderr.is_empty() {
+            stdout.as_str()
+        } else {
+            stderr.as_str()
+        },
+        if stderr.is_empty() || stdout.is_empty() || stderr == stdout {
+            ""
+        } else {
+            " / also see stdout"
+        }
+    );
+}
+
+fn uvc_helper_restart_was_dependency_refused(message: &str) -> bool {
+    message.contains("Operation refused") || message.contains("may be requested by dependency only")
 }
 
 impl EyeHub {
