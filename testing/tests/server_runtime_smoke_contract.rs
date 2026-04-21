@@ -187,8 +187,8 @@ fn runtime_recover_hid_ignores_non_transport_errors() {
             .await
             .expect("open temp ms");
 
-        let kb = Arc::new(Mutex::new(kb));
-        let ms = Arc::new(Mutex::new(ms));
+        let kb = Arc::new(Mutex::new(Some(kb)));
+        let ms = Arc::new(Mutex::new(Some(ms)));
         let did_cycle = Arc::new(AtomicBool::new(false));
         let err = std::io::Error::from_raw_os_error(libc::EAGAIN);
 
@@ -197,6 +197,8 @@ fn runtime_recover_hid_ignores_non_transport_errors() {
             UsbGadget::new("lesavka"),
             kb,
             ms,
+            kb_tmp.path().to_string_lossy().to_string(),
+            ms_tmp.path().to_string_lossy().to_string(),
             did_cycle.clone(),
         )
         .await;
@@ -227,8 +229,8 @@ fn runtime_recover_hid_short_circuits_when_cycle_already_in_progress() {
             .await
             .expect("open temp ms");
 
-        let kb = Arc::new(Mutex::new(kb));
-        let ms = Arc::new(Mutex::new(ms));
+        let kb = Arc::new(Mutex::new(Some(kb)));
+        let ms = Arc::new(Mutex::new(Some(ms)));
         let did_cycle = Arc::new(AtomicBool::new(true));
         let err = std::io::Error::from_raw_os_error(libc::EPIPE);
 
@@ -237,6 +239,8 @@ fn runtime_recover_hid_short_circuits_when_cycle_already_in_progress() {
             UsbGadget::new("lesavka"),
             kb,
             ms,
+            kb_tmp.path().to_string_lossy().to_string(),
+            ms_tmp.path().to_string_lossy().to_string(),
             did_cycle.clone(),
         )
         .await;
@@ -268,8 +272,8 @@ fn runtime_recover_hid_resets_cycle_flag_after_async_recovery_path() {
                 .await
                 .expect("open temp ms");
 
-            let kb = Arc::new(Mutex::new(kb));
-            let ms = Arc::new(Mutex::new(ms));
+            let kb = Arc::new(Mutex::new(Some(kb)));
+            let ms = Arc::new(Mutex::new(Some(ms)));
             let did_cycle = Arc::new(AtomicBool::new(false));
             let err = std::io::Error::from_raw_os_error(libc::EPIPE);
 
@@ -278,6 +282,8 @@ fn runtime_recover_hid_resets_cycle_flag_after_async_recovery_path() {
                 UsbGadget::new("lesavka"),
                 kb.clone(),
                 ms.clone(),
+                kb_tmp.path().to_string_lossy().to_string(),
+                ms_tmp.path().to_string_lossy().to_string(),
                 did_cycle.clone(),
             )
             .await;
@@ -316,8 +322,8 @@ fn runtime_recover_hid_attempts_cycle_when_enabled() {
                 .await
                 .expect("open temp ms");
 
-            let kb = Arc::new(Mutex::new(kb));
-            let ms = Arc::new(Mutex::new(ms));
+            let kb = Arc::new(Mutex::new(Some(kb)));
+            let ms = Arc::new(Mutex::new(Some(ms)));
             let did_cycle = Arc::new(AtomicBool::new(false));
             let err = std::io::Error::from_raw_os_error(libc::EPIPE);
 
@@ -326,6 +332,8 @@ fn runtime_recover_hid_attempts_cycle_when_enabled() {
                 UsbGadget::new("lesavka"),
                 kb.clone(),
                 ms.clone(),
+                kb_tmp.path().to_string_lossy().to_string(),
+                ms_tmp.path().to_string_lossy().to_string(),
                 did_cycle.clone(),
             )
             .await;

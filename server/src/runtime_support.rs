@@ -66,10 +66,7 @@ pub fn init_tracing() -> anyhow::Result<WorkerGuard> {
 /// must wait for readiness instead of failing the whole process immediately.
 #[cfg(coverage)]
 pub async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
-    OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
+    open_hid_file(path)
         .await
         .with_context(|| format!("opening {path}"))
 }
@@ -77,18 +74,16 @@ pub async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
 #[cfg(not(coverage))]
 pub async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
     for attempt in 1..=200 {
-        match OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)
-            .await
-        {
+        match open_hid_file(path).await {
             Ok(file) => {
                 info!("✅ {path} opened on attempt #{attempt}");
                 return Ok(file);
             }
-            Err(error) if error.raw_os_error() == Some(libc::EBUSY) => {
-                trace!("⏳ {path} busy… retry #{attempt}");
+            Err(error)
+                if hid_endpoint_open_is_temporarily_unavailable(error.raw_os_error())
+                    || error.raw_os_error() == Some(libc::EBUSY) =>
+            {
+                trace!("⏳ {path} unavailable ({error})… retry #{attempt}");
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Err(error) => return Err(error).with_context(|| format!("opening {path}")),
@@ -96,6 +91,36 @@ pub async fn open_with_retry(path: &str) -> anyhow::Result<tokio::fs::File> {
     }
 
     Err(anyhow::anyhow!("timeout waiting for {path}"))
+}
+
+async fn open_hid_file(path: &str) -> std::io::Result<tokio::fs::File> {
+    OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .await
+}
+
+pub async fn open_hid_if_ready(path: &str) -> anyhow::Result<Option<tokio::fs::File>> {
+    match open_hid_file(path).await {
+        Ok(file) => {
+            info!("✅ {path} opened");
+            Ok(Some(file))
+        }
+        Err(error) if hid_endpoint_open_is_temporarily_unavailable(error.raw_os_error()) => {
+            warn!("⌛ {path} is not ready yet ({error}); relay will retry lazily");
+            Ok(None)
+        }
+        Err(error) => Err(error).with_context(|| format!("opening {path}")),
+    }
+}
+
+#[must_use]
+pub fn hid_endpoint_open_is_temporarily_unavailable(code: Option<i32>) -> bool {
+    matches!(
+        code,
+        Some(libc::ENOENT) | Some(libc::ENODEV) | Some(libc::ENXIO)
+    )
 }
 
 /// Check whether gadget auto-recovery is enabled.
@@ -120,7 +145,7 @@ pub fn should_recover_hid_error(code: Option<i32>) -> bool {
     matches!(
         code,
         Some(libc::ENOTCONN) | Some(libc::ESHUTDOWN) | Some(libc::EPIPE)
-    )
+    ) || hid_endpoint_open_is_temporarily_unavailable(code)
 }
 
 /// Recover the HID endpoints after a transport failure.
@@ -134,8 +159,10 @@ pub fn should_recover_hid_error(code: Option<i32>) -> bool {
 pub async fn recover_hid_if_needed(
     err: &std::io::Error,
     gadget: UsbGadget,
-    kb: Arc<Mutex<tokio::fs::File>>,
-    ms: Arc<Mutex<tokio::fs::File>>,
+    kb: Arc<Mutex<Option<tokio::fs::File>>>,
+    ms: Arc<Mutex<Option<tokio::fs::File>>>,
+    _kb_path: String,
+    _ms_path: String,
     did_cycle: Arc<AtomicBool>,
 ) {
     let code = err.raw_os_error();
@@ -166,8 +193,10 @@ pub async fn recover_hid_if_needed(
 pub async fn recover_hid_if_needed(
     err: &std::io::Error,
     gadget: UsbGadget,
-    kb: Arc<Mutex<tokio::fs::File>>,
-    ms: Arc<Mutex<tokio::fs::File>>,
+    kb: Arc<Mutex<Option<tokio::fs::File>>>,
+    ms: Arc<Mutex<Option<tokio::fs::File>>>,
+    kb_path: String,
+    ms_path: String,
     did_cycle: Arc<AtomicBool>,
 ) {
     let code = err.raw_os_error();
@@ -198,8 +227,8 @@ pub async fn recover_hid_if_needed(
         }
 
         if let Err(error) = async {
-            let kb_new = open_with_retry("/dev/hidg0").await?;
-            let ms_new = open_with_retry("/dev/hidg1").await?;
+            let kb_new = open_hid_if_ready(&kb_path).await?;
+            let ms_new = open_hid_if_ready(&ms_path).await?;
             *kb.lock().await = kb_new;
             *ms.lock().await = ms_new;
             Ok::<(), anyhow::Error>(())
@@ -496,16 +525,28 @@ pub fn next_stream_id() -> u64 {
 /// stalls without blocking the stream task indefinitely.
 #[cfg(coverage)]
 pub async fn write_hid_report(
-    dev: &Arc<Mutex<tokio::fs::File>>,
+    dev: &Arc<Mutex<Option<tokio::fs::File>>>,
+    path: &str,
     data: &[u8],
 ) -> std::io::Result<()> {
     let mut file = dev.lock().await;
-    file.write_all(data).await
+    if file.is_none() {
+        *file = Some(open_hid_file(path).await?);
+    }
+    if let Some(file) = file.as_mut() {
+        file.write_all(data).await
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            "HID endpoint is not open",
+        ))
+    }
 }
 
 #[cfg(not(coverage))]
 pub async fn write_hid_report(
-    dev: &Arc<Mutex<tokio::fs::File>>,
+    dev: &Arc<Mutex<Option<tokio::fs::File>>>,
+    path: &str,
     data: &[u8],
 ) -> std::io::Result<()> {
     let attempts = std::env::var("LESAVKA_HID_WRITE_RETRIES")
@@ -521,7 +562,22 @@ pub async fn write_hid_report(
     let mut last_error: Option<std::io::Error> = None;
     for attempt in 0..attempts {
         let mut file = dev.lock().await;
-        match file.write_all(data).await {
+        if file.is_none() {
+            match open_hid_file(path).await {
+                Ok(opened) => {
+                    info!("✅ {path} opened lazily");
+                    *file = Some(opened);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let Some(file_handle) = file.as_mut() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotConnected,
+                "HID endpoint is not open",
+            ));
+        };
+        match file_handle.write_all(data).await {
             Ok(()) => return Ok(()),
             Err(error)
                 if error.kind() == std::io::ErrorKind::WouldBlock
@@ -529,7 +585,12 @@ pub async fn write_hid_report(
             {
                 last_error = Some(error);
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                if should_recover_hid_error(error.raw_os_error()) {
+                    *file = None;
+                }
+                return Err(error);
+            }
         }
         drop(file);
         tokio::time::sleep(Duration::from_millis((attempt as u64 + 1) * base_delay_ms)).await;
@@ -661,9 +722,9 @@ mod tests {
             .open(tmp.path())
             .await
             .expect("open temp file");
-        let shared = Arc::new(Mutex::new(file));
+        let shared = Arc::new(Mutex::new(Some(file)));
 
-        write_hid_report(&shared, &[1, 2, 3, 4])
+        write_hid_report(&shared, tmp.path().to_str().unwrap(), &[1, 2, 3, 4])
             .await
             .expect("write succeeds");
 

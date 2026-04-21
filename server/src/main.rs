@@ -51,8 +51,8 @@ fn live_keyboard_report_delay() -> Duration {
 
 /*──────────────── Handler ───────────────────*/
 struct Handler {
-    kb: Arc<Mutex<tokio::fs::File>>,
-    ms: Arc<Mutex<tokio::fs::File>>,
+    kb: Arc<Mutex<Option<tokio::fs::File>>>,
+    ms: Arc<Mutex<Option<tokio::fs::File>>>,
     gadget: UsbGadget,
     did_cycle: Arc<AtomicBool>,
     camera_rt: Arc<CameraRuntime>,
@@ -91,10 +91,16 @@ impl Handler {
             }
             info!("🛠️  opening HID endpoints …");
         }
-        let kb = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
-        let ms = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
+        let kb_path = hid_endpoint(0);
+        let ms_path = hid_endpoint(1);
+        let kb = runtime_support::open_hid_if_ready(&kb_path).await?;
+        let ms = runtime_support::open_hid_if_ready(&ms_path).await?;
         #[cfg(not(coverage))]
-        info!("✅ HID endpoints ready");
+        if kb.is_some() && ms.is_some() {
+            info!("✅ HID endpoints ready");
+        } else {
+            warn!("⌛ HID endpoints are not ready; relay will keep running and open them lazily");
+        }
 
         Ok(Self {
             kb: Arc::new(Mutex::new(kb)),
@@ -108,8 +114,8 @@ impl Handler {
     }
 
     async fn reopen_hid(&self) -> anyhow::Result<()> {
-        let kb_new = runtime_support::open_with_retry(&hid_endpoint(0)).await?;
-        let ms_new = runtime_support::open_with_retry(&hid_endpoint(1)).await?;
+        let kb_new = runtime_support::open_hid_if_ready(&hid_endpoint(0)).await?;
+        let ms_new = runtime_support::open_hid_if_ready(&hid_endpoint(1)).await?;
         *self.kb.lock().await = kb_new;
         *self.ms.lock().await = ms_new;
         Ok(())
@@ -311,7 +317,7 @@ impl Handler {
     ) -> Result<Response<PasteReply>, Status> {
         let req = req.into_inner();
         let text = paste::decrypt(&req).map_err(|e| Status::unauthenticated(format!("{e}")))?;
-        if let Err(e) = paste::type_text(self.kb.as_ref(), &text).await {
+        if let Err(e) = paste::type_text(&self.kb, &hid_endpoint(0), &text).await {
             return Ok(Response::new(PasteReply {
                 ok: false,
                 error: format!("{e}"),
@@ -528,6 +534,8 @@ impl Relay for Handler {
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let kb = self.kb.clone();
         let ms = self.ms.clone();
+        let kb_path = hid_endpoint(0);
+        let ms_path = hid_endpoint(1);
         let gadget = self.gadget.clone();
         let did_cycle = self.did_cycle.clone();
         let session_lease = self.capture_power.acquire_session().await;
@@ -537,7 +545,7 @@ impl Relay for Handler {
             let _session_lease = session_lease;
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
-                if let Err(e) = runtime_support::write_hid_report(&kb, &pkt.data).await {
+                if let Err(e) = runtime_support::write_hid_report(&kb, &kb_path, &pkt.data).await {
                     if e.raw_os_error() == Some(libc::EAGAIN) {
                         debug!(rpc_id, "⌨️  write would block (dropped)");
                     } else {
@@ -547,6 +555,8 @@ impl Relay for Handler {
                             gadget.clone(),
                             kb.clone(),
                             ms.clone(),
+                            kb_path.clone(),
+                            ms_path.clone(),
                             did_cycle.clone(),
                         )
                         .await;
@@ -573,6 +583,8 @@ impl Relay for Handler {
         let (tx, rx) = tokio::sync::mpsc::channel(1024);
         let ms = self.ms.clone();
         let kb = self.kb.clone();
+        let kb_path = hid_endpoint(0);
+        let ms_path = hid_endpoint(1);
         let gadget = self.gadget.clone();
         let did_cycle = self.did_cycle.clone();
         let session_lease = self.capture_power.acquire_session().await;
@@ -581,7 +593,7 @@ impl Relay for Handler {
             let _session_lease = session_lease;
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
-                if let Err(e) = runtime_support::write_hid_report(&ms, &pkt.data).await {
+                if let Err(e) = runtime_support::write_hid_report(&ms, &ms_path, &pkt.data).await {
                     if e.raw_os_error() == Some(libc::EAGAIN) {
                         debug!(rpc_id, "🖱️  write would block (dropped)");
                     } else {
@@ -591,6 +603,8 @@ impl Relay for Handler {
                             gadget.clone(),
                             kb.clone(),
                             ms.clone(),
+                            kb_path.clone(),
+                            ms_path.clone(),
                             did_cycle.clone(),
                         )
                         .await;
@@ -753,7 +767,7 @@ impl Relay for Handler {
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
-                let _ = runtime_support::write_hid_report(&kb, &pkt.data).await;
+                let _ = runtime_support::write_hid_report(&kb, &hid_endpoint(0), &pkt.data).await;
                 tx.send(Ok(pkt)).await.ok();
                 if !report_delay.is_zero() {
                     tokio::time::sleep(report_delay).await;
@@ -775,7 +789,7 @@ impl Relay for Handler {
         tokio::spawn(async move {
             let mut s = req.into_inner();
             while let Some(pkt) = s.next().await.transpose()? {
-                let _ = runtime_support::write_hid_report(&ms, &pkt.data).await;
+                let _ = runtime_support::write_hid_report(&ms, &hid_endpoint(1), &pkt.data).await;
                 tx.send(Ok(pkt)).await.ok();
             }
             Ok::<(), Status>(())

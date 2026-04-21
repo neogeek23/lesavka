@@ -4,11 +4,10 @@
 use anyhow::{Context, Result};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use std::path::PathBuf;
-use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
+use crate::runtime_support;
 use lesavka_common::hid::{append_char_reports, char_to_usage};
 use lesavka_common::lesavka::PasteRequest;
 use lesavka_common::paste::decode_shared_key;
@@ -41,7 +40,11 @@ pub fn decrypt(req: &PasteRequest) -> Result<String> {
 /// supported character up to the configured maximum.
 /// Why: paste injection must rate-limit itself so slower hosts do not drop
 /// HID reports under bursty clipboard loads.
-pub async fn type_text(kb: &Mutex<File>, text: &str) -> Result<()> {
+pub async fn type_text(
+    kb: &Arc<Mutex<Option<tokio::fs::File>>>,
+    hid_path: &str,
+    text: &str,
+) -> Result<()> {
     let max = std::env::var("LESAVKA_PASTE_MAX")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -59,12 +62,11 @@ pub async fn type_text(kb: &Mutex<File>, text: &str) -> Result<()> {
         );
     }
 
-    let mut kb = kb.lock().await;
     for c in text.chars().take(max) {
         let mut reports = Vec::with_capacity(4);
         if append_char_reports(&mut reports, c) {
             for report in reports {
-                kb.write_all(&report).await?;
+                runtime_support::write_hid_report(kb, hid_path, &report).await?;
                 if delay_ms > 0 {
                     tokio::time::sleep(delay).await;
                 }
@@ -128,6 +130,7 @@ mod tests {
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
     use lesavka_common::lesavka::PasteRequest;
     use serial_test::serial;
+    use std::sync::Arc;
     use temp_env::with_var;
     use tempfile::tempdir;
     use tokio::fs::{File, OpenOptions};
@@ -183,8 +186,10 @@ mod tests {
                     .open(&path)
                     .await
                     .expect("open temp file");
-                let kb = Mutex::new(file);
-                type_text(&kb, "A!?").await.expect("type text");
+                let kb = Arc::new(Mutex::new(Some(file)));
+                type_text(&kb, path.to_str().unwrap(), "A!?")
+                    .await
+                    .expect("type text");
 
                 let mut bytes = Vec::new();
                 let mut file = File::open(&path).await.expect("reopen temp file");
@@ -218,8 +223,8 @@ mod tests {
                     .open(&path)
                     .await
                     .expect("open temp file");
-                let kb = Mutex::new(file);
-                let err = type_text(&kb, "pw🙂")
+                let kb = Arc::new(Mutex::new(Some(file)));
+                let err = type_text(&kb, path.to_str().unwrap(), "pw🙂")
                     .await
                     .expect_err("unsupported char should fail");
                 assert!(err.to_string().contains("unsupported character"));

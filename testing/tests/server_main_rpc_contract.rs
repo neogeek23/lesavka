@@ -45,8 +45,8 @@ mod server_main_rpc {
         (
             dir,
             Handler {
-                kb: std::sync::Arc::new(tokio::sync::Mutex::new(kb)),
-                ms: std::sync::Arc::new(tokio::sync::Mutex::new(ms)),
+                kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
+                ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
                 gadget: UsbGadget::new("lesavka"),
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
@@ -399,8 +399,8 @@ mod server_main_rpc {
                     Some(dir.path().join("cfg").to_string_lossy().to_string()),
                     || {
                         let handler = Handler {
-                            kb: std::sync::Arc::new(tokio::sync::Mutex::new(kb)),
-                            ms: std::sync::Arc::new(tokio::sync::Mutex::new(ms)),
+                            kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
+                            ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
                             gadget: UsbGadget::new("lesavka"),
                             did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
                                 false,

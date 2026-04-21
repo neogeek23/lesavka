@@ -182,7 +182,8 @@ pub fn build_launcher_view(
     let operations = gtk::Box::new(gtk::Orientation::Vertical, 8);
     operations.set_size_request(OPERATIONS_RAIL_WIDTH, -1);
     operations.set_hexpand(false);
-    operations.set_vexpand(true);
+    operations.set_vexpand(false);
+    operations.set_valign(gtk::Align::Start);
     content.append(&operations);
 
     let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -320,14 +321,14 @@ pub fn build_launcher_view(
 
     let (preview_panel, preview_body) = build_panel("Device Testing");
     preview_panel.set_hexpand(true);
-    preview_panel.set_vexpand(false);
+    preview_panel.set_vexpand(true);
     preview_panel.set_valign(gtk::Align::Fill);
-    preview_body.set_vexpand(false);
+    preview_body.set_vexpand(true);
     preview_body.set_spacing(8);
     let testing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     testing_row.set_hexpand(true);
-    testing_row.set_vexpand(false);
-    testing_row.set_valign(gtk::Align::Start);
+    testing_row.set_vexpand(true);
+    testing_row.set_valign(gtk::Align::Fill);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(false);
     camera_preview.set_hexpand(false);
@@ -363,15 +364,15 @@ pub fn build_launcher_view(
     camera_preview_shell.append(&camera_preview_frame);
     let webcam_group = build_subgroup("Webcam Preview");
     webcam_group.set_hexpand(true);
-    webcam_group.set_vexpand(false);
-    webcam_group.set_valign(gtk::Align::Start);
+    webcam_group.set_vexpand(true);
+    webcam_group.set_valign(gtk::Align::Fill);
     webcam_group.append(&camera_preview_shell);
     testing_row.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
     playback_group.set_hexpand(false);
-    playback_group.set_vexpand(false);
-    playback_group.set_valign(gtk::Align::Start);
+    playback_group.set_vexpand(true);
+    playback_group.set_valign(gtk::Align::Fill);
     playback_group.set_size_request(72, -1);
     let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playback_body.set_halign(gtk::Align::Center);
@@ -512,7 +513,8 @@ pub fn build_launcher_view(
     let diagnostics_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(false)
-        .min_content_height(190)
+        .min_content_height(150)
+        .max_content_height(150)
         .child(&diagnostics_shell)
         .build();
     diagnostics_body.append(&diagnostics_toolbar);
@@ -520,7 +522,7 @@ pub fn build_launcher_view(
     operations.append(&diagnostics_panel);
 
     let (console_panel, console_body) = build_panel("Session Console");
-    console_panel.set_vexpand(true);
+    console_panel.set_vexpand(false);
     let console_toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     console_toolbar.set_homogeneous(true);
     let console_copy_button = gtk::Button::with_label("Copy Log");
@@ -550,8 +552,9 @@ pub fn build_launcher_view(
     session_log_view.set_wrap_mode(gtk::WrapMode::WordChar);
     let log_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
-        .vexpand(true)
-        .min_content_height(220)
+        .vexpand(false)
+        .min_content_height(150)
+        .max_content_height(150)
         .child(&session_log_view)
         .build();
     console_body.append(&console_toolbar);
