@@ -135,6 +135,43 @@ mod camera_include_contract {
     }
 
     #[test]
+    #[serial]
+    fn active_camera_capture_can_publish_local_preview_tap() {
+        init_gst();
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("uplink-camera-preview.rgba");
+        let cfg = CameraConfig {
+            codec: CameraCodec::H264,
+            width: 160,
+            height: 90,
+            fps: 10,
+        };
+
+        with_var(
+            "LESAVKA_UPLINK_CAMERA_PREVIEW",
+            Some(path.to_string_lossy().to_string()),
+            || {
+                let Ok(cap) = CameraCapture::new(Some("test"), Some(cfg)) else {
+                    return;
+                };
+
+                for _ in 0..30 {
+                    let _ = cap.pull();
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        assert!(
+                            bytes.starts_with(b"LESAVKA_RGBA "),
+                            "preview tap should publish an RGBA frame header"
+                        );
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                panic!("camera preview tap did not publish a frame");
+            },
+        );
+    }
+
+    #[test]
     fn new_stub_and_pull_are_stable_without_frames() {
         init_gst();
         let stub = CameraCapture::new_stub();
@@ -198,6 +235,10 @@ mod camera_include_contract {
             let result = CameraCapture::new(Some("test"), Some(cfg));
             assert!(result.is_ok() || result.is_err());
         });
+        assert_eq!(
+            CameraCapture::encoder_options("nvh264enc", None, 30),
+            "nvh264enc"
+        );
     }
 
     #[test]

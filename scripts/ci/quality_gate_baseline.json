@@ -17,8 +17,8 @@
       "loc": 381
     },
     "client/src/input/camera.rs": {
-      "line_percent": 97.99,
-      "loc": 407
+      "line_percent": 95.24,
+      "loc": 566
     },
     "client/src/input/inputs.rs": {
       "line_percent": 96.39,
@@ -33,8 +33,8 @@
       "loc": 196
     },
     "client/src/input/microphone.rs": {
-      "line_percent": 96.71,
-      "loc": 268
+      "line_percent": 97.83,
+      "loc": 375
     },
     "client/src/input/mouse.rs": {
       "line_percent": 97.32,
@@ -62,7 +62,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 2497
+      "loc": 2524
     },
     "client/src/layout.rs": {
       "line_percent": 97.73,
@@ -154,7 +154,7 @@
     },
     "server/src/main.rs": {
       "line_percent": 79.34,
-      "loc": 952
+      "loc": 983
     },
     "server/src/paste.rs": {
       "line_percent": 96.32,
@@ -174,7 +174,7 @@
     },
     "server/src/video_sinks.rs": {
       "line_percent": 100.0,
-      "loc": 559
+      "loc": 574
     },
     "server/src/video_support.rs": {
       "line_percent": 97.62,

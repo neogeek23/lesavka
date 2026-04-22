@@ -4,6 +4,20 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+const CAMERA_PREVIEW_TAP_ENV: &str = "LESAVKA_UPLINK_CAMERA_PREVIEW";
+const CAMERA_PREVIEW_WIDTH: i32 = 128;
+const CAMERA_PREVIEW_HEIGHT: i32 = 72;
 
 fn env_u32(name: &str, default: u32) -> u32 {
     std::env::var(name)
@@ -30,6 +44,7 @@ pub struct CameraCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
+    preview_tap_running: Option<Arc<AtomicBool>>,
 }
 
 impl CameraCapture {
@@ -99,19 +114,7 @@ impl CameraCapture {
         if use_mjpg_source && !output_mjpeg {
             tracing::info!("📸 using MJPG source with software encode");
         }
-        let _enc_opts = if enc == "x264enc" {
-            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
-            let keyframe_opt = kf_prop
-                .map(|property| format!(" {property}={keyframe_interval}"))
-                .unwrap_or_default();
-            format!(
-                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit}{keyframe_opt}"
-            )
-        } else if let Some(property) = kf_prop {
-            format!("{enc} {property}={keyframe_interval}")
-        } else {
-            enc.to_string()
-        };
+        let _enc_opts = Self::encoder_options(enc, kf_prop, keyframe_interval);
         if output_mjpeg {
             tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
         } else {
@@ -155,7 +158,61 @@ impl CameraCapture {
         //  * nvh264enc needs NVMM memory caps;
         //  * vaapih264enc wants system-memory caps;
         //  * x264enc needs the usual raw caps.
-        let desc = if output_mjpeg {
+        let preview_tap_path = camera_preview_tap_path();
+        let desc = if preview_tap_path.is_some() {
+            if output_mjpeg {
+                if use_mjpg_source {
+                    format!(
+                        "{src_desc} ! \
+                         image/jpeg,width={width},height={height},framerate={fps}/1 ! \
+                         tee name=t \
+                         t. ! queue max-size-buffers=30 leaky=downstream ! \
+                              appsink name=asink emit-signals=true max-buffers=60 drop=true \
+                         t. ! queue max-size-buffers=2 leaky=downstream ! jpegdec ! \
+                              {}",
+                        camera_preview_tap_branch()
+                    )
+                } else {
+                    format!(
+                        "{src_desc} ! \
+                         video/x-raw,width={width},height={height},framerate={fps}/1 ! \
+                         tee name=t \
+                         t. ! queue max-size-buffers=30 leaky=downstream ! \
+                              videoconvert ! jpegenc quality={jpeg_quality} ! \
+                              appsink name=asink emit-signals=true max-buffers=60 drop=true \
+                         t. ! queue max-size-buffers=2 leaky=downstream ! \
+                              {}",
+                        camera_preview_tap_branch()
+                    )
+                }
+            } else if use_mjpg_source {
+                format!(
+                    "{src_desc} ! \
+                     image/jpeg,width={width},height={height} ! \
+                     jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
+                     tee name=t \
+                     t. ! queue max-size-buffers=30 leaky=downstream ! \
+                          videoconvert ! {_enc_opts} ! \
+                          h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
+                          appsink name=asink emit-signals=true max-buffers=60 drop=true \
+                     t. ! queue max-size-buffers=2 leaky=downstream ! \
+                          {}",
+                    camera_preview_tap_branch()
+                )
+            } else {
+                format!(
+                    "{src_desc} ! {src_caps} ! \
+                     tee name=t \
+                     t. ! queue max-size-buffers=30 leaky=downstream ! \
+                          {preenc} {_enc_opts} ! \
+                          h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
+                          appsink name=asink emit-signals=true max-buffers=60 drop=true \
+                     t. ! queue max-size-buffers=2 leaky=downstream ! \
+                          {}",
+                    camera_preview_tap_branch()
+                )
+            }
+        } else if output_mjpeg {
             if use_mjpg_source {
                 format!(
                     "{src_desc} ! \
@@ -208,7 +265,22 @@ impl CameraCapture {
         pipeline.set_state(gst::State::Playing)?;
         tracing::info!("📸 webcam pipeline ▶️ device={dev_label}");
 
-        Ok(Self { pipeline, sink })
+        let preview_tap_running = if let Some(path) = preview_tap_path {
+            let preview_sink = pipeline
+                .by_name("preview_sink")
+                .context("missing camera preview tap appsink")?
+                .downcast::<gst_app::AppSink>()
+                .expect("camera preview tap appsink");
+            Some(spawn_camera_preview_tap(preview_sink, path))
+        } else {
+            None
+        };
+
+        Ok(Self {
+            pipeline,
+            sink,
+            preview_tap_running,
+        })
     }
 
     pub fn pull(&self) -> Option<VideoPacket> {
@@ -315,7 +387,11 @@ impl CameraCapture {
             .expect("appsink")
             .downcast::<gst_app::AppSink>()
             .unwrap();
-        Self { pipeline, sink }
+        Self {
+            pipeline,
+            sink,
+            preview_tap_running: None,
+        }
     }
 
     #[allow(dead_code)] // helper kept for future heuristics
@@ -380,6 +456,86 @@ impl CameraCapture {
             _ => ("x264enc", Some("key-int-max")),
         }
     }
+
+    fn encoder_options(
+        enc: &'static str,
+        kf_prop: Option<&'static str>,
+        keyframe_interval: u32,
+    ) -> String {
+        if enc == "x264enc" {
+            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
+            let keyframe_opt = kf_prop
+                .map(|property| format!(" {property}={keyframe_interval}"))
+                .unwrap_or_default();
+            format!(
+                "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit}{keyframe_opt}"
+            )
+        } else if let Some(property) = kf_prop {
+            format!("{enc} {property}={keyframe_interval}")
+        } else {
+            enc.to_string()
+        }
+    }
+}
+
+fn camera_preview_tap_path() -> Option<PathBuf> {
+    std::env::var(CAMERA_PREVIEW_TAP_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn camera_preview_tap_branch() -> String {
+    format!(
+        "videoconvert ! videoscale ! videorate ! \
+         video/x-raw,format=RGBA,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},framerate=10/1,pixel-aspect-ratio=1/1 ! \
+         appsink name=preview_sink emit-signals=false sync=false max-buffers=1 drop=true"
+    )
+}
+
+fn spawn_camera_preview_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<AtomicBool> {
+    let running = Arc::new(AtomicBool::new(true));
+    let thread_running = Arc::clone(&running);
+    thread::spawn(move || {
+        while thread_running.load(Ordering::Acquire) {
+            if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(250)) {
+                if let Err(err) = write_camera_preview_tap(&path, &sample) {
+                    tracing::debug!("📸 local uplink preview tap write failed: {err:#}");
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    });
+    running
+}
+
+fn write_camera_preview_tap(path: &Path, sample: &gst::Sample) -> anyhow::Result<()> {
+    let caps = sample.caps().context("preview tap sample missing caps")?;
+    let structure = caps
+        .structure(0)
+        .context("preview tap caps missing structure")?;
+    let width = structure
+        .get::<i32>("width")
+        .context("preview tap caps missing width")?;
+    let height = structure
+        .get::<i32>("height")
+        .context("preview tap caps missing height")?;
+    let buffer = sample
+        .buffer()
+        .context("preview tap sample missing buffer")?;
+    let map = buffer
+        .map_readable()
+        .context("preview tap buffer unreadable")?;
+    let stride = map.as_slice().len() / height.max(1) as usize;
+    let tmp_path = path.with_extension("tmp");
+    let mut file = std::fs::File::create(&tmp_path)
+        .with_context(|| format!("creating {}", tmp_path.display()))?;
+    writeln!(file, "LESAVKA_RGBA {width} {height} {stride}")?;
+    file.write_all(map.as_slice())?;
+    file.sync_all().ok();
+    std::fs::rename(&tmp_path, path).with_context(|| format!("publishing {}", path.display()))?;
+    Ok(())
 }
 
 #[cfg(not(coverage))]
@@ -402,6 +558,9 @@ fn supported_encoder_property(
 
 impl Drop for CameraCapture {
     fn drop(&mut self) {
+        if let Some(running) = &self.preview_tap_running {
+            running.store(false, Ordering::Release);
+        }
         let _ = self.pipeline.set_state(gst::State::Null);
     }
 }

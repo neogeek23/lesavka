@@ -170,6 +170,33 @@ JSON
     }
 
     #[test]
+    fn microphone_pipeline_desc_adds_level_tap_only_when_requested() {
+        assert!(parser_for_encoder("opusenc").contains("audio/x-opus"));
+        assert!(parser_for_encoder("avenc_aac").contains("audio/mpeg"));
+
+        let with_tap = microphone_pipeline_desc(
+            "audiotestsrc is-live=true",
+            "opusenc",
+            parser_for_encoder("opusenc"),
+            2.5,
+            true,
+        );
+        assert!(with_tap.contains("tee name=t"));
+        assert!(with_tap.contains("appsink name=level_sink"));
+        assert!(with_tap.contains("volume name=mic_input_gain volume=2.500"));
+
+        let without_tap = microphone_pipeline_desc(
+            "audiotestsrc is-live=true",
+            "avenc_aac",
+            parser_for_encoder("avenc_aac"),
+            1.0,
+            false,
+        );
+        assert!(!without_tap.contains("level_sink"));
+        assert!(without_tap.contains("queue max-size-buffers=100 leaky=downstream"));
+    }
+
+    #[test]
     fn mic_gain_control_reads_first_token_and_clamps() {
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join("mic-gain.control");
@@ -181,6 +208,33 @@ JSON
 
         fs::write(&path, "bad nonce\n").expect("write invalid gain");
         assert_eq!(read_mic_gain_control(&path), None);
+    }
+
+    #[test]
+    #[serial]
+    fn mic_level_tap_env_and_payload_helpers_are_stable() {
+        with_var("LESAVKA_UPLINK_MIC_LEVEL", None::<&str>, || {
+            assert!(mic_level_tap_path().is_none());
+        });
+
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("uplink-mic-level.value");
+        with_var(
+            "LESAVKA_UPLINK_MIC_LEVEL",
+            Some(path.to_string_lossy().to_string()),
+            || {
+                assert_eq!(mic_level_tap_path().as_deref(), Some(path.as_path()));
+            },
+        );
+
+        assert_eq!(pcm_peak_fraction(&0_i16.to_le_bytes()), 0.0);
+        assert!(pcm_peak_fraction(&i16::MAX.to_le_bytes()) > 0.99);
+
+        write_mic_level_tap(&path, 0.375).expect("write level tap");
+        assert_eq!(
+            fs::read_to_string(&path).expect("read level tap").trim(),
+            "0.375000"
+        );
     }
 
     #[test]
@@ -238,14 +292,88 @@ JSON
             .expect("appsink")
             .downcast::<gst_app::AppSink>()
             .expect("appsink cast");
+        let running = std::sync::Arc::new(AtomicBool::new(true));
         let cap = MicrophoneCapture {
             pipeline: gst::Pipeline::new(),
             sink,
+            level_tap_running: Some(std::sync::Arc::clone(&running)),
         };
         assert!(
             cap.pull().is_none(),
             "empty appsink should produce no packet"
         );
+        drop(cap);
+        assert!(!running.load(AtomicOrdering::Acquire));
+    }
+
+    #[test]
+    fn spawned_mic_level_tap_publishes_peak_from_appsink() {
+        gst::init().ok();
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("mic-level.value");
+        let pipeline: gst::Pipeline = gst::parse::launch(
+            "appsrc name=src is-live=true format=time caps=audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+             appsink name=sink emit-signals=false sync=false max-buffers=4 drop=true",
+        )
+        .expect("pipeline")
+        .downcast()
+        .expect("pipeline cast");
+        let src: gst_app::AppSrc = pipeline
+            .by_name("src")
+            .expect("appsrc")
+            .downcast()
+            .expect("appsrc cast");
+        let sink: gst_app::AppSink = pipeline
+            .by_name("sink")
+            .expect("appsink")
+            .downcast()
+            .expect("appsink cast");
+        pipeline.set_state(gst::State::Playing).expect("playing");
+
+        let running = spawn_mic_level_tap(sink, path.clone());
+        src.push_buffer(gst::Buffer::from_slice(i16::MAX.to_le_bytes().repeat(4)))
+            .expect("push buffer");
+
+        for _ in 0..20 {
+            if let Ok(raw) = fs::read_to_string(&path) {
+                let level = raw.trim().parse::<f64>().expect("level");
+                assert!(level > 0.99);
+                running.store(false, AtomicOrdering::Release);
+                let _ = pipeline.set_state(gst::State::Null);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+
+        running.store(false, AtomicOrdering::Release);
+        let _ = pipeline.set_state(gst::State::Null);
+        panic!("microphone level tap did not publish a value");
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn microphone_capture_with_level_tap_uses_the_same_uplink_pipeline() {
+        gst::init().ok();
+        let dir = tempdir().expect("tempdir");
+        let level_path = dir.path().join("uplink-mic-level.value");
+
+        with_var("LESAVKA_MIC_SOURCE", None::<&str>, || {
+            with_var(
+                "LESAVKA_MIC_TEST_SOURCE_DESC",
+                Some("audiotestsrc is-live=true wave=sine freq=440".to_string()),
+                || {
+                    with_var(
+                        "LESAVKA_UPLINK_MIC_LEVEL",
+                        Some(level_path.to_string_lossy().to_string()),
+                        || {
+                            let cap = MicrophoneCapture::new().expect("synthetic mic capture");
+                            assert!(cap.level_tap_running.is_some());
+                        },
+                    );
+                },
+            );
+        });
     }
 
     #[test]
@@ -279,7 +407,11 @@ JSON
             .set_pts(Some(gst::ClockTime::from_useconds(321)));
         src.push_buffer(buf).expect("push sample");
 
-        let cap = MicrophoneCapture { pipeline, sink };
+        let cap = MicrophoneCapture {
+            pipeline,
+            sink,
+            level_tap_running: None,
+        };
         let pkt = cap.pull().expect("audio packet");
         assert_eq!(pkt.id, 0);
         assert_eq!(pkt.pts, 321);
@@ -303,6 +435,27 @@ exit 0
                     assert!(!err.to_string().trim().is_empty());
                 }
             });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_source_desc_prefers_pipewire_named_source_when_available() {
+        if !MicrophoneCapture::pipewire_source_available() {
+            return;
+        }
+
+        let script = r#"#!/usr/bin/env sh
+cat <<'JSON'
+[
+  {"info":{"props":{"media.class":"Audio/Source","node.name":"alsa_input.usb-UpstreamMic"}}}
+]
+JSON
+"#;
+        with_fake_pw_dump(script, || {
+            let desc =
+                MicrophoneCapture::resolve_source_desc("UpstreamMic").expect("pipewire source");
+            assert!(desc.contains("pipewiresrc target-object=alsa_input.usb-UpstreamMic"));
         });
     }
 

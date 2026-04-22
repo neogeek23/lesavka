@@ -7,18 +7,28 @@ use lesavka_common::lesavka::AudioPacket;
 use shell_escape::unix::escape;
 #[cfg(not(coverage))]
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::{path::Path as StdPath, thread, time::Duration};
+use std::{
+    path::{Path as StdPath, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering as AtomicOrdering},
+    },
+    thread,
+    time::Duration,
+};
 use tracing::{debug, warn};
 #[cfg(not(coverage))]
 use tracing::{error, info, trace};
 
 const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
 const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
+const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
 
 pub struct MicrophoneCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
+    level_tap_running: Option<Arc<AtomicBool>>,
 }
 
 impl MicrophoneCapture {
@@ -41,25 +51,11 @@ impl MicrophoneCapture {
             .into_iter()
             .find(|e| gst::ElementFactory::find(e).is_some())
             .unwrap_or("opusenc");
-        let parser = if aac.contains("opus") {
-            // opusenc already outputs raw Opus frames – just state the caps
-            "capsfilter caps=audio/x-opus,rate=48000,channels=2"
-        } else {
-            // AAC → ADTS frames
-            "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2"
-        };
+        let parser = parser_for_encoder(aac);
         let gain = mic_gain_from_env();
-        let desc = format!(
-            "{source_desc} ! \
-             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
-             audioconvert ! audioresample ! \
-             volume name=mic_input_gain volume={} ! \
-             {aac} bitrate=128000 ! \
-             {parser} ! \
-             queue max-size-buffers=100 leaky=downstream ! \
-             appsink name=asink emit-signals=true max-buffers=50 drop=true",
-            format_mic_gain_for_gst(gain)
-        );
+        let level_tap_path = mic_level_tap_path();
+        let desc =
+            microphone_pipeline_desc(&source_desc, aac, parser, gain, level_tap_path.is_some());
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?.downcast().expect("pipeline");
         let sink: gst_app::AppSink = pipeline.by_name("asink").unwrap().downcast().unwrap();
@@ -101,8 +97,22 @@ impl MicrophoneCapture {
             .set_state(gst::State::Playing)
             .context("start mic pipeline")?;
         maybe_spawn_mic_gain_control(volume);
+        let level_tap_running = if let Some(path) = level_tap_path {
+            let level_sink = pipeline
+                .by_name("level_sink")
+                .context("missing microphone level tap appsink")?
+                .downcast::<gst_app::AppSink>()
+                .expect("microphone level tap appsink");
+            Some(spawn_mic_level_tap(level_sink, path))
+        } else {
+            None
+        };
 
-        Ok(Self { pipeline, sink })
+        Ok(Self {
+            pipeline,
+            sink,
+            level_tap_running,
+        })
     }
 
     /// Blocking pull; call from an async wrapper
@@ -208,10 +218,69 @@ impl MicrophoneCapture {
     }
 
     fn default_source_desc() -> String {
+        #[cfg(coverage)]
+        if let Ok(source) = std::env::var("LESAVKA_MIC_TEST_SOURCE_DESC")
+            && !source.trim().is_empty()
+        {
+            return source;
+        }
         if Self::pipewire_source_available() {
             return Self::pipewire_source_desc(None);
         }
         Self::pulse_source_desc(None)
+    }
+}
+
+fn mic_level_tap_path() -> Option<PathBuf> {
+    std::env::var(MIC_LEVEL_TAP_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn parser_for_encoder(aac: &str) -> &'static str {
+    if aac.contains("opus") {
+        "capsfilter caps=audio/x-opus,rate=48000,channels=2"
+    } else {
+        "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2"
+    }
+}
+
+fn microphone_pipeline_desc(
+    source_desc: &str,
+    encoder: &str,
+    parser: &str,
+    gain: f64,
+    level_tap_enabled: bool,
+) -> String {
+    let gain = format_mic_gain_for_gst(gain);
+    if level_tap_enabled {
+        format!(
+            "{source_desc} ! \
+             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+             audioconvert ! audioresample ! \
+             volume name=mic_input_gain volume={gain} ! \
+             tee name=t \
+             t. ! queue max-size-buffers=100 leaky=downstream ! \
+                  {encoder} bitrate=128000 ! \
+                  {parser} ! \
+                  appsink name=asink emit-signals=true max-buffers=50 drop=true \
+             t. ! queue max-size-buffers=8 leaky=downstream ! \
+                  audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+                  appsink name=level_sink emit-signals=false sync=false max-buffers=8 drop=true"
+        )
+    } else {
+        format!(
+            "{source_desc} ! \
+             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+             audioconvert ! audioresample ! \
+             volume name=mic_input_gain volume={gain} ! \
+             {encoder} bitrate=128000 ! \
+             {parser} ! \
+             queue max-size-buffers=100 leaky=downstream ! \
+             appsink name=asink emit-signals=true max-buffers=50 drop=true"
+        )
     }
 }
 
@@ -255,6 +324,41 @@ fn maybe_spawn_mic_gain_control(volume: gst::Element) {
     });
 }
 
+fn spawn_mic_level_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<AtomicBool> {
+    let running = Arc::new(AtomicBool::new(true));
+    let thread_running = Arc::clone(&running);
+    thread::spawn(move || {
+        while thread_running.load(AtomicOrdering::Acquire) {
+            if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(250))
+                && let Some(buffer) = sample.buffer()
+                && let Ok(map) = buffer.map_readable()
+            {
+                let level = pcm_peak_fraction(map.as_slice());
+                if let Err(err) = write_mic_level_tap(&path, level) {
+                    tracing::debug!("🎤 local uplink level tap write failed: {err:#}");
+                }
+            }
+        }
+    });
+    running
+}
+
+fn pcm_peak_fraction(bytes: &[u8]) -> f64 {
+    let peak = bytes
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]).unsigned_abs() as f64)
+        .fold(0.0, f64::max);
+    (peak / i16::MAX as f64).clamp(0.0, 1.0)
+}
+
+fn write_mic_level_tap(path: &StdPath, level: f64) -> Result<()> {
+    let tmp_path = path.with_extension("tmp");
+    std::fs::write(&tmp_path, format!("{level:.6}\n"))
+        .with_context(|| format!("writing {}", tmp_path.display()))?;
+    std::fs::rename(&tmp_path, path).with_context(|| format!("publishing {}", path.display()))?;
+    Ok(())
+}
+
 fn read_mic_gain_control(path: &StdPath) -> Option<f64> {
     std::fs::read_to_string(path)
         .ok()
@@ -263,6 +367,9 @@ fn read_mic_gain_control(path: &StdPath) -> Option<f64> {
 
 impl Drop for MicrophoneCapture {
     fn drop(&mut self) {
+        if let Some(running) = &self.level_tap_running {
+            running.store(false, AtomicOrdering::Release);
+        }
         let _ = self.pipeline.set_state(gst::State::Null);
     }
 }

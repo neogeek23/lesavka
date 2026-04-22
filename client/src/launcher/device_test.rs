@@ -6,6 +6,7 @@ use gtk::{gdk, glib};
 use shell_escape::escape;
 use std::borrow::Cow;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,6 +37,7 @@ pub struct DeviceTestController {
     camera: Option<LocalCameraPreview>,
     selected_camera: Option<String>,
     microphone: Option<LocalMicrophoneMonitor>,
+    microphone_probe: Option<LocalMicrophoneLevelProbe>,
     speaker: Option<Child>,
     microphone_replay: Option<Child>,
     microphone_buffer: Arc<Mutex<Vec<u8>>>,
@@ -48,6 +50,7 @@ impl Default for DeviceTestController {
             camera: None,
             selected_camera: None,
             microphone: None,
+            microphone_probe: None,
             speaker: None,
             microphone_replay: None,
             microphone_buffer: Arc::new(Mutex::new(Vec::new())),
@@ -82,10 +85,15 @@ impl DeviceTestController {
                 .camera
                 .as_ref()
                 .is_some_and(LocalCameraPreview::is_running),
-            DeviceTestKind::Microphone => self
-                .microphone
-                .as_ref()
-                .is_some_and(LocalMicrophoneMonitor::is_running),
+            DeviceTestKind::Microphone => {
+                self.microphone
+                    .as_ref()
+                    .is_some_and(LocalMicrophoneMonitor::is_running)
+                    || self
+                        .microphone_probe
+                        .as_ref()
+                        .is_some_and(LocalMicrophoneLevelProbe::is_running)
+            }
             DeviceTestKind::MicrophoneReplay => self.microphone_replay.is_some(),
             DeviceTestKind::Speaker => self.speaker.is_some(),
         }
@@ -122,6 +130,71 @@ impl DeviceTestController {
         )?;
         self.microphone = Some(monitor);
         Ok(true)
+    }
+
+    pub fn stop_local_capture_for_relay(&mut self) {
+        if self
+            .camera
+            .as_ref()
+            .is_some_and(LocalCameraPreview::is_device_preview_running)
+            && let Some(camera) = self.camera.as_mut()
+        {
+            camera.stop();
+        }
+        if let Some(mut monitor) = self.microphone.take() {
+            monitor.stop();
+        }
+    }
+
+    pub fn sync_relay_uplink_probe(
+        &mut self,
+        relay_live: bool,
+        camera_active: bool,
+        camera_label: Option<&str>,
+        camera_preview_path: &Path,
+        microphone_active: bool,
+        microphone_level_path: &Path,
+    ) -> Result<()> {
+        self.cleanup_finished();
+        let camera_should_probe = relay_live && camera_active && camera_label.is_some();
+        if camera_should_probe {
+            let preview = self
+                .camera
+                .as_mut()
+                .ok_or_else(|| anyhow!("camera preview panel is not ready yet"))?;
+            preview.start_relay_file(
+                camera_preview_path.to_path_buf(),
+                camera_label.unwrap_or("selected webcam").to_string(),
+            )?;
+        } else if self
+            .camera
+            .as_ref()
+            .is_some_and(LocalCameraPreview::is_relay_file_running)
+            && let Some(preview) = self.camera.as_mut()
+        {
+            preview.stop();
+        }
+
+        let microphone_should_probe = relay_live && microphone_active;
+        if microphone_should_probe {
+            if self.microphone.is_some() {
+                self.stop(DeviceTestKind::Microphone);
+            }
+            let needs_probe = self
+                .microphone_probe
+                .as_ref()
+                .is_none_or(|probe| !probe.is_running_for(microphone_level_path));
+            if needs_probe {
+                self.stop_microphone_probe();
+                self.microphone_probe = Some(LocalMicrophoneLevelProbe::start(
+                    microphone_level_path.to_path_buf(),
+                    Arc::clone(&self.microphone_level),
+                ));
+            }
+        } else {
+            self.stop_microphone_probe();
+        }
+        Ok(())
     }
 
     pub fn toggle_speaker(&mut self, sink: Option<&str>) -> Result<bool> {
@@ -171,6 +244,7 @@ impl DeviceTestController {
         ] {
             self.stop(kind);
         }
+        self.stop_microphone_probe();
     }
 
     fn toggle_child(&mut self, kind: DeviceTestKind, command: Result<Command>) -> Result<bool> {
@@ -193,6 +267,7 @@ impl DeviceTestController {
                 if let Some(mut monitor) = self.microphone.take() {
                     monitor.stop();
                 }
+                self.stop_microphone_probe();
                 if let Ok(mut level) = self.microphone_level.lock() {
                     *level = 0.0;
                 }
@@ -213,6 +288,13 @@ impl DeviceTestController {
             .is_some_and(|monitor| !monitor.is_running())
         {
             self.microphone = None;
+        }
+        if self
+            .microphone_probe
+            .as_mut()
+            .is_some_and(|probe| !probe.is_running())
+        {
+            self.microphone_probe = None;
         }
         for kind in [DeviceTestKind::MicrophoneReplay, DeviceTestKind::Speaker] {
             let finished = self
@@ -247,6 +329,12 @@ impl DeviceTestController {
         }
     }
 
+    fn stop_microphone_probe(&mut self) {
+        if let Some(mut probe) = self.microphone_probe.take() {
+            probe.stop();
+        }
+    }
+
     fn replay_wav_bytes(&self) -> Result<Vec<u8>> {
         let audio = self
             .microphone_buffer
@@ -273,9 +361,16 @@ struct LocalCameraPreview {
     generation: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
     selected_device: Option<String>,
+    relay_preview_path: Option<PathBuf>,
 }
 
 struct LocalMicrophoneMonitor {
+    running: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+}
+
+struct LocalMicrophoneLevelProbe {
+    path: PathBuf,
     running: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
 }
@@ -327,11 +422,20 @@ impl LocalCameraPreview {
             generation,
             running,
             selected_device: None,
+            relay_preview_path: None,
         }
     }
 
     fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
+    }
+
+    fn is_device_preview_running(&self) -> bool {
+        self.is_running() && self.relay_preview_path.is_none()
+    }
+
+    fn is_relay_file_running(&self) -> bool {
+        self.is_running() && self.relay_preview_path.is_some()
     }
 
     fn set_selected(&mut self, camera: Option<&str>) -> Result<()> {
@@ -367,6 +471,7 @@ impl LocalCameraPreview {
             .selected_device
             .clone()
             .ok_or_else(|| anyhow!("select a camera before starting the in-launcher preview"))?;
+        self.relay_preview_path = None;
         let device = resolve_camera_device(&selected);
         let latest = Arc::clone(&self.latest);
         let status_text = Arc::clone(&self.status_text);
@@ -396,18 +501,64 @@ impl LocalCameraPreview {
         Ok(())
     }
 
+    fn start_relay_file(&mut self, path: PathBuf, selected: String) -> Result<()> {
+        if self.is_running()
+            && self
+                .relay_preview_path
+                .as_ref()
+                .is_some_and(|existing| existing == &path)
+        {
+            return Ok(());
+        }
+        if self.is_running() {
+            self.stop();
+        }
+
+        let latest = Arc::clone(&self.latest);
+        let status_text = Arc::clone(&self.status_text);
+        let generation = Arc::clone(&self.generation);
+        let running = Arc::clone(&self.running);
+        let token = generation.fetch_add(1, Ordering::AcqRel) + 1;
+        running.store(true, Ordering::Release);
+        self.relay_preview_path = Some(path.clone());
+        self.set_status(format!(
+            "Waiting for relay webcam frames from {selected}..."
+        ));
+
+        std::thread::spawn(move || {
+            run_camera_file_preview_feed(
+                path,
+                selected,
+                token,
+                latest,
+                status_text,
+                generation,
+                running,
+            );
+        });
+        Ok(())
+    }
+
     fn stop(&mut self) {
+        let was_relay_file = self.relay_preview_path.take().is_some();
         self.running.store(false, Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel);
         if let Ok(mut latest) = self.latest.lock() {
             *latest = None;
         }
-        self.set_status(match self.selected_device.as_deref() {
-            Some(camera) => {
-                format!("Local preview stopped. {camera} stays selected for the next relay launch.")
+        let message = if was_relay_file {
+            "Relay webcam preview stopped.".to_string()
+        } else {
+            match self.selected_device.as_deref() {
+                Some(camera) => {
+                    format!(
+                        "Local preview stopped. {camera} stays selected for the next relay launch."
+                    )
+                }
+                None => CAMERA_PREVIEW_IDLE.to_string(),
             }
-            None => CAMERA_PREVIEW_IDLE.to_string(),
-        });
+        };
+        self.set_status(message);
     }
 
     fn set_status(&self, text: String) {
@@ -477,6 +628,44 @@ impl LocalMicrophoneMonitor {
 
     fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
+    }
+
+    fn stop(&mut self) {
+        self.running.store(false, Ordering::Release);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+impl LocalMicrophoneLevelProbe {
+    fn start(path: PathBuf, level: Arc<Mutex<f64>>) -> Self {
+        let running = Arc::new(AtomicBool::new(true));
+        let generation = Arc::new(AtomicU64::new(1));
+        let running_handle = Arc::clone(&running);
+        let generation_handle = Arc::clone(&generation);
+        let path_handle = path.clone();
+        let token = generation.load(Ordering::Acquire);
+        std::thread::spawn(move || {
+            run_microphone_level_probe(
+                path_handle,
+                token,
+                level,
+                generation_handle,
+                running_handle,
+            );
+        });
+        Self {
+            path,
+            running,
+            generation,
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
+    fn is_running_for(&self, path: &Path) -> bool {
+        self.is_running() && self.path == path
     }
 
     fn stop(&mut self) {
@@ -565,6 +754,65 @@ fn run_camera_preview_feed(
 
     let _ = pipeline.set_state(gst::State::Null);
     Ok(())
+}
+
+fn run_camera_file_preview_feed(
+    path: PathBuf,
+    selected: String,
+    token: u64,
+    latest: Arc<Mutex<Option<PreviewFrame>>>,
+    status_text: Arc<Mutex<String>>,
+    generation: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+) {
+    let mut has_frame = false;
+    while running.load(Ordering::Acquire) && generation.load(Ordering::Acquire) == token {
+        match read_camera_preview_tap(&path) {
+            Ok(frame) => {
+                if let Ok(mut slot) = latest.lock() {
+                    *slot = Some(frame);
+                }
+                if !has_frame {
+                    has_frame = true;
+                    if let Ok(mut status) = status_text.lock() {
+                        *status = format!("Relay webcam preview live for {selected}.");
+                    }
+                }
+            }
+            Err(err) => {
+                if !has_frame && let Ok(mut status) = status_text.lock() {
+                    *status = format!("Waiting for relay webcam frames from {selected}: {err}");
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    running.store(false, Ordering::Release);
+}
+
+fn run_microphone_level_probe(
+    path: PathBuf,
+    token: u64,
+    level: Arc<Mutex<f64>>,
+    generation: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+) {
+    while running.load(Ordering::Acquire) && generation.load(Ordering::Acquire) == token {
+        let next = read_microphone_level_tap(&path).unwrap_or_else(|| {
+            level
+                .lock()
+                .map(|current| (*current * 0.8).clamp(0.0, 1.0))
+                .unwrap_or(0.0)
+        });
+        if let Ok(mut meter) = level.lock() {
+            *meter = next.clamp(0.0, 1.0);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if let Ok(mut meter) = level.lock() {
+        *meter = 0.0;
+    }
+    running.store(false, Ordering::Release);
 }
 
 fn build_camera_preview_pipeline(device: &str) -> Result<(gst::Pipeline, gst_app::AppSink)> {
@@ -659,6 +907,54 @@ fn sample_to_frame(sample: &gst::Sample) -> Option<PreviewFrame> {
     })
 }
 
+fn read_camera_preview_tap(path: &Path) -> Result<PreviewFrame> {
+    let bytes = fs::read(path).with_context(|| format!("{} is not ready", path.display()))?;
+    let header_end = bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .ok_or_else(|| anyhow!("preview frame header is incomplete"))?;
+    let header =
+        std::str::from_utf8(&bytes[..header_end]).context("preview frame header is not UTF-8")?;
+    let mut fields = header.split_whitespace();
+    if fields.next() != Some("LESAVKA_RGBA") {
+        return Err(anyhow!("preview frame has an unknown format"));
+    }
+    let width = fields
+        .next()
+        .and_then(|value| value.parse::<i32>().ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| anyhow!("preview frame width is invalid"))?;
+    let height = fields
+        .next()
+        .and_then(|value| value.parse::<i32>().ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| anyhow!("preview frame height is invalid"))?;
+    let stride = fields
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| anyhow!("preview frame stride is invalid"))?;
+    let rgba = bytes[header_end + 1..].to_vec();
+    let expected_min = stride.saturating_mul(height as usize);
+    if rgba.len() < expected_min {
+        return Err(anyhow!("preview frame payload is incomplete"));
+    }
+    Ok(PreviewFrame {
+        width,
+        height,
+        stride,
+        rgba,
+    })
+}
+
+fn read_microphone_level_tap(path: &Path) -> Option<f64> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| raw.split_ascii_whitespace().next()?.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 1.0))
+}
+
 fn gst_quote(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -745,7 +1041,8 @@ fn build_wav_bytes(audio: &[u8], sample_rate: u32, channels: u16, bits_per_sampl
 mod tests {
     use super::{
         MIC_REPLAY_MAX_BYTES, build_wav_bytes, camera_preview_pipeline_desc,
-        normalize_camera_selection, push_recent_audio, resolve_camera_device,
+        normalize_camera_selection, push_recent_audio, read_camera_preview_tap,
+        read_microphone_level_tap, resolve_camera_device,
     };
     use std::sync::{Arc, Mutex};
 
@@ -795,5 +1092,38 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(&wav[36..40], b"data");
         assert_eq!(wav.len(), 44 + audio.len());
+    }
+
+    #[test]
+    fn relay_camera_preview_tap_round_trips_rgba_frame() {
+        let path =
+            std::env::temp_dir().join(format!("lesavka-camera-preview-tap-{}", std::process::id()));
+        std::fs::write(
+            &path,
+            [b"LESAVKA_RGBA 2 2 8\n".as_slice(), &[1_u8; 16]].concat(),
+        )
+        .expect("write tap");
+
+        let frame = read_camera_preview_tap(&path).expect("read tap");
+        assert_eq!(frame.width, 2);
+        assert_eq!(frame.height, 2);
+        assert_eq!(frame.stride, 8);
+        assert_eq!(frame.rgba.len(), 16);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn relay_microphone_level_tap_clamps_values() {
+        let path =
+            std::env::temp_dir().join(format!("lesavka-mic-level-tap-{}", std::process::id()));
+        std::fs::write(&path, "1.25\n").expect("write high");
+        assert_eq!(read_microphone_level_tap(&path), Some(1.0));
+
+        std::fs::write(&path, "-0.5\n").expect("write low");
+        assert_eq!(read_microphone_level_tap(&path), Some(0.0));
+
+        std::fs::write(&path, "not-a-number\n").expect("write invalid");
+        assert_eq!(read_microphone_level_tap(&path), None);
+        let _ = std::fs::remove_file(path);
     }
 }

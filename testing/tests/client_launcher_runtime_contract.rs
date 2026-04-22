@@ -7,6 +7,9 @@
 
 const UI_RUNTIME_SRC: &str = include_str!("../../client/src/launcher/ui_runtime.rs");
 const UI_SRC: &str = include_str!("../../client/src/launcher/ui.rs");
+const DEVICE_TEST_SRC: &str = include_str!("../../client/src/launcher/device_test.rs");
+const CAMERA_SRC: &str = include_str!("../../client/src/input/camera.rs");
+const MICROPHONE_SRC: &str = include_str!("../../client/src/input/microphone.rs");
 const LAUNCHER_MOD_SRC: &str = include_str!("../../client/src/launcher/mod.rs");
 const MAIN_SRC: &str = include_str!("../../client/src/main.rs");
 
@@ -71,4 +74,27 @@ fn live_power_probe_failures_do_not_flip_relay_state_red() {
     assert!(UI_SRC.contains("if relay_live"));
     assert!(UI_SRC.contains("state.set_server_available(true);"));
     assert!(UI_SRC.contains("if !state.capture_power.available"));
+}
+
+#[test]
+fn active_relay_keeps_local_upstream_camera_and_microphone_evidence_visible() {
+    assert!(UI_RUNTIME_SRC.contains("UPLINK_CAMERA_PREVIEW_ENV"));
+    assert!(UI_RUNTIME_SRC.contains("UPLINK_MIC_LEVEL_ENV"));
+    assert!(UI_RUNTIME_SRC.contains("command.env(UPLINK_CAMERA_PREVIEW_ENV"));
+    assert!(UI_RUNTIME_SRC.contains("command.env(UPLINK_MIC_LEVEL_ENV"));
+    assert!(UI_SRC.contains("stop_local_capture_for_relay"));
+    assert!(UI_SRC.contains("sync_relay_uplink_probe"));
+
+    assert!(DEVICE_TEST_SRC.contains("fn start_relay_file("));
+    assert!(DEVICE_TEST_SRC.contains("run_camera_file_preview_feed"));
+    assert!(DEVICE_TEST_SRC.contains("read_camera_preview_tap"));
+    assert!(DEVICE_TEST_SRC.contains("LocalMicrophoneLevelProbe"));
+    assert!(DEVICE_TEST_SRC.contains("read_microphone_level_tap"));
+
+    assert!(CAMERA_SRC.contains("LESAVKA_UPLINK_CAMERA_PREVIEW"));
+    assert!(CAMERA_SRC.contains("appsink name=preview_sink"));
+    assert!(CAMERA_SRC.contains("spawn_camera_preview_tap"));
+    assert!(MICROPHONE_SRC.contains("LESAVKA_UPLINK_MIC_LEVEL"));
+    assert!(MICROPHONE_SRC.contains("appsink name=level_sink"));
+    assert!(MICROPHONE_SRC.contains("spawn_mic_level_tap"));
 }

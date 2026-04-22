@@ -24,8 +24,9 @@ use {
         present_popout_windows, read_input_routing_state, reap_exited_child, refresh_launcher_ui,
         refresh_test_buttons, routing_name, selected_combo_value, selected_server_addr,
         shutdown_launcher_runtime, spawn_client_process, stop_child_process, toggle_key_label,
-        update_test_action_result, write_audio_gain_request, write_input_routing_request,
-        write_input_toggle_key_request, write_mic_gain_request,
+        update_test_action_result, uplink_camera_preview_path, uplink_mic_level_path,
+        write_audio_gain_request, write_input_routing_request, write_input_toggle_key_request,
+        write_mic_gain_request,
     },
     crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
@@ -1360,6 +1361,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             {
                 let state = Rc::clone(&state);
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let widgets = widgets.clone();
                 let server_entry = server_entry.clone();
                 let camera_combo = camera_combo.clone();
@@ -1440,6 +1442,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     let _ = std::fs::remove_file(input_state_path.as_path());
                     let _ = std::fs::remove_file(input_toggle_control_path.as_path());
                     let launch_state = state.borrow().clone();
+                    tests.borrow_mut().stop_local_capture_for_relay();
+                    refresh_test_buttons(&widgets_handle, &mut tests.borrow_mut());
                     let input_toggle_key = launch_state.swap_key.clone();
                     let input_control_path = input_control_path.as_ref().clone();
                     let input_state_path = input_state_path.as_ref().clone();
@@ -2011,6 +2015,8 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let next_diagnostics_sample = Rc::clone(&next_diagnostics_sample);
                 let preview_session_active = Rc::clone(&preview_session_active);
                 let log_tx = log_tx.clone();
+                let camera_preview_path = uplink_camera_preview_path();
+                let mic_level_path = uplink_mic_level_path();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
                     let child_running = reap_exited_child(&child_proc);
                     if let Some(preview) = preview.as_ref() {
@@ -2326,6 +2332,27 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             client_process_cpu_pct,
                         );
                         next_diagnostics_sample.set(now + Duration::from_secs(1));
+                    }
+
+                    let (camera_probe_active, camera_label, mic_probe_active) = {
+                        let state = state.borrow();
+                        (
+                            state.channels.camera && state.devices.camera.is_some(),
+                            state.devices.camera.clone(),
+                            state.channels.microphone && state.devices.microphone.is_some(),
+                        )
+                    };
+                    if let Err(err) = tests.borrow_mut().sync_relay_uplink_probe(
+                        child_running,
+                        camera_probe_active,
+                        camera_label.as_deref(),
+                        &camera_preview_path,
+                        mic_probe_active,
+                        &mic_level_path,
+                    ) {
+                        widgets
+                            .status_label
+                            .set_text(&format!("Local uplink monitor could not start: {err}"));
                     }
 
                     refresh_launcher_ui(&widgets, &state.borrow(), child_running);

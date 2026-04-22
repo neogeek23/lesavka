@@ -662,6 +662,7 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Accept synthetic upstream microphone packets without ALSA hardware.
     async fn stream_microphone(
         &self,
         req: Request<tonic::Streaming<AudioPacket>>,
@@ -699,6 +700,7 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Accept synthetic upstream webcam packets without UVC/HDMI hardware.
     async fn stream_camera(
         &self,
         req: Request<tonic::Streaming<VideoPacket>>,
@@ -851,20 +853,49 @@ impl Relay for Handler {
 
     async fn stream_microphone(
         &self,
-        _req: Request<tonic::Streaming<AudioPacket>>,
+        req: Request<tonic::Streaming<AudioPacket>>,
     ) -> Result<Response<Self::StreamMicrophoneStream>, Status> {
-        Err(Status::internal(
-            "microphone sink unavailable in coverage harness",
-        ))
+        let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
+        let mut sink = runtime_support::open_voice_with_retry(&uac_dev)
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+
+        tokio::spawn(async move {
+            let mut inbound = req.into_inner();
+            while let Some(pkt) = inbound.next().await.transpose()? {
+                sink.push(&pkt);
+            }
+            sink.finish();
+            let _ = tx.send(Ok(Empty {})).await;
+            Ok::<(), Status>(())
+        });
+
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn stream_camera(
         &self,
-        _req: Request<tonic::Streaming<VideoPacket>>,
+        req: Request<tonic::Streaming<VideoPacket>>,
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
-        Err(Status::internal(
-            "camera stream unavailable in coverage harness",
-        ))
+        let cfg = camera::current_camera_config();
+        let (session_id, relay) = self.camera_rt.activate(&cfg).await?;
+        let camera_rt = self.camera_rt.clone();
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+
+        tokio::spawn(async move {
+            let mut s = req.into_inner();
+            while let Some(pkt) = s.next().await.transpose()? {
+                if !camera_rt.is_active(session_id) {
+                    break;
+                }
+                relay.feed(pkt);
+            }
+            tx.send(Ok(Empty {})).await.ok();
+            Ok::<(), Status>(())
+        });
+
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 
     async fn capture_video(

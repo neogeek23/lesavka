@@ -448,6 +448,8 @@ fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
 enum CameraSink {
     Uvc(WebcamSink),
     Hdmi(HdmiSink),
+    #[cfg(coverage)]
+    Noop,
 }
 
 impl CameraSink {
@@ -455,6 +457,10 @@ impl CameraSink {
         match self {
             CameraSink::Uvc(sink) => sink.push(pkt),
             CameraSink::Hdmi(sink) => sink.push(pkt),
+            #[cfg(coverage)]
+            CameraSink::Noop => {
+                let _ = pkt;
+            }
         }
     }
 }
@@ -497,6 +503,15 @@ impl CameraRelay {
             id,
             frames: AtomicU64::new(0),
         })
+    }
+
+    #[cfg(coverage)]
+    pub fn new_noop(id: u32) -> Self {
+        Self {
+            sink: CameraSink::Noop,
+            id,
+            frames: AtomicU64::new(0),
+        }
     }
 
     /// Push one `VideoPacket` coming from the client.

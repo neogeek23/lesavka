@@ -26,11 +26,15 @@ pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
 pub const TOGGLE_KEY_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_TOGGLE_KEY_CONTROL";
 pub const AUDIO_GAIN_CONTROL_ENV: &str = "LESAVKA_AUDIO_GAIN_CONTROL";
 pub const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
+pub const UPLINK_CAMERA_PREVIEW_ENV: &str = "LESAVKA_UPLINK_CAMERA_PREVIEW";
+pub const UPLINK_MIC_LEVEL_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
 pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.control";
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
 pub const DEFAULT_TOGGLE_KEY_CONTROL_PATH: &str = "/tmp/lesavka-launcher-toggle-key.control";
 pub const DEFAULT_AUDIO_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-audio-gain.control";
 pub const DEFAULT_MIC_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-mic-gain.control";
+pub const DEFAULT_UPLINK_CAMERA_PREVIEW_PATH: &str = "/tmp/lesavka-uplink-camera-preview.rgba";
+pub const DEFAULT_UPLINK_MIC_LEVEL_PATH: &str = "/tmp/lesavka-uplink-mic-level.value";
 
 pub type RelayChild = Child;
 
@@ -826,6 +830,18 @@ pub fn mic_gain_control_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_MIC_GAIN_CONTROL_PATH))
 }
 
+pub fn uplink_camera_preview_path() -> PathBuf {
+    std::env::var(UPLINK_CAMERA_PREVIEW_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_UPLINK_CAMERA_PREVIEW_PATH))
+}
+
+pub fn uplink_mic_level_path() -> PathBuf {
+    std::env::var(UPLINK_MIC_LEVEL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_UPLINK_MIC_LEVEL_PATH))
+}
+
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
     std::fs::write(
         path,
@@ -1017,6 +1033,12 @@ pub fn spawn_client_process(
     let mic_gain_path = mic_gain_control_path();
     let _ = write_mic_gain_request(&mic_gain_path, state.mic_gain_percent);
     command.env(MIC_GAIN_CONTROL_ENV, mic_gain_path);
+    let camera_preview_path = uplink_camera_preview_path();
+    let _ = std::fs::remove_file(&camera_preview_path);
+    command.env(UPLINK_CAMERA_PREVIEW_ENV, camera_preview_path);
+    let mic_level_path = uplink_mic_level_path();
+    let _ = std::fs::remove_file(&mic_level_path);
+    command.env(UPLINK_MIC_LEVEL_ENV, mic_level_path);
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }

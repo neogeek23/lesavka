@@ -68,7 +68,7 @@ fn activate_tracks_latest_generation_across_repeated_failures() {
 
 #[test]
 #[cfg(coverage)]
-fn activate_non_uvc_returns_internal_error_in_coverage_harness() {
+fn activate_non_uvc_returns_noop_relay_in_coverage_harness() {
     let runtime = CameraRuntime::new();
     let cfg = CameraConfig {
         output: CameraOutput::Hdmi,
@@ -84,10 +84,14 @@ fn activate_non_uvc_returns_internal_error_in_coverage_harness() {
 
     let rt = Runtime::new().expect("runtime");
     let result = rt.block_on(runtime.activate(&cfg));
-    match result {
-        Ok(_) => panic!("coverage harness should not create a real relay"),
-        Err(err) => assert_eq!(err.code(), Code::Internal),
-    }
+    let (session_id, relay) = result.expect("coverage harness should create a no-op relay");
+    assert_eq!(session_id, 1);
+    relay.feed(lesavka_common::lesavka::VideoPacket {
+        id: 2,
+        pts: 1,
+        data: vec![0, 0, 0, 1, 0x65],
+        ..Default::default()
+    });
 
     assert!(runtime.is_active(1));
     assert!(!runtime.is_active(2));

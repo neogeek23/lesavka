@@ -376,6 +376,7 @@ mod server_main_binary_extra {
     }
 
     #[test]
+    #[cfg(not(coverage))]
     #[serial]
     fn stream_microphone_returns_internal_error_without_uac_device() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
