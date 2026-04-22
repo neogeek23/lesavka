@@ -120,14 +120,26 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
 fn remote_audio_gain_control_stays_in_the_operations_rail() {
     assert!(!UI_SRC.contains("Remote Audio"));
     assert!(UI_SRC.contains("let power_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);"));
+    assert!(UI_SRC.contains("let channel_heading = gtk::Label::new(Some(\"Streams\"));"));
+    assert!(UI_SRC.contains("gtk::CheckButton::with_label(\"Webcam\")"));
+    assert!(UI_SRC.contains("gtk::CheckButton::with_label(\"Mic\")"));
+    assert!(UI_SRC.contains("gtk::CheckButton::with_label(\"Audio\")"));
+    assert!(!UI_SRC.contains("camera_combo.append(Some(\"auto\")"));
+    assert!(!UI_SRC.contains("speaker_combo.append(Some(\"auto\")"));
+    assert!(!UI_SRC.contains("microphone_combo.append(Some(\"auto\")"));
     assert!(UI_SRC.contains("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));"));
     assert!(UI_SRC.contains("power_row.append(&power_heading);"));
     assert!(UI_SRC.contains("power_buttons.set_homogeneous(true);"));
     assert!(UI_SRC.contains("let audio_gain_scale ="));
     assert!(UI_SRC.contains("audio_gain_scale.set_draw_value(false);"));
     assert!(UI_SRC.contains("audio_gain_value.set_width_chars(5);"));
+    assert!(UI_SRC.contains("let mic_gain_scale ="));
+    assert!(UI_SRC.contains("mic_gain_scale.set_draw_value(false);"));
+    assert!(UI_SRC.contains("mic_gain_value.set_width_chars(5);"));
     assert!(UI_SRC.contains("audio_gain_row.set_size_request(220, -1);"));
+    assert!(UI_SRC.contains("mic_gain_row.set_size_request(220, -1);"));
     assert!(UI_SRC.contains("power_shell.append(&audio_gain_row);"));
+    assert!(UI_SRC.contains("power_shell.append(&mic_gain_row);"));
     assert_eq!(
         UI_SRC
             .matches("connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));")
@@ -141,6 +153,10 @@ fn remote_audio_gain_control_stays_in_the_operations_rail() {
     );
     assert!(
         source_index("power_shell.append(&audio_gain_row);")
+            < source_index("power_shell.append(&mic_gain_row);")
+    );
+    assert!(
+        source_index("power_shell.append(&mic_gain_row);")
             < source_index("let routing_heading = gtk::Label::new(Some(\"Inputs\"));")
     );
     assert!(UI_SRC.contains("routing_buttons.set_homogeneous(true);"));

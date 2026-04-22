@@ -7,6 +7,8 @@ use lesavka_common::eye_source::{
 
 pub const DEFAULT_AUDIO_GAIN_PERCENT: u32 = 200;
 pub const MAX_AUDIO_GAIN_PERCENT: u32 = 800;
+pub const DEFAULT_MIC_GAIN_PERCENT: u32 = 100;
+pub const MAX_MIC_GAIN_PERCENT: u32 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputRouting {
@@ -301,6 +303,23 @@ pub struct DeviceSelection {
     pub mouse: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelSelection {
+    pub camera: bool,
+    pub microphone: bool,
+    pub audio: bool,
+}
+
+impl Default for ChannelSelection {
+    fn default() -> Self {
+        Self {
+            camera: false,
+            microphone: false,
+            audio: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherState {
     pub server_available: bool,
@@ -317,7 +336,9 @@ pub struct LauncherState {
     pub capture_bitrates_kbit: [u32; 2],
     pub breakout_sizes: [BreakoutSizePreset; 2],
     pub devices: DeviceSelection,
+    pub channels: ChannelSelection,
     pub audio_gain_percent: u32,
+    pub mic_gain_percent: u32,
     pub swap_key: String,
     pub swap_key_binding: bool,
     pub swap_key_binding_token: u64,
@@ -343,7 +364,9 @@ impl Default for LauncherState {
             capture_bitrates_kbit: [18_000, 18_000],
             breakout_sizes: [BreakoutSizePreset::Source, BreakoutSizePreset::Source],
             devices: DeviceSelection::default(),
+            channels: ChannelSelection::default(),
             audio_gain_percent: DEFAULT_AUDIO_GAIN_PERCENT,
+            mic_gain_percent: DEFAULT_MIC_GAIN_PERCENT,
             swap_key: "pause".to_string(),
             swap_key_binding: false,
             swap_key_binding_token: 0,
@@ -643,6 +666,18 @@ impl LauncherState {
         self.devices.speaker = normalize_selection(speaker);
     }
 
+    pub fn set_camera_channel_enabled(&mut self, enabled: bool) {
+        self.channels.camera = enabled;
+    }
+
+    pub fn set_microphone_channel_enabled(&mut self, enabled: bool) {
+        self.channels.microphone = enabled;
+    }
+
+    pub fn set_audio_channel_enabled(&mut self, enabled: bool) {
+        self.channels.audio = enabled;
+    }
+
     pub fn set_audio_gain_percent(&mut self, percent: u32) {
         self.audio_gain_percent = normalize_audio_gain_percent(percent);
     }
@@ -659,6 +694,22 @@ impl LauncherState {
         format_audio_gain_percent(self.audio_gain_percent)
     }
 
+    pub fn set_mic_gain_percent(&mut self, percent: u32) {
+        self.mic_gain_percent = normalize_mic_gain_percent(percent);
+    }
+
+    pub fn mic_gain_multiplier(&self) -> f64 {
+        self.mic_gain_percent as f64 / 100.0
+    }
+
+    pub fn mic_gain_env_value(&self) -> String {
+        format!("{:.3}", self.mic_gain_multiplier())
+    }
+
+    pub fn mic_gain_label(&self) -> String {
+        format_mic_gain_percent(self.mic_gain_percent)
+    }
+
     pub fn select_keyboard(&mut self, keyboard: Option<String>) {
         self.devices.keyboard = normalize_selection(keyboard);
     }
@@ -668,7 +719,9 @@ impl LauncherState {
     }
 
     pub fn apply_catalog_defaults(&mut self, catalog: &DeviceCatalog) {
-        let _ = catalog;
+        keep_or_select_first(&mut self.devices.camera, &catalog.cameras);
+        keep_or_select_first(&mut self.devices.microphone, &catalog.microphones);
+        keep_or_select_first(&mut self.devices.speaker, &catalog.speakers);
     }
 
     pub fn set_swap_key(&mut self, swap_key: impl Into<String>) {
@@ -725,7 +778,7 @@ impl LauncherState {
 
     pub fn status_line(&self) -> String {
         format!(
-            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} mic={} speaker={} audio_gain={} kbd={} mouse={} swap={}",
+            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} mic={} speaker={} channels=cam:{}/mic:{}/audio:{} audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
             self.server_available,
             match self.routing {
                 InputRouting::Local => "local",
@@ -747,10 +800,14 @@ impl LauncherState {
             self.displays[1].label(),
             self.feed_source_preset(0).as_id(),
             self.feed_source_preset(1).as_id(),
-            self.devices.camera.as_deref().unwrap_or("auto"),
-            self.devices.microphone.as_deref().unwrap_or("auto"),
-            self.devices.speaker.as_deref().unwrap_or("auto"),
+            media_status_label(self.channels.camera, self.devices.camera.as_deref()),
+            media_status_label(self.channels.microphone, self.devices.microphone.as_deref()),
+            media_status_label(self.channels.audio, self.devices.speaker.as_deref()),
+            self.channels.camera,
+            self.channels.microphone,
+            self.channels.audio,
             self.audio_gain_label(),
+            self.mic_gain_label(),
             self.devices.keyboard.as_deref().unwrap_or("all"),
             self.devices.mouse.as_deref().unwrap_or("all"),
             self.swap_key,
@@ -764,6 +821,14 @@ pub fn normalize_audio_gain_percent(percent: u32) -> u32 {
 
 pub fn format_audio_gain_percent(percent: u32) -> String {
     format!("{}%", normalize_audio_gain_percent(percent))
+}
+
+pub fn normalize_mic_gain_percent(percent: u32) -> u32 {
+    percent.min(MAX_MIC_GAIN_PERCENT)
+}
+
+pub fn format_mic_gain_percent(percent: u32) -> String {
+    format!("{}%", normalize_mic_gain_percent(percent))
 }
 
 fn breakout_size_choice(
@@ -972,6 +1037,20 @@ fn normalize_selection(value: Option<String>) -> Option<String> {
     })
 }
 
+fn keep_or_select_first(selection: &mut Option<String>, values: &[String]) {
+    if selection.is_none() {
+        *selection = values.first().cloned();
+    }
+}
+
+fn media_status_label(enabled: bool, selected: Option<&str>) -> &str {
+    if !enabled {
+        "off"
+    } else {
+        selected.unwrap_or("none")
+    }
+}
+
 fn normalize_swap_key(value: String) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -1011,9 +1090,15 @@ mod tests {
         assert!(state.devices.speaker.is_none());
         assert!(state.devices.keyboard.is_none());
         assert!(state.devices.mouse.is_none());
+        assert!(!state.channels.camera);
+        assert!(!state.channels.microphone);
+        assert!(state.channels.audio);
         assert_eq!(state.audio_gain_percent, DEFAULT_AUDIO_GAIN_PERCENT);
         assert_eq!(state.audio_gain_env_value(), "2.000");
         assert_eq!(state.audio_gain_label(), "200%");
+        assert_eq!(state.mic_gain_percent, DEFAULT_MIC_GAIN_PERCENT);
+        assert_eq!(state.mic_gain_env_value(), "1.000");
+        assert_eq!(state.mic_gain_label(), "100%");
         assert_eq!(state.capture_power.unit, "relay.service");
         assert_eq!(state.capture_power.mode, "auto");
     }
@@ -1088,7 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_defaults_do_not_auto_stage_media_devices() {
+    fn catalog_defaults_stage_real_media_devices_without_enabling_channels() {
         let mut state = LauncherState::new();
         state.select_camera(Some("/dev/video-special".to_string()));
 
@@ -1103,14 +1188,17 @@ mod tests {
         state.apply_catalog_defaults(&catalog);
 
         assert_eq!(state.devices.camera.as_deref(), Some("/dev/video-special"));
-        assert!(state.devices.microphone.is_none());
-        assert!(state.devices.speaker.is_none());
+        assert_eq!(state.devices.microphone.as_deref(), Some("alsa_input.usb"));
+        assert_eq!(state.devices.speaker.as_deref(), Some("alsa_output.usb"));
+        assert!(!state.channels.camera);
+        assert!(!state.channels.microphone);
+        assert!(state.channels.audio);
 
         let mut fresh = LauncherState::new();
         fresh.apply_catalog_defaults(&catalog);
-        assert!(fresh.devices.camera.is_none());
-        assert!(fresh.devices.microphone.is_none());
-        assert!(fresh.devices.speaker.is_none());
+        assert_eq!(fresh.devices.camera.as_deref(), Some("/dev/video0"));
+        assert_eq!(fresh.devices.microphone.as_deref(), Some("alsa_input.usb"));
+        assert_eq!(fresh.devices.speaker.as_deref(), Some("alsa_output.usb"));
     }
 
     #[test]
@@ -1125,6 +1213,16 @@ mod tests {
         assert_eq!(state.audio_gain_percent, MAX_AUDIO_GAIN_PERCENT);
         assert_eq!(state.audio_gain_label(), "800%");
         assert_eq!(state.audio_gain_env_value(), "8.000");
+
+        state.set_mic_gain_percent(325);
+        assert_eq!(state.mic_gain_percent, 325);
+        assert_eq!(state.mic_gain_label(), "325%");
+        assert_eq!(state.mic_gain_env_value(), "3.250");
+
+        state.set_mic_gain_percent(10_000);
+        assert_eq!(state.mic_gain_percent, MAX_MIC_GAIN_PERCENT);
+        assert_eq!(state.mic_gain_label(), "400%");
+        assert_eq!(state.mic_gain_env_value(), "4.000");
     }
 
     #[test]
@@ -1148,6 +1246,9 @@ mod tests {
         state.select_camera(Some("/dev/video0".to_string()));
         state.select_microphone(Some("alsa_input.usb".to_string()));
         state.select_speaker(Some("alsa_output.usb".to_string()));
+        state.set_camera_channel_enabled(true);
+        state.set_microphone_channel_enabled(true);
+        state.set_audio_channel_enabled(true);
         state.select_keyboard(Some("/dev/input/event-kbd".to_string()));
         state.select_mouse(Some("/dev/input/event-mouse".to_string()));
         state.set_preview_source_profile(1920, 1080, 30);

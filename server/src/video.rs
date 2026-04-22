@@ -333,23 +333,27 @@ pub async fn eye_ball_with_request(
     }
 
     let _ = gst::init();
-    let pipeline = gst::Pipeline::new();
     let (tx, rx) = tokio::sync::mpsc::channel(64);
 
-    for seq in 0..8 {
-        let _ = tx.try_send(Ok(VideoPacket {
-            id: id.min(1),
-            pts: seq * 16_666,
-            data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
-            seq: seq + 1,
-            effective_fps: 60,
-            server_encoder_label: "coverage-testsrc".to_string(),
-            ..Default::default()
-        }));
-    }
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        for seq in 0..8 {
+            let _ = tx
+                .send(Ok(VideoPacket {
+                    id: id.min(1),
+                    pts: seq * 16_666,
+                    data: vec![0, 0, 0, 1, 0x65, 0x88, 0x84],
+                    seq: seq + 1,
+                    effective_fps: 60,
+                    server_encoder_label: "coverage-testsrc".to_string(),
+                    ..Default::default()
+                }))
+                .await;
+        }
+    });
 
     Ok(VideoStream {
-        _pipeline: pipeline,
+        _pipeline: gst::Pipeline::new(),
         #[cfg(not(coverage))]
         _bus_watch: None,
         inner: ReceiverStream::new(rx),

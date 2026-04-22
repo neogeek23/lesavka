@@ -7,9 +7,13 @@ use lesavka_common::lesavka::AudioPacket;
 use shell_escape::unix::escape;
 #[cfg(not(coverage))]
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{path::Path as StdPath, thread, time::Duration};
 use tracing::{debug, warn};
 #[cfg(not(coverage))]
 use tracing::{error, info, trace};
+
+const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
+const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 
 pub struct MicrophoneCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
@@ -44,17 +48,24 @@ impl MicrophoneCapture {
             // AAC → ADTS frames
             "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2"
         };
+        let gain = mic_gain_from_env();
         let desc = format!(
             "{source_desc} ! \
              audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
-             audioconvert ! audioresample ! {aac} bitrate=128000 ! \
+             audioconvert ! audioresample ! \
+             volume name=mic_input_gain volume={} ! \
+             {aac} bitrate=128000 ! \
              {parser} ! \
              queue max-size-buffers=100 leaky=downstream ! \
-             appsink name=asink emit-signals=true max-buffers=50 drop=true"
+             appsink name=asink emit-signals=true max-buffers=50 drop=true",
+            format_mic_gain_for_gst(gain)
         );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?.downcast().expect("pipeline");
         let sink: gst_app::AppSink = pipeline.by_name("asink").unwrap().downcast().unwrap();
+        let volume = pipeline
+            .by_name("mic_input_gain")
+            .context("missing mic_input_gain volume")?;
 
         #[cfg(not(coverage))]
         {
@@ -89,6 +100,7 @@ impl MicrophoneCapture {
         pipeline
             .set_state(gst::State::Playing)
             .context("start mic pipeline")?;
+        maybe_spawn_mic_gain_control(volume);
 
         Ok(Self { pipeline, sink })
     }
@@ -201,6 +213,52 @@ impl MicrophoneCapture {
         }
         Self::pulse_source_desc(None)
     }
+}
+
+fn mic_gain_from_env() -> f64 {
+    std::env::var(MIC_GAIN_ENV)
+        .ok()
+        .and_then(|raw| parse_mic_gain(&raw))
+        .unwrap_or(1.0)
+}
+
+fn parse_mic_gain(raw: &str) -> Option<f64> {
+    let value = raw.split_ascii_whitespace().next()?.parse::<f64>().ok()?;
+    value.is_finite().then_some(clamp_mic_gain(value))
+}
+
+fn clamp_mic_gain(value: f64) -> f64 {
+    value.clamp(0.0, 4.0)
+}
+
+fn format_mic_gain_for_gst(gain: f64) -> String {
+    format!("{:.3}", clamp_mic_gain(gain))
+}
+
+fn maybe_spawn_mic_gain_control(volume: gst::Element) {
+    let Ok(path) = std::env::var(MIC_GAIN_CONTROL_ENV) else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    thread::spawn(move || {
+        let mut last_gain = None;
+        loop {
+            if let Some(gain) = read_mic_gain_control(&path)
+                && last_gain != Some(gain)
+            {
+                volume.set_property("volume", gain);
+                last_gain = Some(gain);
+                tracing::info!("🎤 mic gain set to {gain:.2}x");
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+}
+
+fn read_mic_gain_control(path: &StdPath) -> Option<f64> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| parse_mic_gain(&raw))
 }
 
 impl Drop for MicrophoneCapture {

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
 use serde_json::Value;
@@ -56,6 +56,41 @@ fn discover_microphone_devices() -> Vec<String> {
     set.into_iter().collect()
 }
 
+fn dedupe_camera_devices(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut by_physical_device: BTreeMap<String, String> = BTreeMap::new();
+    for name in names {
+        let key = camera_physical_key(&name);
+        match by_physical_device.get(&key) {
+            Some(existing) if camera_device_rank(existing) <= camera_device_rank(&name) => {}
+            _ => {
+                by_physical_device.insert(key, name);
+            }
+        }
+    }
+    by_physical_device.into_values().collect()
+}
+
+fn camera_physical_key(name: &str) -> String {
+    let trimmed = name.trim();
+    trimmed
+        .strip_prefix("usb-")
+        .unwrap_or(trimmed)
+        .split("-video-index")
+        .next()
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase()
+}
+
+fn camera_device_rank(name: &str) -> u8 {
+    if name.contains("-video-index0") {
+        0
+    } else if name.contains("-video-index") {
+        1
+    } else {
+        2
+    }
+}
+
 fn discover_speaker_devices() -> Vec<String> {
     let mut set = BTreeSet::new();
     for sink in discover_pactl_devices("sinks") {
@@ -80,7 +115,7 @@ fn discover_camera_devices(override_dir: Option<String>) -> Vec<String> {
             set.insert(name.to_string_lossy().to_string());
         }
     }
-    set.into_iter().collect()
+    dedupe_camera_devices(set)
 }
 
 fn discover_pactl_devices(kind: &str) -> Vec<String> {
@@ -266,6 +301,23 @@ mod tests {
             vec!["usb-cam-a".to_string(), "usb-cam-b".to_string()]
         );
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn camera_discovery_prefers_one_endpoint_per_physical_webcam() {
+        let devices = dedupe_camera_devices([
+            "usb-Azurewave_USB2.0_HD_UVC_WebCam_0x0001-video-index1".to_string(),
+            "usb-Azurewave_USB2.0_HD_UVC_WebCam_0x0001-video-index0".to_string(),
+            "usb-Logitech_C920-video-index0".to_string(),
+        ]);
+
+        assert_eq!(
+            devices,
+            vec![
+                "usb-Azurewave_USB2.0_HD_UVC_WebCam_0x0001-video-index0".to_string(),
+                "usb-Logitech_C920-video-index0".to_string(),
+            ]
+        );
     }
 
     #[test]

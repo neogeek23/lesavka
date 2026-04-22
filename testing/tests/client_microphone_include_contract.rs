@@ -24,9 +24,9 @@ mod microphone_include_contract {
         fs::set_permissions(path, perms).expect("chmod");
     }
 
-    fn with_fake_pactl(script_body: &str, f: impl FnOnce()) {
+    fn with_fake_command(name: &str, script_body: &str, f: impl FnOnce()) {
         let dir = tempdir().expect("tempdir");
-        write_executable(dir.path(), "pactl", script_body);
+        write_executable(dir.path(), name, script_body);
         let prior = std::env::var("PATH").unwrap_or_default();
         let merged = if prior.is_empty() {
             dir.path().display().to_string()
@@ -34,6 +34,14 @@ mod microphone_include_contract {
             format!("{}:{prior}", dir.path().display())
         };
         with_var("PATH", Some(merged), f);
+    }
+
+    fn with_fake_pactl(script_body: &str, f: impl FnOnce()) {
+        with_fake_command("pactl", script_body, f);
+    }
+
+    fn with_fake_pw_dump(script_body: &str, f: impl FnOnce()) {
+        with_fake_command("pw-dump", script_body, f);
     }
 
     #[test]
@@ -86,6 +94,140 @@ exit 0
                 "pulsesrc do-timestamp=true"
             );
         });
+    }
+
+    #[test]
+    fn pipewire_source_desc_formats_selected_and_default_sources() {
+        let selected = MicrophoneCapture::pipewire_source_desc(Some("alsa input/Desk Mic"));
+        assert!(
+            selected.contains("pipewiresrc target-object='alsa input/Desk Mic'"),
+            "expected shell-escaped PipeWire target: {selected}"
+        );
+        assert_eq!(
+            MicrophoneCapture::pipewire_source_desc(Some("   ")),
+            "pipewiresrc do-timestamp=true"
+        );
+        assert_eq!(
+            MicrophoneCapture::pipewire_source_desc(None),
+            "pipewiresrc do-timestamp=true"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn pipewire_source_by_substr_prefers_audio_sources_and_skips_monitors() {
+        let script = r#"#!/usr/bin/env sh
+cat <<'JSON'
+[
+  {"info":{"props":{"media.class":"Audio/Sink","node.name":"alsa_output.usb-headphones"}}},
+  {"info":{"props":{"media.class":"Audio/Source","node.name":"alsa_input.usb-DeskMic.monitor"}}},
+  {"info":{"props":{"media.class":"Audio/Source","node.name":"alsa_input.usb-DeskMic"}}},
+  {"info":{"props":{"media.class":"Audio/Source","node.nick":"Fallback Nick Mic"}}}
+]
+JSON
+"#;
+        with_fake_pw_dump(script, || {
+            assert_eq!(
+                MicrophoneCapture::pipewire_source_by_substr("DeskMic").as_deref(),
+                Some("alsa_input.usb-DeskMic")
+            );
+            assert_eq!(
+                MicrophoneCapture::pipewire_source_by_substr("Fallback Nick").as_deref(),
+                Some("Fallback Nick Mic")
+            );
+            assert!(MicrophoneCapture::pipewire_source_by_substr("missing").is_none());
+        });
+    }
+
+    #[test]
+    fn default_source_desc_selects_a_valid_gstreamer_source_description() {
+        gst::init().ok();
+        let desc = MicrophoneCapture::default_source_desc();
+        assert!(
+            desc == "pipewiresrc do-timestamp=true" || desc == "pulsesrc do-timestamp=true",
+            "default source should stay a simple PipeWire/Pulse source: {desc}"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn mic_gain_env_defaults_and_clamps_for_uplink_gain() {
+        with_var("LESAVKA_MIC_GAIN", None::<&str>, || {
+            assert_eq!(mic_gain_from_env(), 1.0);
+        });
+        with_var("LESAVKA_MIC_GAIN", Some("2.75"), || {
+            assert_eq!(mic_gain_from_env(), 2.75);
+        });
+        with_var("LESAVKA_MIC_GAIN", Some("99"), || {
+            assert_eq!(mic_gain_from_env(), 4.0);
+        });
+        with_var("LESAVKA_MIC_GAIN", Some("-1"), || {
+            assert_eq!(mic_gain_from_env(), 0.0);
+        });
+        with_var("LESAVKA_MIC_GAIN", Some("bad"), || {
+            assert_eq!(mic_gain_from_env(), 1.0);
+        });
+    }
+
+    #[test]
+    fn mic_gain_control_reads_first_token_and_clamps() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("mic-gain.control");
+        fs::write(&path, "3.250 nonce\n").expect("write gain");
+        assert_eq!(read_mic_gain_control(&path), Some(3.25));
+
+        fs::write(&path, "20.0 nonce\n").expect("write clamped gain");
+        assert_eq!(read_mic_gain_control(&path), Some(4.0));
+
+        fs::write(&path, "bad nonce\n").expect("write invalid gain");
+        assert_eq!(read_mic_gain_control(&path), None);
+    }
+
+    #[test]
+    #[serial]
+    fn mic_gain_control_returns_without_env() {
+        gst::init().ok();
+        let volume = gst::ElementFactory::make("volume")
+            .build()
+            .expect("volume element");
+        volume.set_property("volume", 1.75_f64);
+
+        with_var("LESAVKA_MIC_GAIN_CONTROL", None::<&str>, || {
+            maybe_spawn_mic_gain_control(volume.clone());
+        });
+
+        assert_eq!(volume.property::<f64>("volume"), 1.75);
+    }
+
+    #[test]
+    #[serial]
+    fn mic_gain_control_updates_volume_element_live() {
+        gst::init().ok();
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("mic-gain.control");
+        fs::write(&path, "2.500 nonce\n").expect("write gain");
+        let volume = gst::ElementFactory::make("volume")
+            .build()
+            .expect("volume element");
+
+        with_var(
+            "LESAVKA_MIC_GAIN_CONTROL",
+            Some(path.to_string_lossy().to_string()),
+            || {
+                maybe_spawn_mic_gain_control(volume.clone());
+                for _ in 0..20 {
+                    if (volume.property::<f64>("volume") - 2.5).abs() < 0.001 {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            },
+        );
+
+        assert!(
+            (volume.property::<f64>("volume") - 2.5).abs() < 0.001,
+            "live mic gain control should update the GStreamer volume"
+        );
     }
 
     #[test]

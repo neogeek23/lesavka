@@ -25,10 +25,12 @@ pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
 pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
 pub const TOGGLE_KEY_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_TOGGLE_KEY_CONTROL";
 pub const AUDIO_GAIN_CONTROL_ENV: &str = "LESAVKA_AUDIO_GAIN_CONTROL";
+pub const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 pub const DEFAULT_INPUT_CONTROL_PATH: &str = "/tmp/lesavka-launcher-input.control";
 pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
 pub const DEFAULT_TOGGLE_KEY_CONTROL_PATH: &str = "/tmp/lesavka-launcher-toggle-key.control";
 pub const DEFAULT_AUDIO_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-audio-gain.control";
+pub const DEFAULT_MIC_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-mic-gain.control";
 
 pub type RelayChild = Child;
 
@@ -84,6 +86,27 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
             .set_value(state.audio_gain_percent as f64);
     }
     widgets.audio_gain_value.set_text(&state.audio_gain_label());
+    if (widgets.mic_gain_scale.value() - state.mic_gain_percent as f64).abs() > f64::EPSILON {
+        widgets
+            .mic_gain_scale
+            .set_value(state.mic_gain_percent as f64);
+    }
+    widgets.mic_gain_value.set_text(&state.mic_gain_label());
+    if widgets.camera_channel_toggle.is_active() != state.channels.camera {
+        widgets
+            .camera_channel_toggle
+            .set_active(state.channels.camera);
+    }
+    if widgets.microphone_channel_toggle.is_active() != state.channels.microphone {
+        widgets
+            .microphone_channel_toggle
+            .set_active(state.channels.microphone);
+    }
+    if widgets.audio_channel_toggle.is_active() != state.channels.audio {
+        widgets
+            .audio_channel_toggle
+            .set_active(state.channels.audio);
+    }
     widgets
         .start_button
         .set_label(if relay_live { "Disconnect" } else { "Connect" });
@@ -99,7 +122,30 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .usb_recover_button
         .set_sensitive(state.server_available);
-    widgets.device_refresh_button.set_sensitive(true);
+    widgets.device_refresh_button.set_sensitive(!relay_live);
+    widgets
+        .camera_combo
+        .set_sensitive(!relay_live && state.channels.camera);
+    widgets
+        .microphone_combo
+        .set_sensitive(!relay_live && state.channels.microphone);
+    widgets
+        .speaker_combo
+        .set_sensitive(!relay_live && state.channels.audio);
+    widgets.keyboard_combo.set_sensitive(!relay_live);
+    widgets.mouse_combo.set_sensitive(!relay_live);
+    widgets.camera_channel_toggle.set_sensitive(!relay_live);
+    widgets.microphone_channel_toggle.set_sensitive(!relay_live);
+    widgets.audio_channel_toggle.set_sensitive(!relay_live);
+    widgets
+        .camera_test_button
+        .set_sensitive(!relay_live && state.channels.camera);
+    widgets
+        .microphone_test_button
+        .set_sensitive(!relay_live && state.channels.microphone);
+    widgets
+        .speaker_test_button
+        .set_sensitive(!relay_live && state.channels.audio);
     widgets.input_toggle_button.set_label(match state.routing {
         InputRouting::Remote => "Route Local",
         InputRouting::Local => "Route Remote",
@@ -774,6 +820,12 @@ pub fn audio_gain_control_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_AUDIO_GAIN_CONTROL_PATH))
 }
 
+pub fn mic_gain_control_path() -> PathBuf {
+    std::env::var(MIC_GAIN_CONTROL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_MIC_GAIN_CONTROL_PATH))
+}
+
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
     std::fs::write(
         path,
@@ -784,6 +836,12 @@ pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result
 
 pub fn write_audio_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
     let gain = gain_percent.min(super::state::MAX_AUDIO_GAIN_PERCENT) as f64 / 100.0;
+    std::fs::write(path, format!("{gain:.3} {}\n", control_request_nonce()))?;
+    Ok(())
+}
+
+pub fn write_mic_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
+    let gain = gain_percent.min(super::state::MAX_MIC_GAIN_PERCENT) as f64 / 100.0;
     std::fs::write(path, format!("{gain:.3} {}\n", control_request_nonce()))?;
     Ok(())
 }
@@ -956,6 +1014,9 @@ pub fn spawn_client_process(
     let audio_gain_path = audio_gain_control_path();
     let _ = write_audio_gain_request(&audio_gain_path, state.audio_gain_percent);
     command.env(AUDIO_GAIN_CONTROL_ENV, audio_gain_path);
+    let mic_gain_path = mic_gain_control_path();
+    let _ = write_mic_gain_request(&mic_gain_path, state.mic_gain_percent);
+    command.env(MIC_GAIN_CONTROL_ENV, mic_gain_path);
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }
@@ -1497,6 +1558,15 @@ mod tests {
         write_audio_gain_request(&path, 425).expect("write gain");
         let raw = std::fs::read_to_string(path).expect("read gain");
         assert!(raw.starts_with("4.250 "), "{raw}");
+    }
+
+    #[test]
+    fn write_mic_gain_request_formats_live_control_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mic-gain.control");
+        write_mic_gain_request(&path, 325).expect("write gain");
+        let raw = std::fs::read_to_string(path).expect("read gain");
+        assert!(raw.starts_with("3.250 "), "{raw}");
     }
 
     #[gtk::test]

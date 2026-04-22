@@ -66,11 +66,21 @@ pub struct LauncherWidgets {
     pub display_panes: [DisplayPaneWidgets; 2],
     pub server_entry: gtk::Entry,
     pub start_button: gtk::Button,
+    pub camera_combo: gtk::ComboBoxText,
+    pub microphone_combo: gtk::ComboBoxText,
+    pub speaker_combo: gtk::ComboBoxText,
+    pub keyboard_combo: gtk::ComboBoxText,
+    pub mouse_combo: gtk::ComboBoxText,
+    pub camera_channel_toggle: gtk::CheckButton,
+    pub microphone_channel_toggle: gtk::CheckButton,
+    pub audio_channel_toggle: gtk::CheckButton,
     pub power_auto_button: gtk::Button,
     pub power_on_button: gtk::Button,
     pub power_off_button: gtk::Button,
     pub audio_gain_scale: gtk::Scale,
     pub audio_gain_value: gtk::Label,
+    pub mic_gain_scale: gtk::Scale,
+    pub mic_gain_value: gtk::Label,
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
     pub probe_button: gtk::Button,
@@ -229,11 +239,11 @@ pub fn build_launcher_view(
     control_group.append(&control_stack);
 
     let camera_combo = gtk::ComboBoxText::new();
-    camera_combo.append(Some("auto"), "auto");
-    for camera in &catalog.cameras {
-        append_stage_choice(&camera_combo, camera);
-    }
-    super::ui_runtime::set_combo_active_text(&camera_combo, state.devices.camera.as_deref());
+    sync_stage_device_combo(
+        &camera_combo,
+        &catalog.cameras,
+        state.devices.camera.as_deref(),
+    );
     let camera_test_button = gtk::Button::with_label("Start Preview");
     stabilize_button(&camera_test_button, 118);
     camera_test_button.set_tooltip_text(Some(
@@ -241,11 +251,11 @@ pub fn build_launcher_view(
     ));
 
     let speaker_combo = gtk::ComboBoxText::new();
-    speaker_combo.append(Some("auto"), "auto");
-    for speaker in &catalog.speakers {
-        append_stage_choice(&speaker_combo, speaker);
-    }
-    super::ui_runtime::set_combo_active_text(&speaker_combo, state.devices.speaker.as_deref());
+    sync_stage_device_combo(
+        &speaker_combo,
+        &catalog.speakers,
+        state.devices.speaker.as_deref(),
+    );
     let speaker_test_button = gtk::Button::with_label("Play Tone");
     stabilize_button(&speaker_test_button, 118);
     speaker_test_button.set_tooltip_text(Some(
@@ -294,12 +304,9 @@ pub fn build_launcher_view(
     );
 
     let microphone_combo = gtk::ComboBoxText::new();
-    microphone_combo.append(Some("auto"), "auto");
-    for microphone in &catalog.microphones {
-        append_stage_choice(&microphone_combo, microphone);
-    }
-    super::ui_runtime::set_combo_active_text(
+    sync_stage_device_combo(
         &microphone_combo,
+        &catalog.microphones,
         state.devices.microphone.as_deref(),
     );
     let microphone_test_button = gtk::Button::with_label("Monitor Mic");
@@ -457,6 +464,37 @@ pub fn build_launcher_view(
     live_actions_row.append(&usb_recover_button);
     connection_body.append(&live_actions_row);
 
+    let channel_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    channel_row.set_hexpand(true);
+    let channel_heading = gtk::Label::new(Some("Streams"));
+    channel_heading.add_css_class("subgroup-title");
+    channel_heading.set_halign(gtk::Align::Start);
+    channel_heading.set_width_chars(10);
+    channel_row.append(&channel_heading);
+    let channel_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    channel_buttons.set_hexpand(true);
+    channel_buttons.set_homogeneous(true);
+    let camera_channel_toggle = gtk::CheckButton::with_label("Webcam");
+    camera_channel_toggle.set_active(state.channels.camera);
+    camera_channel_toggle.set_tooltip_text(Some(
+        "Include the local webcam uplink in the next relay session.",
+    ));
+    let microphone_channel_toggle = gtk::CheckButton::with_label("Mic");
+    microphone_channel_toggle.set_active(state.channels.microphone);
+    microphone_channel_toggle.set_tooltip_text(Some(
+        "Include the local microphone uplink in the next relay session.",
+    ));
+    let audio_channel_toggle = gtk::CheckButton::with_label("Audio");
+    audio_channel_toggle.set_active(state.channels.audio);
+    audio_channel_toggle.set_tooltip_text(Some(
+        "Play remote audio on this client during the next relay session.",
+    ));
+    channel_buttons.append(&camera_channel_toggle);
+    channel_buttons.append(&microphone_channel_toggle);
+    channel_buttons.append(&audio_channel_toggle);
+    channel_row.append(&channel_buttons);
+    connection_body.append(&channel_row);
+
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let power_heading = gtk::Label::new(Some("GPIO Power"));
     power_heading.add_css_class("subgroup-title");
@@ -520,8 +558,37 @@ pub fn build_launcher_view(
     audio_gain_row.append(&audio_gain_label);
     audio_gain_row.append(&audio_gain_scale);
     audio_gain_row.append(&audio_gain_value);
+    let mic_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    mic_gain_row.set_size_request(220, -1);
+    mic_gain_row.set_hexpand(true);
+    let mic_gain_label = gtk::Label::new(Some("Mic Gain"));
+    mic_gain_label.add_css_class("dim-label");
+    mic_gain_label.set_halign(gtk::Align::Start);
+    mic_gain_label.set_width_chars(10);
+    let mic_gain_adjustment = gtk::Adjustment::new(
+        state.mic_gain_percent as f64,
+        0.0,
+        super::state::MAX_MIC_GAIN_PERCENT as f64,
+        25.0,
+        100.0,
+        0.0,
+    );
+    let mic_gain_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&mic_gain_adjustment));
+    mic_gain_scale.set_draw_value(false);
+    mic_gain_scale.set_hexpand(true);
+    mic_gain_scale.set_tooltip_text(Some(
+        "Boost or lower local microphone uplink gain. Changes apply live while microphone uplink is running.",
+    ));
+    let mic_gain_value = gtk::Label::new(Some(&state.mic_gain_label()));
+    mic_gain_value.add_css_class("dim-label");
+    mic_gain_value.set_width_chars(5);
+    mic_gain_value.set_xalign(1.0);
+    mic_gain_row.append(&mic_gain_label);
+    mic_gain_row.append(&mic_gain_scale);
+    mic_gain_row.append(&mic_gain_value);
     power_shell.append(&power_row);
     power_shell.append(&audio_gain_row);
+    power_shell.append(&mic_gain_row);
     connection_body.append(&power_shell);
     let routing_heading = gtk::Label::new(Some("Inputs"));
     routing_heading.add_css_class("subgroup-title");
@@ -762,11 +829,21 @@ pub fn build_launcher_view(
         display_panes: [left_pane.clone(), right_pane.clone()],
         server_entry: server_entry.clone(),
         start_button: start_button.clone(),
+        camera_combo: camera_combo.clone(),
+        microphone_combo: microphone_combo.clone(),
+        speaker_combo: speaker_combo.clone(),
+        keyboard_combo: keyboard_combo.clone(),
+        mouse_combo: mouse_combo.clone(),
+        camera_channel_toggle: camera_channel_toggle.clone(),
+        microphone_channel_toggle: microphone_channel_toggle.clone(),
+        audio_channel_toggle: audio_channel_toggle.clone(),
         power_auto_button: power_auto_button.clone(),
         power_on_button: power_on_button.clone(),
         power_off_button: power_off_button.clone(),
         audio_gain_scale: audio_gain_scale.clone(),
         audio_gain_value: audio_gain_value.clone(),
+        mic_gain_scale: mic_gain_scale.clone(),
+        mic_gain_value: mic_gain_value.clone(),
         input_toggle_button: input_toggle_button.clone(),
         clipboard_button: clipboard_button.clone(),
         probe_button: probe_button.clone(),
@@ -1124,11 +1201,10 @@ pub fn sync_stage_device_combo(
     selected: Option<&str>,
 ) {
     combo.remove_all();
-    combo.append(Some("auto"), "auto");
     for value in values {
         append_stage_choice(combo, value);
     }
-    super::ui_runtime::set_combo_active_text(combo, selected);
+    set_stage_combo_active_text(combo, selected);
 }
 
 pub fn sync_input_device_combo(
@@ -1202,23 +1278,72 @@ fn append_stage_choice(combo: &gtk::ComboBoxText, value: &str) {
     combo.append(Some(value), &compact_stage_label(value));
 }
 
+fn set_stage_combo_active_text(combo: &gtk::ComboBoxText, selected: Option<&str>) {
+    if selected
+        .filter(|value| !value.trim().is_empty())
+        .is_some_and(|value| combo.set_active_id(Some(value)))
+    {
+        return;
+    }
+    combo.set_active(Some(0));
+}
+
 fn compact_stage_label(value: &str) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return "auto".to_string();
+        return "No device".to_string();
+    }
+    let camera = trimmed
+        .strip_prefix("usb-")
+        .unwrap_or(trimmed)
+        .split("-video-index")
+        .next()
+        .unwrap_or(trimmed);
+    if camera != trimmed {
+        return shorten_label(camera);
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("alsa_input.")
+        .or_else(|| trimmed.strip_prefix("alsa_output."))
+    {
+        return shorten_label(&human_audio_node_label(rest));
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("bluez_input.")
+        .or_else(|| trimmed.strip_prefix("bluez_output."))
+    {
+        return shorten_label(&format!(
+            "Bluetooth {}",
+            rest.split('.').next().unwrap_or(rest).replace('_', ":")
+        ));
     }
     if let Some(short) = trimmed.rsplit('/').next()
         && short != trimmed
     {
         return shorten_label(short);
     }
-    if let Some(rest) = trimmed
-        .strip_prefix("alsa_input.")
-        .or_else(|| trimmed.strip_prefix("alsa_output."))
-    {
-        return shorten_label(rest);
-    }
     shorten_label(trimmed)
+}
+
+fn human_audio_node_label(value: &str) -> String {
+    let compact = value
+        .trim()
+        .strip_prefix("usb-")
+        .unwrap_or(value.trim())
+        .replace(".analog-stereo", " analog stereo")
+        .replace(".mono-fallback", " mono")
+        .replace(".stereo-fallback", " stereo")
+        .replace('-', " ")
+        .replace('_', " ");
+    if compact.starts_with("pci ") || compact.starts_with("pci-") {
+        if compact.contains("analog stereo") {
+            "Built-in analog stereo".to_string()
+        } else {
+            "Built-in audio".to_string()
+        }
+    } else {
+        compact
+    }
 }
 
 fn shorten_label(value: &str) -> String {

@@ -277,14 +277,33 @@ printf 'configured\n' > "$LESAVKA_GADGET_SYSFS_ROOT/class/udc/fake-ctrl.usb/stat
                     data: vec![9, 8, 7],
                     ..Default::default()
                 };
-                let hub = EyeHub::spawn(stream::iter(vec![Ok(packet.clone())]), lease);
+                let (packet_tx, packet_rx) = tokio::sync::mpsc::channel(1);
+                let hub = EyeHub::spawn(ReceiverStream::new(packet_rx), lease);
                 hub.subscribers
                     .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 let mut rx = hub.tx.subscribe();
-                let observed = rx.recv().await.expect("hub packet");
+                packet_tx
+                    .send(Ok(packet.clone()))
+                    .await
+                    .expect("send synthetic packet");
+                let observed = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+                    .await
+                    .expect("hub packet timeout")
+                    .expect("hub packet");
                 assert_eq!(observed.id, packet.id);
                 assert_eq!(observed.pts, packet.pts);
                 assert_eq!(observed.data, packet.data);
+                drop(packet_tx);
+                for _ in 0..20 {
+                    if !hub.running.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                assert!(
+                    !hub.running.load(std::sync::atomic::Ordering::Relaxed),
+                    "hub should stop after the synthetic packet stream closes"
+                );
             });
         });
     }

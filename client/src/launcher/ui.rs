@@ -12,18 +12,20 @@ use {
     super::state::{
         BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,
         FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
+        MAX_MIC_GAIN_PERCENT,
     },
     super::ui_components::{build_launcher_view, sync_input_device_combo, sync_stage_device_combo},
     super::ui_runtime::{
         RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
         audio_gain_control_path, capture_swap_key, copy_plain_text, copy_session_log,
         dock_all_displays_to_preview, dock_display_to_preview, input_control_path,
-        input_state_path, input_toggle_control_path, next_input_routing, open_diagnostics_popout,
-        open_popout_window, open_session_log_popout, path_marker, present_popout_windows,
-        read_input_routing_state, reap_exited_child, refresh_launcher_ui, refresh_test_buttons,
-        routing_name, selected_combo_value, selected_server_addr, shutdown_launcher_runtime,
-        spawn_client_process, stop_child_process, toggle_key_label, update_test_action_result,
-        write_audio_gain_request, write_input_routing_request, write_input_toggle_key_request,
+        input_state_path, input_toggle_control_path, mic_gain_control_path, next_input_routing,
+        open_diagnostics_popout, open_popout_window, open_session_log_popout, path_marker,
+        present_popout_windows, read_input_routing_state, reap_exited_child, refresh_launcher_ui,
+        refresh_test_buttons, routing_name, selected_combo_value, selected_server_addr,
+        shutdown_launcher_runtime, spawn_client_process, stop_child_process, toggle_key_label,
+        update_test_action_result, write_audio_gain_request, write_input_routing_request,
+        write_input_toggle_key_request, write_mic_gain_request,
     },
     crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
@@ -207,6 +209,50 @@ fn apply_audio_gain_change(
     } else {
         widgets.status_label.set_text(&format!(
             "Remote audio gain set to {label} for the next relay launch."
+        ));
+    }
+    true
+}
+
+#[cfg(not(coverage))]
+/// Apply a microphone uplink gain slider update without unwinding through GTK callbacks.
+fn apply_mic_gain_change(
+    scale: &gtk::Scale,
+    state: &Rc<RefCell<LauncherState>>,
+    widgets: &super::ui_components::LauncherWidgets,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
+) -> bool {
+    let percent = scale
+        .value()
+        .round()
+        .clamp(0.0, MAX_MIC_GAIN_PERCENT as f64) as u32;
+    let label = {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return false;
+        };
+        if state.mic_gain_percent == percent {
+            widgets.mic_gain_value.set_text(&state.mic_gain_label());
+            return true;
+        }
+        state.set_mic_gain_percent(percent);
+        state.mic_gain_label()
+    };
+    widgets.mic_gain_value.set_text(&label);
+    let relay_live = child_proc
+        .try_borrow()
+        .map(|child| child.is_some())
+        .unwrap_or(false);
+    if relay_live {
+        let path = mic_gain_control_path();
+        match write_mic_gain_request(&path, percent) {
+            Ok(()) => widgets.status_label.set_text(&format!("Mic gain set to {label}.")),
+            Err(err) => widgets.status_label.set_text(&format!(
+                "Mic gain set to {label} for the next relay launch, but live gain control could not be written: {err}"
+            )),
+        }
+    } else {
+        widgets.status_label.set_text(&format!(
+            "Mic gain set to {label} for the next relay launch."
         ));
     }
     true
@@ -848,7 +894,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     } else if preview_was_running {
                         widgets.status_label.set_text(&format!(
                             "Local camera preview switched to {}.",
-                            selected.as_deref().unwrap_or("auto")
+                            selected.as_deref().unwrap_or("no camera")
                         ));
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
@@ -1131,6 +1177,81 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         glib::idle_add_local_once(move || {
                             let _ = apply_audio_gain_change(&scale, &state, &widgets, &child_proc);
                         });
+                    }
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let mic_gain_scale = widgets.mic_gain_scale.clone();
+                mic_gain_scale.connect_value_changed(move |scale| {
+                    if !apply_mic_gain_change(scale, &state, &widgets, &child_proc) {
+                        let scale = scale.clone();
+                        let state = Rc::clone(&state);
+                        let widgets = widgets.clone();
+                        let child_proc = Rc::clone(&child_proc);
+                        glib::idle_add_local_once(move || {
+                            let _ = apply_mic_gain_change(&scale, &state, &widgets, &child_proc);
+                        });
+                    }
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let toggle = widgets.camera_channel_toggle.clone();
+                toggle.connect_toggled(move |toggle| {
+                    if let Ok(mut state) = state.try_borrow_mut() {
+                        state.set_camera_channel_enabled(toggle.is_active());
+                    }
+                    if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
+                        refresh_launcher_ui(
+                            &widgets,
+                            &state_snapshot,
+                            child_proc.borrow().is_some(),
+                        );
+                    }
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let toggle = widgets.microphone_channel_toggle.clone();
+                toggle.connect_toggled(move |toggle| {
+                    if let Ok(mut state) = state.try_borrow_mut() {
+                        state.set_microphone_channel_enabled(toggle.is_active());
+                    }
+                    if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
+                        refresh_launcher_ui(
+                            &widgets,
+                            &state_snapshot,
+                            child_proc.borrow().is_some(),
+                        );
+                    }
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let toggle = widgets.audio_channel_toggle.clone();
+                toggle.connect_toggled(move |toggle| {
+                    if let Ok(mut state) = state.try_borrow_mut() {
+                        state.set_audio_channel_enabled(toggle.is_active());
+                    }
+                    if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
+                        refresh_launcher_ui(
+                            &widgets,
+                            &state_snapshot,
+                            child_proc.borrow().is_some(),
+                        );
                     }
                 });
             }
@@ -2058,10 +2179,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 }
                             }
                             PowerMessage::Refresh(Err(err)) => {
+                                let relay_live = child_proc.borrow().is_some()
+                                    || state.borrow().remote_active;
                                 {
                                     let mut state = state.borrow_mut();
-                                    state.set_server_available(false);
-                                    state.set_capture_power(unavailable_capture_power(err));
+                                    if relay_live {
+                                        state.set_server_available(true);
+                                        if !state.capture_power.available {
+                                            state.set_capture_power(unavailable_capture_power(err));
+                                        }
+                                    } else {
+                                        state.set_server_available(false);
+                                        state.set_capture_power(unavailable_capture_power(err));
+                                    }
                                 }
                                 if let Some(preview) = preview.as_ref() {
                                     let preview_active = {

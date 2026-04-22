@@ -149,21 +149,30 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         "LESAVKA_AUDIO_GAIN".to_string(),
         state.audio_gain_env_value(),
     );
+    envs.insert("LESAVKA_MIC_GAIN".to_string(), state.mic_gain_env_value());
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
     }
-    if let Some(camera) = state.devices.camera.as_ref() {
+    if state.channels.camera
+        && let Some(camera) = state.devices.camera.as_ref()
+    {
         envs.insert("LESAVKA_CAM_SOURCE".to_string(), camera.clone());
     } else {
         envs.insert("LESAVKA_CAM_DISABLE".to_string(), "1".to_string());
     }
-    if let Some(microphone) = state.devices.microphone.as_ref() {
+    if state.channels.microphone
+        && let Some(microphone) = state.devices.microphone.as_ref()
+    {
         envs.insert("LESAVKA_MIC_SOURCE".to_string(), microphone.clone());
     } else {
         envs.insert("LESAVKA_MIC_DISABLE".to_string(), "1".to_string());
     }
-    if let Some(speaker) = state.devices.speaker.as_ref() {
+    if state.channels.audio
+        && let Some(speaker) = state.devices.speaker.as_ref()
+    {
         envs.insert("LESAVKA_AUDIO_SINK".to_string(), speaker.clone());
+    } else {
+        envs.insert("LESAVKA_AUDIO_DISABLE".to_string(), "1".to_string());
     }
     if let Some(keyboard) = state.devices.keyboard.as_ref() {
         envs.insert("LESAVKA_KEYBOARD_DEVICE".to_string(), keyboard.clone());
@@ -249,6 +258,9 @@ mod tests {
         state.select_camera(Some("/dev/video0".to_string()));
         state.select_microphone(Some("alsa_input.test".to_string()));
         state.select_speaker(Some("alsa_output.test".to_string()));
+        state.set_camera_channel_enabled(true);
+        state.set_microphone_channel_enabled(true);
+        state.set_audio_channel_enabled(true);
         state.select_keyboard(Some("/dev/input/event10".to_string()));
         state.select_mouse(Some("/dev/input/event11".to_string()));
 
@@ -262,6 +274,7 @@ mod tests {
             Some(&"18".to_string())
         );
         assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"2.000".to_string()));
+        assert_eq!(envs.get("LESAVKA_MIC_GAIN"), Some(&"1.000".to_string()));
         assert_eq!(
             envs.get(REMOTE_INPUT_FAILSAFE_SECONDS_ENV),
             Some(&DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string())
@@ -351,13 +364,16 @@ mod tests {
     }
 
     #[test]
-    fn runtime_env_vars_leave_auto_audio_devices_unset() {
+    fn runtime_env_vars_disable_enabled_channels_without_real_devices() {
         let mut state = LauncherState::new();
         state.select_microphone(Some("auto".to_string()));
         state.select_speaker(Some("auto".to_string()));
+        state.set_microphone_channel_enabled(true);
 
         let envs = runtime_env_vars(&state);
+        assert_eq!(envs.get("LESAVKA_MIC_DISABLE"), Some(&"1".to_string()));
         assert!(!envs.contains_key("LESAVKA_MIC_SOURCE"));
+        assert_eq!(envs.get("LESAVKA_AUDIO_DISABLE"), Some(&"1".to_string()));
         assert!(!envs.contains_key("LESAVKA_AUDIO_SINK"));
     }
 
@@ -365,9 +381,35 @@ mod tests {
     fn runtime_env_vars_emit_selected_audio_gain() {
         let mut state = LauncherState::new();
         state.set_audio_gain_percent(425);
+        state.set_mic_gain_percent(275);
 
         let envs = runtime_env_vars(&state);
         assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"4.250".to_string()));
+        assert_eq!(envs.get("LESAVKA_MIC_GAIN"), Some(&"2.750".to_string()));
+    }
+
+    #[test]
+    fn runtime_env_vars_use_channel_toggles_for_media_inclusion() {
+        let mut state = LauncherState::new();
+
+        let envs = runtime_env_vars(&state);
+        assert_eq!(envs.get("LESAVKA_CAM_DISABLE"), Some(&"1".to_string()));
+        assert_eq!(envs.get("LESAVKA_MIC_DISABLE"), Some(&"1".to_string()));
+        assert_eq!(envs.get("LESAVKA_AUDIO_DISABLE"), Some(&"1".to_string()));
+
+        state.select_camera(Some("/dev/video0".to_string()));
+        state.select_microphone(Some("alsa_input.usb".to_string()));
+        state.select_speaker(Some("alsa_output.usb".to_string()));
+        state.set_camera_channel_enabled(true);
+        state.set_microphone_channel_enabled(true);
+        let envs = runtime_env_vars(&state);
+        assert!(!envs.contains_key("LESAVKA_CAM_DISABLE"));
+        assert!(!envs.contains_key("LESAVKA_MIC_DISABLE"));
+        assert!(!envs.contains_key("LESAVKA_AUDIO_DISABLE"));
+
+        state.set_audio_channel_enabled(false);
+        let envs = runtime_env_vars(&state);
+        assert_eq!(envs.get("LESAVKA_AUDIO_DISABLE"), Some(&"1".to_string()));
     }
 
     #[test]

@@ -167,6 +167,10 @@ mod server_main_rpc {
                     .expect("packet");
                 assert_eq!(packet.id, 0);
                 assert!(!packet.data.is_empty());
+                drop(stream);
+                rt.block_on(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                });
             },
         );
     }
@@ -212,6 +216,9 @@ mod server_main_rpc {
                         .await
                         .expect("right item")
                         .expect("right packet");
+                    drop(left);
+                    drop(right);
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     let hub_count = handler.eye_hub_count().await;
                     (left_packet, right_packet, hub_count)
                 });
