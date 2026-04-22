@@ -17,7 +17,7 @@ mod video_support {
 mod video_sinks_include_contract {
     include!(env!("LESAVKA_SERVER_VIDEO_SINKS_SRC"));
 
-    use crate::camera::CameraOutput;
+    use crate::camera::{CameraOutput, HdmiConnector, HdmiMode};
     use serial_test::serial;
     use temp_env::with_var;
 
@@ -29,6 +29,30 @@ mod video_sinks_include_contract {
             height: 360,
             fps: 24,
             hdmi: None,
+        }
+    }
+
+    fn hdmi_cfg_with_ugreen_like_modes(codec: CameraCodec) -> CameraConfig {
+        CameraConfig {
+            output: CameraOutput::Hdmi,
+            codec,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            hdmi: Some(HdmiConnector {
+                name: String::from("card1-HDMI-A-2"),
+                id: Some(43),
+                modes: vec![
+                    HdmiMode {
+                        width: 1920,
+                        height: 1080,
+                    },
+                    HdmiMode {
+                        width: 1024,
+                        height: 768,
+                    },
+                ],
+            }),
         }
     }
 
@@ -67,6 +91,43 @@ mod video_sinks_include_contract {
         with_var("LESAVKA_HDMI_SINK", None::<&str>, || {
             let sink = build_hdmi_sink(&cfg(CameraCodec::H264));
             assert!(sink.is_ok(), "fallback sink should build");
+        });
+    }
+
+    #[test]
+    fn hdmi_display_size_scales_uplink_to_capture_adapter_mode() {
+        let cfg = hdmi_cfg_with_ugreen_like_modes(CameraCodec::H264);
+        assert_eq!((cfg.width, cfg.height), (1280, 720));
+        assert_eq!(cfg.hdmi_display_size(), (1920, 1080));
+    }
+
+    #[test]
+    #[serial]
+    #[cfg(not(coverage))]
+    fn build_hdmi_sink_pins_kms_connector_and_modesetting_when_available() {
+        init_gst();
+        if gst::ElementFactory::find("kmssink").is_none() {
+            return;
+        }
+
+        with_var("LESAVKA_HDMI_SINK", None::<&str>, || {
+            with_var("LESAVKA_HDMI_DRIVER", Some("vc4"), || {
+                let sink = build_hdmi_sink(&hdmi_cfg_with_ugreen_like_modes(CameraCodec::H264))
+                    .expect("kmssink should build");
+
+                if sink.has_property("force-modesetting", None) {
+                    assert!(
+                        sink.property::<bool>("force-modesetting"),
+                        "kmssink must drive the HDMI mode instead of relying on desktop state"
+                    );
+                }
+                if sink.has_property("connector-id", None) {
+                    assert_eq!(sink.property::<i32>("connector-id"), 43);
+                }
+                if sink.has_property("driver-name", None) {
+                    assert_eq!(sink.property::<String>("driver-name"), "vc4");
+                }
+            });
         });
     }
 

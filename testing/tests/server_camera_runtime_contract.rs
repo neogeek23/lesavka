@@ -6,7 +6,7 @@
 //! Why: camera runtime generation and guardrails are core to safe stream
 //! transitions, so they need direct integration-level assertions.
 
-use lesavka_server::camera::{CameraCodec, CameraConfig, CameraOutput, HdmiConnector};
+use lesavka_server::camera::{CameraCodec, CameraConfig, CameraOutput, HdmiConnector, HdmiMode};
 use lesavka_server::camera_runtime::{CameraRuntime, camera_cfg_eq};
 use serial_test::serial;
 use temp_env::with_var;
@@ -79,6 +79,7 @@ fn activate_non_uvc_returns_noop_relay_in_coverage_harness() {
         hdmi: Some(HdmiConnector {
             name: String::from("HDMI-A-1"),
             id: Some(1),
+            modes: Vec::new(),
         }),
     };
 
@@ -119,6 +120,7 @@ fn camera_cfg_eq_handles_none_and_hdmi_connector_edges() {
         hdmi: Some(HdmiConnector {
             name: String::from("HDMI-A-1"),
             id: Some(7),
+            modes: Vec::new(),
         }),
     };
     let hdmi_b = hdmi_a.clone();
@@ -128,12 +130,43 @@ fn camera_cfg_eq_handles_none_and_hdmi_connector_edges() {
     different_id.hdmi = Some(HdmiConnector {
         name: String::from("HDMI-A-1"),
         id: Some(8),
+        modes: Vec::new(),
     });
     assert!(!camera_cfg_eq(&hdmi_a, &different_id));
 
     let mut missing_connector = hdmi_a;
     missing_connector.hdmi = None;
     assert!(!camera_cfg_eq(&missing_connector, &hdmi_b));
+}
+
+#[test]
+fn camera_cfg_eq_rejects_hdmi_display_mode_changes() {
+    let base = CameraConfig {
+        output: CameraOutput::Hdmi,
+        codec: CameraCodec::H264,
+        width: 1280,
+        height: 720,
+        fps: 30,
+        hdmi: Some(HdmiConnector {
+            name: String::from("HDMI-A-2"),
+            id: Some(43),
+            modes: vec![HdmiMode {
+                width: 1920,
+                height: 1080,
+            }],
+        }),
+    };
+    let mut changed = base.clone();
+    changed.hdmi = Some(HdmiConnector {
+        name: String::from("HDMI-A-2"),
+        id: Some(43),
+        modes: vec![HdmiMode {
+            width: 1024,
+            height: 768,
+        }],
+    });
+
+    assert!(!camera_cfg_eq(&base, &changed));
 }
 
 #[test]

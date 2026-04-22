@@ -249,8 +249,11 @@ impl HdmiSink {
         gst::init()?;
 
         let pipeline = gst::Pipeline::new();
-        let width = cfg.width as i32;
-        let height = cfg.height as i32;
+        let source_width = cfg.width as i32;
+        let source_height = cfg.height as i32;
+        let (display_width, display_height) = cfg.hdmi_display_size();
+        let width = display_width as i32;
+        let height = display_height as i32;
         let fps = cfg.fps.max(1) as i32;
 
         let src = gst::ElementFactory::make("appsrc")
@@ -277,6 +280,17 @@ impl HdmiSink {
         let rate = gst::ElementFactory::make("videorate").build()?;
         let scale = gst::ElementFactory::make("videoscale").build()?;
         let sink = build_hdmi_sink(cfg)?;
+
+        if (display_width, display_height) != (cfg.width, cfg.height) {
+            tracing::info!(
+                target: "lesavka_server::video",
+                source_width = cfg.width,
+                source_height = cfg.height,
+                display_width,
+                display_height,
+                "📺 HDMI sink scaling camera uplink to adapter mode"
+            );
+        }
 
         match cfg.codec {
             CameraCodec::H264 => {
@@ -317,8 +331,8 @@ impl HdmiSink {
             CameraCodec::Mjpeg => {
                 let caps_mjpeg = gst::Caps::builder("image/jpeg")
                     .field("parsed", true)
-                    .field("width", width)
-                    .field("height", height)
+                    .field("width", source_width)
+                    .field("height", source_height)
                     .field("framerate", gst::Fraction::new(fps, 1))
                     .build();
                 src.set_caps(Some(&caps_mjpeg));

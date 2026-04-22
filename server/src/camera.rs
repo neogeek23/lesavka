@@ -40,10 +40,17 @@ impl CameraCodec {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HdmiMode {
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct HdmiConnector {
     pub name: String,
     pub id: Option<u32>,
+    pub modes: Vec<HdmiMode>,
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +61,33 @@ pub struct CameraConfig {
     pub height: u32,
     pub fps: u32,
     pub hdmi: Option<HdmiConnector>,
+}
+
+impl CameraConfig {
+    /// Return the HDMI display mode that should be driven on the wire.
+    ///
+    /// Inputs: the selected camera config and optional HDMI mode overrides.
+    /// Outputs: a width/height pair for the physical display pipeline.
+    /// Why: the client webcam uplink can stay at a known-good capture profile
+    /// while HDMI output scales to a mode the capture adapter actually locks.
+    pub fn hdmi_display_size(&self) -> (u32, u32) {
+        if self.output != CameraOutput::Hdmi {
+            return (self.width, self.height);
+        }
+
+        if let (Some(width), Some(height)) = (
+            read_u32_from_env("LESAVKA_HDMI_WIDTH"),
+            read_u32_from_env("LESAVKA_HDMI_HEIGHT"),
+        ) {
+            return (width, height);
+        }
+
+        self.hdmi
+            .as_ref()
+            .and_then(|hdmi| preferred_hdmi_mode(&hdmi.modes))
+            .map(|mode| (mode.width, mode.height))
+            .unwrap_or((self.width, self.height))
+    }
 }
 
 static LAST_CONFIG: OnceLock<RwLock<CameraConfig>> = OnceLock::new();
@@ -132,12 +166,15 @@ fn select_camera_config() -> CameraConfig {
         CameraOutput::Uvc => select_uvc_config(),
     };
 
+    let (display_width, display_height) = cfg.hdmi_display_size();
     info!(
         output = cfg.output.as_str(),
         codec = cfg.codec.as_str(),
         width = cfg.width,
         height = cfg.height,
         fps = cfg.fps,
+        display_width,
+        display_height,
         hdmi = cfg.hdmi.as_ref().map(|h| h.name.as_str()).unwrap_or("none"),
         "📷 camera output selected"
     );
@@ -160,7 +197,9 @@ fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
     let fps = 30;
     #[cfg(not(coverage))]
     if !hw_decode {
-        warn!("📷 HDMI output: hardware H264 decoder not detected; using 720p30");
+        warn!(
+            "📷 HDMI output: hardware H264 decoder not detected; requesting 720p30 camera uplink"
+        );
     }
     CameraConfig {
         output: CameraOutput::Hdmi,
@@ -259,7 +298,14 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
     let _ = require_connected;
     std::env::var("LESAVKA_HDMI_CONNECTOR")
         .ok()
-        .map(|name| HdmiConnector { name, id: None })
+        .map(|name| HdmiConnector {
+            name,
+            id: None,
+            modes: std::env::var("LESAVKA_HDMI_MODES")
+                .ok()
+                .map(|raw| parse_hdmi_modes(&raw))
+                .unwrap_or_default(),
+        })
 }
 
 #[cfg(not(coverage))]
@@ -281,7 +327,11 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
         let id = fs::read_to_string(entry.path().join("connector_id"))
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok());
-        connectors.push((name, status, id));
+        let modes = fs::read_to_string(entry.path().join("modes"))
+            .ok()
+            .map(|raw| parse_hdmi_modes(&raw))
+            .unwrap_or_default();
+        connectors.push((name, status, id, modes));
     }
     connectors.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -289,11 +339,12 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
         |name: &str, preferred: &str| name == preferred || name.ends_with(preferred);
 
     if let Some(pref) = preferred.as_deref() {
-        for (name, status, id) in &connectors {
+        for (name, status, id, modes) in &connectors {
             if matches_preferred(name, pref) && (!require_connected || status == "connected") {
                 return Some(HdmiConnector {
                     name: name.clone(),
                     id: *id,
+                    modes: modes.clone(),
                 });
             }
         }
@@ -307,24 +358,70 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
             .and_then(|lock| lock.read().ok())
             .and_then(|cfg| cfg.hdmi.as_ref().map(|h| h.name.clone()));
         if let Some(prev) = previous {
-            for (name, status, id) in &connectors {
+            for (name, status, id, modes) in &connectors {
                 if *name == prev && (!require_connected || status == "connected") {
                     return Some(HdmiConnector {
                         name: name.clone(),
                         id: *id,
+                        modes: modes.clone(),
                     });
                 }
             }
         }
     }
 
-    for (name, status, id) in connectors {
+    for (name, status, id, modes) in connectors {
         if !require_connected || status == "connected" {
-            return Some(HdmiConnector { name, id });
+            return Some(HdmiConnector { name, id, modes });
         }
     }
 
     None
+}
+
+fn parse_hdmi_modes(raw: &str) -> Vec<HdmiMode> {
+    raw.lines()
+        .flat_map(|line| line.split(','))
+        .filter_map(parse_hdmi_mode)
+        .collect()
+}
+
+fn parse_hdmi_mode(raw: &str) -> Option<HdmiMode> {
+    let raw = raw.trim();
+    let (width, rest) = raw.split_once('x')?;
+    let width = width.trim().parse::<u32>().ok()?;
+    let height_digits: String = rest
+        .trim()
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
+    let height = height_digits.parse::<u32>().ok()?;
+    (width > 0 && height > 0).then_some(HdmiMode { width, height })
+}
+
+fn preferred_hdmi_mode(modes: &[HdmiMode]) -> Option<HdmiMode> {
+    for preferred in [
+        HdmiMode {
+            width: 1920,
+            height: 1080,
+        },
+        HdmiMode {
+            width: 1280,
+            height: 720,
+        },
+    ] {
+        if modes.contains(&preferred) {
+            return Some(preferred);
+        }
+    }
+
+    modes
+        .iter()
+        .copied()
+        .filter(|mode| mode.width.saturating_mul(9) == mode.height.saturating_mul(16))
+        .filter(|mode| mode.width.saturating_mul(mode.height) <= 1920 * 1080)
+        .max_by_key(|mode| mode.width.saturating_mul(mode.height))
+        .or_else(|| modes.first().copied())
 }
 
 #[cfg(not(coverage))]
@@ -360,7 +457,10 @@ fn read_u32_from_map(map: &HashMap<String, String>, key: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraCodec, CameraOutput, current_camera_config, update_camera_config};
+    use super::{
+        CameraCodec, CameraConfig, CameraOutput, HdmiConnector, HdmiMode, current_camera_config,
+        parse_hdmi_mode, parse_hdmi_modes, preferred_hdmi_mode, update_camera_config,
+    };
     use serial_test::serial;
     use temp_env::with_var;
 
@@ -386,6 +486,107 @@ mod tests {
                         assert_eq!(cached.fps, 24);
                     });
                 });
+            });
+        });
+    }
+
+    #[test]
+    fn hdmi_mode_parsing_accepts_sysfs_and_override_shapes() {
+        assert_eq!(
+            parse_hdmi_mode("1920x1080"),
+            Some(HdmiMode {
+                width: 1920,
+                height: 1080,
+            })
+        );
+        assert_eq!(
+            parse_hdmi_mode("1280x720p60"),
+            Some(HdmiMode {
+                width: 1280,
+                height: 720,
+            })
+        );
+        assert_eq!(parse_hdmi_mode("not-a-mode"), None);
+
+        let modes = parse_hdmi_modes("1920x1080\n1024x768,800x600\n");
+        assert_eq!(modes.len(), 3);
+        assert_eq!(modes[0].width, 1920);
+        assert_eq!(modes[2].height, 600);
+    }
+
+    #[test]
+    fn preferred_hdmi_mode_chooses_standard_capture_adapter_mode() {
+        let modes = parse_hdmi_modes("1024x768\n1920x1080\n800x600\n");
+        assert_eq!(
+            preferred_hdmi_mode(&modes),
+            Some(HdmiMode {
+                width: 1920,
+                height: 1080,
+            })
+        );
+
+        let modes = parse_hdmi_modes("1600x900\n1024x768\n");
+        assert_eq!(
+            preferred_hdmi_mode(&modes),
+            Some(HdmiMode {
+                width: 1600,
+                height: 900,
+            })
+        );
+
+        let modes = parse_hdmi_modes("1024x768\n800x600\n");
+        assert_eq!(
+            preferred_hdmi_mode(&modes),
+            Some(HdmiMode {
+                width: 1024,
+                height: 768,
+            })
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn hdmi_display_size_uses_adapter_mode_without_changing_uplink_profile() {
+        let cfg = CameraConfig {
+            output: CameraOutput::Hdmi,
+            codec: CameraCodec::H264,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            hdmi: Some(HdmiConnector {
+                name: String::from("card1-HDMI-A-2"),
+                id: Some(43),
+                modes: parse_hdmi_modes("1920x1080\n1024x768\n800x600\n"),
+            }),
+        };
+
+        with_var("LESAVKA_HDMI_WIDTH", None::<&str>, || {
+            with_var("LESAVKA_HDMI_HEIGHT", None::<&str>, || {
+                assert_eq!((cfg.width, cfg.height), (1280, 720));
+                assert_eq!(cfg.hdmi_display_size(), (1920, 1080));
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn hdmi_display_size_honors_explicit_local_override() {
+        let cfg = CameraConfig {
+            output: CameraOutput::Hdmi,
+            codec: CameraCodec::H264,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            hdmi: Some(HdmiConnector {
+                name: String::from("card1-HDMI-A-2"),
+                id: Some(43),
+                modes: parse_hdmi_modes("1920x1080\n"),
+            }),
+        };
+
+        with_var("LESAVKA_HDMI_WIDTH", Some("1024"), || {
+            with_var("LESAVKA_HDMI_HEIGHT", Some("768"), || {
+                assert_eq!(cfg.hdmi_display_size(), (1024, 768));
             });
         });
     }

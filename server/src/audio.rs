@@ -465,6 +465,15 @@ pub struct Voice {
     tap: ClipTap,
 }
 
+fn voice_input_caps() -> gst::Caps {
+    gst::Caps::builder("audio/mpeg")
+        .field("mpegversion", 4i32)
+        .field("stream-format", "adts")
+        .field("rate", 48_000i32)
+        .field("channels", 2i32)
+        .build()
+}
+
 impl Voice {
     #[cfg(coverage)]
     pub async fn new(_alsa_dev: &str) -> anyhow::Result<Self> {
@@ -478,6 +487,7 @@ impl Voice {
             .expect("appsrc");
         appsrc.set_format(gst::Format::Time);
         appsrc.set_is_live(true);
+        appsrc.set_caps(Some(&voice_input_caps()));
 
         let sink = gst::ElementFactory::make("fakesink")
             .build()
@@ -510,14 +520,7 @@ impl Voice {
             .unwrap();
 
         // dedicated AppSrc helpers exist and avoid the needless `?`
-        appsrc.set_caps(Some(
-            &gst::Caps::builder("audio/mpeg")
-                .field("mpegversion", 4i32)
-                .field("stream-format", "adts")
-                .field("rate", 48_000i32)
-                .field("channels", 2i32)
-                .build(),
-        ));
+        appsrc.set_caps(Some(&voice_input_caps()));
         appsrc.set_format(gst::Format::Time);
         appsrc.set_is_live(true);
 
@@ -633,6 +636,22 @@ impl Voice {
     pub fn finish(&mut self) {
         self.tap.flush();
         let _ = self.appsrc.end_of_stream();
+    }
+}
+
+#[cfg(test)]
+mod voice_caps_tests {
+    use super::voice_input_caps;
+
+    #[test]
+    fn voice_input_caps_describe_aac_adts_stereo_48k() {
+        let _ = super::gst::init();
+        let caps = voice_input_caps().to_string();
+        assert!(caps.contains("audio/mpeg"));
+        assert!(caps.contains("mpegversion=(int)4"));
+        assert!(caps.contains("stream-format=(string)adts"));
+        assert!(caps.contains("rate=(int)48000"));
+        assert!(caps.contains("channels=(int)2"));
     }
 }
 

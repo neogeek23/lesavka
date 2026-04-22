@@ -155,6 +155,10 @@ pub fn camera_cfg_eq(a: &camera::CameraConfig, b: &camera::CameraConfig) -> bool
         return false;
     }
 
+    if a.output == camera::CameraOutput::Hdmi && a.hdmi_display_size() != b.hdmi_display_size() {
+        return false;
+    }
+
     match (&a.hdmi, &b.hdmi) {
         (Some(left), Some(right)) => left.name == right.name && left.id == right.id,
         (None, None) => true,
@@ -178,6 +182,7 @@ mod tests {
             hdmi: Some(HdmiConnector {
                 name: String::from("HDMI-A-1"),
                 id: Some(42),
+                modes: Vec::new(),
             }),
         };
 
@@ -192,6 +197,7 @@ mod tests {
         changed.hdmi = Some(HdmiConnector {
             name: String::from("HDMI-A-2"),
             id: Some(42),
+            modes: Vec::new(),
         });
         assert!(!camera_cfg_eq(&base, &changed));
     }
