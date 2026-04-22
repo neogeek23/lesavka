@@ -510,6 +510,14 @@ impl Voice {
             .unwrap();
 
         // dedicated AppSrc helpers exist and avoid the needless `?`
+        appsrc.set_caps(Some(
+            &gst::Caps::builder("audio/mpeg")
+                .field("mpegversion", 4i32)
+                .field("stream-format", "adts")
+                .field("rate", 48_000i32)
+                .field("channels", 2i32)
+                .build(),
+        ));
         appsrc.set_format(gst::Format::Time);
         appsrc.set_is_live(true);
 
@@ -568,6 +576,33 @@ impl Voice {
                 return;
             }
             let _ = pad.link(&convert_sink);
+        });
+
+        let bus = pipeline.bus().context("voice pipeline bus")?;
+        std::thread::spawn(move || {
+            for msg in bus.iter_timed(gst::ClockTime::NONE) {
+                match msg.view() {
+                    Error(e) => error!(
+                        "🎤💥 voice pipeline from {:?}: {} ({})",
+                        msg.src().map(gst::prelude::GstObjectExt::path_string),
+                        e.error(),
+                        e.debug().unwrap_or_default()
+                    ),
+                    Warning(w) => warn!(
+                        "🎤⚠️ voice pipeline from {:?}: {} ({})",
+                        msg.src().map(gst::prelude::GstObjectExt::path_string),
+                        w.error(),
+                        w.debug().unwrap_or_default()
+                    ),
+                    StateChanged(s)
+                        if s.current() == gst::State::Playing
+                            && msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) =>
+                    {
+                        debug!("🎤 voice pipeline ▶️")
+                    }
+                    _ => {}
+                }
+            }
         });
 
         // underrun ≠ error – just show a warning
