@@ -119,7 +119,7 @@ const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 158;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 280;
 const EYE_PREVIEW_MIN_HEIGHT: i32 = 258;
 const EYE_PREVIEW_MIN_WIDTH: i32 = 460;
-const SIDE_LOG_HEIGHT: i32 = 124;
+const SIDE_LOG_MIN_HEIGHT: i32 = 124;
 
 pub fn build_launcher_view(
     app: &gtk::Application,
@@ -427,7 +427,8 @@ pub fn build_launcher_view(
     relay_row.append(&server_entry);
     let start_button = gtk::Button::with_label("Connect");
     start_button.add_css_class("suggested-action");
-    stabilize_button(&start_button, 92);
+    start_button.set_hexpand(false);
+    stabilize_button(&start_button, 108);
     relay_row.append(&start_button);
     connection_body.append(&relay_row);
 
@@ -457,7 +458,7 @@ pub fn build_launcher_view(
     connection_body.append(&live_actions_row);
 
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let power_heading = gtk::Label::new(Some("Power"));
+    let power_heading = gtk::Label::new(Some("GPIO Power"));
     power_heading.add_css_class("subgroup-title");
     power_heading.set_halign(gtk::Align::Start);
 
@@ -465,31 +466,38 @@ pub fn build_launcher_view(
     power_shell.set_halign(gtk::Align::Fill);
     let power_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     power_row.set_hexpand(true);
-    power_heading.set_width_chars(5);
+    power_heading.set_width_chars(10);
     power_row.append(&power_heading);
+    let power_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    power_buttons.set_hexpand(true);
+    power_buttons.set_homogeneous(true);
     let power_on_button = gtk::Button::with_label("On");
+    power_on_button.set_hexpand(true);
     stabilize_button(&power_on_button, 52);
     power_on_button.add_css_class("pill-toggle");
     let power_auto_button = gtk::Button::with_label("Auto");
+    power_auto_button.set_hexpand(true);
     stabilize_button(&power_auto_button, 52);
     power_auto_button.add_css_class("pill-toggle");
     let power_off_button = gtk::Button::with_label("Off");
+    power_off_button.set_hexpand(true);
     stabilize_button(&power_off_button, 52);
     power_off_button.add_css_class("pill-toggle");
     let power_detail = gtk::Label::new(Some("Capture power status is loading..."));
     power_detail.add_css_class("dim-label");
     power_detail.set_wrap(true);
     power_detail.set_xalign(0.0);
-    power_row.append(&power_on_button);
-    power_row.append(&power_auto_button);
-    power_row.append(&power_off_button);
+    power_buttons.append(&power_on_button);
+    power_buttons.append(&power_auto_button);
+    power_buttons.append(&power_off_button);
+    power_row.append(&power_buttons);
     let audio_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     audio_gain_row.set_size_request(220, -1);
     audio_gain_row.set_hexpand(true);
     let audio_gain_label = gtk::Label::new(Some("Audio"));
     audio_gain_label.add_css_class("dim-label");
     audio_gain_label.set_halign(gtk::Align::Start);
-    audio_gain_label.set_width_chars(5);
+    audio_gain_label.set_width_chars(10);
     let audio_gain_adjustment = gtk::Adjustment::new(
         state.audio_gain_percent as f64,
         0.0,
@@ -515,15 +523,18 @@ pub fn build_launcher_view(
     power_shell.append(&power_row);
     power_shell.append(&audio_gain_row);
     connection_body.append(&power_shell);
-    let routing_heading = gtk::Label::new(Some("Input"));
+    let routing_heading = gtk::Label::new(Some("Inputs"));
     routing_heading.add_css_class("subgroup-title");
     routing_heading.set_halign(gtk::Align::Start);
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     let routing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     routing_row.set_hexpand(true);
-    routing_heading.set_width_chars(5);
+    routing_heading.set_width_chars(10);
     routing_row.append(&routing_heading);
+    let routing_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    routing_buttons.set_hexpand(true);
+    routing_buttons.set_homogeneous(true);
     let input_toggle_button = gtk::Button::with_label("Route");
     input_toggle_button.set_hexpand(true);
     stabilize_button(&input_toggle_button, 106);
@@ -531,13 +542,18 @@ pub fn build_launcher_view(
         "Change live keyboard and mouse ownership between this machine and the remote target.",
     ));
     let swap_key_button = gtk::Button::with_label("Set Swap Key");
+    swap_key_button.set_hexpand(true);
     stabilize_button(&swap_key_button, 106);
-    routing_row.append(&input_toggle_button);
-    routing_row.append(&swap_key_button);
+    routing_buttons.append(&input_toggle_button);
+    routing_buttons.append(&swap_key_button);
+    routing_row.append(&routing_buttons);
     connection_body.append(&routing_row);
     operations.append(&connection_panel);
 
     let (diagnostics_panel, diagnostics_body) = build_panel("Diagnostics");
+    diagnostics_panel.set_vexpand(true);
+    diagnostics_panel.set_valign(gtk::Align::Fill);
+    diagnostics_body.set_vexpand(true);
     let diagnostics_toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     diagnostics_toolbar.set_homogeneous(true);
     let diagnostics_copy_button = gtk::Button::with_label("Copy Report");
@@ -562,9 +578,8 @@ pub fn build_launcher_view(
     diagnostics_shell.append(&diagnostics_label);
     let diagnostics_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
-        .vexpand(false)
-        .min_content_height(SIDE_LOG_HEIGHT)
-        .max_content_height(SIDE_LOG_HEIGHT)
+        .vexpand(true)
+        .min_content_height(SIDE_LOG_MIN_HEIGHT)
         .child(&diagnostics_shell)
         .build();
     diagnostics_body.append(&diagnostics_toolbar);
@@ -572,7 +587,9 @@ pub fn build_launcher_view(
     operations.append(&diagnostics_panel);
 
     let (console_panel, console_body) = build_panel("Session Console");
-    console_panel.set_vexpand(false);
+    console_panel.set_vexpand(true);
+    console_panel.set_valign(gtk::Align::Fill);
+    console_body.set_vexpand(true);
     let console_toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     console_toolbar.set_homogeneous(true);
     let console_copy_button = gtk::Button::with_label("Copy Log");
@@ -602,9 +619,8 @@ pub fn build_launcher_view(
     session_log_view.set_wrap_mode(gtk::WrapMode::WordChar);
     let log_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
-        .vexpand(false)
-        .min_content_height(SIDE_LOG_HEIGHT)
-        .max_content_height(SIDE_LOG_HEIGHT)
+        .vexpand(true)
+        .min_content_height(SIDE_LOG_MIN_HEIGHT)
         .child(&session_log_view)
         .build();
     console_body.append(&console_toolbar);
@@ -883,6 +899,10 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         }
         label.status-line {
             opacity: 0.9;
+        }
+        label.eye-inline-status {
+            font-size: 0.86rem;
+            opacity: 0.82;
         }
         textview.status-log,
         label.status-log {
@@ -1280,15 +1300,6 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stack.set_visible_child_name("preview");
     root.append(&stack);
 
-    let stream_status = gtk::Label::new(Some("Connect relay to preview."));
-    stream_status.add_css_class("status-line");
-    stream_status.set_halign(gtk::Align::Start);
-    stream_status.set_hexpand(true);
-    stream_status.set_ellipsize(pango::EllipsizeMode::End);
-    stream_status.set_single_line_mode(true);
-    stream_status.set_max_width_chars(24);
-    stream_status.set_tooltip_text(Some("Connect relay to preview."));
-    root.append(&stream_status);
     let feed_source_combo = gtk::ComboBoxText::new();
     feed_source_combo.set_tooltip_text(Some(
         "Choose which physical eye feed appears in this pane. Off disables the pane; the opposite-eye option mirrors the other physical feed while preserving a separate stream load for realistic validation.",
@@ -1310,6 +1321,17 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     let action_button = gtk::Button::with_label("Break Out");
     stabilize_button(&action_button, 104);
     action_button.set_halign(gtk::Align::End);
+    let stream_status = gtk::Label::new(Some("Connect relay to preview."));
+    stream_status.add_css_class("status-line");
+    stream_status.add_css_class("eye-inline-status");
+    stream_status.set_halign(gtk::Align::Fill);
+    stream_status.set_valign(gtk::Align::Center);
+    stream_status.set_hexpand(true);
+    stream_status.set_ellipsize(pango::EllipsizeMode::End);
+    stream_status.set_single_line_mode(true);
+    stream_status.set_width_chars(12);
+    stream_status.set_max_width_chars(18);
+    stream_status.set_tooltip_text(Some("Connect relay to preview."));
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let controls_grid = gtk::Grid::new();
     controls_grid.set_column_spacing(8);
@@ -1322,9 +1344,10 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     capture_row.set_hexpand(true);
     breakout_row.set_hexpand(true);
     controls_grid.attach(&feed_row, 0, 0, 1, 1);
-    controls_grid.attach(&capture_row, 1, 0, 1, 1);
+    controls_grid.attach(&capture_row, 1, 0, 2, 1);
     controls_grid.attach(&breakout_row, 0, 1, 1, 1);
-    controls_grid.attach(&action_button, 1, 1, 1, 1);
+    controls_grid.attach(&stream_status, 1, 1, 1, 1);
+    controls_grid.attach(&action_button, 2, 1, 1, 1);
     footer_shell.append(&controls_grid);
     root.append(&footer_shell);
 

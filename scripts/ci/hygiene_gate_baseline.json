@@ -98,12 +98,12 @@
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 62,
       "doc_debt": 23,
-      "loc": 2341
+      "loc": 2367
     },
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 16,
       "doc_debt": 15,
-      "loc": 1349
+      "loc": 1372
     },
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 62,

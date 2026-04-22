@@ -44,6 +44,16 @@ fn eye_panes_keep_the_locked_larger_preview_footprint() {
             || UI_SRC.contains("capture_label.set_halign(gtk::Align::End)")
     );
     assert!(UI_SRC.contains("capture_label.set_ellipsize(pango::EllipsizeMode::Start);"));
+    assert!(!UI_SRC.contains("root.append(&stream_status);"));
+    assert!(UI_SRC.contains("stream_status.add_css_class(\"eye-inline-status\");"));
+    assert!(
+        source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
+            < source_index("controls_grid.attach(&stream_status, 1, 1, 1, 1);")
+    );
+    assert!(
+        source_index("controls_grid.attach(&stream_status, 1, 1, 1, 1);")
+            < source_index("controls_grid.attach(&action_button, 2, 1, 1, 1);")
+    );
 }
 
 #[test]
@@ -74,20 +84,21 @@ fn device_testing_keeps_webcam_and_mic_playback_as_equal_bottom_columns() {
 
 #[test]
 fn operations_column_fills_height_and_splits_extra_space_between_logs() {
-    assert_eq!(const_i32("SIDE_LOG_HEIGHT"), 124);
+    assert_eq!(const_i32("SIDE_LOG_MIN_HEIGHT"), 124);
     assert!(UI_SRC.contains("operations.set_vexpand(true);"));
     assert!(UI_SRC.contains("operations.set_valign(gtk::Align::Fill);"));
+    assert!(UI_SRC.contains("diagnostics_panel.set_vexpand(true);"));
+    assert!(UI_SRC.contains("console_panel.set_vexpand(true);"));
     assert_eq!(
         UI_SRC
-            .matches(".min_content_height(SIDE_LOG_HEIGHT)")
+            .matches(".min_content_height(SIDE_LOG_MIN_HEIGHT)")
             .count(),
         2
     );
     assert_eq!(
-        UI_SRC
-            .matches(".max_content_height(SIDE_LOG_HEIGHT)")
-            .count(),
-        2
+        UI_SRC.matches(".max_content_height(SIDE_LOG").count(),
+        0,
+        "the docked logs must be allowed to split extra right-rail height"
     );
 }
 
@@ -97,6 +108,7 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_SRC.contains("let relay_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
     assert!(UI_SRC.contains("relay_row.append(&server_entry);"));
     assert!(UI_SRC.contains("let start_button = gtk::Button::with_label(\"Connect\");"));
+    assert!(UI_SRC.contains("stabilize_button(&start_button, 108);"));
     assert!(UI_SRC.contains("relay_row.append(&start_button);"));
     assert!(
         source_index("relay_row.append(&server_entry);")
@@ -108,8 +120,9 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
 fn remote_audio_gain_control_stays_in_the_operations_rail() {
     assert!(!UI_SRC.contains("Remote Audio"));
     assert!(UI_SRC.contains("let power_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);"));
-    assert!(UI_SRC.contains("let power_heading = gtk::Label::new(Some(\"Power\"));"));
+    assert!(UI_SRC.contains("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));"));
     assert!(UI_SRC.contains("power_row.append(&power_heading);"));
+    assert!(UI_SRC.contains("power_buttons.set_homogeneous(true);"));
     assert!(UI_SRC.contains("let audio_gain_scale ="));
     assert!(UI_SRC.contains("audio_gain_scale.set_draw_value(false);"));
     assert!(UI_SRC.contains("audio_gain_value.set_width_chars(5);"));
@@ -123,11 +136,12 @@ fn remote_audio_gain_control_stays_in_the_operations_rail() {
         "the operations rail should not gain extra vertical sections that stretch the lower layout"
     );
     assert!(
-        source_index("let power_heading = gtk::Label::new(Some(\"Power\"));")
+        source_index("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));")
             < source_index("let audio_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
     );
     assert!(
         source_index("power_shell.append(&audio_gain_row);")
-            < source_index("let routing_heading = gtk::Label::new(Some(\"Input\"));")
+            < source_index("let routing_heading = gtk::Label::new(Some(\"Inputs\"));")
     );
+    assert!(UI_SRC.contains("routing_buttons.set_homogeneous(true);"));
 }

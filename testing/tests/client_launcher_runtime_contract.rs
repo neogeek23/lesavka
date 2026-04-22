@@ -6,6 +6,7 @@
 //! video, and input streams must not keep running as leaked child processes.
 
 const UI_RUNTIME_SRC: &str = include_str!("../../client/src/launcher/ui_runtime.rs");
+const UI_SRC: &str = include_str!("../../client/src/launcher/ui.rs");
 const LAUNCHER_MOD_SRC: &str = include_str!("../../client/src/launcher/mod.rs");
 const MAIN_SRC: &str = include_str!("../../client/src/main.rs");
 
@@ -31,4 +32,13 @@ fn relay_address_entry_is_locked_while_relay_is_live() {
     assert!(UI_RUNTIME_SRC.contains("widgets.server_entry.set_sensitive(!relay_live);"));
     assert!(UI_RUNTIME_SRC.contains("\"Connect\""));
     assert!(UI_RUNTIME_SRC.contains("\"Disconnect\""));
+}
+
+#[test]
+fn audio_gain_slider_callback_never_panics_on_refresh_reentry() {
+    assert!(UI_SRC.contains("fn apply_audio_gain_change("));
+    assert!(UI_SRC.contains("state.try_borrow_mut()"));
+    assert!(UI_SRC.contains("return false;"));
+    assert!(UI_SRC.contains("glib::idle_add_local_once"));
+    assert!(!UI_SRC.contains("let mut state = state.borrow_mut();\n                        if state.audio_gain_percent == percent"));
 }

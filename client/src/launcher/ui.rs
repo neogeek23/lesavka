@@ -167,6 +167,52 @@ fn network_spread_ms(samples: &VecDeque<(Instant, f32)>) -> f32 {
 }
 
 #[cfg(not(coverage))]
+/// Apply a remote-audio gain slider update without unwinding through GTK callbacks.
+fn apply_audio_gain_change(
+    scale: &gtk::Scale,
+    state: &Rc<RefCell<LauncherState>>,
+    widgets: &super::ui_components::LauncherWidgets,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
+) -> bool {
+    let percent = scale
+        .value()
+        .round()
+        .clamp(0.0, MAX_AUDIO_GAIN_PERCENT as f64) as u32;
+    let label = {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return false;
+        };
+        if state.audio_gain_percent == percent {
+            widgets.audio_gain_value.set_text(&state.audio_gain_label());
+            return true;
+        }
+        state.set_audio_gain_percent(percent);
+        state.audio_gain_label()
+    };
+    widgets.audio_gain_value.set_text(&label);
+    let relay_live = child_proc
+        .try_borrow()
+        .map(|child| child.is_some())
+        .unwrap_or(false);
+    if relay_live {
+        let path = audio_gain_control_path();
+        match write_audio_gain_request(&path, percent) {
+            Ok(()) => widgets
+                .status_label
+                .set_text(&format!("Remote audio gain set to {label}.")),
+            Err(err) => widgets.status_label.set_text(&format!(
+                "Remote audio gain set to {label} for the next relay launch, but live gain control could not be written: {err}"
+            )),
+        }
+    } else {
+        widgets.status_label.set_text(&format!(
+            "Remote audio gain set to {label} for the next relay launch."
+        ));
+    }
+    true
+}
+
+#[cfg(not(coverage))]
 fn request_capture_power_refresh(
     power_tx: std::sync::mpsc::Sender<PowerMessage>,
     server_addr: String,
@@ -1077,34 +1123,14 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let child_proc = Rc::clone(&child_proc);
                 let audio_gain_scale = widgets.audio_gain_scale.clone();
                 audio_gain_scale.connect_value_changed(move |scale| {
-                    let percent = scale
-                        .value()
-                        .round()
-                        .clamp(0.0, MAX_AUDIO_GAIN_PERCENT as f64)
-                        as u32;
-                    let label = {
-                        let mut state = state.borrow_mut();
-                        if state.audio_gain_percent == percent {
-                            return;
-                        }
-                        state.set_audio_gain_percent(percent);
-                        state.audio_gain_label()
-                    };
-                    widgets.audio_gain_value.set_text(&label);
-                    if child_proc.borrow().is_some() {
-                        let path = audio_gain_control_path();
-                        match write_audio_gain_request(&path, percent) {
-                            Ok(()) => widgets
-                                .status_label
-                                .set_text(&format!("Remote audio gain set to {label}.")),
-                            Err(err) => widgets.status_label.set_text(&format!(
-                                "Remote audio gain set to {label} for the next relay launch, but live gain control could not be written: {err}"
-                            )),
-                        }
-                    } else {
-                        widgets.status_label.set_text(&format!(
-                            "Remote audio gain set to {label} for the next relay launch."
-                        ));
+                    if !apply_audio_gain_change(scale, &state, &widgets, &child_proc) {
+                        let scale = scale.clone();
+                        let state = Rc::clone(&state);
+                        let widgets = widgets.clone();
+                        let child_proc = Rc::clone(&child_proc);
+                        glib::idle_add_local_once(move || {
+                            let _ = apply_audio_gain_change(&scale, &state, &widgets, &child_proc);
+                        });
                     }
                 });
             }
