@@ -93,9 +93,10 @@ impl MicrophoneCapture {
             });
         }
 
-        pipeline
-            .set_state(gst::State::Playing)
-            .context("start mic pipeline")?;
+        if let Err(err) = pipeline.set_state(gst::State::Playing) {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(err).context("start mic pipeline");
+        }
         maybe_spawn_mic_gain_control(volume);
         let level_tap_running = if let Some(path) = level_tap_path {
             let level_sink = pipeline
@@ -140,7 +141,13 @@ impl MicrophoneCapture {
         }
     }
 
+    /// Resolve launcher-selected mic names while preserving Pulse catalog routing.
     fn resolve_source_desc(fragment: &str) -> Option<String> {
+        if looks_like_pulse_source_name(fragment)
+            && let Some(full) = Self::pulse_source_by_substr(fragment)
+        {
+            return Some(Self::pulse_source_desc(Some(&full)));
+        }
         if Self::pipewire_source_available()
             && let Some(full) = Self::pipewire_source_by_substr(fragment)
         {
@@ -150,6 +157,10 @@ impl MicrophoneCapture {
     }
 
     fn pipewire_source_available() -> bool {
+        #[cfg(coverage)]
+        if std::env::var("LESAVKA_MIC_DISABLE_PIPEWIRE").is_ok() {
+            return false;
+        }
         gst::ElementFactory::find("pipewiresrc").is_some()
     }
 
@@ -258,11 +269,13 @@ fn microphone_pipeline_desc(
     if level_tap_enabled {
         format!(
             "{source_desc} ! \
-             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
              audioconvert ! audioresample ! \
+             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
              volume name=mic_input_gain volume={gain} ! \
              tee name=t \
              t. ! queue max-size-buffers=100 leaky=downstream ! \
+                  audioconvert ! audioresample ! \
+                  audio/x-raw,channels=2,rate=48000 ! \
                   {encoder} bitrate=128000 ! \
                   {parser} ! \
                   appsink name=asink emit-signals=true max-buffers=50 drop=true \
@@ -273,15 +286,25 @@ fn microphone_pipeline_desc(
     } else {
         format!(
             "{source_desc} ! \
-             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
              audioconvert ! audioresample ! \
+             audio/x-raw,channels=2,rate=48000 ! \
              volume name=mic_input_gain volume={gain} ! \
+             audioconvert ! audioresample ! \
+             audio/x-raw,channels=2,rate=48000 ! \
              {encoder} bitrate=128000 ! \
              {parser} ! \
              queue max-size-buffers=100 leaky=downstream ! \
              appsink name=asink emit-signals=true max-buffers=50 drop=true"
         )
     }
+}
+
+/// Detect launcher catalog names that should be opened through Pulse directly.
+fn looks_like_pulse_source_name(source: &str) -> bool {
+    let source = source.trim();
+    source.starts_with("alsa_input.")
+        || source.starts_with("bluez_input.")
+        || source.starts_with("input.")
 }
 
 fn mic_gain_from_env() -> f64 {

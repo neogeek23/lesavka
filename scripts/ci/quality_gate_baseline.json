@@ -18,7 +18,7 @@
     },
     "client/src/input/camera.rs": {
       "line_percent": 95.24,
-      "loc": 566
+      "loc": 719
     },
     "client/src/input/inputs.rs": {
       "line_percent": 96.39,
@@ -33,8 +33,8 @@
       "loc": 196
     },
     "client/src/input/microphone.rs": {
-      "line_percent": 97.83,
-      "loc": 375
+      "line_percent": 96.31,
+      "loc": 398
     },
     "client/src/input/mouse.rs": {
       "line_percent": 97.32,

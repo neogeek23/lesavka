@@ -19,6 +19,13 @@ const CAMERA_PREVIEW_TAP_ENV: &str = "LESAVKA_UPLINK_CAMERA_PREVIEW";
 const CAMERA_PREVIEW_WIDTH: i32 = 128;
 const CAMERA_PREVIEW_HEIGHT: i32 = 72;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CameraSourceProfile {
+    Raw,
+    Mjpeg,
+    AutoDecode,
+}
+
 fn env_u32(name: &str, default: u32) -> u32 {
     std::env::var(name)
         .ok()
@@ -80,41 +87,38 @@ impl CameraCapture {
             }
         };
 
-        let use_mjpg_source = allow_mjpg_source
-            && (std::env::var("LESAVKA_CAM_MJPG").is_ok()
-                || std::env::var("LESAVKA_CAM_FORMAT")
-                    .ok()
-                    .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpg" | "mjpeg" | "jpeg"))
-                    .unwrap_or(false));
-        let output_mjpeg = cfg
-            .map(|cfg| matches!(cfg.codec, CameraCodec::Mjpeg))
-            .unwrap_or_else(|| {
-                std::env::var("LESAVKA_CAM_CODEC")
-                    .ok()
-                    .map(|v| matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg"))
-                    .unwrap_or(false)
-            });
+        let output_mjpeg = cfg.map_or_else(
+            || {
+                std::env::var("LESAVKA_CAM_CODEC").ok().is_some_and(|v| {
+                    matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg")
+                })
+            },
+            |cfg| matches!(cfg.codec, CameraCodec::Mjpeg),
+        );
         let jpeg_quality = env_u32("LESAVKA_CAM_JPEG_QUALITY", 85).clamp(1, 100);
-        let width = cfg
-            .map(|cfg| cfg.width)
-            .unwrap_or_else(|| env_u32("LESAVKA_CAM_WIDTH", 1280));
-        let height = cfg
-            .map(|cfg| cfg.height)
-            .unwrap_or_else(|| env_u32("LESAVKA_CAM_HEIGHT", 720));
+        let width = cfg.map_or_else(|| env_u32("LESAVKA_CAM_WIDTH", 1280), |cfg| cfg.width);
+        let height = cfg.map_or_else(|| env_u32("LESAVKA_CAM_HEIGHT", 720), |cfg| cfg.height);
         let fps = cfg
-            .map(|cfg| cfg.fps)
-            .unwrap_or_else(|| env_u32("LESAVKA_CAM_FPS", 25))
+            .map_or_else(|| env_u32("LESAVKA_CAM_FPS", 25), |cfg| cfg.fps)
             .max(1);
         let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps);
+        let source_profile = camera_source_profile(allow_mjpg_source);
+        let use_mjpg_source = source_profile == CameraSourceProfile::Mjpeg;
         let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
             ("x264enc", Some("key-int-max"))
         } else {
             Self::choose_encoder()
         };
-        if use_mjpg_source && !output_mjpeg {
-            tracing::info!("📸 using MJPG source with software encode");
+        match source_profile {
+            CameraSourceProfile::Mjpeg if !output_mjpeg => {
+                tracing::info!("📸 using MJPG source with software encode");
+            }
+            CameraSourceProfile::AutoDecode => {
+                tracing::info!("📸 using auto-decoded webcam source (raw/MJPEG accepted)");
+            }
+            _ => {}
         }
-        let _enc_opts = Self::encoder_options(enc, kf_prop, keyframe_interval);
+        let enc_opts = Self::encoder_options(enc, kf_prop, keyframe_interval);
         if output_mjpeg {
             tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
         } else {
@@ -159,6 +163,8 @@ impl CameraCapture {
         //  * vaapih264enc wants system-memory caps;
         //  * x264enc needs the usual raw caps.
         let preview_tap_path = camera_preview_tap_path();
+        let raw_source_chain =
+            camera_raw_source_chain(&src_desc, &src_caps, width, height, fps, source_profile);
         let desc = if preview_tap_path.is_some() {
             if output_mjpeg {
                 if use_mjpg_source {
@@ -174,8 +180,7 @@ impl CameraCapture {
                     )
                 } else {
                     format!(
-                        "{src_desc} ! \
-                         video/x-raw,width={width},height={height},framerate={fps}/1 ! \
+                        "{raw_source_chain} ! \
                          tee name=t \
                          t. ! queue max-size-buffers=30 leaky=downstream ! \
                               videoconvert ! jpegenc quality={jpeg_quality} ! \
@@ -192,7 +197,7 @@ impl CameraCapture {
                      jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
                      tee name=t \
                      t. ! queue max-size-buffers=30 leaky=downstream ! \
-                          videoconvert ! {_enc_opts} ! \
+                          videoconvert ! {enc_opts} ! \
                           h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                           appsink name=asink emit-signals=true max-buffers=60 drop=true \
                      t. ! queue max-size-buffers=2 leaky=downstream ! \
@@ -201,10 +206,10 @@ impl CameraCapture {
                 )
             } else {
                 format!(
-                    "{src_desc} ! {src_caps} ! \
+                    "{raw_source_chain} ! \
                      tee name=t \
                      t. ! queue max-size-buffers=30 leaky=downstream ! \
-                          {preenc} {_enc_opts} ! \
+                          {preenc} {enc_opts} ! \
                           h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                           appsink name=asink emit-signals=true max-buffers=60 drop=true \
                      t. ! queue max-size-buffers=2 leaky=downstream ! \
@@ -222,8 +227,7 @@ impl CameraCapture {
                 )
             } else {
                 format!(
-                    "{src_desc} ! \
-                     video/x-raw,width={width},height={height},framerate={fps}/1 ! \
+                    "{raw_source_chain} ! \
                      videoconvert ! jpegenc quality={jpeg_quality} ! \
                      queue max-size-buffers=30 leaky=downstream ! \
                      appsink name=asink emit-signals=true max-buffers=60 drop=true"
@@ -234,15 +238,15 @@ impl CameraCapture {
                 "{src_desc} ! \
                  image/jpeg,width={width},height={height} ! \
                  jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
-                 videoconvert ! {_enc_opts} ! \
+                 videoconvert ! {enc_opts} ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                  queue max-size-buffers=30 leaky=downstream ! \
                  appsink name=asink emit-signals=true max-buffers=60 drop=true"
             )
         } else {
             format!(
-                "{src_desc} ! {src_caps} ! \
-                 {preenc} {_enc_opts} ! \
+                "{raw_source_chain} ! \
+                 {preenc} {enc_opts} ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                  queue max-size-buffers=30 leaky=downstream ! \
                  appsink name=asink emit-signals=true max-buffers=60 drop=true"
@@ -262,7 +266,11 @@ impl CameraCapture {
             .downcast::<gst_app::AppSink>()
             .expect("appsink down‑cast");
 
-        pipeline.set_state(gst::State::Playing)?;
+        spawn_camera_bus_logger(&pipeline, dev_label.clone());
+        if let Err(err) = pipeline.set_state(gst::State::Playing) {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(err.into());
+        }
         tracing::info!("📸 webcam pipeline ▶️ device={dev_label}");
 
         let preview_tap_running = if let Some(path) = preview_tap_path {
@@ -288,6 +296,14 @@ impl CameraCapture {
         let buf = sample.buffer()?;
         let map = buf.map_readable().ok()?;
         let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
+        static FIRST_CAMERA_PACKET: AtomicBool = AtomicBool::new(false);
+        if !FIRST_CAMERA_PACKET.swap(true, Ordering::Relaxed) {
+            tracing::info!(
+                bytes = map.as_slice().len(),
+                pts_us = pts,
+                "📸 upstream webcam frames flowing"
+            );
+        }
         Some(VideoPacket {
             id: 2,
             pts,
@@ -478,6 +494,64 @@ impl CameraCapture {
     }
 }
 
+/// Choose the pre-encoder webcam format path.
+///
+/// V4L2 webcams often expose 720p/30 as MJPEG only, so the default accepts
+/// either raw frames or MJPEG unless the operator explicitly pins a format.
+fn camera_source_profile(allow_v4l2_auto_decode: bool) -> CameraSourceProfile {
+    if !allow_v4l2_auto_decode {
+        return CameraSourceProfile::Raw;
+    }
+    if std::env::var("LESAVKA_CAM_MJPG").is_ok() {
+        return CameraSourceProfile::Mjpeg;
+    }
+    match std::env::var("LESAVKA_CAM_FORMAT")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("mjpg" | "mjpeg" | "jpeg") => CameraSourceProfile::Mjpeg,
+        Some("raw" | "yuyv" | "yuy2") => CameraSourceProfile::Raw,
+        _ => CameraSourceProfile::AutoDecode,
+    }
+}
+
+/// Build the source-to-raw-video chain consumed by the encoder and preview tap.
+fn camera_raw_source_chain(
+    src_desc: &str,
+    src_caps: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+    profile: CameraSourceProfile,
+) -> String {
+    match profile {
+        CameraSourceProfile::Raw => format!("{src_desc} ! {src_caps}"),
+        CameraSourceProfile::Mjpeg => format!(
+            "{src_desc} ! \
+             image/jpeg,width={width},height={height},framerate={fps}/1 ! \
+             jpegdec ! videoconvert ! videoscale ! videorate ! \
+             video/x-raw,width={width},height={height},framerate={fps}/1"
+        ),
+        CameraSourceProfile::AutoDecode => format!(
+            "{src_desc} ! \
+             capsfilter caps=\"{}\" ! \
+             decodebin ! videoconvert ! videoscale ! videorate ! \
+             video/x-raw,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1",
+            camera_auto_decode_caps(width, height, fps)
+        ),
+    }
+}
+
+/// Caps string that lets decodebin negotiate either raw webcam frames or MJPEG.
+fn camera_auto_decode_caps(width: u32, height: u32, fps: u32) -> String {
+    format!(
+        "video/x-raw,width=(int){width},height=(int){height},framerate=(fraction){fps}/1;image/jpeg,width=(int){width},height=(int){height},framerate=(fraction){fps}/1"
+    )
+}
+
 fn camera_preview_tap_path() -> Option<PathBuf> {
     std::env::var(CAMERA_PREVIEW_TAP_ENV)
         .ok()
@@ -494,15 +568,41 @@ fn camera_preview_tap_branch() -> String {
     )
 }
 
+/// Publish tiny local preview frames so the launcher can prove uplink activity.
 fn spawn_camera_preview_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<AtomicBool> {
     let running = Arc::new(AtomicBool::new(true));
     let thread_running = Arc::clone(&running);
     thread::spawn(move || {
+        let mut wrote_first = false;
+        let mut empty_polls = 0_u64;
         while thread_running.load(Ordering::Acquire) {
             if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(250)) {
-                if let Err(err) = write_camera_preview_tap(&path, &sample) {
-                    tracing::debug!("📸 local uplink preview tap write failed: {err:#}");
-                    thread::sleep(Duration::from_millis(100));
+                empty_polls = 0;
+                match write_camera_preview_tap(&path, &sample) {
+                    Ok(info) => {
+                        if !wrote_first {
+                            wrote_first = true;
+                            tracing::info!(
+                                path = %path.display(),
+                                width = info.width,
+                                height = info.height,
+                                stride = info.stride,
+                                "📸 local uplink preview tap publishing frames"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        tracing::debug!("📸 local uplink preview tap write failed: {err:#}");
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            } else if !wrote_first {
+                empty_polls += 1;
+                if empty_polls == 20 || empty_polls.is_multiple_of(120) {
+                    tracing::warn!(
+                        path = %path.display(),
+                        "📸 local uplink preview tap is still waiting for webcam frames"
+                    );
                 }
             }
         }
@@ -510,7 +610,17 @@ fn spawn_camera_preview_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<Atomic
     running
 }
 
-fn write_camera_preview_tap(path: &Path, sample: &gst::Sample) -> anyhow::Result<()> {
+struct CameraPreviewTapInfo {
+    width: i32,
+    height: i32,
+    stride: usize,
+}
+
+/// Atomically write one RGBA preview sample for the launcher status pane.
+fn write_camera_preview_tap(
+    path: &Path,
+    sample: &gst::Sample,
+) -> anyhow::Result<CameraPreviewTapInfo> {
     let caps = sample.caps().context("preview tap sample missing caps")?;
     let structure = caps
         .structure(0)
@@ -527,7 +637,11 @@ fn write_camera_preview_tap(path: &Path, sample: &gst::Sample) -> anyhow::Result
     let map = buffer
         .map_readable()
         .context("preview tap buffer unreadable")?;
-    let stride = map.as_slice().len() / height.max(1) as usize;
+    let row_count = usize::try_from(height)
+        .ok()
+        .filter(|height| *height > 0)
+        .unwrap_or(1);
+    let stride = map.as_slice().len() / row_count;
     let tmp_path = path.with_extension("tmp");
     let mut file = std::fs::File::create(&tmp_path)
         .with_context(|| format!("creating {}", tmp_path.display()))?;
@@ -535,7 +649,46 @@ fn write_camera_preview_tap(path: &Path, sample: &gst::Sample) -> anyhow::Result
     file.write_all(map.as_slice())?;
     file.sync_all().ok();
     std::fs::rename(&tmp_path, path).with_context(|| format!("publishing {}", path.display()))?;
-    Ok(())
+    Ok(CameraPreviewTapInfo {
+        width,
+        height,
+        stride,
+    })
+}
+
+/// Forward camera bus warnings/errors into the relay log with the device label.
+fn spawn_camera_bus_logger(pipeline: &gst::Pipeline, device: String) {
+    let Some(bus) = pipeline.bus() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        use gst::MessageView::{Error, StateChanged, Warning};
+        for msg in bus.iter_timed(gst::ClockTime::NONE) {
+            match msg.view() {
+                StateChanged(s)
+                    if s.current() == gst::State::Playing
+                        && msg.src().is_some_and(|source| {
+                            source.type_() == gst::Pipeline::static_type()
+                        }) =>
+                {
+                    tracing::info!(%device, "📸 camera pipeline ▶️");
+                }
+                Error(e) => tracing::error!(
+                    %device,
+                    "📸💥 camera: {} ({})",
+                    e.error(),
+                    e.debug().unwrap_or_default()
+                ),
+                Warning(w) => tracing::warn!(
+                    %device,
+                    "📸⚠️ camera: {} ({})",
+                    w.error(),
+                    w.debug().unwrap_or_default()
+                ),
+                _ => {}
+            }
+        }
+    });
 }
 
 #[cfg(not(coverage))]

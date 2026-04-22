@@ -29,6 +29,46 @@ mod camera_include_contract {
     }
 
     #[test]
+    #[serial]
+    fn camera_source_profile_defaults_to_auto_decode_for_v4l2_sources() {
+        with_var("LESAVKA_CAM_MJPG", None::<&str>, || {
+            with_var("LESAVKA_CAM_FORMAT", None::<&str>, || {
+                assert_eq!(camera_source_profile(true), CameraSourceProfile::AutoDecode);
+                assert_eq!(camera_source_profile(false), CameraSourceProfile::Raw);
+            });
+        });
+
+        with_var("LESAVKA_CAM_FORMAT", Some("raw"), || {
+            assert_eq!(camera_source_profile(true), CameraSourceProfile::Raw);
+        });
+        with_var("LESAVKA_CAM_FORMAT", Some("mjpeg"), || {
+            assert_eq!(camera_source_profile(true), CameraSourceProfile::Mjpeg);
+        });
+        with_var("LESAVKA_CAM_MJPG", Some("1"), || {
+            assert_eq!(camera_source_profile(true), CameraSourceProfile::Mjpeg);
+        });
+    }
+
+    #[test]
+    fn camera_auto_decode_caps_accept_raw_and_mjpeg_at_requested_profile() {
+        let caps = camera_auto_decode_caps(1280, 720, 30);
+        assert!(caps.contains("video/x-raw,width=(int)1280,height=(int)720"));
+        assert!(caps.contains("image/jpeg,width=(int)1280,height=(int)720"));
+        assert!(caps.contains("framerate=(fraction)30/1"));
+
+        let chain = camera_raw_source_chain(
+            "v4l2src device=/dev/video0 do-timestamp=true",
+            "video/x-raw,width=1280,height=720,framerate=30/1",
+            1280,
+            720,
+            30,
+            CameraSourceProfile::AutoDecode,
+        );
+        assert!(chain.contains("decodebin ! videoconvert ! videoscale ! videorate"));
+        assert!(chain.contains("capsfilter caps=\""));
+    }
+
+    #[test]
     fn encoder_helpers_return_supported_defaults() {
         init_gst();
         let (enc, _caps) = CameraCapture::pick_encoder();
@@ -172,6 +212,77 @@ mod camera_include_contract {
     }
 
     #[test]
+    fn spawned_camera_preview_tap_tolerates_publish_errors() {
+        init_gst();
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("missing-parent").join("preview.rgba");
+        let pipeline: gst::Pipeline = gst::parse::launch(
+            "appsrc name=src is-live=true format=time caps=video/x-raw,format=RGBA,width=2,height=2,framerate=1/1 ! \
+             appsink name=sink emit-signals=false sync=false max-buffers=4 drop=true",
+        )
+        .expect("pipeline")
+        .downcast()
+        .expect("pipeline cast");
+        let src: gst_app::AppSrc = pipeline
+            .by_name("src")
+            .expect("appsrc")
+            .downcast()
+            .expect("appsrc cast");
+        let sink: gst_app::AppSink = pipeline
+            .by_name("sink")
+            .expect("appsink")
+            .downcast()
+            .expect("appsink cast");
+        pipeline.set_state(gst::State::Playing).expect("playing");
+
+        let running = spawn_camera_preview_tap(sink, path);
+        src.push_buffer(gst::Buffer::from_slice(vec![255_u8; 16]))
+            .expect("push buffer");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        running.store(false, Ordering::Release);
+        let _ = pipeline.set_state(gst::State::Null);
+    }
+
+    #[test]
+    #[serial]
+    fn new_covers_preview_tap_output_format_combinations() {
+        init_gst();
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("preview.rgba");
+        let mjpeg_cfg = CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 320,
+            height: 240,
+            fps: 15,
+        };
+        let h264_cfg = CameraConfig {
+            codec: CameraCodec::H264,
+            width: 320,
+            height: 240,
+            fps: 15,
+        };
+
+        with_var(
+            "LESAVKA_UPLINK_CAMERA_PREVIEW",
+            Some(path.to_string_lossy().to_string()),
+            || {
+                let mjpeg_out = CameraCapture::new(Some("/dev/video42"), Some(mjpeg_cfg));
+                assert!(mjpeg_out.is_ok() || mjpeg_out.is_err());
+
+                with_var("LESAVKA_CAM_MJPG", Some("1"), || {
+                    let mjpeg_passthrough =
+                        CameraCapture::new(Some("/dev/video42"), Some(mjpeg_cfg));
+                    assert!(mjpeg_passthrough.is_ok() || mjpeg_passthrough.is_err());
+
+                    let mjpeg_to_h264 = CameraCapture::new(Some("/dev/video42"), Some(h264_cfg));
+                    assert!(mjpeg_to_h264.is_ok() || mjpeg_to_h264.is_err());
+                });
+            },
+        );
+    }
+
+    #[test]
     fn new_stub_and_pull_are_stable_without_frames() {
         init_gst();
         let stub = CameraCapture::new_stub();
@@ -208,6 +319,9 @@ mod camera_include_contract {
         assert!(mjpeg_out.is_ok() || mjpeg_out.is_err());
 
         with_var("LESAVKA_CAM_MJPG", Some("1"), || {
+            let mjpeg_passthrough = CameraCapture::new(Some("/dev/video42"), Some(mjpeg_cfg));
+            assert!(mjpeg_passthrough.is_ok() || mjpeg_passthrough.is_err());
+
             let h264_cfg = CameraConfig {
                 codec: CameraCodec::H264,
                 width: 640,

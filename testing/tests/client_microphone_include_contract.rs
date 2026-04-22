@@ -181,6 +181,11 @@ JSON
             2.5,
             true,
         );
+        assert!(
+            with_tap
+                .contains("audiotestsrc is-live=true ! audioconvert ! audioresample ! audio/x-raw")
+        );
+        assert!(!with_tap.contains("audiotestsrc is-live=true ! audio/x-raw"));
         assert!(with_tap.contains("tee name=t"));
         assert!(with_tap.contains("appsink name=level_sink"));
         assert!(with_tap.contains("volume name=mic_input_gain volume=2.500"));

@@ -21,9 +21,9 @@
       "loc": 381
     },
     "client/src/input/camera.rs": {
-      "clippy_warnings": 38,
-      "doc_debt": 12,
-      "loc": 566
+      "clippy_warnings": 14,
+      "doc_debt": 10,
+      "loc": 719
     },
     "client/src/input/inputs.rs": {
       "clippy_warnings": 40,
@@ -43,7 +43,7 @@
     "client/src/input/microphone.rs": {
       "clippy_warnings": 21,
       "doc_debt": 13,
-      "loc": 375
+      "loc": 398
     },
     "client/src/input/mod.rs": {
       "clippy_warnings": 0,
@@ -63,7 +63,7 @@
     "client/src/launcher/device_test.rs": {
       "clippy_warnings": 67,
       "doc_debt": 40,
-      "loc": 1129
+      "loc": 1148
     },
     "client/src/launcher/devices.rs": {
       "clippy_warnings": 6,

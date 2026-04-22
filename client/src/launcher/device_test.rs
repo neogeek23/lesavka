@@ -869,12 +869,14 @@ fn camera_preview_pipeline_desc(device: &str) -> String {
 }
 
 fn microphone_monitor_pipeline_desc(source: &str, sink: Option<&str>) -> String {
-    let source_element = if gst::ElementFactory::find("pipewiresrc").is_some() {
-        let source = gst_quote(source);
-        format!("pipewiresrc target-object=\"{source}\" do-timestamp=true")
-    } else {
+    let source_element = if looks_like_pulse_source_name(source)
+        || gst::ElementFactory::find("pipewiresrc").is_none()
+    {
         let source = gst_quote(source);
         format!("pulsesrc device=\"{source}\" do-timestamp=true")
+    } else {
+        let source = gst_quote(source);
+        format!("pipewiresrc target-object=\"{source}\" do-timestamp=true")
     };
     let sink_prop = sink
         .map(gst_quote)
@@ -888,6 +890,13 @@ fn microphone_monitor_pipeline_desc(source: &str, sink: Option<&str>) -> String 
          t. ! queue ! pulsesink{sink_prop} \
          t. ! queue ! appsink name=mic_preview_sink emit-signals=false sync=false max-buffers=8 drop=true"
     )
+}
+
+fn looks_like_pulse_source_name(source: &str) -> bool {
+    let source = source.trim();
+    source.starts_with("alsa_input.")
+        || source.starts_with("bluez_input.")
+        || source.starts_with("input.")
 }
 
 fn sample_to_frame(sample: &gst::Sample) -> Option<PreviewFrame> {
@@ -1041,8 +1050,8 @@ fn build_wav_bytes(audio: &[u8], sample_rate: u32, channels: u16, bits_per_sampl
 mod tests {
     use super::{
         MIC_REPLAY_MAX_BYTES, build_wav_bytes, camera_preview_pipeline_desc,
-        normalize_camera_selection, push_recent_audio, read_camera_preview_tap,
-        read_microphone_level_tap, resolve_camera_device,
+        microphone_monitor_pipeline_desc, normalize_camera_selection, push_recent_audio,
+        read_camera_preview_tap, read_microphone_level_tap, resolve_camera_device,
     };
     use std::sync::{Arc, Mutex};
 
@@ -1072,6 +1081,16 @@ mod tests {
         assert!(desc.contains("v4l2src device=\"/dev/video0\""));
         assert!(desc.contains("videoconvert ! videoscale ! videorate !"));
         assert!(!desc.contains("v4l2src device=\"/dev/video0\" do-timestamp=true ! video/x-raw,"));
+    }
+
+    #[test]
+    fn microphone_monitor_uses_pulse_for_launcher_catalog_source_names() {
+        let desc = microphone_monitor_pipeline_desc(
+            "alsa_input.usb-Neat_Microphones_Bumblebee_II_USB_Microphone-00.mono-fallback",
+            None,
+        );
+        assert!(desc.contains("pulsesrc device=\"alsa_input.usb-Neat_Microphones"));
+        assert!(!desc.contains("pipewiresrc target-object"));
     }
 
     #[test]
