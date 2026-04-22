@@ -64,6 +64,7 @@ pub struct LauncherWidgets {
     pub audio_check_detail: gtk::Label,
     pub audio_check_meter: gtk::ProgressBar,
     pub display_panes: [DisplayPaneWidgets; 2],
+    pub server_entry: gtk::Entry,
     pub start_button: gtk::Button,
     pub power_auto_button: gtk::Button,
     pub power_on_button: gtk::Button,
@@ -411,7 +412,7 @@ pub fn build_launcher_view(
     preview_body.append(&testing_row);
     staging_row.append(&preview_panel);
 
-    let (connection_panel, connection_body) = build_panel("Session");
+    let (connection_panel, connection_body) = build_panel("Relay Controls");
     let server_entry = gtk::Entry::new();
     server_entry.add_css_class("server-entry");
     server_entry.set_hexpand(true);
@@ -420,16 +421,15 @@ pub fn build_launcher_view(
     server_entry.set_tooltip_text(Some(
         "Relay host address for previews, power control, and the live session.",
     ));
-    connection_body.append(&server_entry);
-
-    let relay_actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    relay_actions_row.set_homogeneous(true);
-    let start_button = gtk::Button::with_label("Connect Relay");
+    let relay_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    relay_row.set_halign(gtk::Align::Fill);
+    relay_row.set_hexpand(true);
+    relay_row.append(&server_entry);
+    let start_button = gtk::Button::with_label("Connect");
     start_button.add_css_class("suggested-action");
-    start_button.set_hexpand(true);
-    stabilize_button(&start_button, 180);
-    relay_actions_row.append(&start_button);
-    connection_body.append(&relay_actions_row);
+    stabilize_button(&start_button, 92);
+    relay_row.append(&start_button);
+    connection_body.append(&relay_row);
 
     let live_actions_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     live_actions_row.set_homogeneous(true);
@@ -457,22 +457,24 @@ pub fn build_launcher_view(
     connection_body.append(&live_actions_row);
 
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let power_heading = gtk::Label::new(Some("GPIO Power"));
+    let power_heading = gtk::Label::new(Some("Power"));
     power_heading.add_css_class("subgroup-title");
     power_heading.set_halign(gtk::Align::Start);
-    connection_body.append(&power_heading);
 
-    let power_shell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    power_shell.set_halign(gtk::Align::Center);
+    let power_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    power_shell.set_halign(gtk::Align::Fill);
     let power_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    power_row.set_hexpand(true);
+    power_heading.set_width_chars(5);
+    power_row.append(&power_heading);
     let power_on_button = gtk::Button::with_label("On");
-    stabilize_button(&power_on_button, 64);
+    stabilize_button(&power_on_button, 52);
     power_on_button.add_css_class("pill-toggle");
     let power_auto_button = gtk::Button::with_label("Auto");
-    stabilize_button(&power_auto_button, 64);
+    stabilize_button(&power_auto_button, 52);
     power_auto_button.add_css_class("pill-toggle");
     let power_off_button = gtk::Button::with_label("Off");
-    stabilize_button(&power_off_button, 64);
+    stabilize_button(&power_off_button, 52);
     power_off_button.add_css_class("pill-toggle");
     let power_detail = gtk::Label::new(Some("Capture power status is loading..."));
     power_detail.add_css_class("dim-label");
@@ -481,18 +483,13 @@ pub fn build_launcher_view(
     power_row.append(&power_on_button);
     power_row.append(&power_auto_button);
     power_row.append(&power_off_button);
-    power_shell.append(&power_row);
-    connection_body.append(&power_shell);
-    let audio_heading = gtk::Label::new(Some("Remote Audio"));
-    audio_heading.add_css_class("subgroup-title");
-    audio_heading.set_halign(gtk::Align::Start);
-    connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    connection_body.append(&audio_heading);
     let audio_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    audio_gain_row.set_size_request(220, -1);
     audio_gain_row.set_hexpand(true);
-    let audio_gain_label = gtk::Label::new(Some("Gain"));
+    let audio_gain_label = gtk::Label::new(Some("Audio"));
     audio_gain_label.add_css_class("dim-label");
     audio_gain_label.set_halign(gtk::Align::Start);
+    audio_gain_label.set_width_chars(5);
     let audio_gain_adjustment = gtk::Adjustment::new(
         state.audio_gain_percent as f64,
         0.0,
@@ -515,23 +512,26 @@ pub fn build_launcher_view(
     audio_gain_row.append(&audio_gain_label);
     audio_gain_row.append(&audio_gain_scale);
     audio_gain_row.append(&audio_gain_value);
-    connection_body.append(&audio_gain_row);
-    let routing_heading = gtk::Label::new(Some("Input Routing"));
+    power_shell.append(&power_row);
+    power_shell.append(&audio_gain_row);
+    connection_body.append(&power_shell);
+    let routing_heading = gtk::Label::new(Some("Input"));
     routing_heading.add_css_class("subgroup-title");
     routing_heading.set_halign(gtk::Align::Start);
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    connection_body.append(&routing_heading);
 
     let routing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    routing_row.set_homogeneous(true);
-    let input_toggle_button = gtk::Button::with_label("Change Routing");
+    routing_row.set_hexpand(true);
+    routing_heading.set_width_chars(5);
+    routing_row.append(&routing_heading);
+    let input_toggle_button = gtk::Button::with_label("Route");
     input_toggle_button.set_hexpand(true);
-    stabilize_button(&input_toggle_button, 128);
+    stabilize_button(&input_toggle_button, 106);
     input_toggle_button.set_tooltip_text(Some(
         "Change live keyboard and mouse ownership between this machine and the remote target.",
     ));
     let swap_key_button = gtk::Button::with_label("Set Swap Key");
-    stabilize_button(&swap_key_button, 128);
+    stabilize_button(&swap_key_button, 106);
     routing_row.append(&input_toggle_button);
     routing_row.append(&swap_key_button);
     connection_body.append(&routing_row);
@@ -744,6 +744,7 @@ pub fn build_launcher_view(
         audio_check_detail,
         audio_check_meter,
         display_panes: [left_pane.clone(), right_pane.clone()],
+        server_entry: server_entry.clone(),
         start_button: start_button.clone(),
         power_auto_button: power_auto_button.clone(),
         power_on_button: power_on_button.clone(),

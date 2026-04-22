@@ -101,15 +101,54 @@ spec:
     stage('Testing') {
       steps {
         container('rust-ci') {
-          sh 'cargo test -p lesavka_testing'
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/test_gate.sh'
         }
       }
     }
 
-    stage('Quality Gate') {
+    stage('Run quality gate') {
       steps {
         container('rust-ci') {
-          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/quality_gate.sh'
+          sh '''
+            set -eu
+            mkdir -p target/quality-gate
+            set +e
+            QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/quality_gate.sh
+            gate_rc=$?
+            set -e
+            printf '%s\n' "${gate_rc}" > target/quality-gate/quality-gate.rc
+          '''
+        }
+      }
+    }
+
+    stage('Publish test metrics') {
+      steps {
+        container('rust-ci') {
+          sh '''
+            set -eu
+            if [ -f target/test-gate/metrics.prom ]; then
+              echo "test metrics published via scripts/ci/test_gate.sh"
+            else
+              echo "test metrics file missing; continuing without publish step failure"
+            fi
+            if [ -f target/quality-gate/metrics.prom ]; then
+              echo "quality gate metrics published via scripts/ci/quality_gate.sh"
+            else
+              echo "quality gate metrics file missing; continuing without publish step failure"
+            fi
+          '''
+        }
+      }
+    }
+
+    stage('Enforce quality gate') {
+      steps {
+        container('rust-ci') {
+          sh '''
+            set -eu
+            exit "$(cat target/quality-gate/quality-gate.rc 2>/dev/null || echo 1)"
+          '''
         }
       }
     }
@@ -153,7 +192,7 @@ spec:
     always {
       script {
         try {
-          archiveArtifacts artifacts: 'dist/*.tar.gz', fingerprint: true, allowEmptyArchive: true
+          archiveArtifacts artifacts: 'dist/*.tar.gz,target/test-gate/**,target/quality-gate/**,target/hygiene-gate/**', fingerprint: true, allowEmptyArchive: true
         } catch (Throwable err) {
           echo "archive step unavailable: ${err.class.simpleName}"
         }

@@ -84,12 +84,11 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
             .set_value(state.audio_gain_percent as f64);
     }
     widgets.audio_gain_value.set_text(&state.audio_gain_label());
-    widgets.start_button.set_label(if relay_live {
-        "Disconnect Relay"
-    } else {
-        "Connect Relay"
-    });
+    widgets
+        .start_button
+        .set_label(if relay_live { "Disconnect" } else { "Connect" });
     widgets.start_button.set_sensitive(true);
+    widgets.server_entry.set_sensitive(!relay_live);
     widgets.start_button.set_tooltip_text(Some(if relay_live {
         "Disconnect from the relay host, stop the live session, and let capture fall back to grace/standby."
     } else {
@@ -933,6 +932,13 @@ pub fn spawn_client_process(
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
     command.env("LESAVKA_LAUNCHER_CHILD", "1");
+    command.env(
+        "LESAVKA_LAUNCHER_PARENT_PID",
+        std::process::id().to_string(),
+    );
+    if let Some(start_ticks) = super::launcher_parent_start_ticks() {
+        command.env("LESAVKA_LAUNCHER_PARENT_START_TICKS", start_ticks);
+    }
     command.env("LESAVKA_SERVER_ADDR", server_addr);
     command.env("LESAVKA_INPUT_TOGGLE_KEY", input_toggle_key);
     command.env("LESAVKA_LAUNCHER_WINDOW_TITLE", "Lesavka");

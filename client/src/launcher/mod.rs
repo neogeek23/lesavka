@@ -27,8 +27,91 @@ pub const LAUNCHER_FOCUS_SIGNAL_ENV: &str = "LESAVKA_LAUNCHER_FOCUS_SIGNAL";
 pub const DEFAULT_LAUNCHER_FOCUS_SIGNAL_PATH: &str = "/tmp/lesavka-launcher-focus.signal";
 pub const LAUNCHER_CLIPBOARD_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_CLIPBOARD_CONTROL";
 pub const DEFAULT_LAUNCHER_CLIPBOARD_CONTROL_PATH: &str = "/tmp/lesavka-launcher-clipboard.control";
+pub const LAUNCHER_PARENT_PID_ENV: &str = "LESAVKA_LAUNCHER_PARENT_PID";
+pub const LAUNCHER_PARENT_START_TICKS_ENV: &str = "LESAVKA_LAUNCHER_PARENT_START_TICKS";
 pub const REMOTE_INPUT_FAILSAFE_SECONDS_ENV: &str = "LESAVKA_INPUT_REMOTE_FAILSAFE_SECS";
 pub const DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS: &str = "0";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LauncherParentProcess {
+    pid: u32,
+    start_ticks: Option<String>,
+}
+
+/// Start a safe watchdog in relay children so launcher crashes do not leak streams.
+pub fn start_launcher_child_parent_watchdog_from_env() {
+    let Some(parent) = launcher_parent_process_from_env() else {
+        return;
+    };
+
+    if !launcher_parent_process_matches(&parent) {
+        eprintln!("[launcher-watchdog] launcher parent is already gone; exiting relay child");
+        std::process::exit(0);
+    }
+
+    let spawn_result = std::thread::Builder::new()
+        .name("launcher-parent-watchdog".to_string())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if !launcher_parent_process_matches(&parent) {
+                    eprintln!(
+                        "[launcher-watchdog] launcher parent disappeared; exiting relay child"
+                    );
+                    std::process::exit(0);
+                }
+            }
+        });
+
+    if let Err(err) = spawn_result {
+        eprintln!("[launcher-watchdog] failed to start parent watchdog: {err}");
+    }
+}
+
+#[must_use]
+pub(crate) fn launcher_parent_start_ticks() -> Option<String> {
+    process_start_ticks(std::process::id())
+}
+
+#[must_use]
+fn launcher_parent_process_from_env() -> Option<LauncherParentProcess> {
+    let pid = std::env::var(LAUNCHER_PARENT_PID_ENV)
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()?;
+    let start_ticks = std::env::var(LAUNCHER_PARENT_START_TICKS_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    Some(LauncherParentProcess { pid, start_ticks })
+}
+
+#[must_use]
+fn launcher_parent_process_matches(parent: &LauncherParentProcess) -> bool {
+    let Some(current_start_ticks) = process_start_ticks(parent.pid) else {
+        return false;
+    };
+    parent
+        .start_ticks
+        .as_deref()
+        .is_none_or(|expected| expected == current_start_ticks)
+}
+
+#[must_use]
+fn process_start_ticks(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    proc_stat_start_ticks(&stat)
+}
+
+#[must_use]
+fn proc_stat_start_ticks(stat: &str) -> Option<String> {
+    let after_name = stat.rsplit_once(") ")?.1;
+    after_name
+        .split_whitespace()
+        .nth(19)
+        .map(ToString::to_string)
+}
 
 pub fn maybe_run_launcher(args: &[String]) -> Result<bool> {
     if should_run_launcher(args) {
@@ -339,5 +422,17 @@ mod tests {
     fn should_run_launcher_with_server_flag() {
         let args = vec!["--server".to_string(), "http://server:50051".to_string()];
         assert!(should_run_launcher(&args));
+    }
+
+    #[test]
+    fn proc_stat_start_ticks_handles_process_names_with_spaces() {
+        let stat = "1234 (lesavka client) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 424242 21";
+
+        assert_eq!(proc_stat_start_ticks(stat).as_deref(), Some("424242"));
+    }
+
+    #[test]
+    fn launcher_parent_start_ticks_is_available_for_current_process() {
+        assert!(launcher_parent_start_ticks().is_some());
     }
 }

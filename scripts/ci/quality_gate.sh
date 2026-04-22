@@ -82,7 +82,10 @@ publish_metrics() {
 }
 
 status=0
-if cargo llvm-cov --workspace --all-targets --summary-only --json --output-path "${COVERAGE_JSON}"; then
+# Several integration contracts intentionally mutate process environment and
+# probe singleton runtime state. Keep coverage collection serial so per-file
+# percentages stay stable enough to serve as a baseline gate.
+if RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo llvm-cov --workspace --all-targets --summary-only --json --output-path "${COVERAGE_JSON}"; then
   if python3 - "${COVERAGE_JSON}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" <<'PY'
 import json
 import pathlib

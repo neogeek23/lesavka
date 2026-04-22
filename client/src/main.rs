@@ -86,6 +86,10 @@ async fn main() -> Result<()> {
     }
     #[cfg(not(test))]
     {
+        if env::var("LESAVKA_LAUNCHER_CHILD").is_ok() {
+            launcher::start_launcher_child_parent_watchdog_from_env();
+        }
+
         if env::var("LESAVKA_LAUNCHER_CHILD").is_err() && launcher::maybe_run_launcher(&args)? {
             return Ok(());
         }

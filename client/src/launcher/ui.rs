@@ -1106,7 +1106,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                             "Remote audio gain set to {label} for the next relay launch."
                         ));
                     }
-                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
                 });
             }
 
