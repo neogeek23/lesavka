@@ -132,6 +132,7 @@
 
     ActivationContext {
         window,
+        launcher_size: (launcher_width, launcher_height),
         server_entry,
         camera_combo,
         camera_quality_combo,

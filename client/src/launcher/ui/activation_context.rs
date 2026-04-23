@@ -1,6 +1,7 @@
 #[cfg(not(coverage))]
 struct ActivationContext {
     window: gtk::ApplicationWindow,
+    launcher_size: (i32, i32),
     server_entry: gtk::Entry,
     camera_combo: gtk::ComboBoxText,
     camera_quality_combo: gtk::ComboBoxText,

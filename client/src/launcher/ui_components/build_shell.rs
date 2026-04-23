@@ -9,12 +9,12 @@
     install_css(&window);
     install_window_icon(&window);
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("launcher-root");
-    root.set_margin_start(10);
-    root.set_margin_end(10);
-    root.set_margin_top(10);
-    root.set_margin_bottom(10);
+    root.set_margin_start(7);
+    root.set_margin_end(7);
+    root.set_margin_top(8);
+    root.set_margin_bottom(8);
 
     let hero = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     hero.set_hexpand(true);
@@ -57,24 +57,24 @@
     hero.append(&chips);
     root.append(&hero);
 
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 5);
     content.set_hexpand(true);
     content.set_vexpand(true);
     root.append(&content);
 
-    let workspace = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let workspace = gtk::Box::new(gtk::Orientation::Vertical, 6);
     workspace.set_hexpand(true);
     workspace.set_vexpand(true);
     content.append(&workspace);
 
-    let operations = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let operations = gtk::Box::new(gtk::Orientation::Vertical, 6);
     operations.set_size_request(OPERATIONS_RAIL_WIDTH, -1);
     operations.set_hexpand(false);
     operations.set_vexpand(true);
     operations.set_valign(gtk::Align::Fill);
     content.append(&operations);
 
-    let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     display_row.set_hexpand(true);
     display_row.set_vexpand(false);
     display_row.set_valign(gtk::Align::Start);
@@ -85,11 +85,11 @@
     display_row.append(&right_pane.root);
     workspace.append(&display_row);
 
-    let staging_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let staging_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     staging_row.set_hexpand(true);
     staging_row.set_vexpand(false);
     staging_row.set_valign(gtk::Align::Start);
-    staging_row.set_homogeneous(true);
+    staging_row.set_homogeneous(false);
     workspace.append(&staging_row);
 
     LauncherShellContext {

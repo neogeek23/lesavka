@@ -1,11 +1,13 @@
 use super::*;
 use crate::launcher::{
-    devices::DeviceCatalog, preview::PreviewBinding, state::LauncherState,
+    devices::{CameraMode, DeviceCatalog},
+    preview::PreviewBinding,
+    state::LauncherState,
     ui_components::build_launcher_view,
 };
 use gtk::prelude::*;
 use serial_test::serial;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 #[test]
 fn local_test_detail_mentions_idle_and_running_modes() {
@@ -59,16 +61,118 @@ fn launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1920 && natural_width <= 1920,
+        min_width <= 1280 && natural_width <= 1280,
         "launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        tall_min_width <= 1920 && tall_natural_width <= 1920,
+        tall_min_width <= 1280 && tall_natural_width <= 1280,
         "launcher 1080p-tall width regressed: min={tall_min_width}, natural={tall_natural_width}"
     );
     assert!(
-        min_height <= 1080 && natural_height <= 1080,
+        min_height <= 860 && natural_height <= 1080,
         "launcher height budget regressed: min={min_height}, natural={natural_height}"
+    );
+}
+
+#[gtk::test]
+#[serial]
+fn populated_launcher_shell_measures_inside_a_1080p_desktop_budget() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-layout-budget-populated")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let catalog = realistic_device_catalog();
+    let mut state = LauncherState::new();
+    state.apply_catalog_defaults(&catalog);
+
+    let view = build_launcher_view(&app, "http://127.0.0.1:50051", &catalog, &state);
+
+    let (min_width, natural_width, _, _) = view.window.measure(gtk::Orientation::Horizontal, -1);
+    let (tall_min_width, tall_natural_width, _, _) =
+        view.window.measure(gtk::Orientation::Horizontal, 1080);
+    let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
+
+    assert!(
+        min_width <= 1280 && natural_width <= 1280,
+        "populated launcher width budget regressed: min={min_width}, natural={natural_width}"
+    );
+    assert!(
+        tall_min_width <= 1280 && tall_natural_width <= 1280,
+        "populated launcher 1080p-tall width regressed: min={tall_min_width}, natural={tall_natural_width}"
+    );
+    assert!(
+        min_height <= 860 && natural_height <= 1080,
+        "populated launcher height budget regressed: min={min_height}, natural={natural_height}"
+    );
+}
+
+#[gtk::test]
+#[serial]
+fn populated_launcher_runtime_widgets_stay_compact() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-layout-widget-budget")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let catalog = realistic_device_catalog();
+    let mut state = LauncherState::new();
+    state.apply_catalog_defaults(&catalog);
+
+    let view = build_launcher_view(&app, "http://127.0.0.1:50051", &catalog, &state);
+
+    let (camera_min_w, camera_nat_w, _, _) = view
+        .device_stage
+        .camera_preview
+        .measure(gtk::Orientation::Horizontal, -1);
+    let (camera_min_h, camera_nat_h, _, _) = view
+        .device_stage
+        .camera_preview
+        .measure(gtk::Orientation::Vertical, 160);
+    let (testing_panel_min_h, testing_panel_nat_h, _, _) = view
+        .device_stage
+        ._preview_panel
+        .measure(gtk::Orientation::Vertical, 320);
+    let (left_min_w, left_nat_w, _, _) = view.widgets.display_panes[0]
+        .root
+        .measure(gtk::Orientation::Horizontal, -1);
+    let (left_min_h, left_nat_h, _, _) = view.widgets.display_panes[0]
+        .root
+        .measure(gtk::Orientation::Vertical, 640);
+    let (server_min_w, server_nat_w, _, _) =
+        view.server_entry.measure(gtk::Orientation::Horizontal, -1);
+
+    assert!(
+        camera_min_w <= 160 && camera_nat_w <= 160,
+        "camera preview width regressed: min={camera_min_w}, natural={camera_nat_w}"
+    );
+    assert!(
+        camera_min_h <= 90 && camera_nat_h <= 90,
+        "camera preview height regressed: min={camera_min_h}, natural={camera_nat_h}"
+    );
+    assert!(
+        testing_panel_min_h <= 260 && testing_panel_nat_h <= 260,
+        "device testing panel height regressed: min={testing_panel_min_h}, natural={testing_panel_nat_h}"
+    );
+    assert!(
+        left_min_w <= 445 && left_nat_w <= 445,
+        "eye pane width regressed: min={left_min_w}, natural={left_nat_w}"
+    );
+    assert!(
+        left_min_h <= 520 && left_nat_h <= 520,
+        "eye pane height regressed: min={left_min_h}, natural={left_nat_h}"
+    );
+    assert!(
+        server_min_w <= 168 && server_nat_w <= 180,
+        "server entry width regressed: min={server_min_w}, natural={server_nat_w}"
     );
 }
 
@@ -290,6 +394,30 @@ fn dock_all_displays_to_preview_handles_reentrant_close_callbacks() {
 
     assert!(popouts.borrow().iter().all(|handle| handle.is_none()));
     assert_eq!(state.borrow().display_surface(0), DisplaySurface::Preview);
+}
+
+fn realistic_device_catalog() -> DeviceCatalog {
+    DeviceCatalog {
+        cameras: vec!["usb-046d_Logitech_BRIO_5F6EB379-video-index0".to_string()],
+        camera_modes: [(
+            "usb-046d_Logitech_BRIO_5F6EB379-video-index0".to_string(),
+            vec![
+                CameraMode::new(1920, 1080, 30),
+                CameraMode::new(1280, 720, 30),
+            ],
+        )]
+        .into_iter()
+        .collect::<BTreeMap<_, _>>(),
+        microphones: vec![
+            "alsa_input.usb-Focusrite_Scarlett_2i2_USB_Y7ABC12345-00.analog-stereo".to_string(),
+        ],
+        speakers: vec![
+            "alsa_output.pci-0000_00_1f.3.analog-stereo".to_string(),
+            "bluez_output.80_C3_BA_76_26_AB.1".to_string(),
+        ],
+        keyboards: vec!["usb-Corsair_K70_RGB_PRO_Mechanical_Gaming_Keyboard-event-kbd".to_string()],
+        mice: vec!["usb-Logitech_G502_X_LIGHTSPEED_Gaming_Mouse-event-mouse".to_string()],
+    }
 }
 
 #[gtk::test]

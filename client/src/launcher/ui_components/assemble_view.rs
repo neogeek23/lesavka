@@ -148,7 +148,6 @@
         console_popout_button: console_popout_button.clone(),
         console_level_combo: console_level_combo.clone(),
         session_log_level: session_log_level.clone(),
-        _device_body_height_group: device_body_height_group,
     };
     let popouts = Rc::new(RefCell::new([None, None]));
     let diagnostics_popout = Rc::new(RefCell::new(None));
@@ -168,6 +167,7 @@
         keyboard_combo,
         mouse_combo,
         device_stage: DeviceStageWidgets {
+            _preview_panel: preview_panel,
             camera_preview,
             camera_status,
         },

@@ -61,7 +61,7 @@ pub fn build_launcher_view(
         mic_gain_value,
         audio_check_detail,
         audio_check_meter,
-        device_body_height_group,
+        preview_panel,
         camera_preview,
         camera_status,
         camera_test_button,

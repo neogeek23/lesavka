@@ -2,7 +2,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
     root.add_css_class("display-card");
     root.set_hexpand(true);
-    root.set_vexpand(true);
+    root.set_vexpand(false);
 
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     header.set_hexpand(true);
@@ -20,18 +20,18 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
 
     let picture = gtk::Picture::new();
     picture.set_hexpand(true);
-    picture.set_vexpand(true);
+    picture.set_vexpand(false);
     picture.set_halign(gtk::Align::Fill);
-    picture.set_valign(gtk::Align::Fill);
+    picture.set_valign(gtk::Align::Start);
     picture.set_can_shrink(true);
     picture.set_keep_aspect_ratio(true);
     picture.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
     let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     preview_box.set_hexpand(true);
-    preview_box.set_vexpand(true);
+    preview_box.set_vexpand(false);
     preview_box.set_halign(gtk::Align::Fill);
-    preview_box.set_valign(gtk::Align::Fill);
+    preview_box.set_valign(gtk::Align::Start);
     preview_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     let preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     preview_frame.set_hexpand(false);
@@ -53,13 +53,13 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     let placeholder_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
     placeholder_box.add_css_class("display-placeholder");
     placeholder_box.set_hexpand(true);
-    placeholder_box.set_vexpand(true);
+    placeholder_box.set_vexpand(false);
     placeholder_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     placeholder_box.append(&placeholder);
 
     let stack = gtk::Stack::new();
     stack.set_hexpand(true);
-    stack.set_vexpand(true);
+    stack.set_vexpand(false);
     stack.add_named(&preview_box, Some("preview"));
     stack.add_named(&placeholder_box, Some("placeholder"));
     stack.set_visible_child_name("preview");
@@ -81,7 +81,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     breakout_combo.set_size_request(0, -1);
     breakout_combo.set_hexpand(true);
     let action_button = gtk::Button::with_label("Break Out");
-    stabilize_button(&action_button, 104);
+    stabilize_button(&action_button, 96);
     action_button.set_halign(gtk::Align::End);
     let stream_status = gtk::Label::new(Some("Preview pending"));
     stream_status.add_css_class("status-line");
@@ -91,17 +91,18 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stream_status.set_hexpand(true);
     stream_status.set_ellipsize(pango::EllipsizeMode::End);
     stream_status.set_single_line_mode(true);
-    stream_status.set_width_chars(12);
-    stream_status.set_max_width_chars(18);
+    stream_status.set_width_chars(10);
+    stream_status.set_max_width_chars(16);
     stream_status.set_tooltip_text(Some("Eye stream status."));
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    footer_shell.set_vexpand(false);
     let controls_grid = gtk::Grid::new();
     controls_grid.set_column_spacing(8);
     controls_grid.set_row_spacing(8);
     controls_grid.set_hexpand(true);
-    let feed_row = build_inline_combo_row("Feed", &feed_source_combo, 7);
-    let capture_row = build_inline_combo_row("Capture", &capture_resolution_combo, 7);
-    let breakout_row = build_inline_combo_row("Display", &breakout_combo, 7);
+    let feed_row = build_inline_combo_row("Feed", &feed_source_combo, 6);
+    let capture_row = build_inline_combo_row("Capture", &capture_resolution_combo, 6);
+    let breakout_row = build_inline_combo_row("Display", &breakout_combo, 6);
     feed_row.set_hexpand(true);
     capture_row.set_hexpand(true);
     breakout_row.set_hexpand(true);

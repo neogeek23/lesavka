@@ -37,6 +37,7 @@ use {
     gtk::prelude::*,
     lesavka_common::lesavka::CapturePowerCommand,
     lesavka_common::process_metrics::ProcessCpuSampler,
+    serde_json::json,
     std::cell::{Cell, RefCell},
     std::collections::VecDeque,
     std::process::Command,
@@ -53,6 +54,10 @@ include!("ui/diagnostic_sampling.rs");
 include!("ui/preview_profiles.rs");
 #[cfg(not(coverage))]
 include!("ui/activation_context.rs");
+#[cfg(not(coverage))]
+include!("ui/startup_window_guard.rs");
+#[cfg(coverage)]
+include!("ui/session_preview_coverage.rs");
 
 #[cfg(not(coverage))]
 pub fn run_gui_launcher(server_addr: String) -> Result<()> {
@@ -109,6 +114,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         app.connect_activate(move |app| {
             let ActivationContext {
                 window,
+                launcher_size,
                 server_entry,
                 camera_combo,
                 camera_quality_combo,
@@ -154,6 +160,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let _: () = include!("ui/runtime_poll.rs");
 
             window.present();
+            schedule_launcher_window_guard(app, &window, launcher_size);
         });
     }
 
@@ -164,15 +171,6 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 #[cfg(coverage)]
 pub fn run_gui_launcher(_server_addr: String) -> Result<()> {
     Ok(())
-}
-
-/// Keep the coverage stub aligned with the real preview activation rule.
-#[cfg(coverage)]
-fn session_preview_active(
-    state: &crate::launcher::state::LauncherState,
-    child_running: bool,
-) -> bool {
-    (child_running || state.remote_active) && state.capture_power.mode != "forced-off"
 }
 
 #[cfg(all(test, not(coverage)))]

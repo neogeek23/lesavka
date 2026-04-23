@@ -128,7 +128,7 @@ fn build_inline_selector_row(label: &str, combo: &gtk::ComboBoxText) -> gtk::Box
     let block = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let label_widget = gtk::Label::new(Some(label));
     label_widget.set_halign(gtk::Align::Start);
-    label_widget.set_width_chars(9);
+    label_widget.set_width_chars(7);
     label_widget.set_xalign(0.0);
     combo.set_hexpand(true);
     combo.set_size_request(0, -1);
@@ -157,9 +157,9 @@ fn append_input_choice(combo: &gtk::ComboBoxText, value: &str) {
     let short = value.rsplit('/').next().unwrap_or(value);
     let label = Device::open(value)
         .ok()
-        .and_then(|device| device.name().map(|name| format!("{name} • {short}")))
+        .and_then(|device| device.name().map(ToString::to_string))
         .unwrap_or_else(|| short.to_string());
-    combo.append(Some(value), &label);
+    combo.append(Some(value), &shorten_input_label(&label));
 }
 
 fn append_stage_choice(combo: &gtk::ComboBoxText, value: &str) {
@@ -243,9 +243,9 @@ fn human_audio_node_label(value: &str) -> String {
         .replace(['-', '_'], " ");
     if compact.starts_with("pci ") || compact.starts_with("pci-") {
         if compact.contains("analog stereo") {
-            "Built-in analog stereo".to_string()
+            "Analog stereo".to_string()
         } else {
-            "Built-in audio".to_string()
+            "System audio".to_string()
         }
     } else {
         compact
@@ -253,10 +253,17 @@ fn human_audio_node_label(value: &str) -> String {
 }
 
 fn shorten_label(value: &str) -> String {
-    const MAX: usize = 44;
+    shorten_label_with_limit(value, 20)
+}
+
+fn shorten_input_label(value: &str) -> String {
+    shorten_label_with_limit(value, 22)
+}
+
+fn shorten_label_with_limit(value: &str, max: usize) -> String {
     let compact = value.replace('_', " ");
     let mut chars = compact.chars();
-    let preview: String = chars.by_ref().take(MAX).collect();
+    let preview: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
         format!("{preview}…")
     } else {

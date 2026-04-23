@@ -31,7 +31,7 @@ struct DeviceControlsContext {
     mic_gain_value: gtk::Label,
     audio_check_detail: gtk::Label,
     audio_check_meter: gtk::ProgressBar,
-    device_body_height_group: gtk::SizeGroup,
+    preview_panel: gtk::Box,
     camera_preview: gtk::Picture,
     camera_status: gtk::Label,
     camera_test_button: gtk::Button,

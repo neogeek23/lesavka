@@ -3,12 +3,12 @@
     let server_entry = gtk::Entry::new();
     server_entry.add_css_class("server-entry");
     server_entry.set_hexpand(true);
-    server_entry.set_width_chars(18);
+    server_entry.set_width_chars(14);
     server_entry.set_text(server_addr);
     server_entry.set_tooltip_text(Some("Relay host address."));
     let relay_grid = gtk::Grid::new();
     relay_grid.set_column_homogeneous(true);
-    relay_grid.set_column_spacing(8);
+    relay_grid.set_column_spacing(6);
     relay_grid.set_hexpand(true);
     relay_grid.set_row_spacing(8);
     relay_grid.attach(&server_entry, 0, 0, 2, 1);
@@ -17,8 +17,8 @@
     start_button.add_css_class("suggested-action");
     relay_grid.attach(&start_button, 2, 0, 1, 1);
 
-    let clipboard_button = rail_button("Send Clipboard", "Type clipboard remotely.");
-    let probe_button = rail_button("Copy Gate Probe", "Copy quality probe.");
+    let clipboard_button = rail_button("Clipboard", "Type clipboard remotely.");
+    let probe_button = rail_button("Gate Probe", "Copy quality probe.");
     let usb_recover_button = rail_button("Recover USB", "Re-enumerate remote USB.");
     relay_grid.attach(&clipboard_button, 0, 1, 1, 1);
     relay_grid.attach(&probe_button, 1, 1, 1, 1);
@@ -104,10 +104,12 @@
     diagnostics_label.set_selectable(true);
     diagnostics_label.set_xalign(0.0);
     diagnostics_label.set_yalign(0.0);
-    diagnostics_label.set_wrap(false);
+    diagnostics_label.set_wrap(true);
+    diagnostics_label.set_wrap_mode(pango::WrapMode::WordChar);
     diagnostics_label.set_halign(gtk::Align::Start);
     diagnostics_label.set_valign(gtk::Align::Start);
     diagnostics_label.set_hexpand(true);
+    diagnostics_label.set_width_chars(1);
     let diagnostics_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
     diagnostics_shell.set_hexpand(true);
     diagnostics_shell.set_vexpand(false);
@@ -118,6 +120,7 @@
         .min_content_height(SIDE_LOG_MIN_HEIGHT)
         .child(&diagnostics_shell)
         .build();
+    diagnostics_scroll.set_propagate_natural_width(false);
     diagnostics_body.append(&diagnostics_toolbar);
     diagnostics_body.append(&diagnostics_scroll);
     operations.append(&diagnostics_panel);
@@ -173,6 +176,7 @@
         .min_content_height(SIDE_LOG_MIN_HEIGHT)
         .child(&session_log_view)
         .build();
+    log_scroll.set_propagate_natural_width(false);
     console_body.append(&console_toolbar);
     console_body.append(&log_scroll);
     operations.append(&console_panel);

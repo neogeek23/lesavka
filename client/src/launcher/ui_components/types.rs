@@ -153,11 +153,11 @@ pub struct LauncherWidgets {
     pub console_popout_button: gtk::Button,
     pub console_level_combo: gtk::ComboBoxText,
     pub session_log_level: Rc<RefCell<ConsoleLogLevel>>,
-    pub _device_body_height_group: gtk::SizeGroup,
 }
 
 #[derive(Clone)]
 pub struct DeviceStageWidgets {
+    pub _preview_panel: gtk::Box,
     pub camera_preview: gtk::Picture,
     pub camera_status: gtk::Label,
 }
@@ -183,9 +183,9 @@ pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1280;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 780;
-const OPERATIONS_RAIL_WIDTH: i32 = 304;
-const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 146;
-const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 280;
-const EYE_PREVIEW_MIN_HEIGHT: i32 = 258;
-const EYE_PREVIEW_MIN_WIDTH: i32 = 460;
+const OPERATIONS_RAIL_WIDTH: i32 = 288;
+const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 90;
+const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 160;
+const EYE_PREVIEW_MIN_HEIGHT: i32 = 203;
+const EYE_PREVIEW_MIN_WIDTH: i32 = 360;
 const SIDE_LOG_MIN_HEIGHT: i32 = 124;

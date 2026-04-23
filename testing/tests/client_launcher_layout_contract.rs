@@ -7,6 +7,8 @@
 //! regressions can hide diagnostics or make eye/device previews unusable.
 
 const UI_LAYOUT_SRC: &str = concat!(
+    include_str!("../../client/src/launcher/ui.rs"),
+    include_str!("../../client/src/launcher/ui/startup_window_guard.rs"),
     include_str!("../../client/src/launcher/ui_components/types.rs"),
     include_str!("../../client/src/launcher/ui_components/build_shell.rs"),
     include_str!("../../client/src/launcher/ui/preview_profiles.rs"),
@@ -52,22 +54,22 @@ fn launcher_default_size_stays_inside_1080p() {
             .contains("window.set_size_request(LAUNCHER_DEFAULT_WIDTH, LAUNCHER_DEFAULT_HEIGHT);"),
         "the top-level window should not pin a larger minimum than the startup budget"
     );
-    assert!(
-        UI_LAYOUT_SRC.contains("let max_width = width.saturating_sub(72).max(640) as i32;")
-    );
-    assert!(
-        UI_LAYOUT_SRC.contains("let max_height = height.saturating_sub(120).max(520) as i32;")
-    );
+    assert!(UI_LAYOUT_SRC.contains("let max_width = width.saturating_sub(72).max(640) as i32;"));
+    assert!(UI_LAYOUT_SRC.contains("let max_height = height.saturating_sub(120).max(520) as i32;"));
     assert!(
         UI_LAYOUT_SRC.contains("(1280.min(max_width), 780.min(max_height))"),
         "the activation path must use the same compact startup budget as the shell"
+    );
+    assert!(UI_LAYOUT_SRC.contains("schedule_launcher_window_guard(app, &window, launcher_size);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("guard_window.set_default_size(launcher_size.0, launcher_size.1);")
     );
 }
 
 #[test]
 fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width() {
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 460);
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 258);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 360);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 203);
     assert!(UI_LAYOUT_SRC.contains("display_row.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("display_row.set_valign(gtk::Align::Start);"));
     assert!(
@@ -96,6 +98,8 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
     assert!(UI_LAYOUT_SRC.contains("fn compact_capture_mode_label("));
     assert!(UI_LAYOUT_SRC.contains("format!(\"{size}@{fps}\")"));
     assert!(UI_LAYOUT_SRC.contains("format!(\"Source {}\", compact_size_label(option.height))"));
+    assert!(UI_LAYOUT_SRC.contains("fn shorten_input_label("));
+    assert!(UI_LAYOUT_SRC.contains("shorten_label_with_limit(value, 22)"));
     assert!(
         !UI_LAYOUT_SRC.contains("@ {} fps (Device H.264)"),
         "long capture labels force a huge GTK combo natural width"
@@ -113,27 +117,33 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
 }
 
 #[test]
-fn device_staging_and_testing_bottoms_stay_locked_together() {
-    assert!(UI_LAYOUT_SRC.contains("staging_row.set_homogeneous(true);"));
+fn device_staging_and_testing_stay_independent_so_preview_does_not_fill_dead_height() {
+    assert!(UI_LAYOUT_SRC.contains("staging_row.set_homogeneous(false);"));
     assert!(UI_LAYOUT_SRC.contains("staging_row.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("devices_panel.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_panel.set_valign(gtk::Align::Fill);"));
-    assert!(UI_LAYOUT_SRC.contains(
-        "let device_body_height_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);"
-    ));
-    assert!(UI_LAYOUT_SRC.contains("device_body_height_group.add_widget(&devices_body);"));
-    assert!(UI_LAYOUT_SRC.contains("device_body_height_group.add_widget(&testing_row);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_panel.set_hexpand(false);"));
+    assert!(
+        !UI_LAYOUT_SRC.contains("gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical)"),
+        "the webcam testing column must not inherit the full height of the staging controls"
+    );
 }
 
 #[test]
-fn device_testing_keeps_webcam_and_mic_playback_as_equal_bottom_columns() {
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 280);
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 146);
-    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_valign(gtk::Align::Fill);"));
+fn device_testing_keeps_webcam_and_mic_playback_compact() {
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 160);
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 90);
+    assert!(UI_LAYOUT_SRC.contains("testing_row.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("testing_row.set_valign(gtk::Align::Start);"));
+    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_valign(gtk::Align::Start);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview.set_can_shrink(true);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("playback_group.set_valign(gtk::Align::Fill);"));
+    assert!(UI_LAYOUT_SRC.contains("playback_group.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("preview_body.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("playback_body.set_valign(gtk::Align::Fill);"));
-    assert!(UI_LAYOUT_SRC.contains("audio_check_meter.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("audio_check_meter.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("playback_body.append(&audio_check_meter);"));
     assert!(UI_LAYOUT_SRC.contains("playback_body.append(&microphone_replay_button);"));
 }
@@ -195,17 +205,17 @@ fn status_chip_text_is_centered_inside_each_pill() {
 #[test]
 fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay Controls\")"));
-    assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 304);
-    assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 92);
-    assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 14);
+    assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 288);
+    assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 86);
+    assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 11);
     assert!(UI_LAYOUT_SRC.contains("let relay_grid = gtk::Grid::new();"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.set_column_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&server_entry, 0, 0, 2, 1);"));
     assert!(UI_LAYOUT_SRC.contains("let start_button = rail_button(\"Connect\""));
     assert!(UI_LAYOUT_SRC.contains("pub(crate) fn set_rail_button_label("));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&start_button, 2, 0, 1, 1);"));
-    assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Send Clipboard\""));
-    assert!(UI_LAYOUT_SRC.contains("let probe_button = rail_button(\"Copy Gate Probe\""));
+    assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
+    assert!(UI_LAYOUT_SRC.contains("let probe_button = rail_button(\"Gate Probe\""));
     assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"Recover USB\""));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&clipboard_button, 0, 1, 1, 1);"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&probe_button, 1, 1, 1, 1);"));
@@ -246,6 +256,7 @@ fn media_controls_own_stream_toggles_and_inline_gain_controls() {
     );
     assert!(UI_LAYOUT_SRC.contains("speaker_selectors.append(&speaker_combo);"));
     assert!(UI_LAYOUT_SRC.contains("speaker_selectors.append(&audio_gain_scale);"));
+    assert!(UI_LAYOUT_SRC.contains("label_widget.set_width_chars(7);"));
     assert!(
         UI_LAYOUT_SRC
             .contains("let microphone_selectors = gtk::Box::new(gtk::Orientation::Horizontal, 6);")
