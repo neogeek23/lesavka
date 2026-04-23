@@ -130,6 +130,44 @@ mod server_main_binary_extra {
         build_handler_for_tests_with_modes(true, true)
     }
 
+    fn handler_for_hid_dir(hid_dir: &Path) -> Handler {
+        let kb = tokio::fs::File::from_std(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(hid_dir.join("hidg0"))
+                .expect("open hidg0"),
+        );
+        let ms = tokio::fs::File::from_std(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(hid_dir.join("hidg1"))
+                .expect("open hidg1"),
+        );
+        Handler {
+            kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
+            ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
+            gadget: UsbGadget::new("lesavka"),
+            did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+            capture_power: CapturePowerManager::new(),
+            eye_hubs: std::sync::Arc::new(
+                tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            ),
+        }
+    }
+
+    fn prepare_reset_fixture(state: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempdir().expect("tempdir");
+        let hid_dir = dir.path().join("hid");
+        std::fs::create_dir_all(&hid_dir).expect("create hid dir");
+        std::fs::write(hid_dir.join("hidg0"), "").expect("create hidg0");
+        std::fs::write(hid_dir.join("hidg1"), "").expect("create hidg1");
+        build_fake_gadget_tree(dir.path(), "fake-ctrl.usb", "lesavka", state);
+        (dir, hid_dir)
+    }
+
     #[test]
     #[serial]
     fn reset_usb_reports_host_not_attached_after_fake_cycle() {
@@ -266,120 +304,98 @@ printf 'configured\n' > "$LESAVKA_GADGET_SYSFS_ROOT/class/udc/fake-ctrl.usb/stat
     }
 
     #[test]
-    fn shared_eye_hub_forwards_inner_packets() {
+    #[cfg(coverage)]
+    #[serial]
+    fn reset_usb_reports_non_enumerated_and_unreadable_state_after_recovery() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_capture_power_disabled(|| {
-            rt.block_on(async {
-                let lease = CapturePowerManager::new().acquire().await;
-                let packet = VideoPacket {
-                    id: 2,
-                    pts: 42,
-                    data: vec![9, 8, 7],
-                    ..Default::default()
-                };
-                let (packet_tx, packet_rx) = tokio::sync::mpsc::channel(1);
-                let hub = EyeHub::spawn(ReceiverStream::new(packet_rx), lease);
-                hub.subscribers
-                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                let mut rx = hub.tx.subscribe();
-                packet_tx
-                    .send(Ok(packet.clone()))
-                    .await
-                    .expect("send synthetic packet");
-                let observed = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
-                    .await
-                    .expect("hub packet timeout")
-                    .expect("hub packet");
-                assert_eq!(observed.id, packet.id);
-                assert_eq!(observed.pts, packet.pts);
-                assert_eq!(observed.data, packet.data);
-                drop(packet_tx);
-                for _ in 0..20 {
-                    if !hub.running.load(std::sync::atomic::Ordering::Relaxed) {
-                        return;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                }
-                assert!(
-                    !hub.running.load(std::sync::atomic::Ordering::Relaxed),
-                    "hub should stop after the synthetic packet stream closes"
-                );
-            });
+        let (dir, hid_dir) = prepare_reset_fixture("configured");
+        with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(hid_dir.to_string_lossy().to_string()),
+                || {
+                    let handler = handler_for_hid_dir(&hid_dir);
+                    with_var("LESAVKA_TEST_RECOVERY_STATE", Some("not attached"), || {
+                        let err = rt
+                            .block_on(async {
+                                handler.reset_usb(tonic::Request::new(Empty {})).await
+                            })
+                            .expect_err("non-enumerated recovery state");
+                        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+                        assert!(err.message().contains("still not attached"));
+                    });
+
+                    with_var("LESAVKA_TEST_RECOVERY_STATE_ERROR", Some("1"), || {
+                        let err = rt
+                            .block_on(async {
+                                handler.reset_usb(tonic::Request::new(Empty {})).await
+                            })
+                            .expect_err("unreadable recovery state");
+                        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+                        assert!(err.message().contains("cannot read UDC state"));
+                    });
+                },
+            );
         });
     }
 
     #[test]
-    fn conflicting_eye_hubs_for_the_same_source_are_pruned_before_reopen() {
+    #[cfg(coverage)]
+    #[serial]
+    fn reset_usb_reports_uvc_helper_restart_failure_after_recovery() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_capture_power_disabled(|| {
-            rt.block_on(async {
-                let requested_key = EyeHubKey {
-                    source_id: 1,
-                    requested_width: 1280,
-                    requested_height: 720,
-                    requested_fps: 60,
-                };
-                let stale_same_source_key = EyeHubKey {
-                    source_id: 1,
-                    requested_width: 1920,
-                    requested_height: 1080,
-                    requested_fps: 60,
-                };
-                let keep_other_source_key = EyeHubKey {
-                    source_id: 0,
-                    requested_width: 1920,
-                    requested_height: 1080,
-                    requested_fps: 60,
-                };
-                let stale_same_source = EyeHub::spawn(
-                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                    CapturePowerManager::new().acquire().await,
-                );
-                let stopped_other_source = EyeHub::spawn(
-                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                    CapturePowerManager::new().acquire().await,
-                );
-                stopped_other_source.shutdown();
-                let keep_other_source = EyeHub::spawn(
-                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                    CapturePowerManager::new().acquire().await,
-                );
-
-                let mut hubs = std::collections::HashMap::new();
-                hubs.insert(stale_same_source_key, stale_same_source.clone());
-                hubs.insert(
-                    EyeHubKey {
-                        source_id: 0,
-                        requested_width: 1280,
-                        requested_height: 720,
-                        requested_fps: 60,
-                    },
-                    stopped_other_source,
-                );
-                hubs.insert(keep_other_source_key, keep_other_source.clone());
-
-                let removed = take_conflicting_eye_hubs(&mut hubs, requested_key);
-
-                assert_eq!(removed.len(), 2);
-                assert!(!hubs.contains_key(&stale_same_source_key));
-                assert!(hubs.contains_key(&keep_other_source_key));
-            });
+        let (dir, hid_dir) = prepare_reset_fixture("configured");
+        with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(hid_dir.to_string_lossy().to_string()),
+                || {
+                    with_var(
+                        "LESAVKA_TEST_UVC_HELPER_RESTART_ERR",
+                        Some("synthetic restart failure"),
+                        || {
+                            let handler = handler_for_hid_dir(&hid_dir);
+                            let err = rt
+                                .block_on(async {
+                                    handler.reset_usb(tonic::Request::new(Empty {})).await
+                                })
+                                .expect_err("restart helper failure");
+                            assert_eq!(err.code(), tonic::Code::Internal);
+                            assert!(err.message().contains("synthetic restart failure"));
+                        },
+                    );
+                },
+            );
         });
     }
 
     #[test]
-    fn eye_hub_shutdown_marks_the_hub_as_not_running() {
+    #[cfg(coverage)]
+    #[serial]
+    fn reset_usb_reports_reopen_hid_failure_after_successful_recovery() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_capture_power_disabled(|| {
-            rt.block_on(async {
-                let hub = EyeHub::spawn(
-                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
-                    CapturePowerManager::new().acquire().await,
-                );
-                assert!(hub.running.load(std::sync::atomic::Ordering::Relaxed));
-                hub.shutdown();
-                assert!(!hub.running.load(std::sync::atomic::Ordering::Relaxed));
-            });
+        let (dir, hid_dir) = prepare_reset_fixture("configured");
+        let bad_hid_dir = dir.path().join("bad-hid");
+        std::fs::create_dir_all(bad_hid_dir.join("hidg0")).expect("create bad hidg0 dir");
+        std::fs::create_dir_all(bad_hid_dir.join("hidg1")).expect("create bad hidg1 dir");
+
+        with_fake_gadget_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_var(
+                "LESAVKA_HID_DIR",
+                Some(bad_hid_dir.to_string_lossy().to_string()),
+                || {
+                    let handler = handler_for_hid_dir(&hid_dir);
+                    let err = rt
+                        .block_on(async { handler.reset_usb(tonic::Request::new(Empty {})).await })
+                        .expect_err("bad HID paths should fail after USB recovery");
+                    assert_eq!(err.code(), tonic::Code::Internal);
+                    assert!(
+                        err.message().contains("opening"),
+                        "unexpected reset error: {}",
+                        err.message()
+                    );
+                },
+            );
         });
     }
 }

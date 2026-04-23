@@ -1391,25 +1391,51 @@ fn log_preview_status(
     }
     let eye = preview_eye_label(monitor_id);
     let message = match status {
-        "Waking relay preview..." => format!("🪄 {eye} eye is waking the preview spell."),
-        "Connecting relay preview..." => format!("🛰️ dialing the {eye} eye feed."),
+        "Waking relay preview..." => {
+            format!(
+                "🪄 waking {eye} eye preview - «У лукоморья дуб зелёный; златая цепь на дубе том…»"
+            )
+        }
+        "Connecting relay preview..." => {
+            format!(
+                "🛰️ connecting {eye} eye feed - «Там чудеса: там леший бродит, русалка на ветвях сидит…»"
+            )
+        }
         "Waiting for stream..." => {
-            format!("👀 {eye} eye is connected and waiting for the first frame.")
+            format!(
+                "👁️ {eye} eye connected; waiting for first frame - «Подымите мне веки: не вижу!»"
+            )
         }
-        "Preview stream ended." => format!("🌙 {eye} eye preview stream ended."),
-        "Preview host is unavailable." => format!("💔 {eye} eye cannot reach the preview host."),
+        "Preview stream ended." => {
+            format!("🌙 {eye} eye stream ended - «Там лес и дол видений полны…»")
+        }
+        "Preview host is unavailable." => {
+            format!(
+                "💔 {eye} eye cannot reach preview host - «Там царь Кащей над златом чахнет; там русский дух… там Русью пахнет!»"
+            )
+        }
         "Preview address is unavailable." => {
-            format!("🧭 {eye} eye does not have a usable preview address yet.")
+            format!(
+                "🧭 {eye} eye has no preview address - «Идёт направо — песнь заводит, налево — сказку говорит…»"
+            )
         }
-        "Preview address is invalid." => format!("🧭 {eye} eye was given a bad preview address."),
+        "Preview address is invalid." => {
+            format!(
+                "🧭 {eye} eye got an invalid preview address - «Там на неведомых дорожках следы невиданных зверей…»"
+            )
+        }
         "Waiting for capture pipeline..." => {
-            format!("⏳ {eye} eye is waiting for the capture pipeline to wake up.")
+            format!(
+                "⏳ {eye} eye waiting for capture pipeline - «Избушка, избушка! Встань к лесу задом, ко мне передом.»"
+            )
         }
         "Preview stream error. See session log." => {
-            format!("💥 {eye} eye hit a preview stream error. See the log spellbook for detail.")
+            format!("💥 {eye} eye preview stream error - «Фу-фу! Русским духом пахнет!»")
         }
         "Preview RPC failed. See session log." => {
-            format!("💥 {eye} eye preview RPC fizzled. See the log spellbook for detail.")
+            format!(
+                "💥 {eye} eye preview RPC failed - «Дела давно минувших дней, преданья старины глубокой…»"
+            )
         }
         other => format!("🎥 {eye} eye: {other}"),
     };

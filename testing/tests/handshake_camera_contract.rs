@@ -8,7 +8,7 @@
 //! client and server agree on output mode, so it deserves a centralized
 //! contract test.
 
-use lesavka_client::handshake::{PeerCaps, negotiate};
+use lesavka_client::handshake::{HandshakeProbe, PeerCaps, negotiate, probe};
 use lesavka_common::lesavka::{
     Empty, HandshakeSet,
     handshake_server::{Handshake, HandshakeServer},
@@ -47,6 +47,32 @@ where
     caps
 }
 
+async fn probe_against_service<S>(service: S) -> HandshakeProbe
+where
+    S: Handshake + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local handshake listener");
+    let addr = listener.local_addr().expect("listener addr");
+    drop(listener);
+
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(HandshakeServer::new(service))
+            .serve_with_shutdown(addr, async move {
+                let _ = shutdown_rx.await;
+            })
+            .await
+            .expect("serve handshake server");
+    });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let result = probe(&format!("http://{addr}")).await;
+    let _ = shutdown_tx.send(());
+    let _ = server.await;
+    result
+}
+
 async fn negotiate_against_local_server() -> PeerCaps {
     negotiate_against_service(lesavka_server::handshake::HandshakeSvc).await
 }
@@ -63,6 +89,12 @@ fn assert_default_caps(caps: &PeerCaps) {
     assert_eq!(caps.eye_width, None);
     assert_eq!(caps.eye_height, None);
     assert_eq!(caps.eye_fps, None);
+}
+
+fn assert_default_probe(probe_result: &HandshakeProbe) {
+    assert_default_caps(&probe_result.caps);
+    assert_eq!(probe_result.rtt_ms, None);
+    assert!(!probe_result.reachable);
 }
 
 struct UnimplementedHandshakeSvc;
@@ -266,6 +298,86 @@ fn handshake_times_out_slow_capabilities_call() {
     let rt = Runtime::new().expect("create runtime");
     let caps = rt.block_on(negotiate_against_service(SlowHandshakeSvc));
     assert_default_caps(&caps);
+}
+
+#[test]
+#[serial]
+fn handshake_probe_reports_reachable_caps_and_rtt() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+        let rt = Runtime::new().expect("create runtime");
+        let probe_result = rt.block_on(probe_against_service(
+            lesavka_server::handshake::HandshakeSvc,
+        ));
+        assert!(probe_result.reachable);
+        assert!(probe_result.rtt_ms.is_some_and(|rtt| rtt >= 0.0));
+        assert!(probe_result.caps.camera);
+        assert!(probe_result.caps.microphone);
+        assert_eq!(probe_result.caps.camera_output.as_deref(), Some("uvc"));
+        assert_eq!(probe_result.caps.camera_codec.as_deref(), Some("mjpeg"));
+    });
+}
+
+#[test]
+#[serial]
+fn handshake_probe_marks_unimplemented_service_reachable() {
+    let rt = Runtime::new().expect("create runtime");
+    let probe_result = rt.block_on(probe_against_service(UnimplementedHandshakeSvc));
+    assert!(probe_result.reachable);
+    assert!(probe_result.rtt_ms.is_some());
+    assert_default_caps(&probe_result.caps);
+}
+
+#[test]
+#[serial]
+fn handshake_probe_marks_internal_error_service_reachable() {
+    let rt = Runtime::new().expect("create runtime");
+    let probe_result = rt.block_on(probe_against_service(InternalErrorHandshakeSvc));
+    assert!(probe_result.reachable);
+    assert!(probe_result.rtt_ms.is_some());
+    assert_default_caps(&probe_result.caps);
+}
+
+#[test]
+#[serial]
+fn handshake_probe_maps_empty_optional_fields_to_none() {
+    let rt = Runtime::new().expect("create runtime");
+    let probe_result = rt.block_on(probe_against_service(SparseHandshakeSvc));
+    assert!(probe_result.reachable);
+    assert!(probe_result.caps.camera);
+    assert!(!probe_result.caps.microphone);
+    assert_eq!(probe_result.caps.camera_output, None);
+    assert_eq!(probe_result.caps.camera_codec, None);
+    assert_eq!(probe_result.caps.camera_width, None);
+    assert_eq!(probe_result.caps.camera_height, None);
+    assert_eq!(probe_result.caps.camera_fps, None);
+}
+
+#[test]
+#[serial]
+fn handshake_probe_returns_defaults_when_server_is_unreachable() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local listener");
+    let addr = listener.local_addr().expect("listener addr");
+    drop(listener);
+
+    let rt = Runtime::new().expect("create runtime");
+    let probe_result = rt.block_on(probe(&format!("http://{addr}")));
+    assert_default_probe(&probe_result);
+}
+
+#[test]
+#[serial]
+fn handshake_probe_returns_defaults_for_invalid_endpoint() {
+    let rt = Runtime::new().expect("create runtime");
+    let probe_result = rt.block_on(probe("not a uri"));
+    assert_default_probe(&probe_result);
+}
+
+#[test]
+#[serial]
+fn handshake_probe_times_out_slow_capabilities_call() {
+    let rt = Runtime::new().expect("create runtime");
+    let probe_result = rt.block_on(probe_against_service(SlowHandshakeSvc));
+    assert_default_probe(&probe_result);
 }
 
 #[test]

@@ -21,6 +21,10 @@ The hygiene gate fails if generated output is committed, `Cargo.lock` is missing
 
 Manual probes live under `scripts/manual/`. They are useful field tools, but they are not CI dependencies unless converted into deterministic tests.
 
+## Coverage
+
+The coverage gate hard-fails when any tracked source file under a workspace `src/` tree falls below `95%` line coverage. The older strict-contract list still stays in place for the especially important media/device files, but it is now additive rather than the only hard bar.
+
 ## Media Reliability
 
 `media_reliability` is not just a test alias. It protects the pieces that keep video moving without accumulating latency:

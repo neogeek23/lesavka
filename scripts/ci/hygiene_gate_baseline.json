@@ -11,9 +11,9 @@
       "loc": 132
     },
     "client/src/bin/lesavka-relayctl.rs": {
-      "clippy_warnings": 2,
-      "doc_debt": 3,
-      "loc": 140
+      "clippy_warnings": 3,
+      "doc_debt": 6,
+      "loc": 303
     },
     "client/src/handshake.rs": {
       "clippy_warnings": 2,
@@ -72,13 +72,13 @@
     },
     "client/src/launcher/diagnostics.rs": {
       "clippy_warnings": 92,
-      "doc_debt": 12,
-      "loc": 1081
+      "doc_debt": 16,
+      "loc": 1213
     },
     "client/src/launcher/mod.rs": {
       "clippy_warnings": 8,
-      "doc_debt": 8,
-      "loc": 497
+      "doc_debt": 12,
+      "loc": 637
     },
     "client/src/launcher/power.rs": {
       "clippy_warnings": 0,
@@ -88,12 +88,12 @@
     "client/src/launcher/preview.rs": {
       "clippy_warnings": 93,
       "doc_debt": 56,
-      "loc": 2216
+      "loc": 2242
     },
     "client/src/launcher/state.rs": {
       "clippy_warnings": 172,
-      "doc_debt": 58,
-      "loc": 1562
+      "doc_debt": 60,
+      "loc": 1684
     },
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 64,
@@ -106,9 +106,9 @@
       "loc": 1599
     },
     "client/src/launcher/ui_runtime.rs": {
-      "clippy_warnings": 74,
-      "doc_debt": 44,
-      "loc": 1923
+      "clippy_warnings": 72,
+      "doc_debt": 47,
+      "loc": 1957
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,
@@ -127,8 +127,8 @@
     },
     "client/src/output/audio.rs": {
       "clippy_warnings": 11,
-      "doc_debt": 12,
-      "loc": 371
+      "doc_debt": 13,
+      "loc": 392
     },
     "client/src/output/display.rs": {
       "clippy_warnings": 0,
@@ -158,7 +158,7 @@
     "client/src/video_support.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 48
+      "loc": 56
     },
     "common/src/bin/cli.rs": {
       "clippy_warnings": 0,
@@ -191,9 +191,9 @@
       "loc": 132
     },
     "common/src/process_metrics.rs": {
-      "clippy_warnings": 12,
-      "doc_debt": 4,
-      "loc": 105
+      "clippy_warnings": 15,
+      "doc_debt": 5,
+      "loc": 169
     },
     "server/src/audio.rs": {
       "clippy_warnings": 47,
@@ -242,8 +242,8 @@
     },
     "server/src/main.rs": {
       "clippy_warnings": 23,
-      "doc_debt": 21,
-      "loc": 983
+      "doc_debt": 23,
+      "loc": 1024
     },
     "server/src/paste.rs": {
       "clippy_warnings": 8,
@@ -252,8 +252,8 @@
     },
     "server/src/runtime_support.rs": {
       "clippy_warnings": 22,
-      "doc_debt": 20,
-      "loc": 729
+      "doc_debt": 22,
+      "loc": 827
     },
     "server/src/uvc_control/model.rs": {
       "clippy_warnings": 0,

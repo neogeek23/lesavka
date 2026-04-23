@@ -168,4 +168,57 @@ mod server_upstream_media {
             });
         });
     }
+
+    #[test]
+    #[serial]
+    fn stream_camera_stops_a_superseded_session_cleanly() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
+            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
+                rt.block_on(async {
+                    let (_dir, handler) = build_handler_for_tests();
+                    let (server, mut cli) = serve_handler(handler).await;
+                    let (first_tx, first_rx) = tokio::sync::mpsc::channel(4);
+                    let (second_tx, second_rx) = tokio::sync::mpsc::channel(1);
+
+                    let mut first = cli
+                        .stream_camera(tonic::Request::new(
+                            tokio_stream::wrappers::ReceiverStream::new(first_rx),
+                        ))
+                        .await
+                        .expect("first camera stream")
+                        .into_inner();
+
+                    let _second = cli
+                        .stream_camera(tonic::Request::new(
+                            tokio_stream::wrappers::ReceiverStream::new(second_rx),
+                        ))
+                        .await
+                        .expect("second camera stream supersedes first");
+
+                    first_tx
+                        .send(VideoPacket {
+                            id: 2,
+                            pts: 99,
+                            data: vec![0, 0, 0, 1, 0x65],
+                            ..Default::default()
+                        })
+                        .await
+                        .expect("send packet to first stream");
+                    drop(first_tx);
+
+                    let ack =
+                        tokio::time::timeout(std::time::Duration::from_secs(1), first.message())
+                            .await
+                            .expect("superseded camera ack timeout")
+                            .expect("superseded camera ack grpc")
+                            .expect("superseded camera ack item");
+                    assert_eq!(ack, Empty {});
+                    drop(second_tx);
+
+                    server.abort();
+                });
+            });
+        });
+    }
 }

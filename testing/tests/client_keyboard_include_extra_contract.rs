@@ -305,6 +305,77 @@ mod keyboard_contract_extra {
     #[test]
     #[cfg(coverage)]
     #[serial]
+    fn trigger_clipboard_paste_covers_disabled_rpc_and_hid_fallback_paths() {
+        let Some(dev) =
+            open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-trigger-1"))
+        else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::broadcast::channel(32);
+        let mut disabled = KeyboardAggregator::new(dev, false, tx, None);
+        disabled.paste_enabled = false;
+        disabled.trigger_clipboard_paste();
+        assert!(rx.try_recv().is_err());
+
+        let Some(dev) =
+            open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-trigger-2"))
+        else {
+            return;
+        };
+        let (paste_tx, mut paste_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (tx, mut rx) = tokio::sync::broadcast::channel(32);
+        let mut rpc = KeyboardAggregator::new(dev, false, tx, Some(paste_tx));
+        rpc.paste_enabled = true;
+        rpc.paste_rpc_enabled = true;
+        with_var(
+            "LESAVKA_CLIPBOARD_CMD",
+            Some("printf 'trigger-rpc'"),
+            || {
+                rpc.trigger_clipboard_paste();
+            },
+        );
+        assert_eq!(paste_rx.try_recv().expect("rpc payload"), "trigger-rpc");
+        assert!(rx.try_recv().is_err());
+
+        let Some(dev) =
+            open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-trigger-3"))
+        else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::broadcast::channel(32);
+        let mut hid = KeyboardAggregator::new(dev, false, tx, None);
+        hid.paste_enabled = true;
+        hid.paste_rpc_enabled = false;
+        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf 'b'"), || {
+            with_var("LESAVKA_CLIPBOARD_DELAY_MS", Some("0"), || {
+                hid.trigger_clipboard_paste();
+            });
+        });
+        assert!(
+            rx.try_recv().is_ok(),
+            "HID fallback should emit keyboard reports"
+        );
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn disabled_send_suppresses_direct_reports() {
+        let Some(dev) =
+            open_any_keyboard_device().or_else(|| build_keyboard("lesavka-include-kbd-send-off"))
+        else {
+            return;
+        };
+        let (mut agg, mut rx) = new_aggregator(dev);
+        agg.set_send(false);
+        agg.send_empty_report();
+        agg.emit_live_report(evdev::KeyCode::KEY_A, 1, [0, 0, 4, 0, 0, 0, 0, 0]);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
     fn paste_clipboard_skips_unsupported_chars_in_coverage() {
         let Some(dev) = open_any_keyboard_device()
             .or_else(|| build_keyboard("lesavka-include-kbd-coverage-unsupported"))
@@ -398,81 +469,5 @@ mod keyboard_contract_extra {
             saw_empty,
             "coverage paste path should end with an empty report"
         );
-    }
-
-    #[test]
-    #[cfg(coverage)]
-    #[serial]
-    fn try_handle_paste_event_coverage_path_respects_debounce_fallthrough() {
-        let Some(dev) = open_any_keyboard_device()
-            .or_else(|| build_keyboard("lesavka-include-kbd-coverage-debounce"))
-        else {
-            return;
-        };
-        let (tx, mut rx) = tokio::sync::broadcast::channel(32);
-        let mut agg = KeyboardAggregator::new(dev, false, tx, None);
-        agg.paste_enabled = true;
-        agg.paste_rpc_enabled = false;
-        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTCTRL);
-        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTALT);
-        agg.pressed_keys.insert(evdev::KeyCode::KEY_V);
-
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        LAST_PASTE_MS.store(now_ms, Ordering::Relaxed);
-
-        with_var("LESAVKA_CLIPBOARD_CMD", Some("printf 'a'"), || {
-            with_var("LESAVKA_CLIPBOARD_CHORD", Some("ctrl+alt+v"), || {
-                with_var("LESAVKA_CLIPBOARD_DEBOUNCE_MS", Some("999999"), || {
-                    assert!(agg.try_handle_paste_event(evdev::KeyCode::KEY_V, 1));
-                });
-            });
-        });
-
-        let pkt = rx
-            .try_recv()
-            .expect("debounced paste should still emit a swallowed empty report");
-        assert_eq!(pkt.data, vec![0; 8]);
-        assert!(
-            rx.try_recv().is_err(),
-            "debounced paste should not emit HID reports"
-        );
-        LAST_PASTE_MS.store(0, Ordering::Relaxed);
-    }
-
-    #[test]
-    #[cfg(coverage)]
-    #[serial]
-    fn try_handle_paste_event_coverage_path_invokes_rpc_when_enabled() {
-        let Some(dev) = open_any_keyboard_device()
-            .or_else(|| build_keyboard("lesavka-include-kbd-coverage-rpc"))
-        else {
-            return;
-        };
-        let (paste_tx, mut paste_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        let (tx, _rx) = tokio::sync::broadcast::channel(32);
-        let mut agg = KeyboardAggregator::new(dev, false, tx, Some(paste_tx));
-        agg.paste_enabled = true;
-        agg.paste_rpc_enabled = true;
-        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTCTRL);
-        agg.pressed_keys.insert(evdev::KeyCode::KEY_LEFTALT);
-        agg.pressed_keys.insert(evdev::KeyCode::KEY_V);
-
-        with_var(
-            "LESAVKA_CLIPBOARD_CMD",
-            Some("printf 'rpc-coverage'"),
-            || {
-                with_var("LESAVKA_CLIPBOARD_CHORD", Some("ctrl+alt+v"), || {
-                    with_var("LESAVKA_CLIPBOARD_DEBOUNCE_MS", Some("0"), || {
-                        assert!(agg.try_handle_paste_event(evdev::KeyCode::KEY_V, 1));
-                    });
-                });
-            },
-        );
-
-        let payload = paste_rx.try_recv().expect("rpc payload");
-        assert_eq!(payload, "rpc-coverage");
     }
 }

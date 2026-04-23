@@ -202,6 +202,14 @@ exit 0
     }
 
     #[test]
+    fn downstream_audio_pipeline_can_tee_a_debug_aac_tap() {
+        let desc = audio_output_pipeline_desc("fakesink sync=false", 1.0, true);
+        assert!(desc.contains("tee name=t"));
+        assert!(desc.contains("filesink location=/tmp/lesavka-audio.aac"));
+        assert!(desc.contains("volume name=remote_audio_gain volume=1.000"));
+    }
+
+    #[test]
     #[serial]
     fn audio_gain_env_defaults_and_clamps_for_soft_remote_audio() {
         with_var("LESAVKA_AUDIO_GAIN", None::<&str>, || {
@@ -230,6 +238,36 @@ exit 0
 
         fs::write(&path, "bad nonce\n").expect("write invalid gain");
         assert_eq!(read_audio_gain_control(&path), None);
+    }
+
+    #[test]
+    fn audio_gain_control_sample_applies_only_changed_values() {
+        let _ = gst::init();
+        let volume = gst::ElementFactory::make("volume")
+            .build()
+            .expect("volume element");
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("gain.control");
+        let mut last_gain = None;
+
+        fs::write(&path, "1.5\n").expect("write gain");
+        assert_eq!(
+            apply_audio_gain_control_sample(&path, &volume, &mut last_gain),
+            Some(1.5)
+        );
+        assert_eq!(last_gain, Some(1.5));
+        assert_eq!(volume.property::<f64>("volume"), 1.5);
+        assert_eq!(
+            apply_audio_gain_control_sample(&path, &volume, &mut last_gain),
+            None
+        );
+
+        fs::write(&path, "2.25\n").expect("write changed gain");
+        assert_eq!(
+            apply_audio_gain_control_sample(&path, &volume, &mut last_gain),
+            Some(2.25)
+        );
+        assert_eq!(volume.property::<f64>("volume"), 2.25);
     }
 
     #[test]
@@ -275,5 +313,55 @@ exit 0
         assert_eq!(sink_state_rank("IDLE"), 1);
         assert_eq!(sink_state_rank("SUSPENDED"), 2);
         assert_eq!(sink_state_rank("UNKNOWN"), 3);
+
+        let sinks = parse_pactl_short_sinks(
+            "1 default.sink module IDLE\n2 other.sink module IDLE\n",
+            Some("default.sink"),
+        );
+        assert_eq!(sinks[0], ("default.sink".to_string(), "IDLE".to_string()));
+    }
+
+    #[test]
+    #[serial]
+    fn list_pw_sinks_uses_default_when_short_sink_listing_fails() {
+        let script = r#"#!/usr/bin/env sh
+if [ "$1" = "info" ]; then
+  echo "Default Sink: fallback.default"
+  exit 0
+fi
+if [ "$1" = "list" ]; then
+  exit 1
+fi
+exit 1
+"#;
+        with_fake_pactl(script, || {
+            with_var("LESAVKA_AUDIO_SINK", None::<&str>, || {
+                assert_eq!(
+                    list_pw_sinks(),
+                    vec![("fallback.default".to_string(), "DEFAULT".to_string())]
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn live_audio_buffer_logs_periodic_packets_after_remote_gap() {
+        let _ = gst::init();
+        let timeline = std::sync::Mutex::new(AudioTimeline {
+            last_remote_pts_us: Some(1_000),
+            packets: 599,
+        });
+        let buffer = live_audio_buffer(
+            AudioPacket {
+                id: 0,
+                pts: 1_500,
+                data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+            },
+            &timeline,
+        );
+        assert_eq!(buffer.size(), 7);
+        let timeline = timeline.lock().expect("timeline");
+        assert_eq!(timeline.last_remote_pts_us, Some(1_500));
+        assert_eq!(timeline.packets, 600);
     }
 }

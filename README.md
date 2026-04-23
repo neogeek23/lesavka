@@ -1,84 +1,88 @@
 # Lesavka
 
 <p align="center">
-  <img src="client/assets/icons/hicolor/1024x1024/apps/lesavka.png" alt="Lesavka icon" width="220" />
+  <img src="client/assets/icons/hicolor/1024x1024/apps/lesavka.png" alt="Lesavka icon" width="260" />
 </p>
 
-Lesavka is a remote-control and remote-presence client/server pair built to make a far-away desktop feel as direct and usable as possible. It combines live eye-feed previews, input routing, device staging, capture power control, clipboard send, and operator-focused observability in one launcher.
+Lesavka is a control surface for lab equipment that needs to feel close at hand even when the actual machine is all the way down a flight of stairs. It pulls the important pieces into one place: the two eye feeds, input ownership, staged camera/audio devices, capture power, diagnostics, and the session log.
 
-## What Lesavka Can Do
-- Launch and control a live remote relay session from a local desktop app
-- Preview the left and right remote eye feeds inline or in broken-out windows
-- Stage the local camera, microphone, speaker, keyboard, and mouse before connecting
-- Route keyboard and mouse ownership between local and remote on demand
-- Send clipboard text into the remote session
-- Control relay GPIO/capture power from the launcher
-- Show local and remote build versions so we know which code is running on each side
-- Install cleanly through idempotent client/server install scripts
+The point is simple: sit down at the operator station, confirm the equipment side is awake, pick the devices you want, and work without guessing what the rig is doing.
 
-## Current Capabilities
-- KDE launcher integration for the local client install
-- Session console with copy and breakout support
-- Adjustable per-eye server-side capture controls for resolution, fps, and bitrate
-- Adjustable breakout sizing for each eye feed with standard client-side display profiles
-- Automatic redocking of broken-out eye windows when the relay disconnects
-- Modifier-aware keyboard relay that now supports `Shift+a -> A`
-- Client and server semver visible in the launcher
+## What It Does
+
+- Shows the left and right eye feeds in the launcher, with breakout windows when you want more room.
+- Lets you stage camera, speaker, microphone, keyboard, and mouse choices before a session starts.
+- Moves keyboard and pointer ownership between the operator station and the equipment side on purpose, not by accident.
+- Keeps capture power and GPIO state visible enough that you can tell whether the bench is actually awake.
+- Keeps diagnostics and logs close by so a weird media/device state is something we can prove, not hand-wave.
+- Installs through repeatable client and server scripts so a reboot or reinstall does not leave mystery settings floating around.
 
 ## Install / Update
 
-### Local Client
+### Operator Station
+
 ```bash
 cd /home/brad/Development/lesavka
 git pull --ff-only
 sudo LESAVKA_REF=master ./scripts/install/client.sh
 ```
 
-### Server (`theia`)
+### Equipment Side
+
 ```bash
-ssh theia 'cd /var/src/lesavka && git pull --ff-only && sudo LESAVKA_REF=master ./scripts/install/server.sh'
+ssh <equipment-host> 'cd /var/src/lesavka && git pull --ff-only && sudo LESAVKA_REF=master ./scripts/install/server.sh'
 ```
 
-These install scripts are intended to be the trusted, repeatable delivery path. They pull the requested ref, ensure the environment is ready, build the correct binaries, install them into sensible system paths, and refresh the launched application or service.
+The install scripts are the trusted path. They make the expected directories, install the binaries, refresh the desktop launcher or service, and keep the config in predictable places.
 
-## Capture / Display Profiles
-- Each eye now has separate server-side capture controls for `resolution`, `fps`, and `bitrate`.
-- `Source` resolution keeps the HDMI device's own H.264 stream and asks the server to pace it. That is the lowest-overhead path, but its keyframe cadence comes from the capture hardware.
-- Standard capture resolutions such as `360p`, `540p`, `720p`, `900p`, and `1080p` force the server to re-encode the eye feed. Once you choose one of those, fps and bitrate become explicit knobs instead of being hidden inside a single preset.
-- Breakout display profiles use standard client-side sizes plus `Source Size` and `Display Size`, so the popout window size is explicit instead of implied.
+## Daily Shape
 
-## Versioning
-- Lesavka uses semver: `<major>.<minor>.<patch>`.
-- Bump `patch` for bug fixes, stability work, profile tuning, and install-script fixes that should not change the operator workflow.
-- Bump `minor` for new user-visible features, diagnostics, launcher controls, or protocol additions that remain backward-compatible when client and server are updated together.
-- Bump `major` for breaking changes to protocol, install behavior, or operator workflows that require a deliberate upgrade step.
+1. Launch `Lesavka` from the desktop menu or run `lesavka`.
+2. Refresh devices if hardware changed.
+3. Pick the camera, camera quality, speaker, microphone, keyboard, and mouse you want for the next run.
+4. Confirm the server chip is green before trusting the session. Yellow means the server is visible but no live relay is connected yet. Red means treat it as missing.
+5. Connect the relay, watch both eyes come online, then move inputs when you are ready.
+6. Use diagnostics and the session console when the bench feels wrong. The log should say what happened.
+
+## Media Notes
+
+- Eye capture has server-side controls for resolution, frame rate, and bitrate.
+- Camera uplink quality is selected from modes the webcam actually reports and Lesavka knows how to send.
+- Live queues are bounded. Stale frames should drop instead of piling up latency.
+- The HDMI/UVC path is treated as real hardware, not an abstract video toy: it needs to keep moving and stay low-latency.
 
 ## Quality Gate
-- The CI gate order is documented in `docs/quality-gate.md`.
+
+Lesavka has to prove the parts that work keep working.
+
+The gate order is:
+
+```text
+style/docs -> LOC/naming -> coverage -> tests -> media reliability -> gate glue -> SonarQube -> supply chain/artifact security
+```
+
+TLDR: formatting and hygiene first, source files under the line limit, every tracked source file at 95%+ coverage, normal tests green, media tests proving frames keep moving, then the reporting/security checks.
+
+Useful entry points:
+
+```bash
+./scripts/ci/platform_quality_gate.sh
+./scripts/ci/quality_gate.sh
+./scripts/ci/test_gate.sh
+./scripts/ci/media_reliability_gate.sh
+```
+
+## Operational Notes
+
 - Runtime and test environment variables are indexed in `docs/operational-env.md`.
-- Media reliability is a first-class check, not just a subset of normal tests.
+- Gate criteria and evidence paths are documented in `docs/quality-gate.md`.
+- Manual hardware checks belong in clearly marked manual scripts, not hidden in CI-only assumptions.
+- If the launcher says a device path, format, or stream is wrong, fix the setup or the code until the evidence is boring.
 
-## Operator Workflow
-1. Install or update the client and server through the install scripts.
-2. Launch `Lesavka` from the KDE application launcher or run `lesavka`.
-3. Stage the local devices you want the next relay session to inherit.
-4. Connect the relay and confirm the eye previews come online.
-5. Route inputs to the remote when you are ready to drive the far-side machine.
-6. Use the session console and diagnostics tools to understand what the session is doing.
+## Versioning
 
-## Roadmap
+Lesavka uses semver: `<major>.<minor>.<patch>`.
 
-### Highest-Impact Next Steps
-- Add a real diagnostics panel with breakout/copy support
-- Show stream health metrics such as fps, dropped frames, RTT, jitter, and packet loss
-- Improve client decoder selection so preview and breakout paths prefer hardware acceleration when possible
-- Surface server adaptive-stream stats directly in the launcher
-
-### After That
-- Add adaptive bitrate and resolution controls
-- Add synthetic motion/input test scenes for objective latency and smoothness measurement
-- Add artifact-quality scoring for controlled test patterns
-- Keep tightening the “feels local” experience for typing, motion, and conference-style usage
-
-## Philosophy
-Lesavka is meant to be practical. The goal is not just to establish a remote session, but to make that session reliable, measurable, and comfortable enough for important real-world work.
+- Patch: bug fixes, UI polish, installer hardening, logging clarity, stability work.
+- Minor: new controls, diagnostics, protocol additions, or operator-visible behavior that stays compatible when both sides are updated together.
+- Major: deliberate breaking changes to protocol, install behavior, or workflow.

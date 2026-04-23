@@ -1100,6 +1100,72 @@ mod tests {
         assert_eq!(InputRouting::Remote.as_env(), "1");
         assert_eq!(ViewMode::Unified.as_env(), "unified");
         assert_eq!(ViewMode::Breakout.as_env(), "breakout");
+        assert_eq!(DisplaySurface::Preview.label(), "preview");
+        assert_eq!(DisplaySurface::Window.label(), "window");
+    }
+
+    #[test]
+    fn preset_ids_labels_and_legacy_aliases_are_stable() {
+        for (preset, id, label) in [
+            (FeedSourcePreset::ThisEye, "self", "Left Eye"),
+            (FeedSourcePreset::OtherEye, "other", "Right Eye"),
+            (FeedSourcePreset::Off, "off", "Off"),
+        ] {
+            assert_eq!(preset.as_id(), id);
+            assert_eq!(FeedSourcePreset::from_id(id), Some(preset));
+            assert_eq!(preset.label(0), label);
+        }
+        assert_eq!(FeedSourcePreset::ThisEye.label(1), "Right Eye");
+        assert_eq!(FeedSourcePreset::OtherEye.label(1), "Left Eye");
+        assert_eq!(FeedSourcePreset::ThisEye.label(9), "This Eye");
+        assert_eq!(FeedSourcePreset::from_id("bogus"), None);
+
+        for (preset, id, label) in [
+            (BreakoutSizePreset::P360, "360p", "360p"),
+            (BreakoutSizePreset::P540, "540p", "540p"),
+            (BreakoutSizePreset::P720, "720p", "720p"),
+            (BreakoutSizePreset::P900, "900p", "900p"),
+            (BreakoutSizePreset::P1080, "1080p", "1080p"),
+            (BreakoutSizePreset::P1440, "1440p", "1440p"),
+            (BreakoutSizePreset::Source, "source", "Source"),
+            (BreakoutSizePreset::FillDisplay, "fill", "Display"),
+        ] {
+            assert_eq!(preset.as_id(), id);
+            assert_eq!(BreakoutSizePreset::from_id(id), Some(preset));
+            assert_eq!(preset.label(), label);
+        }
+        assert_eq!(BreakoutSizePreset::from_id("giant"), None);
+
+        for (preset, id, label) in [
+            (CaptureSizePreset::Vga, "vga", "VGA"),
+            (CaptureSizePreset::P480, "480p", "480p"),
+            (CaptureSizePreset::P576, "576p", "576p"),
+            (CaptureSizePreset::P720, "720p", "720p"),
+            (CaptureSizePreset::P1080, "1080p", "1080p"),
+        ] {
+            assert_eq!(preset.as_id(), id);
+            assert_eq!(preset.label(), label);
+            assert_eq!(preset.transport_label(), "device H.264 pass-through");
+        }
+        assert_eq!(
+            CaptureSizePreset::from_id("360p"),
+            Some(CaptureSizePreset::Vga)
+        );
+        assert_eq!(
+            CaptureSizePreset::from_id("540p"),
+            Some(CaptureSizePreset::P480)
+        );
+        assert_eq!(
+            CaptureSizePreset::from_id("900p"),
+            Some(CaptureSizePreset::P1080)
+        );
+        assert_eq!(
+            CaptureSizePreset::from_id("source"),
+            Some(CaptureSizePreset::P1080)
+        );
+        assert_eq!(CaptureSizePreset::from_id("unknown"), None);
+        assert_eq!(CaptureSizePreset::P720.display_size(), (1280, 720));
+        assert!(CaptureSizePreset::P1080.display_aspect_ratio() > 1.7);
     }
 
     #[test]
@@ -1147,6 +1213,10 @@ mod tests {
         state.set_view_mode(ViewMode::Breakout);
         assert_eq!(state.display_surface(0), DisplaySurface::Window);
         assert_eq!(state.display_surface(1), DisplaySurface::Window);
+
+        state.set_display_surface(9, DisplaySurface::Window);
+        assert_eq!(state.display_surface(9), DisplaySurface::Preview);
+        assert_eq!(state.breakout_count(), 2);
     }
 
     #[test]
@@ -1170,6 +1240,22 @@ mod tests {
         state.set_feed_source_preset(0, FeedSourcePreset::Off);
         assert_eq!(state.resolved_feed_monitor_id(0), None);
         assert!(state.display_capture_size_choice(0).is_none());
+
+        state.set_feed_source_preset(9, FeedSourcePreset::Off);
+        assert_eq!(state.feed_source_preset(9), FeedSourcePreset::ThisEye);
+        let labels: Vec<_> = state
+            .feed_source_options(1)
+            .into_iter()
+            .map(|choice| (choice.preset, choice.label))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                (FeedSourcePreset::ThisEye, "Right Eye"),
+                (FeedSourcePreset::OtherEye, "Left Eye"),
+                (FeedSourcePreset::Off, "Off"),
+            ]
+        );
     }
 
     #[test]
@@ -1187,6 +1273,42 @@ mod tests {
         assert_eq!(mirrored_breakout.preset, BreakoutSizePreset::Source);
         assert_eq!(mirrored_breakout.width, 1280);
         assert_eq!(mirrored_breakout.height, 720);
+
+        assert_eq!(
+            state.display_capture_size_preset(0),
+            Some(CaptureSizePreset::P720)
+        );
+        assert_eq!(state.display_capture_fps(0), Some(60));
+        assert_eq!(state.display_capture_bitrate_kbit(0), Some(12_000));
+    }
+
+    #[test]
+    fn zero_and_out_of_range_profile_updates_are_safe_noops() {
+        let mut state = LauncherState::new();
+        let original_source = state.preview_source_size();
+        state.set_preview_source_profile(0, 1080, 0);
+        assert_eq!(state.preview_source_size(), original_source);
+
+        let original_limit = state.breakout_limit_size();
+        state.set_breakout_limit_size(1920, 0);
+        assert_eq!(state.breakout_limit_size(), original_limit);
+
+        let original_display = state.breakout_display_size();
+        state.set_breakout_display_size(0, 1080);
+        assert_eq!(state.breakout_display_size(), original_display);
+
+        state.set_breakout_display_size(3440, 1440);
+        assert_eq!(state.breakout_display_size().width, 3440);
+        assert_eq!(state.breakout_display_size().height, 1440);
+
+        state.set_capture_size_preset(9, CaptureSizePreset::P720);
+        assert_eq!(state.capture_size_preset(9), CaptureSizePreset::P1080);
+        state.set_capture_fps(9, 0);
+        assert_eq!(state.capture_fps(9), default_eye_source_mode().fps);
+        state.set_capture_bitrate_kbit(9, 1);
+        assert!(state.capture_bitrate_kbit(9) >= 18_000);
+        state.set_breakout_size_preset(9, BreakoutSizePreset::P360);
+        assert_eq!(state.breakout_size_preset(9), BreakoutSizePreset::Source);
     }
 
     #[test]

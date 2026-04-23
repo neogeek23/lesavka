@@ -239,7 +239,7 @@ pub fn build_launcher_view(
     brand_row.set_valign(gtk::Align::Center);
     let brand_icon = gtk::Image::from_icon_name(LESAVKA_ICON_NAME);
     brand_icon.add_css_class("app-logo");
-    brand_icon.set_pixel_size(28);
+    brand_icon.set_pixel_size(44);
     brand_icon.set_valign(gtk::Align::Center);
     let heading = gtk::Label::new(Some("Lesavka"));
     heading.add_css_class("title-2");

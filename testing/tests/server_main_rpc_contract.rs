@@ -178,6 +178,61 @@ mod server_main_rpc {
     #[test]
     #[cfg(coverage)]
     #[serial]
+    fn capture_video_stream_drop_releases_shared_hub() {
+        let (_dir, handler) = build_handler_for_tests();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var(
+            "LESAVKA_TEST_VIDEO_SOURCE",
+            Some("/dev/lesavka_l_eye"),
+            || {
+                rt.block_on(async {
+                    let mut stream = handler
+                        .capture_video(tonic::Request::new(MonitorRequest {
+                            id: 0,
+                            max_bitrate: 3_000,
+                            requested_width: 0,
+                            requested_height: 0,
+                            requested_fps: 0,
+                            source_id: None,
+                        }))
+                        .await
+                        .expect("coverage video stream")
+                        .into_inner();
+
+                    let packet = stream.next().await.expect("first item").expect("packet");
+                    assert_eq!(packet.id, 0);
+                    drop(stream);
+
+                    let hub = handler
+                        .eye_hubs
+                        .lock()
+                        .await
+                        .values()
+                        .next()
+                        .cloned()
+                        .expect("active preview hub");
+                    let _ = hub.tx.send(VideoPacket {
+                        id: 0,
+                        pts: 2,
+                        data: vec![0, 0, 0, 1, 0x65],
+                        ..Default::default()
+                    });
+
+                    for _ in 0..40 {
+                        if handler.active_eye_source_count().await == 0 {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    panic!("dropping a preview stream should release its shared hub");
+                });
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
     fn mirrored_capture_requests_share_one_source_hub_but_keep_logical_ids() {
         let (_dir, handler) = build_handler_for_tests();
         let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -309,6 +364,17 @@ mod server_main_rpc {
         let (_dir, handler) = build_handler_for_tests();
         let rt = tokio::runtime::Runtime::new().expect("runtime");
 
+        with_var(
+            "LESAVKA_TEST_UDEV_CAPTURE_DEVICES",
+            Some("not-a-number"),
+            || {
+                assert_eq!(Handler::detected_capture_devices_from_udev(), 0);
+            },
+        );
+        with_var("LESAVKA_TEST_UDEV_CAPTURE_DEVICES", Some("9"), || {
+            assert_eq!(Handler::detected_capture_devices_from_udev(), 2);
+        });
+
         let snapshot = rt
             .block_on(async {
                 handler
@@ -380,79 +446,5 @@ mod server_main_rpc {
         assert!(legacy_fallback.available);
         assert!(legacy_fallback.enabled);
         assert_eq!(legacy_fallback.mode, "forced-on");
-    }
-
-    #[test]
-    #[cfg(coverage)]
-    #[serial]
-    fn reset_usb_tolerates_missing_hid_after_successful_cycle() {
-        let dir = tempdir().expect("tempdir");
-        std::fs::write(dir.path().join("hidg0.bin"), "").expect("create kb file");
-        std::fs::write(dir.path().join("hidg1.bin"), "").expect("create ms file");
-        std::fs::create_dir_all(dir.path().join("sys/class/udc/fake-ctrl.usb"))
-            .expect("create udc dir");
-        std::fs::create_dir_all(dir.path().join("cfg/lesavka")).expect("create cfg dir");
-        std::fs::write(
-            dir.path().join("sys/class/udc/fake-ctrl.usb/state"),
-            "configured\n",
-        )
-        .expect("write state");
-        std::fs::write(dir.path().join("cfg/lesavka/UDC"), "fake-ctrl.usb\n").expect("write udc");
-
-        let kb = tokio::fs::File::from_std(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(dir.path().join("hidg0.bin"))
-                .expect("open kb"),
-        );
-        let ms = tokio::fs::File::from_std(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(dir.path().join("hidg1.bin"))
-                .expect("open ms"),
-        );
-
-        with_var(
-            "LESAVKA_GADGET_SYSFS_ROOT",
-            Some(dir.path().join("sys").to_string_lossy().to_string()),
-            || {
-                with_var(
-                    "LESAVKA_GADGET_CONFIGFS_ROOT",
-                    Some(dir.path().join("cfg").to_string_lossy().to_string()),
-                    || {
-                        let handler = Handler {
-                            kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
-                            ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
-                            gadget: UsbGadget::new("lesavka"),
-                            did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
-                                false,
-                            )),
-                            camera_rt: std::sync::Arc::new(CameraRuntime::new()),
-                            capture_power: CapturePowerManager::new(),
-                            eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
-                                std::collections::HashMap::new(),
-                            )),
-                        };
-
-                        with_var(
-                            "LESAVKA_HID_DIR",
-                            Some(dir.path().join("missing").to_string_lossy().to_string()),
-                            || {
-                                let rt = tokio::runtime::Runtime::new().expect("runtime");
-                                let reply = rt
-                                    .block_on(async {
-                                        handler.reset_usb(tonic::Request::new(Empty {})).await
-                                    })
-                                    .expect("missing HID should not fail USB reset")
-                                    .into_inner();
-                                assert!(reply.ok);
-                            },
-                        );
-                    },
-                );
-            },
-        );
     }
 }

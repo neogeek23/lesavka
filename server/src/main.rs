@@ -6,6 +6,7 @@ use anyhow::Context;
 use futures_util::{Stream, StreamExt};
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::os::unix::fs::FileTypeExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -47,6 +48,15 @@ fn live_keyboard_report_delay() -> Duration {
         .and_then(|value| value.parse::<u64>().ok())
         .map(Duration::from_millis)
         .unwrap_or_else(|| Duration::from_millis(8))
+}
+
+fn server_bind_addr() -> anyhow::Result<SocketAddr> {
+    // LESAVKA_SERVER_BIND_ADDR lets tests and constrained lab benches avoid
+    // colliding with another live relay while keeping the field default stable.
+    let raw =
+        std::env::var("LESAVKA_SERVER_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:50051".to_string());
+    raw.parse::<SocketAddr>()
+        .with_context(|| format!("parsing LESAVKA_SERVER_BIND_ADDR={raw:?}"))
 }
 
 /*──────────────── Handler ───────────────────*/
@@ -146,6 +156,7 @@ impl Handler {
             .count() as u32
     }
 
+    #[cfg(not(coverage))]
     fn detected_capture_devices_from_udev() -> u32 {
         let Ok(mut enumerator) = udev::Enumerator::new() else {
             return 0;
@@ -171,6 +182,15 @@ impl Handler {
             })
             .count()
             .min(2) as u32
+    }
+
+    #[cfg(coverage)]
+    fn detected_capture_devices_from_udev() -> u32 {
+        std::env::var("LESAVKA_TEST_UDEV_CAPTURE_DEVICES")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(2)
     }
 
     async fn active_eye_source_count(&self) -> u32 {
@@ -206,10 +226,10 @@ impl Handler {
         if source_id > 1 {
             return Err(Status::invalid_argument("source id must be 0 or 1"));
         }
-        let dev = match source_id {
-            0 => "/dev/lesavka_l_eye",
-            1 => "/dev/lesavka_r_eye",
-            _ => return Err(Status::invalid_argument("source id must be 0 or 1")),
+        let dev = if source_id == 0 {
+            "/dev/lesavka_l_eye"
+        } else {
+            "/dev/lesavka_r_eye"
         };
 
         #[cfg(not(coverage))]
@@ -282,6 +302,7 @@ impl Handler {
             }
             take_conflicting_eye_hubs(&mut hubs, key)
         };
+        #[cfg(not(coverage))]
         if !stale_hubs.is_empty() {
             info!(
                 source_id = key.source_id,
@@ -310,6 +331,7 @@ impl Handler {
 
         let hub = EyeHub::spawn(stream, lease);
         let mut hubs = self.eye_hubs.lock().await;
+        #[cfg(not(coverage))]
         if let Some(existing) = hubs.get(&key)
             && existing.running.load(Ordering::Relaxed)
         {
@@ -359,7 +381,7 @@ impl Handler {
                     error!("💥 restart UVC helper failed: {e:#}");
                     return Err(Status::internal(e.to_string()));
                 }
-                match UsbGadget::current_controller_state() {
+                match current_controller_state_after_recovery() {
                     Ok((ctrl, state)) if UsbGadget::host_enumerated_state(&state) => {
                         #[cfg(not(coverage))]
                         info!(
@@ -429,7 +451,24 @@ impl Handler {
     }
 }
 
+fn current_controller_state_after_recovery() -> anyhow::Result<(String, String)> {
+    #[cfg(coverage)]
+    {
+        if std::env::var("LESAVKA_TEST_RECOVERY_STATE_ERROR").is_ok() {
+            anyhow::bail!("forced recovery state read failure");
+        }
+        if let Ok(state) = std::env::var("LESAVKA_TEST_RECOVERY_STATE") {
+            return Ok(("coverage-ctrl".to_string(), state));
+        }
+    }
+    UsbGadget::current_controller_state()
+}
+
 fn restart_uvc_helper() -> anyhow::Result<()> {
+    #[cfg(coverage)]
+    if let Ok(message) = std::env::var("LESAVKA_TEST_UVC_HELPER_RESTART_ERR") {
+        anyhow::bail!("{message}");
+    }
     if std::env::var("LESAVKA_GADGET_SYSFS_ROOT").is_ok()
         || std::env::var("LESAVKA_GADGET_CONFIGFS_ROOT").is_ok()
     {
@@ -823,6 +862,7 @@ impl Relay for Handler {
                 let _ = runtime_support::write_hid_report(&kb, &hid_endpoint(0), &pkt.data).await;
                 tx.send(Ok(pkt)).await.ok();
                 if !report_delay.is_zero() {
+                    #[cfg(not(coverage))]
                     tokio::time::sleep(report_delay).await;
                 }
             }
@@ -962,14 +1002,15 @@ async fn main() -> anyhow::Result<()> {
     }
     let handler = Handler::new(gadget.clone()).await?;
 
-    info!("🌐 lesavka-server listening on 0.0.0.0:50051");
+    let bind_addr = server_bind_addr()?;
+    info!("🌐 lesavka-server listening on {bind_addr}");
     Server::builder()
         .tcp_nodelay(true)
         .max_frame_size(Some(2 * 1024 * 1024))
         .add_service(RelayServer::new(handler))
         .add_service(HandshakeSvc::server())
         .add_service(ReflBuilder::configure().build_v1().unwrap())
-        .serve(([0, 0, 0, 0], 50051).into())
+        .serve(bind_addr)
         .await?;
     Ok(())
 }

@@ -3,9 +3,6 @@
 This is the tracked inventory for `LESAVKA_*` knobs used by source, scripts, CI, and tests. The hygiene gate fails when a new variable is added without appearing here, which keeps operator-facing configuration from drifting into folklore.
 
 Hardware-facing assumptions belong near the code that uses them; this file is the repo-wide index.
-
-| Variable | Notes |
-| --- | --- |
 | `LESAVKA_ALLOW_GADGET_CYCLE` | document near use before promoting to operator config |
 | `LESAVKA_ALLOW_GADGET_RESET` | document near use before promoting to operator config |
 | `LESAVKA_ALSA_DEV` | server hardware/device override |
@@ -90,6 +87,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_EYE_MIN_FPS` | eye preview/video transport override |
 | `LESAVKA_EYE_QUEUE_BUFFERS` | eye preview/video transport override |
 | `LESAVKA_EYE_TESTSRC_KBIT` | eye preview/video transport override |
+| `LESAVKA_FAKE_SYSTEMCTL_MODE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_FOCUS_LAUNCHER_ON_LOCAL` | launcher UI/runtime override |
 | `LESAVKA_FORCE_CORE_REBUILD_WITHOUT_UDC` | document near use before promoting to operator config |
 | `LESAVKA_GADGET_CONFIGFS_ROOT` | server hardware/device override |
@@ -146,8 +144,8 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_LAUNCHER_WINDOW_TITLE` | launcher UI/runtime override |
 | `LESAVKA_LIVE_KEYBOARD_REPORT_DELAY_MS` | input routing/clipboard override |
 | `LESAVKA_LIVE_MODIFIER_DELAY_MS` | input routing/clipboard override |
-| `LESAVKA_MEDIA_GATE_PUSHGATEWAY_JOB` | CI metrics destination override |
 | `LESAVKA_MAX_SPEED` | document near use before promoting to operator config |
+| `LESAVKA_MEDIA_GATE_PUSHGATEWAY_JOB` | CI metrics destination override |
 | `LESAVKA_MIC_DISABLE` | client media capture/playback override |
 | `LESAVKA_MIC_DISABLE_PIPEWIRE` | client media capture/playback override |
 | `LESAVKA_MIC_GAIN` | client media capture/playback override |
@@ -173,6 +171,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_REPO_URL` | runtime/install/session override |
 | `LESAVKA_RGBA` | document near use before promoting to operator config |
 | `LESAVKA_SERVER_ADDR` | runtime/install/session override |
+| `LESAVKA_SERVER_BIND_ADDR` | server bind address override; defaults to `0.0.0.0:50051` |
 | `LESAVKA_SERVER_GADGET_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_SERVER_HOST` | manual probe override |
 | `LESAVKA_SERVER_MAIN_SRC` | test/build contract variable; not runtime operator config |
@@ -186,6 +185,8 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_TEST_CAP_CAMERA` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_MIC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_GATE_PUSHGATEWAY_JOB` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_RECOVERY_STATE` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_RECOVERY_STATE_ERROR` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_SKIP_APP` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_SWAY_GET_OUTPUTS_EXIT` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_SWAY_LOG` | test/build contract variable; not runtime operator config |
@@ -194,7 +195,9 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_TEST_U32` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_U32_OPT` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_U8` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_UDEV_CAPTURE_DEVICES` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_USIZE` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_UVC_HELPER_RESTART_ERR` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_VIDEO_SOURCE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TOUCHPAD_SCALE` | input routing/clipboard override |
 | `LESAVKA_UAC_DEV` | server hardware/device override |

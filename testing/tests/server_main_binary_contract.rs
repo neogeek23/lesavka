@@ -76,6 +76,27 @@ mod server_main_binary {
 
     #[test]
     #[serial]
+    fn server_bind_addr_defaults_and_reports_bad_env() {
+        with_var("LESAVKA_SERVER_BIND_ADDR", None::<&str>, || {
+            assert_eq!(
+                server_bind_addr().expect("default bind addr"),
+                "0.0.0.0:50051".parse().expect("socket addr")
+            );
+        });
+        with_var("LESAVKA_SERVER_BIND_ADDR", Some("127.0.0.1:0"), || {
+            assert_eq!(
+                server_bind_addr().expect("override bind addr"),
+                "127.0.0.1:0".parse().expect("socket addr")
+            );
+        });
+        with_var("LESAVKA_SERVER_BIND_ADDR", Some("not-an-address"), || {
+            let err = server_bind_addr().expect_err("bad bind addr should fail");
+            assert!(format!("{err:#}").contains("LESAVKA_SERVER_BIND_ADDR"));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn handler_new_tolerates_missing_hid_nodes_without_cycle() {
         let dir = tempdir().expect("tempdir");
         with_var("LESAVKA_DISABLE_UVC", Some("1"), || {
@@ -236,6 +257,30 @@ mod server_main_binary {
         });
         let err = match result {
             Ok(_) => panic!("invalid monitor id must be rejected"),
+            Err(err) => err,
+        };
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[test]
+    #[serial]
+    fn capture_video_rejects_invalid_source_id() {
+        let (_dir, handler) = build_handler_for_tests();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let result = rt.block_on(async {
+            handler
+                .capture_video(tonic::Request::new(MonitorRequest {
+                    id: 0,
+                    max_bitrate: 4_000,
+                    requested_width: 0,
+                    requested_height: 0,
+                    requested_fps: 0,
+                    source_id: Some(9),
+                }))
+                .await
+        });
+        let err = match result {
+            Ok(_) => panic!("invalid source id must be rejected"),
             Err(err) => err,
         };
         assert_eq!(err.code(), tonic::Code::InvalidArgument);

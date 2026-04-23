@@ -1,7 +1,7 @@
 {
   "files": {
     "client/src/app.rs": {
-      "line_percent": 97.4,
+      "line_percent": 97.4026,
       "loc": 816
     },
     "client/src/app_support.rs": {
@@ -9,23 +9,23 @@
       "loc": 132
     },
     "client/src/bin/lesavka-relayctl.rs": {
-      "line_percent": 25.24,
-      "loc": 140
+      "line_percent": 97.351,
+      "loc": 303
     },
     "client/src/handshake.rs": {
-      "line_percent": 57.39,
+      "line_percent": 97.3913,
       "loc": 381
     },
     "client/src/input/camera.rs": {
-      "line_percent": 96.51,
+      "line_percent": 96.5147,
       "loc": 717
     },
     "client/src/input/inputs.rs": {
-      "line_percent": 96.39,
+      "line_percent": 96.3855,
       "loc": 1166
     },
     "client/src/input/keyboard.rs": {
-      "line_percent": 91.5,
+      "line_percent": 95.0,
       "loc": 705
     },
     "client/src/input/keymap.rs": {
@@ -33,15 +33,15 @@
       "loc": 196
     },
     "client/src/input/microphone.rs": {
-      "line_percent": 96.31,
+      "line_percent": 96.3115,
       "loc": 398
     },
     "client/src/input/mouse.rs": {
-      "line_percent": 97.32,
+      "line_percent": 97.3214,
       "loc": 317
     },
     "client/src/launcher/clipboard.rs": {
-      "line_percent": 96.23,
+      "line_percent": 96.2264,
       "loc": 178
     },
     "client/src/launcher/devices.rs": {
@@ -49,52 +49,52 @@
       "loc": 564
     },
     "client/src/launcher/diagnostics.rs": {
-      "line_percent": 84.98,
-      "loc": 1081
+      "line_percent": 98.9922,
+      "loc": 1213
     },
     "client/src/launcher/mod.rs": {
-      "line_percent": 84.85,
-      "loc": 497
+      "line_percent": 100.0,
+      "loc": 637
     },
     "client/src/launcher/state.rs": {
-      "line_percent": 86.04,
-      "loc": 1562
+      "line_percent": 97.0468,
+      "loc": 1684
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
       "loc": 2650
     },
     "client/src/layout.rs": {
-      "line_percent": 97.73,
+      "line_percent": 97.7273,
       "loc": 78
     },
     "client/src/main.rs": {
-      "line_percent": 97.2,
+      "line_percent": 97.1963,
       "loc": 100
     },
     "client/src/output/audio.rs": {
-      "line_percent": 89.42,
-      "loc": 371
+      "line_percent": 98.1735,
+      "loc": 392
     },
     "client/src/output/display.rs": {
-      "line_percent": 97.62,
+      "line_percent": 97.619,
       "loc": 81
     },
     "client/src/output/layout.rs": {
-      "line_percent": 98.98,
+      "line_percent": 98.9796,
       "loc": 155
     },
     "client/src/output/video.rs": {
-      "line_percent": 95.52,
+      "line_percent": 95.5224,
       "loc": 585
     },
     "client/src/paste.rs": {
-      "line_percent": 98.28,
+      "line_percent": 98.2759,
       "loc": 82
     },
     "client/src/video_support.rs": {
-      "line_percent": 83.87,
-      "loc": 48
+      "line_percent": 97.2973,
+      "loc": 56
     },
     "common/src/bin/cli.rs": {
       "line_percent": 100.0,
@@ -117,23 +117,23 @@
       "loc": 24
     },
     "common/src/paste.rs": {
-      "line_percent": 97.06,
+      "line_percent": 97.0588,
       "loc": 132
     },
     "common/src/process_metrics.rs": {
-      "line_percent": 89.55,
-      "loc": 105
+      "line_percent": 98.2609,
+      "loc": 169
     },
     "server/src/audio.rs": {
-      "line_percent": 96.88,
+      "line_percent": 96.875,
       "loc": 737
     },
     "server/src/bin/lesavka-uvc.rs": {
-      "line_percent": 95.92,
+      "line_percent": 95.9184,
       "loc": 712
     },
     "server/src/camera.rs": {
-      "line_percent": 96.6,
+      "line_percent": 96.6038,
       "loc": 623
     },
     "server/src/camera_runtime.rs": {
@@ -145,7 +145,7 @@
       "loc": 537
     },
     "server/src/gadget.rs": {
-      "line_percent": 91.12,
+      "line_percent": 97.2973,
       "loc": 513
     },
     "server/src/handshake.rs": {
@@ -153,31 +153,31 @@
       "loc": 45
     },
     "server/src/main.rs": {
-      "line_percent": 79.34,
-      "loc": 983
+      "line_percent": 95.2055,
+      "loc": 1024
     },
     "server/src/paste.rs": {
-      "line_percent": 96.32,
+      "line_percent": 96.3158,
       "loc": 260
     },
     "server/src/runtime_support.rs": {
-      "line_percent": 90.99,
-      "loc": 729
+      "line_percent": 96.134,
+      "loc": 827
     },
     "server/src/uvc_runtime.rs": {
-      "line_percent": 97.14,
+      "line_percent": 97.1429,
       "loc": 241
     },
     "server/src/video.rs": {
-      "line_percent": 96.6,
+      "line_percent": 96.5986,
       "loc": 844
     },
     "server/src/video_sinks.rs": {
-      "line_percent": 95.8,
+      "line_percent": 95.7983,
       "loc": 679
     },
     "server/src/video_support.rs": {
-      "line_percent": 97.62,
+      "line_percent": 97.619,
       "loc": 236
     }
   }

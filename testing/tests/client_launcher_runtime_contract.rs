@@ -12,6 +12,8 @@ const CAMERA_SRC: &str = include_str!("../../client/src/input/camera.rs");
 const MICROPHONE_SRC: &str = include_str!("../../client/src/input/microphone.rs");
 const LAUNCHER_MOD_SRC: &str = include_str!("../../client/src/launcher/mod.rs");
 const MAIN_SRC: &str = include_str!("../../client/src/main.rs");
+const UI_COMPONENTS_SRC: &str = include_str!("../../client/src/launcher/ui_components.rs");
+const PREVIEW_SRC: &str = include_str!("../../client/src/launcher/preview.rs");
 
 #[test]
 fn relay_child_gets_parent_identity_from_launcher() {
@@ -122,4 +124,44 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(CAMERA_SRC.contains("env_u32(\"LESAVKA_CAM_WIDTH\", cfg.map_or"));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_WIDTH\""));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_H264_KBIT\""));
+}
+
+#[test]
+fn server_chip_distinguishes_reachable_from_connected() {
+    assert!(UI_RUNTIME_SRC.contains("fn server_light_state("));
+    assert!(UI_RUNTIME_SRC.contains("if relay_live"));
+    assert!(UI_RUNTIME_SRC.contains("} else if state.server_available {"));
+    assert!(UI_RUNTIME_SRC.contains("StatusLightState::Caution"));
+    assert!(UI_RUNTIME_SRC.contains("fn server_version_label("));
+    assert!(UI_RUNTIME_SRC.contains("return \"-\".to_string();"));
+}
+
+#[test]
+fn launcher_brand_uses_readable_icon_size() {
+    assert!(UI_COMPONENTS_SRC.contains("brand_icon.set_pixel_size(44);"));
+    assert!(UI_COMPONENTS_SRC.contains("brand_icon.set_valign(gtk::Align::Center);"));
+    assert!(UI_COMPONENTS_SRC.contains("heading.set_valign(gtk::Align::Center);"));
+}
+
+#[test]
+fn preview_logs_are_actionable_with_short_mythic_flavor() {
+    assert!(PREVIEW_SRC.contains("waking {eye} eye preview"));
+    assert!(PREVIEW_SRC.contains("connecting {eye} eye feed"));
+    assert!(PREVIEW_SRC.contains("waiting for first frame"));
+    assert!(PREVIEW_SRC.contains("Preview stream error. See session log."));
+    assert!(PREVIEW_SRC.contains("«У лукоморья дуб зелёный; златая цепь на дубе том…»"));
+    assert!(PREVIEW_SRC.contains("«Там чудеса: там леший бродит, русалка на ветвях сидит…»"));
+    assert!(PREVIEW_SRC.contains("«Подымите мне веки: не вижу!»"));
+    assert!(PREVIEW_SRC.contains("«Идёт направо — песнь заводит, налево — сказку говорит…»"));
+    assert!(
+        PREVIEW_SRC
+            .contains("«Там царь Кащей над златом чахнет; там русский дух… там Русью пахнет!»")
+    );
+    assert!(PREVIEW_SRC.contains("«Там на неведомых дорожках следы невиданных зверей…»"));
+    assert!(PREVIEW_SRC.contains("«Избушка, избушка! Встань к лесу задом, ко мне передом.»"));
+    assert!(PREVIEW_SRC.contains("«Фу-фу! Русским духом пахнет!»"));
+    assert!(PREVIEW_SRC.contains("«Дела давно минувших дней, преданья старины глубокой…»"));
+    assert!(!PREVIEW_SRC.contains("is waking the preview spell"));
+    assert!(!PREVIEW_SRC.contains("opens the watchfire"));
+    assert!(!PREVIEW_SRC.contains("log spellbook"));
 }

@@ -87,6 +87,27 @@ mod keyboard_clipboard_contract {
     #[test]
     #[cfg(coverage)]
     #[serial]
+    fn read_clipboard_text_ignores_failed_command_even_with_stdout() {
+        let dir = tempdir().expect("tempdir");
+        write_executable(
+            dir.path(),
+            "sh",
+            "#!/bin/sh\nprintf 'stale-clipboard'\nexit 1\n",
+        );
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CLIPBOARD_CMD", Some("ignored")),
+                ("PATH", dir.path().to_str()),
+            ],
+            || {
+                assert!(read_clipboard_text().is_none());
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
     fn read_clipboard_text_tolerates_missing_shell_in_coverage() {
         let dir = tempdir().expect("tempdir");
         with_var(

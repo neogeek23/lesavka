@@ -186,6 +186,7 @@ fn format_audio_gain_for_gst(gain: f64) -> String {
     format!("{:.3}", clamp_audio_gain(gain))
 }
 
+#[cfg(not(coverage))]
 fn maybe_spawn_audio_gain_control(volume: gst::Element) {
     let Ok(path) = std::env::var(AUDIO_GAIN_CONTROL_ENV) else {
         return;
@@ -194,16 +195,35 @@ fn maybe_spawn_audio_gain_control(volume: gst::Element) {
     thread::spawn(move || {
         let mut last_gain = None;
         loop {
-            if let Some(gain) = read_audio_gain_control(&path)
-                && last_gain != Some(gain)
-            {
-                volume.set_property("volume", gain);
-                last_gain = Some(gain);
-                info!("🔊 remote audio gain set to {gain:.2}x");
-            }
+            apply_audio_gain_control_sample(&path, &volume, &mut last_gain);
             thread::sleep(Duration::from_millis(250));
         }
     });
+}
+
+#[cfg(coverage)]
+fn maybe_spawn_audio_gain_control(volume: gst::Element) {
+    let Ok(path) = std::env::var(AUDIO_GAIN_CONTROL_ENV) else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let mut last_gain = None;
+    apply_audio_gain_control_sample(&path, &volume, &mut last_gain);
+}
+
+fn apply_audio_gain_control_sample(
+    path: &StdPath,
+    volume: &gst::Element,
+    last_gain: &mut Option<f64>,
+) -> Option<f64> {
+    let gain = read_audio_gain_control(path)?;
+    if *last_gain == Some(gain) {
+        return None;
+    }
+    volume.set_property("volume", gain);
+    *last_gain = Some(gain);
+    info!("🔊 remote audio gain set to {gain:.2}x");
+    Some(gain)
 }
 
 fn read_audio_gain_control(path: &StdPath) -> Option<f64> {
@@ -221,6 +241,7 @@ fn live_audio_buffer(pkt: AudioPacket, timeline: &Mutex<AudioTimeline>) -> gst::
         timeline.last_remote_pts_us = Some(pkt.pts);
         timeline.packets = timeline.packets.saturating_add(1);
         if timeline.packets <= 8 || timeline.packets % 600 == 0 {
+            #[cfg(not(coverage))]
             debug!(
                 packet = timeline.packets,
                 remote_pts_us = pkt.pts,

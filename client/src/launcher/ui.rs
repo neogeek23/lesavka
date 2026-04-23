@@ -1675,7 +1675,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     };
                     widgets
                         .status_label
-                        .set_text("Reading the local clipboard and packing a remote paste spell...");
+                        .set_text("Reading the local clipboard and preparing remote paste...");
                     let clipboard = display.clipboard();
                     let clipboard_tx = clipboard_tx.clone();
                     clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |result| {

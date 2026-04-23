@@ -181,6 +181,11 @@ workspace_lines = float(coverage_totals['lines']['percent'])
 files_at_95 = sum(1 for item in files if item['line_percent'] >= 95.0)
 files_below_95 = len(files) - files_at_95
 over_500 = sum(1 for item in files if item['loc'] > 500)
+all_file_failures = [
+    f'{item["path"]}: requires >= {contract_min:.2f}% line coverage, found {item["line_percent"]:.2f}%'
+    for item in files
+    if item['line_percent'] + 0.01 < contract_min
+]
 
 def esc(value: str) -> str:
     return value.replace('\\', r'\\').replace('\n', r'\\n').replace('"', r'\"')
@@ -189,7 +194,7 @@ labels = f'suite="lesavka",branch="{esc(branch)}",commit="{esc(commit)}"'
 metrics = []
 metrics.append('# HELP platform_quality_gate_runs_total Number of quality gate runs by result.')
 metrics.append('# TYPE platform_quality_gate_runs_total counter')
-status_label = 'ok' if not regressions and not missing_from_baseline and not contract_failures else 'failed'
+status_label = 'ok' if not regressions and not missing_from_baseline and not contract_failures and not all_file_failures else 'failed'
 ok_value = 1 if status_label == 'ok' else 0
 failed_value = 1 if status_label == 'failed' else 0
 metrics.append(f'platform_quality_gate_runs_total{{{labels},status="{status_label}"}} 1')
@@ -277,6 +282,12 @@ if contract_files:
         else:
             lines.append(f'{path} | {current["loc"]} LOC | {current["line_percent"]:.2f}%')
 
+if all_file_failures:
+    lines.append('')
+    lines.append(f'all-file coverage failures (< {contract_min:.2f}%)')
+    lines.append('-' * 86)
+    lines.extend(all_file_failures)
+
 summary_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 print(summary_path.read_text(encoding='utf-8'))
@@ -284,10 +295,12 @@ print(summary_path.read_text(encoding='utf-8'))
 if missing_from_baseline:
     print('missing baseline entries:', ', '.join(missing_from_baseline), file=sys.stderr)
 
-if regressions or missing_from_baseline or contract_failures:
+if regressions or missing_from_baseline or contract_failures or all_file_failures:
     for line in regressions:
         print(line, file=sys.stderr)
     for line in contract_failures:
+        print(line, file=sys.stderr)
+    for line in all_file_failures:
         print(line, file=sys.stderr)
     raise SystemExit(1)
 PY

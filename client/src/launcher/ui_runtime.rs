@@ -42,24 +42,12 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     let relay_live = child_running || state.remote_active;
     set_status_light(
         &widgets.summary.relay_light,
-        StatusLightState::from_active(state.server_available),
+        server_light_state(state, relay_live),
     );
-    widgets.summary.relay_value.set_text(
-        state
-            .server_version
-            .as_deref()
-            .map(|version| version.trim())
-            .filter(|version| !version.is_empty())
-            .map(|version| {
-                if version.starts_with('v') {
-                    version.to_string()
-                } else {
-                    format!("v{version}")
-                }
-            })
-            .as_deref()
-            .unwrap_or(""),
-    );
+    widgets
+        .summary
+        .relay_value
+        .set_text(&server_version_label(state));
     set_status_light(
         &widgets.summary.routing_light,
         StatusLightState::from_active(matches!(state.routing, InputRouting::Remote)),
@@ -594,6 +582,32 @@ impl StatusLightState {
             Self::Warning => "status-light-warning",
             Self::Caution => "status-light-caution",
         }
+    }
+}
+
+fn server_light_state(state: &LauncherState, relay_live: bool) -> StatusLightState {
+    if relay_live {
+        StatusLightState::Live
+    } else if state.server_available {
+        StatusLightState::Caution
+    } else {
+        StatusLightState::Idle
+    }
+}
+
+fn server_version_label(state: &LauncherState) -> String {
+    if !state.server_available {
+        return "-".to_string();
+    }
+    let version = state
+        .server_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|version| !version.is_empty());
+    match version {
+        Some(version) if version.starts_with('v') => version.to_string(),
+        Some(version) => format!("v{version}"),
+        None => "-".to_string(),
     }
 }
 
@@ -1645,6 +1659,26 @@ mod tests {
 
         power.detected_devices = 2;
         assert_eq!(gpio_power_label(&power), "2 Eyes");
+    }
+
+    #[test]
+    fn server_chip_state_tracks_connection_not_just_reachability() {
+        let mut state = LauncherState::new();
+        assert_eq!(server_light_state(&state, false), StatusLightState::Idle);
+        assert_eq!(server_version_label(&state), "-");
+
+        state.set_server_available(true);
+        state.set_server_version(Some("0.12.3".to_string()));
+        assert_eq!(server_light_state(&state, false), StatusLightState::Caution);
+        assert_eq!(server_version_label(&state), "v0.12.3");
+
+        assert_eq!(server_light_state(&state, true), StatusLightState::Live);
+
+        state.set_server_version(Some("v0.12.4".to_string()));
+        assert_eq!(server_version_label(&state), "v0.12.4");
+
+        state.set_server_version(Some("  ".to_string()));
+        assert_eq!(server_version_label(&state), "-");
     }
 
     #[test]

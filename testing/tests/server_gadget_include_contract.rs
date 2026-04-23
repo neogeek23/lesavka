@@ -124,9 +124,42 @@ mod gadget_include_contract {
     }
 
     #[test]
+    #[serial]
+    fn wait_state_any_accepts_configured_and_not_attached_fake_states() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "configured");
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            assert_eq!(
+                UsbGadget::wait_state_any(ctrl, 0).expect("configured state"),
+                "configured"
+            );
+            let state_path = dir.path().join(format!("sys/class/udc/{ctrl}/state"));
+            std::fs::write(state_path, "not attached\n").expect("flip state");
+            assert_eq!(
+                UsbGadget::wait_state_any(ctrl, 0).expect("not attached state"),
+                "not attached"
+            );
+        });
+    }
+
+    #[test]
     fn wait_state_times_out_for_missing_controller() {
         let result = UsbGadget::wait_state("definitely-missing-udc", "configured", 0);
         assert!(result.is_err());
+    }
+
+    #[test]
+    #[serial]
+    fn wait_state_accepts_matching_fake_state() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "configured");
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            UsbGadget::wait_state(ctrl, "configured", 0).expect("configured state");
+        });
     }
 
     #[test]
@@ -221,6 +254,26 @@ mod gadget_include_contract {
                 result.is_ok(),
                 "configured host state should short-circuit safely"
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn cycle_short_circuits_when_state_file_disappears_without_force() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        std::fs::create_dir_all(dir.path().join(format!("sys/class/udc/{ctrl}")))
+            .expect("create fake controller without state");
+        write_file(
+            &dir.path().join("cfg/lesavka-test/UDC"),
+            &format!("{ctrl}\n"),
+        );
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            let gadget = UsbGadget::new("lesavka-test");
+            gadget
+                .cycle()
+                .expect("missing state should allow standby short-circuit");
         });
     }
 
@@ -384,6 +437,31 @@ echo noop core helper >&2
                     "{message}"
                 );
             });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn run_forced_core_rebuild_reports_helper_failure_and_truncates_tail() {
+        let dir = tempdir().expect("tempdir");
+        let helper = dir.path().join("fake-core-fail.sh");
+        write_helper(
+            &helper,
+            r#"#!/usr/bin/env bash
+set -euo pipefail
+printf '%*s\n' 1400 '' | tr ' ' x
+exit 42
+"#,
+        );
+
+        with_fast_recovery_env(&helper, || {
+            let gadget = UsbGadget::new("lesavka-test");
+            let err = gadget
+                .run_forced_core_rebuild()
+                .expect_err("failing helper should report stdout/stderr");
+            let message = format!("{err:#}");
+            assert!(message.contains("exited with"), "{message}");
+            assert!(message.contains("..."), "{message}");
         });
     }
 

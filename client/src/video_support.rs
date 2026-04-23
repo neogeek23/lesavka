@@ -41,7 +41,15 @@ pub fn pick_h264_decoder() -> String {
 }
 
 fn buildable_decoder(name: &str) -> bool {
+    #[cfg(coverage)]
+    if std::env::var("TEST_FAIL_GST_INIT").is_ok() {
+        return false;
+    }
     if gst::init().is_err() {
+        return false;
+    }
+    #[cfg(coverage)]
+    if std::env::var("TEST_DISABLE_H264_DECODER_FACTORY").is_ok() {
         return false;
     }
     gst::ElementFactory::find(name).is_some() && gst::ElementFactory::make(name).build().is_ok()

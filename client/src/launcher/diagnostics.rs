@@ -809,7 +809,7 @@ fn decoder_label_is_hardware(label: &str) -> bool {
 mod tests {
     use super::*;
     use crate::launcher::state::{
-        CaptureSizePreset, DeviceSelection, FeedSourcePreset, LauncherState,
+        CaptureSizePreset, DeviceSelection, DisplaySurface, FeedSourcePreset, LauncherState,
     };
 
     fn sample(n: u64) -> PerformanceSample {
@@ -933,6 +933,39 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_report_marks_empty_live_labels_pending() {
+        let mut log = DiagnosticsLog::new(1);
+        let mut sample = sample(0);
+        sample.left_decoder_label.clear();
+        sample.left_server_encoder_label.clear();
+        sample.left_stream_caps_label.clear();
+        sample.left_decoded_caps_label.clear();
+        sample.left_rendered_caps_label.clear();
+        sample.right_decoder_label.clear();
+        sample.right_server_encoder_label.clear();
+        sample.right_stream_caps_label.clear();
+        sample.right_decoded_caps_label.clear();
+        sample.right_rendered_caps_label.clear();
+        log.record(sample);
+
+        let mut state = LauncherState::new();
+        state.set_feed_source_preset(1, FeedSourcePreset::OtherEye);
+        let report = SnapshotReport::from_state(&state, &log, quality_probe_command().to_string());
+
+        assert_eq!(report.left_decoder_label, "pending");
+        assert_eq!(report.left_server_encoder_label, "pending");
+        assert_eq!(report.left_stream_caps_label, "pending");
+        assert_eq!(report.left_decoded_caps_label, "pending");
+        assert_eq!(report.left_rendered_caps_label, "pending");
+        assert_eq!(report.right_feed_source, "Left Eye (mirrored)");
+        assert_eq!(report.right_decoder_label, "pending");
+        assert_eq!(report.right_server_encoder_label, "pending");
+        assert_eq!(report.right_stream_caps_label, "pending");
+        assert_eq!(report.right_decoded_caps_label, "pending");
+        assert_eq!(report.right_rendered_caps_label, "pending");
+    }
+
+    #[test]
     fn snapshot_json_is_serializable_and_mentions_probe_command() {
         let report = SnapshotReport::from_state(
             &LauncherState::new(),
@@ -992,6 +1025,24 @@ mod tests {
         assert!(text.contains("camera: /dev/video9 | quality=1080p@30 | enabled=false"));
         assert!(text.contains("speaker: alsa_output.usb | volume=250% | enabled=true"));
         assert!(text.contains("microphone: alsa_input.usb | gain=125% | enabled=true"));
+    }
+
+    #[test]
+    fn snapshot_text_renders_recent_samples_and_notes() {
+        let mut state = LauncherState::new();
+        state.set_server_available(true);
+        state.push_note("operator changed camera quality during the run");
+        let mut log = DiagnosticsLog::new(2);
+        log.record(sample(3));
+
+        let report = SnapshotReport::from_state(&state, &log, quality_probe_command().to_string());
+        let text = report.to_pretty_text();
+
+        assert!(text.contains("server: unknown (reachable)"));
+        assert!(text.contains("rtt=23.0ms"));
+        assert!(text.contains("server=lx264enc:42/48/4"));
+        assert!(text.contains("notes"));
+        assert!(text.contains("operator changed camera quality during the run"));
     }
 
     #[test]
@@ -1069,6 +1120,87 @@ mod tests {
         assert!(!joined.contains("hardware decoder before adding more bitrate"));
         assert!(!joined.contains("lighter breakout sizes or hardware decode"));
         assert!(joined.contains("cheaper source mode"));
+    }
+
+    #[test]
+    fn recommendations_cover_video_network_queue_cpu_and_decoder_pressure() {
+        let mut state = LauncherState::new();
+        state.set_server_available(true);
+        state.set_display_surface(0, DisplaySurface::Window);
+        state.set_display_surface(1, DisplaySurface::Window);
+
+        let mut sample = sample(12);
+        sample.probe_loss_pct = 4.0;
+        sample.probe_spread_ms = 22.0;
+        sample.video_loss_pct = 3.0;
+        sample.dropped_frames = 2;
+        sample.left_receive_fps = 58.0;
+        sample.left_present_fps = 42.0;
+        sample.right_receive_fps = 58.0;
+        sample.right_present_fps = 42.0;
+        sample.left_packet_gap_peak_ms = 180.0;
+        sample.right_packet_gap_peak_ms = 181.0;
+        sample.left_present_gap_peak_ms = 250.0;
+        sample.right_present_gap_peak_ms = 260.0;
+        sample.queue_depth = 9;
+        sample.left_queue_peak = 5;
+        sample.right_queue_peak = 5;
+        sample.left_server_send_gap_peak_ms = 40.0;
+        sample.right_server_send_gap_peak_ms = 40.0;
+        sample.left_server_source_gap_peak_ms = 130.0;
+        sample.right_server_source_gap_peak_ms = 131.0;
+        sample.left_server_queue_peak = 5;
+        sample.right_server_queue_peak = 5;
+        sample.client_process_cpu_pct = 90.0;
+        sample.server_process_cpu_pct = 88.0;
+        sample.left_decoder_label = "avdec_h264".to_string();
+        sample.right_decoder_label = "avdec_h264".to_string();
+        sample.left_server_encoder_label = "x264enc".to_string();
+        sample.right_server_encoder_label = "x264enc".to_string();
+
+        let mut log = DiagnosticsLog::new(1);
+        log.record(sample);
+        let joined = recommendations_for(&state, &log).join("\n");
+
+        for needle in [
+            "Control-plane probe spread or loss is elevated",
+            "Video packets are arriving with gaps",
+            "receiving more frames than it is presenting",
+            "Present-gap spikes are materially larger",
+            "preview queue is backing up",
+            "Queue depth is spiking",
+            "Client packet-gap spikes are much larger",
+            "large source-frame gaps",
+            "server-side stream queue is peaking",
+            "Client process CPU is high",
+            "Server process CPU is high",
+            "Device H.264 pass-through is active",
+            "At least one eye is falling back",
+            "At least one eye is still leaning on `x264enc`",
+            "Both eye feeds are broken out",
+        ] {
+            assert!(joined.contains(needle), "{needle} missing from {joined}");
+        }
+    }
+
+    #[test]
+    fn recommendations_cover_low_receive_fps_and_bursty_gap_without_loss() {
+        let mut sample = sample(0);
+        sample.video_loss_pct = 0.0;
+        sample.dropped_frames = 0;
+        sample.left_server_fps = 60.0;
+        sample.left_receive_fps = 48.0;
+        sample.right_server_fps = 60.0;
+        sample.right_receive_fps = 48.0;
+        sample.left_packet_gap_peak_ms = 150.0;
+        sample.right_packet_gap_peak_ms = 151.0;
+
+        let mut log = DiagnosticsLog::new(1);
+        log.record(sample);
+        let joined = recommendations_for(&LauncherState::new(), &log).join("\n");
+
+        assert!(joined.contains("Receive fps is well below the target without packet loss"));
+        assert!(joined.contains("Packet-gap spikes are high without packet loss"));
     }
 
     #[test]
