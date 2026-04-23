@@ -181,8 +181,8 @@ pub struct LauncherView {
 
 pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
-const LAUNCHER_DEFAULT_WIDTH: i32 = 1360;
-const LAUNCHER_DEFAULT_HEIGHT: i32 = 900;
+const LAUNCHER_DEFAULT_WIDTH: i32 = 1280;
+const LAUNCHER_DEFAULT_HEIGHT: i32 = 780;
 const OPERATIONS_RAIL_WIDTH: i32 = 304;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 146;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 280;

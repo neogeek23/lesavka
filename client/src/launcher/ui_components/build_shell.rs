@@ -6,7 +6,6 @@
         .default_height(LAUNCHER_DEFAULT_HEIGHT)
         .resizable(false)
         .build();
-    window.set_size_request(LAUNCHER_DEFAULT_WIDTH, LAUNCHER_DEFAULT_HEIGHT);
     install_css(&window);
     install_window_icon(&window);
 

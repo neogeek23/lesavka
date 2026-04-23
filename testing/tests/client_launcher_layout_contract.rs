@@ -9,6 +9,7 @@
 const UI_LAYOUT_SRC: &str = concat!(
     include_str!("../../client/src/launcher/ui_components/types.rs"),
     include_str!("../../client/src/launcher/ui_components/build_shell.rs"),
+    include_str!("../../client/src/launcher/ui/preview_profiles.rs"),
     include_str!("../../client/src/launcher/ui_components/display_pane.rs"),
     include_str!("../../client/src/launcher/ui_components/build_device_controls.rs"),
     include_str!("../../client/src/launcher/ui_components/build_operations_rail.rs"),
@@ -39,16 +40,27 @@ fn source_index(needle: &str) -> usize {
 
 #[test]
 fn launcher_default_size_stays_inside_1080p() {
-    assert_eq!(const_i32("LAUNCHER_DEFAULT_WIDTH"), 1360);
-    assert_eq!(const_i32("LAUNCHER_DEFAULT_HEIGHT"), 900);
+    assert_eq!(const_i32("LAUNCHER_DEFAULT_WIDTH"), 1280);
+    assert_eq!(const_i32("LAUNCHER_DEFAULT_HEIGHT"), 780);
     assert!(const_i32("LAUNCHER_DEFAULT_WIDTH") <= 1920);
     assert!(
         const_i32("LAUNCHER_DEFAULT_HEIGHT") <= 900,
         "leave room for desktop panels and window chrome on a 1080p monitor"
     );
     assert!(
-        UI_LAYOUT_SRC
-            .contains("window.set_size_request(LAUNCHER_DEFAULT_WIDTH, LAUNCHER_DEFAULT_HEIGHT);")
+        !UI_LAYOUT_SRC
+            .contains("window.set_size_request(LAUNCHER_DEFAULT_WIDTH, LAUNCHER_DEFAULT_HEIGHT);"),
+        "the top-level window should not pin a larger minimum than the startup budget"
+    );
+    assert!(
+        UI_LAYOUT_SRC.contains("let max_width = width.saturating_sub(72).max(640) as i32;")
+    );
+    assert!(
+        UI_LAYOUT_SRC.contains("let max_height = height.saturating_sub(120).max(520) as i32;")
+    );
+    assert!(
+        UI_LAYOUT_SRC.contains("(1280.min(max_width), 780.min(max_height))"),
+        "the activation path must use the same compact startup budget as the shell"
     );
 }
 

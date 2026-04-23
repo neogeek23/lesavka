@@ -2,12 +2,12 @@ fn largest_monitor_size() -> (u32, u32) {
     let (width, height) = enumerate_monitors()
         .into_iter()
         .max_by_key(|monitor| {
-            effective_monitor_width(monitor) as u64 * effective_monitor_height(monitor) as u64
+            monitor.geometry.width().max(1) as u64 * monitor.geometry.height().max(1) as u64
         })
         .map(|monitor| {
             (
-                effective_monitor_width(&monitor),
-                effective_monitor_height(&monitor),
+                monitor.geometry.width().max(1) as u32,
+                monitor.geometry.height().max(1) as u32,
             )
         })
         .unwrap_or((1920, 1080));
@@ -55,18 +55,6 @@ fn probe_kscreen_display_size() -> Option<(u32, u32)> {
 }
 
 #[cfg(not(coverage))]
-fn effective_monitor_width(monitor: &crate::output::display::MonitorInfo) -> u32 {
-    let scale = monitor.scale_factor.max(1) as u32;
-    (monitor.geometry.width().max(1) as u32).saturating_mul(scale)
-}
-
-#[cfg(not(coverage))]
-fn effective_monitor_height(monitor: &crate::output::display::MonitorInfo) -> u32 {
-    let scale = monitor.scale_factor.max(1) as u32;
-    (monitor.geometry.height().max(1) as u32).saturating_mul(scale)
-}
-
-#[cfg(not(coverage))]
 fn normalize_breakout_limit(width: u32, height: u32) -> (u32, u32) {
     const STANDARD_SIZES: &[(u32, u32)] = &[
         (3840, 2160),
@@ -87,9 +75,9 @@ fn normalize_breakout_limit(width: u32, height: u32) -> (u32, u32) {
 
 #[cfg(not(coverage))]
 fn launcher_default_size(width: u32, height: u32) -> (i32, i32) {
-    let max_width = width.saturating_sub(48).max(640) as i32;
-    let max_height = height.saturating_sub(72).max(520) as i32;
-    (1380.min(max_width), 860.min(max_height))
+    let max_width = width.saturating_sub(72).max(640) as i32;
+    let max_height = height.saturating_sub(120).max(520) as i32;
+    (1280.min(max_width), 780.min(max_height))
 }
 
 #[cfg(not(coverage))]
