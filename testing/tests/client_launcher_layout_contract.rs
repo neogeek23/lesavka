@@ -46,20 +46,21 @@ fn launcher_default_size_stays_inside_1080p() {
         const_i32("LAUNCHER_DEFAULT_HEIGHT") <= 900,
         "leave room for desktop panels and window chrome on a 1080p monitor"
     );
+    assert!(
+        UI_LAYOUT_SRC
+            .contains("window.set_size_request(LAUNCHER_DEFAULT_WIDTH, LAUNCHER_DEFAULT_HEIGHT);")
+    );
 }
 
 #[test]
-fn eye_panes_keep_the_locked_larger_preview_footprint() {
+fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width() {
     assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 460);
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 300);
-    let estimated_min_width = 20
-        + 8
-        + const_i32("OPERATIONS_RAIL_WIDTH")
-        + 8
-        + 2 * (const_i32("EYE_PREVIEW_MIN_WIDTH") + 32);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 258);
+    assert!(UI_LAYOUT_SRC.contains("display_row.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("display_row.set_valign(gtk::Align::Start);"));
     assert!(
-        estimated_min_width <= const_i32("LAUNCHER_DEFAULT_WIDTH"),
-        "the eye panes must not push the operations rail off a 1360px launcher"
+        !UI_LAYOUT_SRC.contains("display_row.set_vexpand(true);"),
+        "a vertically expanding 16:9 eye row turns extra height into horizontal overflow"
     );
     assert!(
         UI_LAYOUT_SRC.contains("caption_label.set_halign(gtk::Align::End)")
@@ -115,7 +116,7 @@ fn device_staging_and_testing_bottoms_stay_locked_together() {
 #[test]
 fn device_testing_keeps_webcam_and_mic_playback_as_equal_bottom_columns() {
     assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 280);
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 158);
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 146);
     assert!(UI_LAYOUT_SRC.contains("webcam_group.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("playback_group.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_body.set_vexpand(false);"));
@@ -184,6 +185,7 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay Controls\")"));
     assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 304);
     assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 92);
+    assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 14);
     assert!(UI_LAYOUT_SRC.contains("let relay_grid = gtk::Grid::new();"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.set_column_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&server_entry, 0, 0, 2, 1);"));

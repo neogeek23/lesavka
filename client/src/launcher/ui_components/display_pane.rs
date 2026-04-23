@@ -34,10 +34,10 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     preview_box.set_valign(gtk::Align::Fill);
     preview_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     let preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
-    preview_frame.set_hexpand(true);
-    preview_frame.set_vexpand(true);
-    preview_frame.set_halign(gtk::Align::Fill);
-    preview_frame.set_valign(gtk::Align::Fill);
+    preview_frame.set_hexpand(false);
+    preview_frame.set_vexpand(false);
+    preview_frame.set_halign(gtk::Align::Center);
+    preview_frame.set_valign(gtk::Align::Center);
     preview_frame.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     preview_frame.set_child(Some(&picture));
     preview_box.append(&preview_frame);

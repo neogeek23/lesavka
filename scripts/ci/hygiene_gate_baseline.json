@@ -368,7 +368,7 @@
     "client/src/launcher/ui_components/build_shell.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 110
+      "loc": 111
     },
     "client/src/launcher/ui_components/combo_helpers.rs": {
       "clippy_warnings": 0,

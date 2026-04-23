@@ -77,7 +77,8 @@
 
     let display_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     display_row.set_hexpand(true);
-    display_row.set_vexpand(true);
+    display_row.set_vexpand(false);
+    display_row.set_valign(gtk::Align::Start);
     display_row.set_homogeneous(true);
     let left_pane = build_display_pane("Left Eye", "/dev/lesavka_l_eye");
     let right_pane = build_display_pane("Right Eye", "/dev/lesavka_r_eye");

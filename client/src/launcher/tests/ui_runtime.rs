@@ -3,6 +3,7 @@ use crate::launcher::{
     devices::DeviceCatalog, preview::PreviewBinding, state::LauncherState,
     ui_components::build_launcher_view,
 };
+use gtk::prelude::*;
 use serial_test::serial;
 use std::{cell::RefCell, rc::Rc};
 
@@ -30,6 +31,45 @@ fn gpio_power_label_tracks_detected_devices() {
 
     power.detected_devices = 2;
     assert_eq!(gpio_power_label(&power), "2 Eyes");
+}
+
+#[gtk::test]
+#[serial]
+fn launcher_shell_measures_inside_a_1080p_desktop_budget() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-layout-budget")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let state = LauncherState::new();
+    let view = build_launcher_view(
+        &app,
+        "http://127.0.0.1:50051",
+        &DeviceCatalog::default(),
+        &state,
+    );
+
+    let (min_width, natural_width, _, _) = view.window.measure(gtk::Orientation::Horizontal, -1);
+    let (tall_min_width, tall_natural_width, _, _) =
+        view.window.measure(gtk::Orientation::Horizontal, 1080);
+    let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
+
+    assert!(
+        min_width <= 1920 && natural_width <= 1920,
+        "launcher width budget regressed: min={min_width}, natural={natural_width}"
+    );
+    assert!(
+        tall_min_width <= 1920 && tall_natural_width <= 1920,
+        "launcher 1080p-tall width regressed: min={tall_min_width}, natural={tall_natural_width}"
+    );
+    assert!(
+        min_height <= 1080 && natural_height <= 1080,
+        "launcher height budget regressed: min={min_height}, natural={natural_height}"
+    );
 }
 
 #[test]

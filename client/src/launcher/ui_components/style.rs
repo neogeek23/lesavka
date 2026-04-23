@@ -115,7 +115,7 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(255, 255, 255, 0.08);
         }
         progressbar.audio-check-meter.vertical trough {
-            min-height: 116px;
+            min-height: 96px;
         }
         progressbar.audio-check-meter progress {
             border-radius: 999px;
