@@ -6,14 +6,14 @@
 
 Lesavka is a control surface for lab equipment that needs to feel close at hand even when the actual machine is all the way down a flight of stairs. It pulls the important pieces into one place: the two eye feeds, input ownership, staged camera/audio devices, capture power, diagnostics, and the session log.
 
-The point is simple: sit down at the operator station, confirm the equipment side is awake, pick the devices you want, and work without guessing what the rig is doing.
+The point is simple: sit down at the desk, confirm the equipment side is awake, pick the devices you want, and work without guessing what the lab machine is doing.
 
 ## What It Does
 
 - Shows the left and right eye feeds in the launcher, with breakout windows when you want more room.
-- Lets you stage camera, speaker, microphone, keyboard, and mouse choices before a session starts.
+- Lets you stage input and output choices before a session starts.
 - Moves keyboard and pointer ownership between the operator station and the equipment side on purpose, not by accident.
-- Keeps capture power and GPIO state visible enough that you can tell whether the bench is actually awake.
+- Keeps capture power and GPIO state visible to tell whether the capture devices are actually awake.
 - Keeps diagnostics and logs close by so a weird media/device state is something we can prove, not hand-wave.
 - Installs through repeatable client and server scripts so a reboot or reinstall does not leave mystery settings floating around.
 

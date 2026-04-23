@@ -18,7 +18,10 @@ use super::{
     preview::{LauncherPreview, PreviewSurface},
     runtime_env_vars,
     state::{BreakoutSizeChoice, CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
-    ui_components::{ConsoleLogLevel, DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
+    ui_components::{
+        ConsoleLogLevel, DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle,
+        set_rail_button_label,
+    },
 };
 
 pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
@@ -99,9 +102,17 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
             .audio_channel_toggle
             .set_active(state.channels.audio);
     }
-    widgets
-        .start_button
-        .set_label(if relay_live { "Disconnect" } else { "Connect" });
+    set_rail_button_label(
+        &widgets.start_button,
+        if relay_live { "Disconnect" } else { "Connect" },
+    );
+    if relay_live {
+        widgets.start_button.remove_css_class("suggested-action");
+        widgets.start_button.add_css_class("destructive-action");
+    } else {
+        widgets.start_button.remove_css_class("destructive-action");
+        widgets.start_button.add_css_class("suggested-action");
+    }
     widgets.start_button.set_sensitive(true);
     widgets.server_entry.set_sensitive(!relay_live);
     widgets.start_button.set_tooltip_text(Some(if relay_live {

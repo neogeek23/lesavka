@@ -14,12 +14,14 @@
     control_group.append(&control_stack);
 
     let camera_combo = gtk::ComboBoxText::new();
+    camera_combo.add_css_class("compact-combo");
     sync_stage_device_combo(
         &camera_combo,
         &catalog.cameras,
         state.devices.camera.as_deref(),
     );
     let camera_quality_combo = gtk::ComboBoxText::new();
+    camera_quality_combo.add_css_class("compact-combo");
     sync_camera_quality_combo(
         &camera_quality_combo,
         &state.camera_quality_options(catalog),
@@ -32,6 +34,7 @@
     camera_test_button.set_tooltip_text(Some("Preview selected webcam locally."));
 
     let speaker_combo = gtk::ComboBoxText::new();
+    speaker_combo.add_css_class("compact-combo");
     sync_stage_device_combo(
         &speaker_combo,
         &catalog.speakers,
@@ -42,6 +45,7 @@
     speaker_test_button.set_tooltip_text(Some("Play a local test tone."));
 
     let keyboard_combo = gtk::ComboBoxText::new();
+    keyboard_combo.add_css_class("compact-combo");
     keyboard_combo.append(Some("all"), "all keyboards");
     for keyboard in &catalog.keyboards {
         append_input_choice(&keyboard_combo, keyboard);
@@ -52,6 +56,7 @@
     control_stack.append(&keyboard_row);
 
     let mouse_combo = gtk::ComboBoxText::new();
+    mouse_combo.add_css_class("compact-combo");
     mouse_combo.append(Some("all"), "all mice");
     for mouse in &catalog.mice {
         append_input_choice(&mouse_combo, mouse);
@@ -145,6 +150,7 @@
     );
 
     let microphone_combo = gtk::ComboBoxText::new();
+    microphone_combo.add_css_class("compact-combo");
     sync_stage_device_combo(
         &microphone_combo,
         &catalog.microphones,

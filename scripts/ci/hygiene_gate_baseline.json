@@ -343,7 +343,7 @@
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 104
+      "loc": 105
     },
     "client/src/launcher/ui_components/assemble_view.rs": {
       "clippy_warnings": 0,
@@ -358,12 +358,12 @@
     "client/src/launcher/ui_components/build_device_controls.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 290
+      "loc": 296
     },
     "client/src/launcher/ui_components/build_operations_rail.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 235
+      "loc": 224
     },
     "client/src/launcher/ui_components/build_shell.rs": {
       "clippy_warnings": 0,
@@ -373,27 +373,32 @@
     "client/src/launcher/ui_components/combo_helpers.rs": {
       "clippy_warnings": 0,
       "doc_debt": 11,
-      "loc": 269
+      "loc": 265
+    },
+    "client/src/launcher/ui_components/control_buttons.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 33
     },
     "client/src/launcher/ui_components/display_pane.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 131
+      "loc": 130
     },
     "client/src/launcher/ui_components/panel_chips.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 74
+      "loc": 79
     },
     "client/src/launcher/ui_components/scale_reset.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 21
+      "loc": 44
     },
     "client/src/launcher/ui_components/style.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 152
+      "loc": 163
     },
     "client/src/launcher/ui_components/types.rs": {
       "clippy_warnings": 0,
@@ -418,7 +423,7 @@
     "client/src/launcher/ui_runtime/log_filtering.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 139
+      "loc": 140
     },
     "client/src/launcher/ui_runtime/process_logs.rs": {
       "clippy_warnings": 0,
@@ -433,12 +438,12 @@
     "client/src/launcher/ui_runtime/status_details.rs": {
       "clippy_warnings": 0,
       "doc_debt": 13,
-      "loc": 253
+      "loc": 284
     },
     "client/src/launcher/ui_runtime/status_refresh.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 261
+      "loc": 272
     },
     "client/src/layout.rs": {
       "clippy_warnings": 0,

@@ -40,15 +40,21 @@ fn server_chip_state_tracks_connection_not_just_reachability() {
 
     state.set_server_available(true);
     state.set_server_version(Some("0.12.3".to_string()));
-    assert_eq!(server_light_state(&state, false), StatusLightState::Caution);
+    assert_eq!(server_light_state(&state, false), StatusLightState::Live);
     assert_eq!(server_version_label(&state), "v0.12.3");
 
-    assert_eq!(server_light_state(&state, true), StatusLightState::Live);
+    assert_eq!(
+        server_light_state(&state, true),
+        StatusLightState::Connected
+    );
 
     state.set_server_version(Some("v0.12.4".to_string()));
+    assert_eq!(server_light_state(&state, false), StatusLightState::Warning);
+    assert_eq!(server_light_state(&state, true), StatusLightState::Caution);
     assert_eq!(server_version_label(&state), "v0.12.4");
 
     state.set_server_version(Some("  ".to_string()));
+    assert_eq!(server_light_state(&state, false), StatusLightState::Idle);
     assert_eq!(server_version_label(&state), "-");
 }
 

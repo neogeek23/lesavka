@@ -66,14 +66,17 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     root.append(&stack);
 
     let feed_source_combo = gtk::ComboBoxText::new();
+    feed_source_combo.add_css_class("compact-combo");
     feed_source_combo.set_tooltip_text(Some("Eye source for this pane."));
     feed_source_combo.set_hexpand(true);
     feed_source_combo.set_size_request(0, -1);
     let capture_resolution_combo = gtk::ComboBoxText::new();
+    capture_resolution_combo.add_css_class("compact-combo");
     capture_resolution_combo.set_tooltip_text(Some("Eye capture mode."));
     capture_resolution_combo.set_size_request(0, -1);
     capture_resolution_combo.set_hexpand(true);
     let breakout_combo = gtk::ComboBoxText::new();
+    breakout_combo.add_css_class("compact-combo");
     breakout_combo.set_tooltip_text(Some("Breakout window size."));
     breakout_combo.set_size_request(0, -1);
     breakout_combo.set_hexpand(true);
@@ -124,8 +127,4 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
         preview_binding: Rc::new(RefCell::new(None)),
         title: title.to_string(),
     }
-}
-
-fn stabilize_button(button: &gtk::Button, width: i32) {
-    button.set_size_request(width, 36);
 }

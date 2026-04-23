@@ -22,6 +22,7 @@ const UI_SRC: &str = concat!(
     include_str!("../../client/src/launcher/ui/relay_input_bindings.rs"),
     include_str!("../../client/src/launcher/ui/runtime_poll.rs"),
     include_str!("../../client/src/launcher/ui/stage_device_bindings.rs"),
+    include_str!("../../client/src/launcher/ui/utility_button_bindings.rs"),
 );
 const DEVICE_TEST_SRC: &str = concat!(
     include_str!("../../client/src/launcher/device_test.rs"),
@@ -161,13 +162,37 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
 }
 
 #[test]
+fn launcher_utility_buttons_still_bind_to_live_actions() {
+    assert!(UI_SRC.contains("widgets.clipboard_button.connect_clicked"));
+    assert!(UI_SRC.contains("send_clipboard_text_to_remote(&server_addr, &text)"));
+    assert!(UI_SRC.contains("Start the relay before sending clipboard text."));
+    assert!(UI_SRC.contains("widgets.probe_button.connect_clicked"));
+    assert!(UI_SRC.contains("clipboard.set_text(quality_probe_command())"));
+    assert!(UI_SRC.contains("Quality probe command copied to the local clipboard."));
+    assert!(UI_SRC.contains("widgets.usb_recover_button.connect_clicked"));
+    assert!(UI_SRC.contains("reset_usb_gadget(&server_addr)"));
+    assert!(UI_SRC.contains("USB gadget recovery requested."));
+}
+
+#[test]
 fn server_chip_distinguishes_reachable_from_connected() {
     assert!(UI_RUNTIME_SRC.contains("fn server_light_state("));
-    assert!(UI_RUNTIME_SRC.contains("if relay_live"));
-    assert!(UI_RUNTIME_SRC.contains("} else if state.server_available {"));
+    assert!(UI_RUNTIME_SRC.contains("StatusLightState::Connected"));
+    assert!(UI_RUNTIME_SRC.contains("server_versions_match(state)"));
+    assert!(UI_RUNTIME_SRC.contains("} else if relay_live {"));
     assert!(UI_RUNTIME_SRC.contains("StatusLightState::Caution"));
     assert!(UI_RUNTIME_SRC.contains("fn server_version_label("));
     assert!(UI_RUNTIME_SRC.contains("return \"-\".to_string();"));
+}
+
+#[test]
+fn relay_action_button_marks_disconnect_as_destructive() {
+    assert!(UI_RUNTIME_SRC.contains("set_rail_button_label("));
+    assert!(UI_RUNTIME_SRC.contains("widgets.start_button.add_css_class(\"destructive-action\")"));
+    assert!(
+        UI_RUNTIME_SRC.contains("widgets.start_button.remove_css_class(\"destructive-action\")")
+    );
+    assert!(UI_RUNTIME_SRC.contains("widgets.start_button.add_css_class(\"suggested-action\")"));
 }
 
 #[test]

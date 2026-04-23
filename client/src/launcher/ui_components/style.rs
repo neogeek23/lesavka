@@ -52,6 +52,9 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         box.status-light-live {
             background: rgba(96, 214, 126, 0.95);
         }
+        box.status-light-connected {
+            background: rgba(76, 154, 255, 0.95);
+        }
         box.status-light-idle {
             background: rgba(214, 81, 81, 0.92);
         }
@@ -120,6 +123,14 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         }
         entry.server-entry {
             min-height: 38px;
+        }
+        combobox.compact-combo {
+            min-width: 0;
+        }
+        combobox.compact-combo button {
+            min-width: 0;
+            padding-left: 8px;
+            padding-right: 8px;
         }
         button.pill-toggle {
             min-height: 36px;

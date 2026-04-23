@@ -1,6 +1,9 @@
 use super::*;
 use serial_test::serial;
 
+#[cfg(not(coverage))]
+mod utility_actions;
+
 #[test]
 fn resolve_server_addr_prefers_explicit_server_flag() {
     let args = vec![

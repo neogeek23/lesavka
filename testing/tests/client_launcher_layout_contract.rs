@@ -12,6 +12,10 @@ const UI_LAYOUT_SRC: &str = concat!(
     include_str!("../../client/src/launcher/ui_components/display_pane.rs"),
     include_str!("../../client/src/launcher/ui_components/build_device_controls.rs"),
     include_str!("../../client/src/launcher/ui_components/build_operations_rail.rs"),
+    include_str!("../../client/src/launcher/ui_components/combo_helpers.rs"),
+    include_str!("../../client/src/launcher/ui_components/control_buttons.rs"),
+    include_str!("../../client/src/launcher/ui_components/panel_chips.rs"),
+    include_str!("../../client/src/launcher/ui_components/style.rs"),
 );
 
 fn const_i32(name: &str) -> i32 {
@@ -36,15 +40,27 @@ fn source_index(needle: &str) -> usize {
 #[test]
 fn launcher_default_size_stays_inside_1080p() {
     assert_eq!(const_i32("LAUNCHER_DEFAULT_WIDTH"), 1360);
-    assert_eq!(const_i32("LAUNCHER_DEFAULT_HEIGHT"), 940);
+    assert_eq!(const_i32("LAUNCHER_DEFAULT_HEIGHT"), 900);
     assert!(const_i32("LAUNCHER_DEFAULT_WIDTH") <= 1920);
-    assert!(const_i32("LAUNCHER_DEFAULT_HEIGHT") <= 1080);
+    assert!(
+        const_i32("LAUNCHER_DEFAULT_HEIGHT") <= 900,
+        "leave room for desktop panels and window chrome on a 1080p monitor"
+    );
 }
 
 #[test]
 fn eye_panes_keep_the_locked_larger_preview_footprint() {
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 568);
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 320);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 460);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 300);
+    let estimated_min_width = 20
+        + 8
+        + const_i32("OPERATIONS_RAIL_WIDTH")
+        + 8
+        + 2 * (const_i32("EYE_PREVIEW_MIN_WIDTH") + 32);
+    assert!(
+        estimated_min_width <= const_i32("LAUNCHER_DEFAULT_WIDTH"),
+        "the eye panes must not push the operations rail off a 1360px launcher"
+    );
     assert!(
         UI_LAYOUT_SRC.contains("caption_label.set_halign(gtk::Align::End)")
             || UI_LAYOUT_SRC.contains("capture_label.set_halign(gtk::Align::End)")
@@ -59,6 +75,27 @@ fn eye_panes_keep_the_locked_larger_preview_footprint() {
     assert!(
         source_index("controls_grid.attach(&stream_status, 1, 1, 1, 1);")
             < source_index("controls_grid.attach(&action_button, 2, 1, 1, 1);")
+    );
+}
+
+#[test]
+fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
+    assert!(UI_LAYOUT_SRC.contains("fn compact_capture_mode_label("));
+    assert!(UI_LAYOUT_SRC.contains("format!(\"{size}@{fps}\")"));
+    assert!(UI_LAYOUT_SRC.contains("format!(\"Source {}\", compact_size_label(option.height))"));
+    assert!(
+        !UI_LAYOUT_SRC.contains("@ {} fps (Device H.264)"),
+        "long capture labels force a huge GTK combo natural width"
+    );
+    assert!(!UI_LAYOUT_SRC.contains("(Source Size)"));
+    assert!(!UI_LAYOUT_SRC.contains("(Display Size)"));
+    assert!(UI_LAYOUT_SRC.contains("combobox.compact-combo"));
+    assert!(
+        UI_LAYOUT_SRC
+            .matches(".add_css_class(\"compact-combo\")")
+            .count()
+            >= 9,
+        "display, media, and input combos should be allowed to shrink"
     );
 }
 
@@ -127,18 +164,42 @@ fn session_console_buttons_share_the_remaining_toolbar_width() {
 }
 
 #[test]
+fn status_chip_text_is_centered_inside_each_pill() {
+    assert!(UI_LAYOUT_SRC.contains("meta.set_halign(gtk::Align::Center);"));
+    assert!(
+        UI_LAYOUT_SRC
+            .matches("set_halign(gtk::Align::Center);")
+            .count()
+            >= 5,
+        "chip labels and values should be horizontally centered"
+    );
+    assert!(
+        UI_LAYOUT_SRC.matches("set_xalign(0.5);").count() >= 4,
+        "chip text lines should center their own text, not only their widgets"
+    );
+}
+
+#[test]
 fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay Controls\")"));
+    assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 304);
+    assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 92);
+    assert!(UI_LAYOUT_SRC.contains("let relay_grid = gtk::Grid::new();"));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.set_column_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&server_entry, 0, 0, 2, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("let start_button = rail_button(\"Connect\""));
+    assert!(UI_LAYOUT_SRC.contains("pub(crate) fn set_rail_button_label("));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&start_button, 2, 0, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Send Clipboard\""));
+    assert!(UI_LAYOUT_SRC.contains("let probe_button = rail_button(\"Copy Gate Probe\""));
+    assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"Recover USB\""));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&clipboard_button, 0, 1, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&probe_button, 1, 1, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&usb_recover_button, 2, 1, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("text.set_ellipsize(pango::EllipsizeMode::End);"));
     assert!(
-        UI_LAYOUT_SRC.contains("let relay_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
-    );
-    assert!(UI_LAYOUT_SRC.contains("relay_row.append(&server_entry);"));
-    assert!(UI_LAYOUT_SRC.contains("let start_button = gtk::Button::with_label(\"Connect\");"));
-    assert!(UI_LAYOUT_SRC.contains("stabilize_button(&start_button, 108);"));
-    assert!(UI_LAYOUT_SRC.contains("relay_row.append(&start_button);"));
-    assert!(
-        source_index("relay_row.append(&server_entry);")
-            < source_index("relay_row.append(&start_button);")
+        source_index("relay_grid.attach(&server_entry, 0, 0, 2, 1);")
+            < source_index("relay_grid.attach(&start_button, 2, 0, 1, 1);")
     );
 }
 

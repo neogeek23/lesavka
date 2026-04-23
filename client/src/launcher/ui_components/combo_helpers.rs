@@ -19,13 +19,7 @@ pub fn sync_capture_resolution_combo(
     combo.remove_all();
     let option_count = options.len();
     for option in options {
-        let label = format!(
-            "{} • {}x{} @ {} fps (Device H.264)",
-            option.preset.label(),
-            option.width,
-            option.height,
-            option.fps,
-        );
+        let label = compact_capture_mode_label(option.width, option.height, option.fps);
         combo.append(Some(option.preset.as_id()), &label);
     }
     combo.set_active_id(Some(selected.as_id()));
@@ -56,28 +50,11 @@ pub fn sync_breakout_size_combo(
     combo.remove_all();
     for option in options {
         let label = match option.preset {
-            BreakoutSizePreset::Source => {
-                format!(
-                    "{} • {}x{} (Source Size)",
-                    option.preset.label(),
-                    option.width,
-                    option.height
-                )
-            }
+            BreakoutSizePreset::Source => format!("Source {}", compact_size_label(option.height)),
             BreakoutSizePreset::FillDisplay => {
-                format!(
-                    "{} • {}x{} (Display Size)",
-                    option.preset.label(),
-                    option.width,
-                    option.height
-                )
+                format!("Display {}", compact_size_label(option.height))
             }
-            _ => format!(
-                "{} • {}x{}",
-                option.preset.label(),
-                option.width,
-                option.height
-            ),
+            _ => format!("{} {}x{}", option.preset.label(), option.width, option.height),
         };
         combo.append(Some(option.preset.as_id()), &label);
     }
@@ -187,6 +164,25 @@ fn append_input_choice(combo: &gtk::ComboBoxText, value: &str) {
 
 fn append_stage_choice(combo: &gtk::ComboBoxText, value: &str) {
     combo.append(Some(value), &compact_stage_label(value));
+}
+
+/// Keeps eye capture labels short so GTK does not widen the whole launcher.
+fn compact_capture_mode_label(width: i32, height: i32, fps: u32) -> String {
+    let size = compact_size_label(height);
+    if width >= 1280 {
+        format!("{size}@{fps}")
+    } else {
+        format!("{width}x{height}@{fps}")
+    }
+}
+
+/// Formats common video heights in the same terse style used by meeting apps.
+fn compact_size_label(height: i32) -> String {
+    match height {
+        2160 => "4K".to_string(),
+        1080 | 720 | 576 | 480 => format!("{height}p"),
+        other => format!("{other}p"),
+    }
 }
 
 fn set_stage_combo_active_text(combo: &gtk::ComboBoxText, selected: Option<&str>) {

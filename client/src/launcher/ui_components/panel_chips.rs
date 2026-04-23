@@ -41,10 +41,12 @@ fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
 
     let label_widget = gtk::Label::new(Some(label));
     label_widget.add_css_class("status-chip-label");
-    label_widget.set_halign(gtk::Align::Start);
+    label_widget.set_halign(gtk::Align::Center);
+    label_widget.set_xalign(0.5);
     let value_widget = gtk::Label::new(Some(value));
     value_widget.add_css_class("status-chip-value");
-    value_widget.set_halign(gtk::Align::Start);
+    value_widget.set_halign(gtk::Align::Center);
+    value_widget.set_xalign(0.5);
     chip.append(&label_widget);
     chip.append(&value_widget);
     (chip, value_widget)
@@ -57,17 +59,20 @@ fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box
 
     let meta = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     meta.add_css_class("status-chip-meta");
+    meta.set_halign(gtk::Align::Center);
     let light = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     light.add_css_class("status-light");
     light.add_css_class("status-light-idle");
     let label_widget = gtk::Label::new(Some(label));
     label_widget.add_css_class("status-chip-label");
-    label_widget.set_halign(gtk::Align::Start);
+    label_widget.set_halign(gtk::Align::Center);
+    label_widget.set_xalign(0.5);
     meta.append(&light);
     meta.append(&label_widget);
     let value_widget = gtk::Label::new(Some(value));
     value_widget.add_css_class("status-chip-value");
-    value_widget.set_halign(gtk::Align::Start);
+    value_widget.set_halign(gtk::Align::Center);
+    value_widget.set_xalign(0.5);
     chip.append(&meta);
     chip.append(&value_widget);
     (chip, light, value_widget)

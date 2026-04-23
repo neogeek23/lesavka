@@ -41,6 +41,7 @@ pub fn capture_power_detail(power: &CapturePowerStatus) -> String {
 enum StatusLightState {
     Idle,
     Live,
+    Connected,
     Warning,
     Caution,
 }
@@ -54,6 +55,7 @@ impl StatusLightState {
         match self {
             Self::Idle => "status-light-idle",
             Self::Live => "status-light-live",
+            Self::Connected => "status-light-connected",
             Self::Warning => "status-light-warning",
             Self::Caution => "status-light-caution",
         }
@@ -61,13 +63,42 @@ impl StatusLightState {
 }
 
 fn server_light_state(state: &LauncherState, relay_live: bool) -> StatusLightState {
-    if relay_live {
-        StatusLightState::Live
-    } else if state.server_available {
+    if !state.server_available || !server_version_known(state) {
+        StatusLightState::Idle
+    } else if server_versions_match(state) {
+        if relay_live {
+            StatusLightState::Connected
+        } else {
+            StatusLightState::Live
+        }
+    } else if relay_live {
         StatusLightState::Caution
     } else {
-        StatusLightState::Idle
+        StatusLightState::Warning
     }
+}
+
+/// Confirms the server reported a usable version before claiming compatibility.
+fn server_version_known(state: &LauncherState) -> bool {
+    state
+        .server_version
+        .as_deref()
+        .map(normalize_version)
+        .is_some_and(|version| !version.is_empty())
+}
+
+/// Compares the reachable server version against this client build.
+fn server_versions_match(state: &LauncherState) -> bool {
+    state
+        .server_version
+        .as_deref()
+        .map(normalize_version)
+        .is_some_and(|server_version| server_version == normalize_version(crate::VERSION))
+}
+
+/// Compares versions independent of whether the source included a leading `v`.
+fn normalize_version(version: &str) -> &str {
+    version.trim().trim_start_matches('v')
 }
 
 fn server_version_label(state: &LauncherState) -> String {

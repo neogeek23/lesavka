@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use evdev::Device;
-use gtk::{pango, prelude::*};
+use gtk::{glib, pango, prelude::*};
 
 use super::{
     devices::{CameraMode, DeviceCatalog},
@@ -18,6 +18,7 @@ include!("ui_components/build_contexts.rs");
 include!("ui_components/style.rs");
 include!("ui_components/panel_chips.rs");
 include!("ui_components/combo_helpers.rs");
+include!("ui_components/control_buttons.rs");
 include!("ui_components/display_pane.rs");
 include!("ui_components/scale_reset.rs");
 

@@ -1,5 +1,6 @@
 fn set_status_light(light: &gtk::Box, state: StatusLightState) {
     light.remove_css_class("status-light-live");
+    light.remove_css_class("status-light-connected");
     light.remove_css_class("status-light-idle");
     light.remove_css_class("status-light-warning");
     light.remove_css_class("status-light-caution");
