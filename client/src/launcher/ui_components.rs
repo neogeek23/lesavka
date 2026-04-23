@@ -48,6 +48,76 @@ pub struct PopoutWindowHandle {
     pub binding: PreviewBinding,
 }
 
+/// Minimum severity for relay log lines shown in the session console.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConsoleLogLevel {
+    Error,
+    #[default]
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl ConsoleLogLevel {
+    pub const ALL: [Self; 5] = [
+        Self::Error,
+        Self::Warn,
+        Self::Info,
+        Self::Debug,
+        Self::Trace,
+    ];
+
+    /// Stable value stored on the GTK combo row.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+
+    /// Short label displayed in the launcher dropdown.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Error => "Error",
+            Self::Warn => "Warn",
+            Self::Info => "Info",
+            Self::Debug => "Debug",
+            Self::Trace => "Trace",
+        }
+    }
+
+    #[must_use]
+    #[doc = "Parses a GTK combo id back into a log level."]
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw {
+            "error" => Some(Self::Error),
+            "warn" => Some(Self::Warn),
+            "info" => Some(Self::Info),
+            "debug" => Some(Self::Debug),
+            "trace" => Some(Self::Trace),
+            _ => None,
+        }
+    }
+
+    /// Numeric ordering where lower values are more important.
+    #[must_use]
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Error => 0,
+            Self::Warn => 1,
+            Self::Info => 2,
+            Self::Debug => 3,
+            Self::Trace => 4,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct LauncherWidgets {
     pub status_label: gtk::Label,
@@ -96,6 +166,8 @@ pub struct LauncherWidgets {
     pub diagnostics_popout_button: gtk::Button,
     pub console_copy_button: gtk::Button,
     pub console_popout_button: gtk::Button,
+    pub console_level_combo: gtk::ComboBoxText,
+    pub session_log_level: Rc<RefCell<ConsoleLogLevel>>,
     pub _device_body_height_group: gtk::SizeGroup,
 }
 
@@ -161,15 +233,23 @@ pub fn build_launcher_view(
     hero.set_hexpand(true);
 
     let brand_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    brand_box.set_valign(gtk::Align::Center);
     let brand_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     brand_row.set_halign(gtk::Align::Start);
+    brand_row.set_valign(gtk::Align::Center);
+    let brand_icon = gtk::Image::from_icon_name(LESAVKA_ICON_NAME);
+    brand_icon.add_css_class("app-logo");
+    brand_icon.set_pixel_size(28);
+    brand_icon.set_valign(gtk::Align::Center);
     let heading = gtk::Label::new(Some("Lesavka"));
     heading.add_css_class("title-2");
     heading.set_halign(gtk::Align::Start);
+    heading.set_valign(gtk::Align::Center);
     let version_tag = gtk::Label::new(Some(&format!("v{}", crate::VERSION)));
     version_tag.add_css_class("version-tag");
     version_tag.set_halign(gtk::Align::Start);
-    version_tag.set_valign(gtk::Align::End);
+    version_tag.set_valign(gtk::Align::Center);
+    brand_row.append(&brand_icon);
     brand_row.append(&heading);
     brand_row.append(&version_tag);
     brand_box.append(&brand_row);
@@ -226,9 +306,7 @@ pub fn build_launcher_view(
 
     let device_refresh_button = gtk::Button::with_label("Refresh Devices");
     stabilize_button(&device_refresh_button, 132);
-    device_refresh_button.set_tooltip_text(Some(
-        "Re-scan webcams, microphones, speakers, keyboards, and mice without restarting Lesavka.",
-    ));
+    device_refresh_button.set_tooltip_text(Some("Re-scan connected devices."));
     let (devices_panel, devices_body) =
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
     devices_panel.set_hexpand(true);
@@ -253,14 +331,10 @@ pub fn build_launcher_view(
         state.selected_camera_quality(catalog),
     );
     camera_quality_combo.set_size_request(88, -1);
-    camera_quality_combo.set_tooltip_text(Some(
-        "Choose the webcam quality Lesavka should capture and send to the relay host.",
-    ));
+    camera_quality_combo.set_tooltip_text(Some("Webcam uplink quality."));
     let camera_test_button = gtk::Button::with_label("Start Preview");
     stabilize_button(&camera_test_button, 118);
-    camera_test_button.set_tooltip_text(Some(
-        "Open a local preview for the selected webcam so you can confirm the right source.",
-    ));
+    camera_test_button.set_tooltip_text(Some("Preview selected webcam locally."));
 
     let speaker_combo = gtk::ComboBoxText::new();
     sync_stage_device_combo(
@@ -270,9 +344,7 @@ pub fn build_launcher_view(
     );
     let speaker_test_button = gtk::Button::with_label("Play Tone");
     stabilize_button(&speaker_test_button, 118);
-    speaker_test_button.set_tooltip_text(Some(
-        "Play a short continuous tone through the selected speaker until you stop the test.",
-    ));
+    speaker_test_button.set_tooltip_text(Some("Play a local test tone."));
 
     let keyboard_combo = gtk::ComboBoxText::new();
     keyboard_combo.append(Some("all"), "all keyboards");
@@ -280,9 +352,7 @@ pub fn build_launcher_view(
         append_input_choice(&keyboard_combo, keyboard);
     }
     super::ui_runtime::set_combo_active_text(&keyboard_combo, state.devices.keyboard.as_deref());
-    keyboard_combo.set_tooltip_text(Some(
-        "Leave this on all keyboards to relay every keyboard, or pick one specific device.",
-    ));
+    keyboard_combo.set_tooltip_text(Some("Keyboard source for relay input."));
     let keyboard_row = build_inline_selector_row("Keyboard", &keyboard_combo);
     control_stack.append(&keyboard_row);
 
@@ -292,9 +362,7 @@ pub fn build_launcher_view(
         append_input_choice(&mouse_combo, mouse);
     }
     super::ui_runtime::set_combo_active_text(&mouse_combo, state.devices.mouse.as_deref());
-    mouse_combo.set_tooltip_text(Some(
-        "Leave this on all mice to relay every pointer, or pick one specific device.",
-    ));
+    mouse_combo.set_tooltip_text(Some("Pointer source for relay input."));
     let mouse_row = build_inline_selector_row("Mouse", &mouse_combo);
     control_stack.append(&mouse_row);
     devices_body.append(&control_group);
@@ -306,24 +374,18 @@ pub fn build_launcher_view(
     media_group.append(&media_grid);
     let camera_channel_toggle = gtk::CheckButton::with_label("Camera");
     camera_channel_toggle.set_active(state.channels.camera);
-    camera_channel_toggle.set_tooltip_text(Some(
-        "Include the local webcam uplink in the next relay session.",
-    ));
+    camera_channel_toggle.set_tooltip_text(Some("Send webcam during relay."));
     let audio_channel_toggle = gtk::CheckButton::with_label("Speaker");
     audio_channel_toggle.set_active(state.channels.audio);
-    audio_channel_toggle.set_tooltip_text(Some(
-        "Play remote audio on this client during the next relay session.",
-    ));
+    audio_channel_toggle.set_tooltip_text(Some("Play remote audio here."));
     let microphone_channel_toggle = gtk::CheckButton::with_label("Mic");
     microphone_channel_toggle.set_active(state.channels.microphone);
-    microphone_channel_toggle.set_tooltip_text(Some(
-        "Include the local microphone uplink in the next relay session.",
-    ));
+    microphone_channel_toggle.set_tooltip_text(Some("Send mic during relay."));
 
     let audio_gain_adjustment = gtk::Adjustment::new(
-        state.audio_gain_percent as f64,
+        f64::from(state.audio_gain_percent),
         0.0,
-        super::state::MAX_AUDIO_GAIN_PERCENT as f64,
+        f64::from(super::state::MAX_AUDIO_GAIN_PERCENT),
         25.0,
         100.0,
         0.0,
@@ -333,16 +395,18 @@ pub fn build_launcher_view(
     audio_gain_scale.set_draw_value(false);
     audio_gain_scale.set_hexpand(false);
     audio_gain_scale.set_size_request(96, -1);
-    audio_gain_scale.set_tooltip_text(Some(
-        "Boost or lower remote speaker playback on this client. Changes apply live while the relay is connected.",
-    ));
+    audio_gain_scale.set_tooltip_text(Some("Speaker volume. Double-click resets to 200%."));
+    attach_scale_reset_gesture(
+        &audio_gain_scale,
+        f64::from(super::state::DEFAULT_AUDIO_GAIN_PERCENT),
+    );
     let audio_gain_value = gtk::Label::new(Some(&state.audio_gain_label()));
     audio_gain_value.set_visible(false);
 
     let mic_gain_adjustment = gtk::Adjustment::new(
-        state.mic_gain_percent as f64,
+        f64::from(state.mic_gain_percent),
         0.0,
-        super::state::MAX_MIC_GAIN_PERCENT as f64,
+        f64::from(super::state::MAX_MIC_GAIN_PERCENT),
         25.0,
         100.0,
         0.0,
@@ -351,9 +415,11 @@ pub fn build_launcher_view(
     mic_gain_scale.set_draw_value(false);
     mic_gain_scale.set_hexpand(false);
     mic_gain_scale.set_size_request(96, -1);
-    mic_gain_scale.set_tooltip_text(Some(
-        "Boost or lower local microphone uplink gain. Changes apply live while microphone uplink is running.",
-    ));
+    mic_gain_scale.set_tooltip_text(Some("Mic gain. Double-click resets to 100%."));
+    attach_scale_reset_gesture(
+        &mic_gain_scale,
+        f64::from(super::state::DEFAULT_MIC_GAIN_PERCENT),
+    );
     let mic_gain_value = gtk::Label::new(Some(&state.mic_gain_label()));
     mic_gain_value.set_visible(false);
 
@@ -391,9 +457,7 @@ pub fn build_launcher_view(
     );
     let microphone_test_button = gtk::Button::with_label("Monitor Mic");
     stabilize_button(&microphone_test_button, 118);
-    microphone_test_button.set_tooltip_text(Some(
-        "Monitor the selected microphone through the selected speaker until you stop the test.",
-    ));
+    microphone_test_button.set_tooltip_text(Some("Monitor mic through speaker."));
     microphone_combo.set_size_request(0, -1);
     let microphone_selectors = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     microphone_combo.set_hexpand(true);
@@ -509,9 +573,7 @@ pub fn build_launcher_view(
     server_entry.set_hexpand(true);
     server_entry.set_width_chars(18);
     server_entry.set_text(server_addr);
-    server_entry.set_tooltip_text(Some(
-        "Relay host address for previews, power control, and the live session.",
-    ));
+    server_entry.set_tooltip_text(Some("Relay host address."));
     let relay_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     relay_row.set_halign(gtk::Align::Fill);
     relay_row.set_hexpand(true);
@@ -528,21 +590,15 @@ pub fn build_launcher_view(
     let clipboard_button = gtk::Button::with_label("Send Clipboard");
     clipboard_button.set_hexpand(true);
     stabilize_button(&clipboard_button, 108);
-    clipboard_button.set_tooltip_text(Some(
-        "Type the current local clipboard into the remote target. This stays launcher-only.",
-    ));
+    clipboard_button.set_tooltip_text(Some("Type clipboard remotely."));
     let probe_button = gtk::Button::with_label("Copy Gate Probe");
     probe_button.set_hexpand(true);
     stabilize_button(&probe_button, 108);
-    probe_button.set_tooltip_text(Some(
-        "Copy the hygiene/quality probe command into the local clipboard.",
-    ));
+    probe_button.set_tooltip_text(Some("Copy quality probe."));
     let usb_recover_button = gtk::Button::with_label("Recover USB");
     usb_recover_button.set_hexpand(true);
     stabilize_button(&usb_recover_button, 108);
-    usb_recover_button.set_tooltip_text(Some(
-        "Force the remote USB gadget to re-enumerate when keyboard, mouse, webcam, or audio stop showing up on the host.",
-    ));
+    usb_recover_button.set_tooltip_text(Some("Re-enumerate remote USB."));
     live_actions_row.append(&clipboard_button);
     live_actions_row.append(&probe_button);
     live_actions_row.append(&usb_recover_button);
@@ -599,9 +655,7 @@ pub fn build_launcher_view(
     let input_toggle_button = gtk::Button::with_label("Route");
     input_toggle_button.set_hexpand(true);
     stabilize_button(&input_toggle_button, 106);
-    input_toggle_button.set_tooltip_text(Some(
-        "Change live keyboard and mouse ownership between this machine and the remote target.",
-    ));
+    input_toggle_button.set_tooltip_text(Some("Swap input ownership."));
     let swap_key_button = gtk::Button::with_label("Set Swap Key");
     swap_key_button.set_hexpand(true);
     stabilize_button(&swap_key_button, 106);
@@ -652,11 +706,21 @@ pub fn build_launcher_view(
     console_panel.set_valign(gtk::Align::Fill);
     console_body.set_vexpand(true);
     let console_toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    console_toolbar.set_homogeneous(true);
-    let console_copy_button = gtk::Button::with_label("Copy Log");
-    stabilize_button(&console_copy_button, 104);
-    let console_popout_button = gtk::Button::with_label("Break Out Log");
-    stabilize_button(&console_popout_button, 104);
+    let session_log_level = Rc::new(RefCell::new(ConsoleLogLevel::default()));
+    let console_level_combo = gtk::ComboBoxText::new();
+    for level in ConsoleLogLevel::ALL {
+        console_level_combo.append(Some(level.id()), level.label());
+    }
+    console_level_combo.set_active_id(Some(ConsoleLogLevel::default().id()));
+    console_level_combo.set_size_request(78, 36);
+    console_level_combo.set_tooltip_text(Some("Show relay logs at this level or higher."));
+    let console_copy_button = gtk::Button::with_label("Copy");
+    stabilize_button(&console_copy_button, 66);
+    console_copy_button.set_tooltip_text(Some("Copy visible log."));
+    let console_popout_button = gtk::Button::with_label("Pop Out");
+    stabilize_button(&console_popout_button, 78);
+    console_popout_button.set_tooltip_text(Some("Open log window."));
+    console_toolbar.append(&console_level_combo);
     console_toolbar.append(&console_copy_button);
     console_toolbar.append(&console_popout_button);
     let status_label = gtk::Label::new(Some("Session log ready."));
@@ -853,6 +917,8 @@ pub fn build_launcher_view(
         diagnostics_popout_button: diagnostics_popout_button.clone(),
         console_copy_button: console_copy_button.clone(),
         console_popout_button: console_popout_button.clone(),
+        console_level_combo: console_level_combo.clone(),
+        session_log_level: session_log_level.clone(),
         _device_body_height_group: device_body_height_group,
     };
     let popouts = Rc::new(RefCell::new([None, None]));
@@ -887,7 +953,7 @@ pub fn build_launcher_view(
 pub fn install_css(window: &gtk::ApplicationWindow) {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
-        r#"
+        r"
         window.lesavka {
             background: #101319;
             color: #eef2f7;
@@ -919,7 +985,9 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         label.version-tag {
             font-size: 0.76rem;
             opacity: 0.72;
-            margin-bottom: 3px;
+        }
+        image.app-logo {
+            opacity: 0.96;
         }
         box.status-chip {
             background: rgba(91, 179, 162, 0.12);
@@ -975,7 +1043,12 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         }
         label.eye-inline-status {
             font-size: 0.86rem;
-            opacity: 0.82;
+            font-weight: 600;
+            background: rgba(91, 179, 162, 0.10);
+            border: 1px solid rgba(91, 179, 162, 0.22);
+            border-radius: 999px;
+            padding: 5px 8px;
+            opacity: 0.9;
         }
         textview.status-log,
         label.status-log {
@@ -1009,7 +1082,7 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             border-color: rgba(91, 179, 162, 0.45);
             font-weight: 700;
         }
-        "#,
+        ",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -1444,27 +1517,21 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     root.append(&stack);
 
     let feed_source_combo = gtk::ComboBoxText::new();
-    feed_source_combo.set_tooltip_text(Some(
-        "Choose which physical eye feed appears in this pane. Off disables the pane; the opposite-eye option mirrors the other physical feed while preserving a separate stream load for realistic validation.",
-    ));
+    feed_source_combo.set_tooltip_text(Some("Eye source for this pane."));
     feed_source_combo.set_hexpand(true);
     feed_source_combo.set_size_request(0, -1);
     let capture_resolution_combo = gtk::ComboBoxText::new();
-    capture_resolution_combo.set_tooltip_text(Some(
-        "Choose the eye-stream source mode for this feed. Source keeps the HDMI device's own H.264 stream; cheaper source-device modes will appear here once the hardware proves it supports them.",
-    ));
+    capture_resolution_combo.set_tooltip_text(Some("Eye capture mode."));
     capture_resolution_combo.set_size_request(0, -1);
     capture_resolution_combo.set_hexpand(true);
     let breakout_combo = gtk::ComboBoxText::new();
-    breakout_combo.set_tooltip_text(Some(
-        "Choose the client-side breakout window size for this eye feed. Source Size preserves the feed's own dimensions; Display Size fills the effective monitor size.",
-    ));
+    breakout_combo.set_tooltip_text(Some("Breakout window size."));
     breakout_combo.set_size_request(0, -1);
     breakout_combo.set_hexpand(true);
     let action_button = gtk::Button::with_label("Break Out");
     stabilize_button(&action_button, 104);
     action_button.set_halign(gtk::Align::End);
-    let stream_status = gtk::Label::new(Some("Connect relay to preview."));
+    let stream_status = gtk::Label::new(Some("Preview pending"));
     stream_status.add_css_class("status-line");
     stream_status.add_css_class("eye-inline-status");
     stream_status.set_halign(gtk::Align::Fill);
@@ -1474,7 +1541,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stream_status.set_single_line_mode(true);
     stream_status.set_width_chars(12);
     stream_status.set_max_width_chars(18);
-    stream_status.set_tooltip_text(Some("Connect relay to preview."));
+    stream_status.set_tooltip_text(Some("Eye stream status."));
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let controls_grid = gtk::Grid::new();
     controls_grid.set_column_spacing(8);
@@ -1512,4 +1579,17 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
 
 fn stabilize_button(button: &gtk::Button, width: i32) {
     button.set_size_request(width, 36);
+}
+
+/// Resets one slider to its default value on double-click.
+fn attach_scale_reset_gesture(scale: &gtk::Scale, default_value: f64) {
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(0);
+    let scale_for_click = scale.clone();
+    gesture.connect_released(move |_, n_press, _, _| {
+        if n_press == 2 && (scale_for_click.value() - default_value).abs() > f64::EPSILON {
+            scale_for_click.set_value(default_value);
+        }
+    });
+    scale.add_controller(gesture);
 }

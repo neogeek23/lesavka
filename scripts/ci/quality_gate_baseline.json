@@ -49,8 +49,8 @@
       "loc": 564
     },
     "client/src/launcher/diagnostics.rs": {
-      "line_percent": 84.3,
-      "loc": 1021
+      "line_percent": 84.98,
+      "loc": 1081
     },
     "client/src/launcher/mod.rs": {
       "line_percent": 84.85,
@@ -62,7 +62,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 2619
+      "loc": 2635
     },
     "client/src/layout.rs": {
       "line_percent": 97.73,

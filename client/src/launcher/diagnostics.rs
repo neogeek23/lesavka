@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-use super::state::{CaptureSizeChoice, FeedSourcePreset, InputRouting, LauncherState, ViewMode};
+use super::{
+    devices::CameraMode,
+    state::{CaptureSizeChoice, FeedSourcePreset, InputRouting, LauncherState, ViewMode},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceSample {
@@ -88,6 +91,13 @@ impl DiagnosticsLog {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct MediaChannelState {
+    pub camera: bool,
+    pub microphone: bool,
+    pub audio: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotReport {
     pub client_version: String,
@@ -138,9 +148,12 @@ pub struct SnapshotReport {
     pub right_decoded_caps_label: String,
     pub right_rendered_caps_label: String,
     pub selected_camera: Option<String>,
+    pub camera_quality_label: String,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
+    pub media_channels: MediaChannelState,
     pub audio_gain_label: String,
+    pub mic_gain_label: String,
     pub selected_keyboard: Option<String>,
     pub selected_mouse: Option<String>,
     pub status: String,
@@ -353,9 +366,19 @@ impl SnapshotReport {
                 })
                 .unwrap_or_else(|| "pending".to_string()),
             selected_camera: state.devices.camera.clone(),
+            camera_quality_label: state
+                .camera_quality
+                .map(CameraMode::short_label)
+                .unwrap_or_else(|| "default".to_string()),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
+            media_channels: MediaChannelState {
+                camera: state.channels.camera,
+                microphone: state.channels.microphone,
+                audio: state.channels.audio,
+            },
             audio_gain_label: state.audio_gain_label(),
+            mic_gain_label: state.mic_gain_label(),
             selected_keyboard: state.devices.keyboard.clone(),
             selected_mouse: state.devices.mouse.clone(),
             status: state.status_line(),
@@ -383,16 +406,19 @@ impl SnapshotReport {
         let _ = writeln!(text, "server: {server_version} ({server_state})");
         let _ = writeln!(
             text,
-            "session: routing={:?} view={:?} relay_active={} power={}",
-            self.routing, self.view_mode, self.remote_active, self.power_state
+            "session: routing={:?} view={:?} relay={} capture_power={}",
+            self.routing,
+            self.view_mode,
+            if self.remote_active { "active" } else { "idle" },
+            self.power_state
         );
         let _ = writeln!(
             text,
-            "runtime pressure: client={:.1}% server={:.1}%",
+            "runtime: client CPU {:.1}% | server CPU {:.1}%",
             self.client_process_cpu_pct, self.server_process_cpu_pct
         );
         let _ = writeln!(text, "source feed: {}", self.preview_source);
-        let _ = writeln!(text, "client display limit: {}", self.client_display_limit);
+        let _ = writeln!(text, "display limit: {}", self.client_display_limit);
         let _ = writeln!(text);
         let _ = writeln!(text, "left eye");
         let _ = writeln!(text, "  surface: {}", self.left_surface);
@@ -451,23 +477,28 @@ impl SnapshotReport {
             self.right_server_queue_peak
         );
         let _ = writeln!(text);
-        let _ = writeln!(text, "device staging");
+        let _ = writeln!(text, "media staging");
         let _ = writeln!(
             text,
-            "  camera: {}",
-            self.selected_camera.as_deref().unwrap_or("auto")
+            "  camera: {} | quality={} | enabled={}",
+            self.selected_camera.as_deref().unwrap_or("auto"),
+            self.camera_quality_label,
+            self.media_channels.camera
         );
         let _ = writeln!(
             text,
-            "  microphone: {}",
-            self.selected_microphone.as_deref().unwrap_or("auto")
+            "  speaker: {} | volume={} | enabled={}",
+            self.selected_speaker.as_deref().unwrap_or("auto"),
+            self.audio_gain_label,
+            self.media_channels.audio
         );
         let _ = writeln!(
             text,
-            "  speaker: {}",
-            self.selected_speaker.as_deref().unwrap_or("auto")
+            "  microphone: {} | gain={} | enabled={}",
+            self.selected_microphone.as_deref().unwrap_or("auto"),
+            self.mic_gain_label,
+            self.media_channels.microphone
         );
-        let _ = writeln!(text, "  audio gain: {}", self.audio_gain_label);
         let _ = writeln!(
             text,
             "  keyboard: {}",
@@ -479,7 +510,7 @@ impl SnapshotReport {
             self.selected_mouse.as_deref().unwrap_or("all")
         );
         let _ = writeln!(text);
-        let _ = writeln!(text, "launcher status");
+        let _ = writeln!(text, "current UI state");
         let _ = writeln!(text, "  {}", self.status);
         let _ = writeln!(text);
         let _ = writeln!(text, "recent samples");
@@ -931,7 +962,36 @@ mod tests {
         assert!(text.contains("stream caps:"));
         assert!(text.contains("decoded caps:"));
         assert!(text.contains("rendered caps:"));
+        assert!(text.contains("media staging"));
+        assert!(text.contains("current UI state"));
         assert!(text.contains("recommendations"));
+    }
+
+    #[test]
+    #[doc = "Verifies diagnostics text follows live media settings."]
+    fn snapshot_text_reflects_live_media_control_changes() {
+        let mut state = LauncherState::new();
+        state.select_camera(Some("/dev/video9".to_string()));
+        state.select_camera_quality(Some(crate::launcher::devices::CameraMode::new(
+            1920, 1080, 30,
+        )));
+        state.select_microphone(Some("alsa_input.usb".to_string()));
+        state.select_speaker(Some("alsa_output.usb".to_string()));
+        state.set_audio_gain_percent(250);
+        state.set_mic_gain_percent(125);
+        state.set_camera_channel_enabled(false);
+        state.set_microphone_channel_enabled(true);
+
+        let report = SnapshotReport::from_state(
+            &state,
+            &DiagnosticsLog::new(1),
+            quality_probe_command().to_string(),
+        );
+        let text = report.to_pretty_text();
+
+        assert!(text.contains("camera: /dev/video9 | quality=1080p@30 | enabled=false"));
+        assert!(text.contains("speaker: alsa_output.usb | volume=250% | enabled=true"));
+        assert!(text.contains("microphone: alsa_input.usb | gain=125% | enabled=true"));
     }
 
     #[test]

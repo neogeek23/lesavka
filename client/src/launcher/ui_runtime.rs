@@ -18,7 +18,7 @@ use super::{
     preview::{LauncherPreview, PreviewSurface},
     runtime_env_vars,
     state::{BreakoutSizeChoice, CapturePowerStatus, DisplaySurface, InputRouting, LauncherState},
-    ui_components::{DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
+    ui_components::{ConsoleLogLevel, DisplayPaneWidgets, LauncherWidgets, PopoutWindowHandle},
 };
 
 pub const INPUT_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_INPUT_CONTROL";
@@ -117,9 +117,9 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets.start_button.set_sensitive(true);
     widgets.server_entry.set_sensitive(!relay_live);
     widgets.start_button.set_tooltip_text(Some(if relay_live {
-        "Disconnect from the relay host, stop the live session, and let capture fall back to grace/standby."
+        "Disconnect the relay session."
     } else {
-        "Connect to the relay host, start the live session, and bring the eye previews online."
+        "Start relay and previews."
     }));
     widgets.clipboard_button.set_sensitive(relay_live);
     widgets.probe_button.set_sensitive(true);
@@ -169,19 +169,17 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .input_toggle_button
         .set_tooltip_text(Some(match state.routing {
-            InputRouting::Remote => {
-                "Inputs are currently going to the remote session. Click to bring them back local."
-            }
-            InputRouting::Local => {
-                "Inputs are currently staying local. Click to hand them to the remote session."
-            }
+            InputRouting::Remote => "Route inputs back local.",
+            InputRouting::Local => "Route inputs to remote.",
         }));
     widgets.swap_key_button.set_label("Set Swap Key");
-    widgets.swap_key_button.set_tooltip_text(Some(if state.swap_key_binding {
-        "Waiting for the next key press. The top chip still shows the current live shortcut."
-    } else {
-        "Capture the next key you press and make it the swap shortcut. The current shortcut is shown in the top chip."
-    }));
+    widgets
+        .swap_key_button
+        .set_tooltip_text(Some(if state.swap_key_binding {
+            "Press the new swap key."
+        } else {
+            "Set the swap shortcut."
+        }));
     let power_available = state.capture_power.available;
     widgets
         .power_auto_button
@@ -1089,6 +1087,33 @@ pub fn append_session_log(buffer: &gtk::TextBuffer, message: &str) {
     if trimmed.is_empty() {
         return;
     }
+    append_clean_session_log(buffer, trimmed);
+}
+
+/// Appends a session log line only when it passes the selected severity filter.
+pub fn append_session_log_for_level(
+    buffer: &gtk::TextBuffer,
+    message: &str,
+    level: ConsoleLogLevel,
+) -> bool {
+    let cleaned = strip_ansi_sequences(message);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || !should_show_clean_session_log_line(trimmed, level) {
+        return false;
+    }
+    append_clean_session_log(buffer, trimmed);
+    true
+}
+
+#[cfg(test)]
+fn should_show_session_log_line(message: &str, level: ConsoleLogLevel) -> bool {
+    let cleaned = strip_ansi_sequences(message);
+    let trimmed = cleaned.trim();
+    !trimmed.is_empty() && should_show_clean_session_log_line(trimmed, level)
+}
+
+/// Writes a cleaned line with the GTK text tags that match its source/severity.
+fn append_clean_session_log(buffer: &gtk::TextBuffer, trimmed: &str) {
     let mut end = buffer.end_iter();
     let tags = classify_log_tags(trimmed);
     if tags.is_empty() {
@@ -1202,7 +1227,7 @@ pub fn open_session_log_popout(
         None,
         buffer,
         "Lesavka Log",
-        "Copy Log",
+        "Copy",
         gtk::WrapMode::WordChar,
     );
 }
@@ -1454,6 +1479,71 @@ fn set_status_light(light: &gtk::Box, state: StatusLightState) {
     light.add_css_class(state.css_class());
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionLogSeverity {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+    Other,
+}
+
+impl SessionLogSeverity {
+    const fn rank(self) -> Option<u8> {
+        match self {
+            Self::Error => Some(0),
+            Self::Warn => Some(1),
+            Self::Info => Some(2),
+            Self::Debug => Some(3),
+            Self::Trace => Some(4),
+            Self::Other => None,
+        }
+    }
+}
+
+/// Returns whether a cleaned log line should be visible at the selected threshold.
+fn should_show_clean_session_log_line(message: &str, level: ConsoleLogLevel) -> bool {
+    let severity = session_log_severity(message);
+    if severity == SessionLogSeverity::Error {
+        return true;
+    }
+    if message.starts_with("[launcher]") || message.starts_with("[preview:") {
+        return true;
+    }
+    match severity.rank() {
+        Some(rank) => rank <= level.rank(),
+        None => true,
+    }
+}
+
+/// Infers severity from the structured relay prefix and human-readable text.
+fn session_log_severity(message: &str) -> SessionLogSeverity {
+    let uppercase = message.to_ascii_uppercase();
+    if message.starts_with("[relay:stderr]")
+        || message.contains('❌')
+        || uppercase.contains(" ERROR ")
+        || uppercase.contains("FAILED")
+        || uppercase.contains("PANIC")
+        || uppercase.contains(" RPC FAILED")
+    {
+        SessionLogSeverity::Error
+    } else if uppercase.contains(" WARN ")
+        || uppercase.contains("UNAVAILABLE")
+        || uppercase.contains("WAITING FOR CAPTURE PIPELINE")
+    {
+        SessionLogSeverity::Warn
+    } else if uppercase.contains(" INFO ") {
+        SessionLogSeverity::Info
+    } else if uppercase.contains(" DEBUG ") {
+        SessionLogSeverity::Debug
+    } else if uppercase.contains(" TRACE ") {
+        SessionLogSeverity::Trace
+    } else {
+        SessionLogSeverity::Other
+    }
+}
+
 fn classify_log_tags(message: &str) -> Vec<&'static str> {
     let mut tags = Vec::new();
     if message.starts_with("[launcher]") {
@@ -1469,7 +1559,9 @@ fn classify_log_tags(message: &str) -> Vec<&'static str> {
     }
 
     let uppercase = message.to_ascii_uppercase();
-    if uppercase.contains(" ERROR ")
+    if message.starts_with("[relay:stderr]")
+        || message.contains('❌')
+        || uppercase.contains(" ERROR ")
         || uppercase.contains("FAILED")
         || uppercase.contains("PANIC")
         || uppercase.contains(" RPC FAILED")
@@ -1583,6 +1675,35 @@ mod tests {
         let tags = classify_log_tags("[relay] WARN pipeline failed");
         assert!(tags.contains(&"log-relay"));
         assert!(tags.contains(&"log-error") || tags.contains(&"log-warn"));
+    }
+
+    #[test]
+    #[doc = "Verifies the default console filter hides relay INFO noise."]
+    fn session_log_filter_hides_noisy_info_by_default_but_keeps_errors() {
+        assert!(!should_show_session_log_line(
+            "[relay] 2026-04-22T23:20:17Z  INFO ThreadId(01) audio packet received packet=3000",
+            ConsoleLogLevel::Warn
+        ));
+        assert!(!should_show_session_log_line(
+            "[relay] 2026-04-22T23:20:17Z  INFO ThreadId(04) decoded audio level rms=-32",
+            ConsoleLogLevel::Warn
+        ));
+        assert!(should_show_session_log_line(
+            "[relay] 2026-04-22T23:20:17Z  WARN pipeline is recovering",
+            ConsoleLogLevel::Warn
+        ));
+        assert!(should_show_session_log_line(
+            "[relay] 2026-04-22T23:20:17Z  INFO ❌ connect failed",
+            ConsoleLogLevel::Error
+        ));
+        assert!(should_show_session_log_line(
+            "[launcher] Relay connected with inputs routed to remote.",
+            ConsoleLogLevel::Error
+        ));
+        assert!(should_show_session_log_line(
+            "[relay] 2026-04-22T23:20:17Z  INFO audio packet received",
+            ConsoleLogLevel::Info
+        ));
     }
 
     #[test]

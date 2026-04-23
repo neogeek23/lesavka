@@ -73,7 +73,7 @@
     "client/src/launcher/diagnostics.rs": {
       "clippy_warnings": 92,
       "doc_debt": 12,
-      "loc": 1021
+      "loc": 1081
     },
     "client/src/launcher/mod.rs": {
       "clippy_warnings": 8,
@@ -96,19 +96,19 @@
       "loc": 1562
     },
     "client/src/launcher/ui.rs": {
-      "clippy_warnings": 70,
+      "clippy_warnings": 64,
       "doc_debt": 23,
-      "loc": 2619
+      "loc": 2635
     },
     "client/src/launcher/ui_components.rs": {
-      "clippy_warnings": 22,
+      "clippy_warnings": 12,
       "doc_debt": 18,
-      "loc": 1515
+      "loc": 1595
     },
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 74,
       "doc_debt": 44,
-      "loc": 1802
+      "loc": 1923
     },
     "client/src/layout.rs": {
       "clippy_warnings": 6,

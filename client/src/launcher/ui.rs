@@ -15,21 +15,21 @@ use {
         MAX_MIC_GAIN_PERCENT,
     },
     super::ui_components::{
-        build_launcher_view, sync_camera_quality_combo, sync_input_device_combo,
+        ConsoleLogLevel, build_launcher_view, sync_camera_quality_combo, sync_input_device_combo,
         sync_stage_device_combo,
     },
     super::ui_runtime::{
-        RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
-        audio_gain_control_path, capture_swap_key, copy_plain_text, copy_session_log,
-        dock_all_displays_to_preview, dock_display_to_preview, input_control_path,
-        input_state_path, input_toggle_control_path, mic_gain_control_path, next_input_routing,
-        open_diagnostics_popout, open_popout_window, open_session_log_popout, path_marker,
-        present_popout_windows, read_input_routing_state, reap_exited_child, refresh_launcher_ui,
-        refresh_test_buttons, routing_name, selected_combo_value, selected_server_addr,
-        shutdown_launcher_runtime, spawn_client_process, stop_child_process, toggle_key_label,
-        update_test_action_result, uplink_camera_preview_path, uplink_mic_level_path,
-        write_audio_gain_request, write_input_routing_request, write_input_toggle_key_request,
-        write_mic_gain_request,
+        RelayChild, append_session_log_for_level, apply_popout_window_size,
+        attach_child_log_streams, audio_gain_control_path, capture_swap_key, copy_plain_text,
+        copy_session_log, dock_all_displays_to_preview, dock_display_to_preview,
+        input_control_path, input_state_path, input_toggle_control_path, mic_gain_control_path,
+        next_input_routing, open_diagnostics_popout, open_popout_window, open_session_log_popout,
+        path_marker, present_popout_windows, read_input_routing_state, reap_exited_child,
+        refresh_launcher_ui, refresh_test_buttons, routing_name, selected_combo_value,
+        selected_server_addr, shutdown_launcher_runtime, spawn_client_process, stop_child_process,
+        toggle_key_label, update_test_action_result, uplink_camera_preview_path,
+        uplink_mic_level_path, write_audio_gain_request, write_input_routing_request,
+        write_input_toggle_key_request, write_mic_gain_request,
     },
     crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
@@ -1792,6 +1792,22 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             {
                 let widgets = widgets.clone();
+                widgets.console_level_combo.connect_changed(move |combo| {
+                    let level = combo
+                        .active_id()
+                        .as_deref()
+                        .and_then(ConsoleLogLevel::from_id)
+                        .unwrap_or_default();
+                    *widgets.session_log_level.borrow_mut() = level;
+                    widgets.status_label.set_text(&format!(
+                        "Console now shows {} relay logs and higher.",
+                        level.label()
+                    ));
+                });
+            }
+
+            {
+                let widgets = widgets.clone();
                 widgets.console_copy_button.connect_clicked(move |_| {
                     if let Err(err) = copy_session_log(&widgets.session_log_buffer) {
                         widgets
@@ -2212,16 +2228,13 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                                 let power_mode = state.borrow().capture_power.mode.clone();
                                 let message = match power_mode.as_str() {
                                     "forced-off" => format!(
-                                        "Relay connected with inputs routed to {}, but capture is forced off. Return capture to Auto or Force On when you want remote video.",
-                                        routing
+                                        "Relay connected with inputs routed to {routing}, but capture is forced off. Return capture to Auto or Force On when you want remote video."
                                     ),
                                     "forced-on" => format!(
-                                        "Relay connected with inputs routed to {}. Capture is being held awake and the eye previews are coming online.",
-                                        routing
+                                        "Relay connected with inputs routed to {routing}. Capture is being held awake and the eye previews are coming online."
                                     ),
                                     _ => format!(
-                                        "Relay connected with inputs routed to {}. The eye previews will come up with the live session.",
-                                        routing
+                                        "Relay connected with inputs routed to {routing}. The eye previews will come up with the live session."
                                     ),
                                 };
                                 widgets.status_label.set_text(&message);
@@ -2252,11 +2265,14 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     }
 
                     while let Ok(line) = log_rx.try_recv() {
-                        append_session_log(&widgets.session_log_buffer, &line);
-                        let mut end = widgets.session_log_buffer.end_iter();
-                        widgets
-                            .session_log_view
-                            .scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
+                        let level = *widgets.session_log_level.borrow();
+                        if append_session_log_for_level(&widgets.session_log_buffer, &line, level)
+                        {
+                            let mut end = widgets.session_log_buffer.end_iter();
+                            widgets
+                                .session_log_view
+                                .scroll_to_iter(&mut end, 0.0, false, 0.0, 1.0);
+                        }
                     }
 
                     while let Ok(message) = power_rx.try_recv() {
