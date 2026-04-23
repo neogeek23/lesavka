@@ -1,99 +1,171 @@
 {
   "files": {
-    "client/src/app.rs": {
-      "line_percent": 97.4026,
-      "loc": 816
+    "client/src/app/audio_recovery_config.rs": {
+      "line_percent": 100.0,
+      "loc": 82
+    },
+    "client/src/app/session_lifecycle.rs": {
+      "line_percent": 97.56,
+      "loc": 304
     },
     "client/src/app_support.rs": {
       "line_percent": 100.0,
       "loc": 132
     },
     "client/src/bin/lesavka-relayctl.rs": {
-      "line_percent": 97.351,
-      "loc": 303
+      "line_percent": 100.0,
+      "loc": 304
     },
     "client/src/handshake.rs": {
-      "line_percent": 97.3913,
+      "line_percent": 100.0,
       "loc": 381
     },
     "client/src/input/camera.rs": {
-      "line_percent": 96.5147,
-      "loc": 717
+      "line_percent": 100.0,
+      "loc": 61
     },
-    "client/src/input/inputs.rs": {
-      "line_percent": 96.3855,
-      "loc": 1166
+    "client/src/input/camera/bus_and_encoder.rs": {
+      "line_percent": 100.0,
+      "loc": 69
     },
-    "client/src/input/keyboard.rs": {
-      "line_percent": 95.0,
-      "loc": 705
+    "client/src/input/camera/capture_pipeline.rs": {
+      "line_percent": 99.28,
+      "loc": 254
+    },
+    "client/src/input/camera/device_selection.rs": {
+      "line_percent": 97.62,
+      "loc": 100
+    },
+    "client/src/input/camera/encoder_selection.rs": {
+      "line_percent": 100.0,
+      "loc": 85
+    },
+    "client/src/input/camera/preview_tap.rs": {
+      "line_percent": 97.01,
+      "loc": 100
+    },
+    "client/src/input/camera/source_description.rs": {
+      "line_percent": 100.0,
+      "loc": 76
+    },
+    "client/src/input/inputs/construction_and_scan.rs": {
+      "line_percent": 98.85,
+      "loc": 275
+    },
+    "client/src/input/inputs/device_classification.rs": {
+      "line_percent": 100.0,
+      "loc": 100
+    },
+    "client/src/input/inputs/routing_state.rs": {
+      "line_percent": 96.97,
+      "loc": 291
+    },
+    "client/src/input/inputs/run_loop.rs": {
+      "line_percent": 100.0,
+      "loc": 143
+    },
+    "client/src/input/inputs/runtime_controls.rs": {
+      "line_percent": 100.0,
+      "loc": 127
+    },
+    "client/src/input/inputs/toggle_keys.rs": {
+      "line_percent": 100.0,
+      "loc": 118
+    },
+    "client/src/input/keyboard/aggregator.rs": {
+      "line_percent": 99.14,
+      "loc": 433
+    },
+    "client/src/input/keyboard/reporting.rs": {
+      "line_percent": 100.0,
+      "loc": 217
     },
     "client/src/input/keymap.rs": {
       "line_percent": 100.0,
       "loc": 196
     },
     "client/src/input/microphone.rs": {
-      "line_percent": 96.3115,
+      "line_percent": 100.0,
       "loc": 398
     },
     "client/src/input/mouse.rs": {
-      "line_percent": 97.3214,
+      "line_percent": 100.0,
       "loc": 317
     },
     "client/src/launcher/clipboard.rs": {
-      "line_percent": 96.2264,
+      "line_percent": 100.0,
       "loc": 178
     },
     "client/src/launcher/devices.rs": {
-      "line_percent": 96.0,
-      "loc": 564
+      "line_percent": 96.74,
+      "loc": 385
     },
-    "client/src/launcher/diagnostics.rs": {
-      "line_percent": 98.9922,
-      "loc": 1213
+    "client/src/launcher/diagnostics/diagnostics_models.rs": {
+      "line_percent": 100.0,
+      "loc": 164
+    },
+    "client/src/launcher/diagnostics/recommendations.rs": {
+      "line_percent": 97.56,
+      "loc": 230
+    },
+    "client/src/launcher/diagnostics/snapshot_report.rs": {
+      "line_percent": 99.35,
+      "loc": 410
     },
     "client/src/launcher/mod.rs": {
       "line_percent": 100.0,
-      "loc": 637
+      "loc": 244
     },
-    "client/src/launcher/state.rs": {
-      "line_percent": 97.0468,
-      "loc": 1684
+    "client/src/launcher/state/launcher_state_impl.rs": {
+      "line_percent": 95.91,
+      "loc": 465
+    },
+    "client/src/launcher/state/profile_helpers.rs": {
+      "line_percent": 100.0,
+      "loc": 244
+    },
+    "client/src/launcher/state/selection_models.rs": {
+      "line_percent": 99.42,
+      "loc": 380
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 2650
+      "loc": 184
     },
     "client/src/layout.rs": {
-      "line_percent": 97.7273,
+      "line_percent": 97.56,
       "loc": 78
     },
     "client/src/main.rs": {
-      "line_percent": 97.1963,
-      "loc": 100
+      "line_percent": 100.0,
+      "loc": 101
     },
     "client/src/output/audio.rs": {
-      "line_percent": 98.1735,
+      "line_percent": 98.07,
       "loc": 392
     },
     "client/src/output/display.rs": {
-      "line_percent": 97.619,
+      "line_percent": 97.44,
       "loc": 81
     },
     "client/src/output/layout.rs": {
-      "line_percent": 98.9796,
+      "line_percent": 98.98,
       "loc": 155
     },
-    "client/src/output/video.rs": {
-      "line_percent": 95.5224,
-      "loc": 585
+    "client/src/output/video/monitor_window.rs": {
+      "line_percent": 97.14,
+      "loc": 378
+    },
+    "client/src/output/video/unified_monitor.rs": {
+      "line_percent": 97.01,
+      "loc": 222
     },
     "client/src/paste.rs": {
-      "line_percent": 98.2759,
+      "line_percent": 100.0,
       "loc": 82
     },
     "client/src/video_support.rs": {
-      "line_percent": 97.2973,
+      "line_percent": 97.3,
       "loc": 56
     },
     "common/src/bin/cli.rs": {
@@ -117,67 +189,155 @@
       "loc": 24
     },
     "common/src/paste.rs": {
-      "line_percent": 97.0588,
+      "line_percent": 97.01,
       "loc": 132
     },
     "common/src/process_metrics.rs": {
-      "line_percent": 98.2609,
+      "line_percent": 99.11,
       "loc": 169
     },
     "server/src/audio.rs": {
-      "line_percent": 96.875,
-      "loc": 737
+      "line_percent": 100.0,
+      "loc": 29
     },
-    "server/src/bin/lesavka-uvc.rs": {
-      "line_percent": 95.9184,
-      "loc": 712
+    "server/src/audio/ear_capture.rs": {
+      "line_percent": 100.0,
+      "loc": 456
     },
-    "server/src/camera.rs": {
-      "line_percent": 96.6038,
-      "loc": 623
-    },
-    "server/src/camera_runtime.rs": {
+    "server/src/audio/voice_input.rs": {
       "line_percent": 100.0,
       "loc": 204
     },
+    "server/src/bin/lesavka_uvc/control_payloads.rs": {
+      "line_percent": 100.0,
+      "loc": 140
+    },
+    "server/src/bin/lesavka_uvc/control_requests.rs": {
+      "line_percent": 100.0,
+      "loc": 162
+    },
+    "server/src/bin/lesavka_uvc/coverage_startup.rs": {
+      "line_percent": 100.0,
+      "loc": 110
+    },
+    "server/src/bin/lesavka_uvc/payload_limits.rs": {
+      "line_percent": 100.0,
+      "loc": 74
+    },
+    "server/src/camera.rs": {
+      "line_percent": 100.0,
+      "loc": 471
+    },
+    "server/src/camera_runtime.rs": {
+      "line_percent": 95.52,
+      "loc": 211
+    },
     "server/src/capture_power.rs": {
       "line_percent": 100.0,
-      "loc": 537
+      "loc": 51
     },
-    "server/src/gadget.rs": {
-      "line_percent": 97.2973,
-      "loc": 513
+    "server/src/capture_power/systemd_units.rs": {
+      "line_percent": 100.0,
+      "loc": 181
+    },
+    "server/src/gadget/cycle_control.rs": {
+      "line_percent": 96.77,
+      "loc": 168
+    },
+    "server/src/gadget/driver_rebind.rs": {
+      "line_percent": 100.0,
+      "loc": 64
+    },
+    "server/src/gadget/enumeration_recovery.rs": {
+      "line_percent": 95.96,
+      "loc": 137
+    },
+    "server/src/gadget/sysfs_state.rs": {
+      "line_percent": 98.98,
+      "loc": 127
     },
     "server/src/handshake.rs": {
       "line_percent": 100.0,
       "loc": 45
     },
     "server/src/main.rs": {
-      "line_percent": 95.2055,
-      "loc": 1024
+      "line_percent": 100.0,
+      "loc": 95
+    },
+    "server/src/main/entrypoint.rs": {
+      "line_percent": 100.0,
+      "loc": 45
+    },
+    "server/src/main/eye_hub.rs": {
+      "line_percent": 100.0,
+      "loc": 76
+    },
+    "server/src/main/eye_video.rs": {
+      "line_percent": 100.0,
+      "loc": 152
+    },
+    "server/src/main/handler_startup.rs": {
+      "line_percent": 100.0,
+      "loc": 130
+    },
+    "server/src/main/relay_service.rs": {
+      "line_percent": 100.0,
+      "loc": 242
+    },
+    "server/src/main/relay_service_coverage.rs": {
+      "line_percent": 98.31,
+      "loc": 138
+    },
+    "server/src/main/rpc_helpers.rs": {
+      "line_percent": 100.0,
+      "loc": 105
+    },
+    "server/src/main/usb_recovery_helpers.rs": {
+      "line_percent": 100.0,
+      "loc": 66
     },
     "server/src/paste.rs": {
-      "line_percent": 96.3158,
+      "line_percent": 98.29,
       "loc": 260
     },
-    "server/src/runtime_support.rs": {
-      "line_percent": 96.134,
-      "loc": 827
+    "server/src/runtime_support/audio_discovery.rs": {
+      "line_percent": 98.54,
+      "loc": 279
+    },
+    "server/src/runtime_support/hid_recovery.rs": {
+      "line_percent": 100.0,
+      "loc": 242
+    },
+    "server/src/runtime_support/hid_write.rs": {
+      "line_percent": 100.0,
+      "loc": 90
     },
     "server/src/uvc_runtime.rs": {
-      "line_percent": 97.1429,
+      "line_percent": 98.48,
       "loc": 241
     },
-    "server/src/video.rs": {
-      "line_percent": 96.5986,
-      "loc": 844
+    "server/src/video/eye_capture.rs": {
+      "line_percent": 100.0,
+      "loc": 415
     },
-    "server/src/video_sinks.rs": {
-      "line_percent": 95.7983,
-      "loc": 679
+    "server/src/video/stream_core.rs": {
+      "line_percent": 98.73,
+      "loc": 248
+    },
+    "server/src/video_sinks/camera_relay.rs": {
+      "line_percent": 100.0,
+      "loc": 127
+    },
+    "server/src/video_sinks/hdmi_sink.rs": {
+      "line_percent": 100.0,
+      "loc": 354
+    },
+    "server/src/video_sinks/webcam_sink.rs": {
+      "line_percent": 100.0,
+      "loc": 199
     },
     "server/src/video_support.rs": {
-      "line_percent": 97.619,
+      "line_percent": 97.48,
       "loc": 236
     }
   }

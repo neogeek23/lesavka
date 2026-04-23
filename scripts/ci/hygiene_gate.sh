@@ -14,7 +14,7 @@ mkdir -p "${REPORT_DIR}"
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo metadata --locked --format-version 1 >"${METADATA_JSON}"
-cargo clippy --workspace --all-targets --message-format json -- -W clippy::pedantic >"${CLIPPY_JSON}"
+cargo clippy --workspace --all-targets --message-format json -- -D warnings >"${CLIPPY_JSON}"
 
 branch=${BRANCH_NAME:-${GIT_BRANCH:-}}
 if [[ -z "${branch}" ]]; then
@@ -79,8 +79,13 @@ def run_git(*args: str) -> list[str]:
     )
     return [line for line in proc.stdout.splitlines() if line]
 
-def tracked_files() -> list[str]:
-    return run_git('ls-files')
+def repo_files() -> list[str]:
+    tracked = run_git('ls-files')
+    untracked = run_git('ls-files', '--others', '--exclude-standard')
+    return sorted(set(tracked + untracked))
+
+def is_test_path(rel: str) -> bool:
+    return 'tests' in pathlib.Path(rel).parts
 
 def parse_workspace_members() -> set[str]:
     text = (root / 'Cargo.toml').read_text(encoding='utf-8')
@@ -223,7 +228,7 @@ def clippy_counts(path: pathlib.Path) -> dict[str, int]:
         rel = repo_relative(primary.get('file_name', ''))
         if rel is None or '/src/' not in rel or '/target/' in rel:
             continue
-        if '/src/tests/' in rel:
+        if is_test_path(rel):
             continue
         counts[rel] += 1
     return dict(sorted(counts.items()))
@@ -238,7 +243,9 @@ def function_blocks(lines: list[str]):
         start = index
         doc_ok = False
         prev = index - 1
-        while prev >= 0 and not lines[prev].strip():
+        while prev >= 0 and (
+            not lines[prev].strip() or lines[prev].lstrip().startswith('#[')
+        ):
             prev -= 1
         if prev >= 0:
             stripped = lines[prev].lstrip()
@@ -270,7 +277,7 @@ def doc_debt_counts(path: pathlib.Path) -> dict[str, int]:
         rel = repo_relative(str(file))
         if rel is None or '/src/' not in rel or '/target/' in rel:
             continue
-        if '/src/tests/' in rel:
+        if is_test_path(rel):
             continue
         lines = file.read_text(encoding='utf-8').splitlines()
         debt = 0
@@ -286,7 +293,7 @@ def source_loc_counts() -> dict[str, int]:
         rel = repo_relative(str(file))
         if rel is None or '/src/' not in rel or '/target/' in rel:
             continue
-        if '/src/tests/' in rel:
+        if is_test_path(rel):
             continue
         counts[rel] = sum(1 for _ in file.open('r', encoding='utf-8'))
     return dict(sorted(counts.items()))
@@ -298,11 +305,7 @@ def integration_layout_violations() -> list[str]:
         if rel is None or rel.startswith('target/') or rel.startswith('testing/'):
             continue
         parts = pathlib.Path(rel).parts
-        if len(parts) >= 3 and parts[1] == 'src' and parts[2] == 'tests':
-            violations.append(
-                f'{rel}: integration tests must live under testing/tests/ instead of package-local src/tests/'
-            )
-        elif len(parts) >= 2 and parts[1] == 'tests':
+        if len(parts) >= 2 and parts[1] == 'tests':
             violations.append(
                 f'{rel}: integration tests must live under testing/tests/ instead of package-local tests/'
             )
@@ -353,27 +356,35 @@ if baseline_path.exists():
         baseline = json.load(fh)
 baseline_files = baseline.get('files', {})
 
-regressions = []
+style_regressions = []
+loc_regressions = []
 for path, current_entry in current.items():
     baseline_entry = baseline_files.get(path)
     if baseline_entry is None:
-        regressions.append(f'{path}: missing baseline entry')
+        loc_regressions.append(f'{path}: missing baseline entry')
         continue
     for key in ('loc', 'clippy_warnings', 'doc_debt'):
         current_value = int(current_entry.get(key, 0))
         baseline_value = int(baseline_entry.get(key, 0))
         if current_value > baseline_value:
-            regressions.append(
-                f'{path}: {key} grew from {baseline_value} to {current_value}'
-            )
+            message = f'{path}: {key} grew from {baseline_value} to {current_value}'
+            if key == 'loc':
+                loc_regressions.append(message)
+            else:
+                style_regressions.append(message)
 
 layout_violations = integration_layout_violations()
 testing_violations = testing_contract_violations()
-files = tracked_files()
+files = repo_files()
 repo_violations = repo_policy_violations(files)
 naming_violations = naming_policy_violations(files)
 script_violations = script_policy_violations(files)
 env_violations = env_doc_violations(files)
+loc_policy_violations = [
+    f'{path}: exceeds 500 LOC hard limit ({entry["loc"]})'
+    for path, entry in sorted(current.items())
+    if int(entry.get('loc', 0)) > 500
+]
 
 totals = {
     'files': len(current),
@@ -381,9 +392,20 @@ totals = {
     'clippy_warnings': sum(int(entry.get('clippy_warnings', 0)) for entry in current.values()),
     'doc_debt': sum(int(entry.get('doc_debt', 0)) for entry in current.values()),
 }
+style_docs_failed = bool(style_regressions or repo_violations or script_violations or env_violations)
+loc_naming_failed = bool(
+    loc_regressions
+    or layout_violations
+    or testing_violations
+    or naming_violations
+    or loc_policy_violations
+)
 
 lines = []
 lines.append('hygiene gate report')
+lines.append('stage order: style/docs -> LOC/naming')
+lines.append(f'style/docs stage: {"failed" if style_docs_failed else "ok"}')
+lines.append(f'LOC/naming stage: {"failed" if loc_naming_failed else "ok"}')
 lines.append(f"files tracked: {totals['files']}")
 lines.append(f"files over 500 LOC: {totals['over_500']}")
 lines.append(f"clippy warnings tracked: {totals['clippy_warnings']}")
@@ -394,6 +416,7 @@ lines.append(f'repository policy violations: {len(repo_violations)}')
 lines.append(f'naming policy violations: {len(naming_violations)}')
 lines.append(f'script policy violations: {len(script_violations)}')
 lines.append(f'env documentation violations: {len(env_violations)}')
+lines.append(f'LOC hard-limit violations: {len(loc_policy_violations)}')
 lines.append('')
 lines.append('path | loc | clippy warnings | doc debt | baseline status')
 lines.append('-' * 78)
@@ -437,6 +460,7 @@ policy_sections = [
     ('naming policy violations', naming_violations),
     ('script policy violations', script_violations),
     ('env documentation violations', env_violations),
+    ('LOC hard-limit violations', loc_policy_violations),
 ]
 for title, violations in policy_sections:
     if violations:
@@ -448,23 +472,33 @@ for title, violations in policy_sections:
 summary_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 print(summary_path.read_text(encoding='utf-8'))
 
-policy_violations = repo_violations + naming_violations + script_violations + env_violations
-failed = bool(regressions or layout_violations or testing_violations or policy_violations)
+policy_violations = (
+    repo_violations
+    + naming_violations
+    + script_violations
+    + env_violations
+    + loc_policy_violations
+)
+failed = bool(style_docs_failed or loc_naming_failed)
 labels = f'suite="lesavka",branch="{esc(branch)}",commit="{esc(commit)}"'
-ok_value = 0 if failed else 1
-failed_value = 1 if failed else 0
+style_ok_value = 0 if style_docs_failed else 1
+style_failed_value = 1 if style_docs_failed else 0
+loc_ok_value = 0 if loc_naming_failed else 1
+loc_failed_value = 1 if loc_naming_failed else 0
 metrics = [
     '# HELP platform_quality_gate_checks_total Check outcomes from the latest lesavka gate run.',
     '# TYPE platform_quality_gate_checks_total gauge',
-    f'platform_quality_gate_checks_total{{{labels},check="style",status="ok"}} {ok_value}',
-    f'platform_quality_gate_checks_total{{{labels},check="style",status="failed"}} {failed_value}',
-    f'platform_quality_gate_checks_total{{{labels},check="loc",status="ok"}} {ok_value}',
-    f'platform_quality_gate_checks_total{{{labels},check="loc",status="failed"}} {failed_value}',
+    f'platform_quality_gate_checks_total{{{labels},check="style",status="ok"}} {style_ok_value}',
+    f'platform_quality_gate_checks_total{{{labels},check="style",status="failed"}} {style_failed_value}',
+    f'platform_quality_gate_checks_total{{{labels},check="loc",status="ok"}} {loc_ok_value}',
+    f'platform_quality_gate_checks_total{{{labels},check="loc",status="failed"}} {loc_failed_value}',
 ]
 metrics_path.write_text('\n'.join(metrics) + '\n', encoding='utf-8')
 
 if failed:
-    for line in regressions:
+    for line in style_regressions:
+        print(line, file=sys.stderr)
+    for line in loc_regressions:
         print(line, file=sys.stderr)
     for line in layout_violations:
         print(line, file=sys.stderr)

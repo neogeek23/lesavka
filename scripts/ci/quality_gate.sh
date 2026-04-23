@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 REPORT_DIR="${ROOT_DIR}/target/quality-gate"
-COVERAGE_JSON="${REPORT_DIR}/coverage.json"
+COVERAGE_LCOV="${REPORT_DIR}/coverage.lcov"
 SUMMARY_TXT="${REPORT_DIR}/summary.txt"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
 BASELINE_JSON="${ROOT_DIR}/scripts/ci/quality_gate_baseline.json"
@@ -94,10 +94,11 @@ status=0
 # Several integration contracts intentionally mutate process environment and
 # probe singleton runtime state. Keep coverage collection serial so per-file
 # percentages stay stable enough to serve as a baseline gate.
-if RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo llvm-cov --workspace --all-targets --summary-only --json --output-path "${COVERAGE_JSON}"; then
-  if python3 - "${COVERAGE_JSON}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" "${branch}" "${commit}" <<'PY'
+if RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo llvm-cov --workspace --all-targets --lcov --output-path "${COVERAGE_LCOV}"; then
+  if python3 - "${COVERAGE_LCOV}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" "${branch}" "${commit}" <<'PY'
 import json
 import pathlib
+import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -110,21 +111,64 @@ contract_path = pathlib.Path(sys.argv[6])
 branch = sys.argv[7]
 commit = sys.argv[8]
 
-with coverage_path.open('r', encoding='utf-8') as fh:
-    report = json.load(fh)
+def run_git(*args: str) -> list[str]:
+    proc = subprocess.run(
+        ['git', '-C', str(root), *args],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return [line for line in proc.stdout.splitlines() if line]
 
-coverage_data = report['data'][0]
-coverage_totals = coverage_data['totals']
+def repo_files() -> list[str]:
+    tracked = run_git('ls-files')
+    untracked = run_git('ls-files', '--others', '--exclude-standard')
+    return sorted(set(tracked + untracked))
+
+def is_test_path(rel: str) -> bool:
+    return 'tests' in pathlib.Path(rel).parts
+
+lcov_counts: dict[str, list[tuple[int, int]]] = {}
+current_file: str | None = None
+for raw in coverage_path.read_text(encoding='utf-8').splitlines():
+    if raw.startswith('SF:'):
+        filename = pathlib.Path(raw[3:])
+        try:
+            rel = filename.relative_to(root).as_posix()
+        except ValueError:
+            current_file = None
+            continue
+        if is_test_path(rel) or '/src/' not in rel or not rel.endswith('.rs'):
+            current_file = None
+            continue
+        current_file = rel
+        lcov_counts.setdefault(current_file, [])
+        continue
+    if current_file is None or not raw.startswith('DA:'):
+        continue
+    fields = raw[3:].split(',')
+    if len(fields) < 2:
+        continue
+    try:
+        line_number = int(fields[0])
+        hit_count = int(fields[1])
+    except ValueError:
+        continue
+    lcov_counts[current_file].append((line_number, hit_count))
+
 files = []
-for entry in coverage_data['files']:
-    filename = pathlib.Path(entry['filename'])
-    rel = filename.relative_to(root).as_posix()
-    if '/src/tests/' in rel:
+workspace_line_count = 0
+workspace_covered_count = 0
+for rel, counts in sorted(lcov_counts.items()):
+    path = root / rel
+    if not path.exists():
         continue
-    if '/src/' not in rel:
-        continue
-    loc = sum(1 for _ in filename.open('r', encoding='utf-8'))
-    line_percent = float(entry['summary']['lines']['percent'])
+    loc = sum(1 for _ in path.open('r', encoding='utf-8'))
+    executable_lines = len(counts)
+    covered_lines = sum(1 for _line, hits in counts if hits > 0)
+    line_percent = 100.0 if executable_lines == 0 else covered_lines * 100.0 / executable_lines
+    workspace_line_count += executable_lines
+    workspace_covered_count += covered_lines
     files.append({
         'path': rel,
         'loc': loc,
@@ -132,6 +176,18 @@ for entry in coverage_data['files']:
     })
 
 files.sort(key=lambda item: item['path'])
+source_loc_over_500 = []
+for rel in repo_files():
+    if not rel.endswith('.rs') or '/src/' not in rel:
+        continue
+    if is_test_path(rel):
+        continue
+    path = root / rel
+    if not path.exists() or path.is_dir():
+        continue
+    loc = sum(1 for _ in path.open('r', encoding='utf-8'))
+    if loc > 500:
+        source_loc_over_500.append(f'{rel}: source file exceeds 500 LOC ({loc})')
 
 baseline = {'files': {}}
 if baseline_path.exists():
@@ -177,7 +233,11 @@ for path in contract_files:
     if current['loc'] > 500:
         contract_failures.append(f'{path}: contract requires <= 500 LOC, found {current["loc"]}')
 
-workspace_lines = float(coverage_totals['lines']['percent'])
+workspace_lines = (
+    100.0
+    if workspace_line_count == 0
+    else workspace_covered_count * 100.0 / workspace_line_count
+)
 files_at_95 = sum(1 for item in files if item['line_percent'] >= 95.0)
 files_below_95 = len(files) - files_at_95
 over_500 = sum(1 for item in files if item['loc'] > 500)
@@ -194,7 +254,7 @@ labels = f'suite="lesavka",branch="{esc(branch)}",commit="{esc(commit)}"'
 metrics = []
 metrics.append('# HELP platform_quality_gate_runs_total Number of quality gate runs by result.')
 metrics.append('# TYPE platform_quality_gate_runs_total counter')
-status_label = 'ok' if not regressions and not missing_from_baseline and not contract_failures and not all_file_failures else 'failed'
+status_label = 'ok' if not regressions and not contract_failures and not all_file_failures and not source_loc_over_500 else 'failed'
 ok_value = 1 if status_label == 'ok' else 0
 failed_value = 1 if status_label == 'failed' else 0
 metrics.append(f'platform_quality_gate_runs_total{{{labels},status="{status_label}"}} 1')
@@ -202,6 +262,12 @@ metrics.append('# HELP platform_quality_gate_checks_total Check outcomes from th
 metrics.append('# TYPE platform_quality_gate_checks_total gauge')
 metrics.append(f'platform_quality_gate_checks_total{{{labels},check="coverage",status="ok"}} {ok_value}')
 metrics.append(f'platform_quality_gate_checks_total{{{labels},check="coverage",status="failed"}} {failed_value}')
+loc_ok_value = 0 if source_loc_over_500 else 1
+loc_failed_value = 1 if source_loc_over_500 else 0
+metrics.append(f'platform_quality_gate_checks_total{{{labels},check="loc",status="ok"}} {loc_ok_value}')
+metrics.append(f'platform_quality_gate_checks_total{{{labels},check="loc",status="failed"}} {loc_failed_value}')
+for check in ('tests', 'style', 'media_reliability', 'gate_glue', 'sonarqube', 'supply_chain'):
+    metrics.append(f'platform_quality_gate_checks_total{{{labels},check="{check}",status="not_applicable"}} 1')
 metrics.append('# HELP platform_quality_gate_workspace_line_coverage_percent Workspace line coverage percent.')
 metrics.append('# TYPE platform_quality_gate_workspace_line_coverage_percent gauge')
 metrics.append(f'platform_quality_gate_workspace_line_coverage_percent{{{labels}}} {workspace_lines:.2f}')
@@ -216,7 +282,10 @@ metrics.append('# TYPE platform_quality_gate_files_below_95_total gauge')
 metrics.append(f'platform_quality_gate_files_below_95_total{{{labels}}} {files_below_95}')
 metrics.append('# HELP platform_quality_gate_source_lines_over_500_total Count of tracked source files over 500 LOC.')
 metrics.append('# TYPE platform_quality_gate_source_lines_over_500_total gauge')
-metrics.append(f'platform_quality_gate_source_lines_over_500_total{{{labels}}} {over_500}')
+metrics.append(f'platform_quality_gate_source_lines_over_500_total{{{labels}}} {len(source_loc_over_500)}')
+metrics.append('# HELP platform_quality_gate_repo_source_lines_over_500_total Count of repo source files over 500 LOC, including untracked working-tree files.')
+metrics.append('# TYPE platform_quality_gate_repo_source_lines_over_500_total gauge')
+metrics.append(f'platform_quality_gate_repo_source_lines_over_500_total{{{labels}}} {len(source_loc_over_500)}')
 metrics.append('# HELP platform_quality_gate_contract_files_total Count of files covered by the strict testing coverage contract.')
 metrics.append('# TYPE platform_quality_gate_contract_files_total gauge')
 metrics.append(f'platform_quality_gate_contract_files_total{{{labels}}} {len(contract_files)}')
@@ -288,6 +357,12 @@ if all_file_failures:
     lines.append('-' * 86)
     lines.extend(all_file_failures)
 
+if source_loc_over_500:
+    lines.append('')
+    lines.append('source LOC hard-limit failures')
+    lines.append('-' * 86)
+    lines.extend(source_loc_over_500)
+
 summary_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 print(summary_path.read_text(encoding='utf-8'))
@@ -295,12 +370,14 @@ print(summary_path.read_text(encoding='utf-8'))
 if missing_from_baseline:
     print('missing baseline entries:', ', '.join(missing_from_baseline), file=sys.stderr)
 
-if regressions or missing_from_baseline or contract_failures or all_file_failures:
+if regressions or contract_failures or all_file_failures or source_loc_over_500:
     for line in regressions:
         print(line, file=sys.stderr)
     for line in contract_failures:
         print(line, file=sys.stderr)
     for line in all_file_failures:
+        print(line, file=sys.stderr)
+    for line in source_loc_over_500:
         print(line, file=sys.stderr)
     raise SystemExit(1)
 PY

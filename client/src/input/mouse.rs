@@ -284,7 +284,7 @@ impl MouseAggregator {
         let mut range: Option<i32> = None;
         if let Ok(iter) = dev.get_absinfo() {
             for (code, info) in iter {
-                if codes.iter().any(|c| *c == code) {
+                if codes.contains(&code) {
                     range = Some(info.maximum() - info.minimum());
                     break;
                 }

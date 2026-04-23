@@ -21,11 +21,11 @@ use tokio::sync::broadcast;
 fn open_virtual_node(vdev: &mut VirtualDevice) -> Option<PathBuf> {
     let mut node = None;
     for _ in 0..40 {
-        if let Ok(mut nodes) = vdev.enumerate_dev_nodes_blocking() {
-            if let Some(Ok(path)) = nodes.next() {
-                node = Some(path);
-                break;
-            }
+        if let Ok(mut nodes) = vdev.enumerate_dev_nodes_blocking()
+            && let Some(Ok(path)) = nodes.next()
+        {
+            node = Some(path);
+            break;
         }
         thread::sleep(Duration::from_millis(10));
     }

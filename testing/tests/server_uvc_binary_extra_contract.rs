@@ -202,6 +202,142 @@ mod uvc_binary_extra {
     }
 
     #[test]
+    fn control_length_updates_only_for_supported_changed_sizes() {
+        let mut state = UvcState::new(sample_cfg());
+        let original = state.ctrl_len;
+
+        maybe_update_ctrl_len(&mut state, 99, true);
+        assert_eq!(state.ctrl_len, original);
+
+        maybe_update_ctrl_len(&mut state, original as u16, true);
+        assert_eq!(state.ctrl_len, original);
+
+        let next = if original == STREAM_CTRL_SIZE_11 {
+            STREAM_CTRL_SIZE_15
+        } else {
+            STREAM_CTRL_SIZE_11
+        };
+        maybe_update_ctrl_len(&mut state, next as u16, true);
+        assert_eq!(state.ctrl_len, next);
+    }
+
+    #[test]
+    fn streaming_response_handles_info_commit_and_unknown_selectors() {
+        let state = UvcState::new(sample_cfg());
+
+        assert_eq!(
+            build_streaming_response(&state, UVC_VS_PROBE_CONTROL, UVC_GET_INFO),
+            Some(vec![0x03])
+        );
+        assert_eq!(
+            build_streaming_response(&state, UVC_VS_COMMIT_CONTROL, UVC_GET_CUR)
+                .map(|payload| payload.len()),
+            Some(state.ctrl_len)
+        );
+        assert!(build_streaming_response(&state, 0xFE, UVC_GET_CUR).is_none());
+    }
+
+    #[test]
+    fn sanitize_streaming_control_accepts_set_bits_and_payload_limits() {
+        let state = UvcState::new(sample_cfg());
+        let mut payload = [0u8; UVC_DATA_SIZE];
+        payload[2] = 1;
+        payload[3] = 1;
+        payload[4..8].copy_from_slice(&333_333u32.to_le_bytes());
+        payload[22..26].copy_from_slice(&(state.cfg.max_packet + 500).to_le_bytes());
+
+        let out = sanitize_streaming_control(&payload, &state);
+        assert_eq!(out[2], 1);
+        assert_eq!(out[3], 1);
+        assert_eq!(read_le32(&out, 4), 333_333);
+        assert_eq!(read_le32(&out, 22), state.cfg.max_packet);
+    }
+
+    #[test]
+    fn sanitize_streaming_control_keeps_zero_fields_at_defaults() {
+        let state = UvcState::new(sample_cfg());
+        let mut payload = [0u8; UVC_DATA_SIZE];
+        payload[2] = 0;
+        payload[3] = 0;
+        payload[4..8].copy_from_slice(&0u32.to_le_bytes());
+        payload[22..26].copy_from_slice(&0u32.to_le_bytes());
+
+        let out = sanitize_streaming_control(&payload, &state);
+        assert_eq!(out[2], state.default[2]);
+        assert_eq!(out[3], state.default[3]);
+        assert_eq!(read_le32(&out, 4), read_le32(&state.default, 4));
+        assert_eq!(read_le32(&out, 22), read_le32(&state.default, 22));
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    fn parse_device_arg_accepts_flags_and_positional_paths() {
+        assert_eq!(
+            parse_device_arg(&["--device".to_string(), "/dev/video7".to_string()]),
+            Some("/dev/video7".to_string())
+        );
+        assert_eq!(
+            parse_device_arg(&["-d".to_string(), "/dev/video8".to_string()]),
+            Some("/dev/video8".to_string())
+        );
+        assert_eq!(
+            parse_device_arg(&["--debug".to_string(), "/dev/video9".to_string()]),
+            Some("/dev/video9".to_string())
+        );
+        assert_eq!(parse_device_arg(&["--device".to_string()]), None);
+    }
+
+    #[test]
+    fn handle_data_updates_commit_and_ignores_unknown_streaming_selector() {
+        let interfaces = sample_interfaces();
+        let mut state = UvcState::new(sample_cfg());
+        let original_commit = state.commit;
+        let mut payload = [0u8; UVC_DATA_SIZE];
+        payload[4..8].copy_from_slice(&222_222u32.to_le_bytes());
+
+        let mut pending = Some(PendingRequest {
+            interface: interfaces.streaming,
+            selector: UVC_VS_COMMIT_CONTROL,
+            expected_len: STREAM_CTRL_SIZE_11,
+        });
+        handle_data(
+            -1,
+            0,
+            &mut state,
+            &mut pending,
+            interfaces,
+            UvcRequestData {
+                length: STREAM_CTRL_SIZE_11 as i32,
+                data: payload,
+            },
+            true,
+        );
+        assert!(pending.is_none());
+        assert_ne!(state.commit, original_commit);
+
+        let after_commit = state.commit;
+        let mut pending = Some(PendingRequest {
+            interface: interfaces.streaming,
+            selector: 0xFE,
+            expected_len: STREAM_CTRL_SIZE_11,
+        });
+        handle_data(
+            -1,
+            0,
+            &mut state,
+            &mut pending,
+            interfaces,
+            UvcRequestData {
+                length: STREAM_CTRL_SIZE_11 as i32,
+                data: payload,
+            },
+            true,
+        );
+        assert!(pending.is_none());
+        assert_eq!(state.commit, after_commit);
+    }
+
+    #[test]
     fn io_helpers_return_none_for_empty_or_missing_input() {
         let empty = NamedTempFile::new().expect("tmp");
         fs::write(empty.path(), "\n").expect("write empty");

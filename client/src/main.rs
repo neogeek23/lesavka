@@ -52,6 +52,7 @@ async fn main() -> Result<()> {
         let file = OpenOptions::new()
             .create(true)
             .write(true)
+            .truncate(true)
             .open(&log_path)?;
         let (file_writer, guard) = non_blocking(file);
         _guard = Some(guard);

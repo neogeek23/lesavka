@@ -1,8 +1,8 @@
 //! Integration coverage for server audio capture/sink plumbing.
 //!
-//! Scope: compile `server/src/audio.rs` as a module and exercise public audio
+//! Scope: compile the split server audio module and exercise public audio
 //! constructors/helpers across deterministic error and smoke paths.
-//! Targets: `server/src/audio.rs`.
+//! Targets: `server/src/audio.rs` plus `server/src/audio/*`.
 //! Why: audio pipeline setup is branchy and should stay stable without requiring
 //! physical ALSA/UAC hardware in CI.
 
@@ -19,7 +19,11 @@ mod tests {
     use lesavka_common::lesavka::AudioPacket;
     use serial_test::serial;
 
-    const AUDIO_SRC: &str = include_str!("../../server/src/audio.rs");
+    const AUDIO_SRC: &str = concat!(
+        include_str!("../../server/src/audio.rs"),
+        include_str!("../../server/src/audio/ear_capture.rs"),
+        include_str!("../../server/src/audio/voice_input.rs"),
+    );
 
     fn source_index(needle: &str) -> usize {
         AUDIO_SRC
@@ -52,6 +56,20 @@ mod tests {
         let _ = pipeline.set_state(gst::State::Null);
     }
 
+    #[cfg(coverage)]
+    #[test]
+    #[serial]
+    fn start_pipeline_or_reset_forced_failure_resets_pipeline() {
+        let _ = gst::init();
+        let pipeline = gst::Pipeline::new();
+        temp_env::with_var("LESAVKA_TEST_FORCE_PIPELINE_START_ERROR", Some("1"), || {
+            let err = start_pipeline_or_reset(&pipeline, "starting forced contract pipeline")
+                .expect_err("forced coverage error");
+            assert!(err.to_string().contains("forced test failure"));
+        });
+        assert_eq!(pipeline.current_state(), gst::State::Null);
+    }
+
     #[test]
     #[serial]
     fn ear_rejects_malformed_pipeline_device_string() {
@@ -77,9 +95,8 @@ mod tests {
         let result = rt.block_on(async {
             tokio::time::timeout(std::time::Duration::from_millis(250), ear("/dev/null", 0)).await
         });
-        match result {
-            Ok(Ok(stream)) => drop(stream),
-            Ok(Err(_)) | Err(_) => {}
+        if let Ok(Ok(stream)) = result {
+            drop(stream)
         }
     }
 

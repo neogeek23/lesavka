@@ -26,7 +26,7 @@ pub fn decode_shared_key(raw: &str) -> Result<[u8; 32]> {
         } else {
             match STANDARD.decode(payload.as_bytes()) {
                 Ok(decoded) if decoded.len() == 32 => decoded,
-                Ok(_) | Err(_) if payload.as_bytes().len() == 32 => payload.as_bytes().to_vec(),
+                Ok(_) | Err(_) if payload.len() == 32 => payload.as_bytes().to_vec(),
                 Ok(_) => anyhow::bail!("LESAVKA_PASTE_KEY must decode to 32 bytes"),
                 Err(err) => {
                     return Err(err).context(

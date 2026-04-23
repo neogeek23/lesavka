@@ -15,9 +15,9 @@ use {
 /// Deliver already-captured clipboard text to the remote side, preferring the
 /// encrypted paste RPC and falling back to direct HID keyboard reports.
 pub fn send_clipboard_text_to_remote(server_addr: &str, text: &str) -> Result<String> {
-    match send_clipboard_via_rpc(server_addr, &text) {
+    match send_clipboard_via_rpc(server_addr, text) {
         Ok(()) => Ok("Clipboard delivered to remote".to_string()),
-        Err(rpc_err) => match send_clipboard_via_hid(server_addr, &text) {
+        Err(rpc_err) => match send_clipboard_via_hid(server_addr, text) {
             Ok(()) => Ok(format!("Clipboard delivered via HID fallback ({rpc_err})")),
             Err(hid_err) => Err(anyhow!(
                 "rpc failed: {rpc_err}; hid fallback failed: {hid_err}"

@@ -169,10 +169,31 @@ mod video_sinks_include_contract {
     #[test]
     #[serial]
     fn bool_env_parser_accepts_operator_friendly_values() {
+        with_var("LESAVKA_BOOL_TEST", None::<&str>, || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), None);
+        });
         with_var("LESAVKA_BOOL_TEST", Some("yes"), || {
             assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(true));
         });
+        with_var("LESAVKA_BOOL_TEST", Some("TRUE"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(true));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("1"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(true));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("on"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(true));
+        });
         with_var("LESAVKA_BOOL_TEST", Some("off"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(false));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("0"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(false));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("false"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(false));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("no"), || {
             assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(false));
         });
         with_var("LESAVKA_BOOL_TEST", Some("shrug"), || {

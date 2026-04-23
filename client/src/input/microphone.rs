@@ -127,7 +127,7 @@ impl MicrophoneCapture {
                 {
                     static CNT: AtomicU64 = AtomicU64::new(0);
                     let n = CNT.fetch_add(1, Ordering::Relaxed);
-                    if n < 10 || n % 300 == 0 {
+                    if n < 10 || n.is_multiple_of(300) {
                         trace!("🎤⇧ cli  pkt#{n}  {} bytes", map.len());
                     }
                 }

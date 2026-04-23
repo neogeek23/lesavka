@@ -14,7 +14,7 @@ const STREAM_CTRL_SIZE_MAX: usize = STREAM_CTRL_SIZE_15;
 const UVC_DATA_SIZE: usize = 60;
 
 const V4L2_EVENT_PRIVATE_START: u32 = 0x0800_0000;
-const UVC_EVENT_CONNECT: u32 = V4L2_EVENT_PRIVATE_START + 0;
+const UVC_EVENT_CONNECT: u32 = V4L2_EVENT_PRIVATE_START;
 const UVC_EVENT_DISCONNECT: u32 = V4L2_EVENT_PRIVATE_START + 1;
 const UVC_EVENT_STREAMON: u32 = V4L2_EVENT_PRIVATE_START + 2;
 const UVC_EVENT_STREAMOFF: u32 = V4L2_EVENT_PRIVATE_START + 3;
@@ -389,6 +389,7 @@ impl UvcConfig {
 
 impl UvcState {
     fn new(cfg: UvcConfig) -> Self {
+        let _profile_hint = (cfg.width, cfg.height, cfg.fps);
         let ctrl_len = stream_ctrl_len();
         let default = build_streaming_control(&cfg, ctrl_len);
         Self {
@@ -598,8 +599,8 @@ fn maybe_update_ctrl_len(state: &mut UvcState, w_length: u16, debug: bool) {
 }
 
 fn handle_data(
-    fd: i32,
-    uvc_send_response: libc::c_ulong,
+    _fd: i32,
+    _uvc_send_response: libc::c_ulong,
     state: &mut UvcState,
     pending: &mut Option<PendingRequest>,
     interfaces: UvcInterfaces,
@@ -949,8 +950,8 @@ fn compute_payload_cap(bulk: bool) -> Option<PayloadCap> {
         read_fifo_min("/sys/module/dwc2/parameters/g_tx_fifo_size").map(|v| (v, "dwc2.params"));
     let mut non_periodic =
         read_fifo_min("/sys/module/dwc2/parameters/g_np_tx_fifo_size").map(|v| (v, "dwc2.params"));
-    if periodic.is_none() || non_periodic.is_none() {
-        if let Some((p, np)) = read_debugfs_fifos() {
+    if (periodic.is_none() || non_periodic.is_none())
+        && let Some((p, np)) = read_debugfs_fifos() {
             if periodic.is_none() {
                 periodic = p.map(|v| (v, "debugfs.params"));
             }
@@ -958,7 +959,6 @@ fn compute_payload_cap(bulk: bool) -> Option<PayloadCap> {
                 non_periodic = np.map(|v| (v, "debugfs.params"));
             }
         }
-    }
     let periodic_dw = periodic.map(|(v, _)| v);
     let non_periodic_dw = non_periodic.map(|(v, _)| v);
 
@@ -1046,7 +1046,6 @@ fn read_debugfs_fifos() -> Option<(Option<u32>, Option<u32>)> {
 const IOC_NRBITS: u8 = 8;
 const IOC_TYPEBITS: u8 = 8;
 const IOC_SIZEBITS: u8 = 14;
-const IOC_DIRBITS: u8 = 2;
 const IOC_NRSHIFT: u8 = 0;
 const IOC_TYPESHIFT: u8 = IOC_NRSHIFT + IOC_NRBITS;
 const IOC_SIZESHIFT: u8 = IOC_TYPESHIFT + IOC_TYPEBITS;

@@ -67,6 +67,82 @@ mod inputs_contract_extra {
         build_keyboard_pair_with_keys(name, &[evdev::KeyCode::KEY_A, evdev::KeyCode::KEY_ENTER])
     }
 
+    fn build_mouse_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
+        let mut keys = AttributeSet::<evdev::KeyCode>::new();
+        keys.insert(evdev::KeyCode::BTN_LEFT);
+        let mut rel = AttributeSet::<evdev::RelativeAxisCode>::new();
+        rel.insert(evdev::RelativeAxisCode::REL_X);
+        rel.insert(evdev::RelativeAxisCode::REL_Y);
+
+        let mut vdev = VirtualDevice::builder()
+            .ok()?
+            .name(name)
+            .with_keys(&keys)
+            .ok()?
+            .with_relative_axes(&rel)
+            .ok()?
+            .build()
+            .ok()?;
+
+        let dev = open_virtual_device(&mut vdev)?;
+        Some((vdev, dev))
+    }
+
+    fn new_aggregator_with_capture(capture_remote_boot: bool) -> InputAggregator {
+        let (kbd_tx, _) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        InputAggregator::new_with_capture_mode(false, kbd_tx, mou_tx, None, capture_remote_boot)
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn init_honors_device_selection_mismatches() {
+        let Some((_kbd_vdev, _kbd_dev)) = build_keyboard_pair("lesavka-input-init-skip-kbd") else {
+            return;
+        };
+        let Some((_mouse_vdev, _mouse_dev)) = build_mouse_pair("lesavka-input-init-skip-mouse")
+        else {
+            return;
+        };
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_KEYBOARD_DEVICE", Some("/dev/input/does-not-match")),
+                ("LESAVKA_MOUSE_DEVICE", Some("/dev/input/does-not-match")),
+            ],
+            || {
+                let mut agg = new_aggregator_with_capture(true);
+                agg.init().expect("init should tolerate skipped devices");
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn init_stages_devices_ungrabbed_when_session_starts_local() {
+        let Some((_kbd_vdev, _kbd_dev)) = build_keyboard_pair("lesavka-input-init-local-kbd")
+        else {
+            return;
+        };
+        let Some((_mouse_vdev, _mouse_dev)) = build_mouse_pair("lesavka-input-init-local-mouse")
+        else {
+            return;
+        };
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_KEYBOARD_DEVICE", None::<&str>),
+                ("LESAVKA_MOUSE_DEVICE", None::<&str>),
+            ],
+            || {
+                let mut agg = new_aggregator_with_capture(false);
+                agg.init().expect("init should stage local devices");
+            },
+        );
+    }
+
     #[test]
     #[serial]
     fn quick_toggle_detects_tap_when_press_and_release_land_in_same_poll_cycle() {
@@ -99,6 +175,55 @@ mod inputs_contract_extra {
             !agg.quick_toggle_active(),
             "tap activation should be consumed after one observation"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[cfg(coverage)]
+    async fn run_keeps_pending_release_armed_until_tracked_key_is_released() {
+        let Some((mut vdev, dev)) =
+            build_keyboard_pair_with_keys("lesavka-run-held-key", &[evdev::KeyCode::KEY_A])
+        else {
+            return;
+        };
+
+        let (kbd_tx, _) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let mut keyboard = KeyboardAggregator::new(dev, false, kbd_tx.clone(), None);
+        vdev.emit(&[evdev::InputEvent::new(
+            evdev::EventType::KEY.0,
+            evdev::KeyCode::KEY_A.0,
+            1,
+        )])
+        .expect("emit held key");
+        thread::sleep(std::time::Duration::from_millis(25));
+        keyboard.process_events();
+
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.pending_release = true;
+        agg.pending_keys.insert(evdev::KeyCode::KEY_A);
+        agg.keyboards.push(keyboard);
+
+        let result = tokio::time::timeout(std::time::Duration::from_millis(40), agg.run()).await;
+        assert!(result.is_err(), "held key should keep the run loop active");
+        assert!(agg.pending_release);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[cfg(coverage)]
+    async fn run_finishes_pending_release_after_tracked_key_disappears() {
+        let (kbd_tx, _) = tokio::sync::broadcast::channel(16);
+        let (mou_tx, _) = tokio::sync::broadcast::channel(16);
+        let mut agg = InputAggregator::new(false, kbd_tx, mou_tx, None);
+        agg.pending_release = true;
+        agg.pending_keys.insert(evdev::KeyCode::KEY_A);
+
+        let result = tokio::time::timeout(std::time::Duration::from_millis(40), agg.run()).await;
+        assert!(
+            result.is_err(),
+            "run loop should continue after releasing locally"
+        );
+        assert!(agg.released);
+        assert!(!agg.pending_release);
     }
 
     #[test]

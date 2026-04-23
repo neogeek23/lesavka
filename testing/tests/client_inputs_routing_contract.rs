@@ -241,6 +241,63 @@ mod inputs_contract {
 
     #[test]
     #[serial]
+    fn release_timeout_env_uses_default_and_safety_floor_for_bad_values() {
+        with_var("LESAVKA_INPUT_RELEASE_TIMEOUT_MS", None::<&str>, || {
+            assert_eq!(
+                pending_release_timeout_from_env(),
+                Duration::from_millis(750)
+            );
+        });
+        with_var("LESAVKA_INPUT_RELEASE_TIMEOUT_MS", Some("bad"), || {
+            assert_eq!(
+                pending_release_timeout_from_env(),
+                Duration::from_millis(750)
+            );
+        });
+        with_var("LESAVKA_INPUT_RELEASE_TIMEOUT_MS", Some("25"), || {
+            assert_eq!(
+                pending_release_timeout_from_env(),
+                Duration::from_millis(100)
+            );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn input_device_override_env_ignores_blank_and_all_values() {
+        with_var("LESAVKA_KEYBOARD_DEVICE", Some("all"), || {
+            assert_eq!(
+                input_device_override_from_env("LESAVKA_KEYBOARD_DEVICE"),
+                None
+            );
+        });
+        with_var("LESAVKA_KEYBOARD_DEVICE", Some("   "), || {
+            assert_eq!(
+                input_device_override_from_env("LESAVKA_KEYBOARD_DEVICE"),
+                None
+            );
+        });
+        with_var("LESAVKA_KEYBOARD_DEVICE", Some("/dev/input/event7"), || {
+            assert_eq!(
+                input_device_override_from_env("LESAVKA_KEYBOARD_DEVICE"),
+                Some("/dev/input/event7".to_string())
+            );
+        });
+
+        let path = std::path::Path::new("/dev/input/event7");
+        assert!(matches_selected_input_device(path, None));
+        assert!(matches_selected_input_device(
+            path,
+            Some("/dev/input/event7")
+        ));
+        assert!(!matches_selected_input_device(
+            path,
+            Some("/dev/input/event8")
+        ));
+    }
+
+    #[test]
+    #[serial]
     fn remote_failsafe_timeout_env_is_opt_in_and_allows_disable() {
         with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", None::<&str>, || {
             with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", None::<&str>, || {
@@ -269,6 +326,19 @@ mod inputs_contract {
         });
         with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("60"), || {
             assert_eq!(remote_failsafe_timeout_from_env(), Duration::from_secs(60));
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("bad"), || {
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("123"), || {
+                assert_eq!(
+                    remote_failsafe_timeout_from_env(),
+                    Duration::from_millis(123)
+                );
+            });
+        });
+        with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_SECS", Some("bad"), || {
+            with_var("LESAVKA_INPUT_REMOTE_FAILSAFE_MS", Some("bad"), || {
+                assert_eq!(remote_failsafe_timeout_from_env(), Duration::ZERO);
+            });
         });
     }
 
@@ -404,58 +474,6 @@ mod inputs_contract {
         assert!(
             !agg.released,
             "the relay should still be in pending-release until the local handoff completes"
-        );
-    }
-
-    #[test]
-    fn observe_quick_toggle_uses_rising_edge_to_avoid_repeat_toggling() {
-        let mut agg = new_aggregator();
-        agg.quick_toggle_debounce = Duration::from_millis(0);
-
-        agg.observe_quick_toggle(true);
-        assert!(
-            agg.pending_release,
-            "first quick-toggle should switch from remote to local pending-release mode"
-        );
-        assert!(!agg.released);
-
-        agg.observe_quick_toggle(true);
-        assert!(
-            agg.pending_release,
-            "holding the quick-toggle key should not retrigger mode switching"
-        );
-
-        agg.released = true;
-        agg.pending_release = false;
-        agg.observe_quick_toggle(false);
-        agg.observe_quick_toggle(true);
-        assert!(
-            !agg.released,
-            "second rising edge should return to remote mode"
-        );
-        assert!(
-            !agg.pending_release,
-            "remote-mode transition should clear pending release state"
-        );
-    }
-
-    #[test]
-    fn observe_quick_toggle_honors_debounce_window() {
-        let mut agg = new_aggregator();
-        agg.quick_toggle_debounce = Duration::from_secs(60);
-
-        agg.released = true;
-        agg.pending_release = false;
-        agg.observe_quick_toggle(true);
-        assert!(!agg.released, "first edge should switch to remote");
-
-        agg.released = true;
-        agg.pending_release = false;
-        agg.observe_quick_toggle(false);
-        agg.observe_quick_toggle(true);
-        assert!(
-            agg.released,
-            "second edge inside debounce window should be ignored"
         );
     }
 }

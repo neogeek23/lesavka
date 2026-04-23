@@ -1,19 +1,52 @@
 //! Contract tests for launcher-owned relay process lifetime.
 //!
 //! Scope: static guardrails around launcher runtime process management.
-//! Targets: `client/src/launcher/ui_runtime.rs`.
+//! Targets: split launcher UI/runtime modules under `client/src/launcher/`.
 //! Why: the launcher is the owner of the live relay. If it crashes, audio,
 //! video, and input streams must not keep running as leaked child processes.
 
-const UI_RUNTIME_SRC: &str = include_str!("../../client/src/launcher/ui_runtime.rs");
-const UI_SRC: &str = include_str!("../../client/src/launcher/ui.rs");
-const DEVICE_TEST_SRC: &str = include_str!("../../client/src/launcher/device_test.rs");
-const CAMERA_SRC: &str = include_str!("../../client/src/input/camera.rs");
+const UI_RUNTIME_SRC: &str = concat!(
+    include_str!("../../client/src/launcher/ui_runtime.rs"),
+    include_str!("../../client/src/launcher/ui_runtime/control_paths.rs"),
+    include_str!("../../client/src/launcher/ui_runtime/process_logs.rs"),
+    include_str!("../../client/src/launcher/ui_runtime/status_refresh.rs"),
+    include_str!("../../client/src/launcher/ui_runtime/status_details.rs"),
+);
+const UI_SRC: &str = concat!(
+    include_str!("../../client/src/launcher/ui.rs"),
+    include_str!("../../client/src/launcher/ui/message_and_network_state.rs"),
+    include_str!("../../client/src/launcher/ui/control_requests.rs"),
+    include_str!("../../client/src/launcher/ui/activation_setup.rs"),
+    include_str!("../../client/src/launcher/ui/device_refresh_binding.rs"),
+    include_str!("../../client/src/launcher/ui/local_test_bindings.rs"),
+    include_str!("../../client/src/launcher/ui/relay_input_bindings.rs"),
+    include_str!("../../client/src/launcher/ui/runtime_poll.rs"),
+    include_str!("../../client/src/launcher/ui/stage_device_bindings.rs"),
+);
+const DEVICE_TEST_SRC: &str = concat!(
+    include_str!("../../client/src/launcher/device_test.rs"),
+    include_str!("../../client/src/launcher/device_test/controller.rs"),
+    include_str!("../../client/src/launcher/device_test/local_preview.rs"),
+    include_str!("../../client/src/launcher/device_test/pipeline_helpers.rs"),
+);
+const CAMERA_SRC: &str = concat!(
+    include_str!("../../client/src/input/camera.rs"),
+    include_str!("../../client/src/input/camera/capture_pipeline.rs"),
+    include_str!("../../client/src/input/camera/encoder_selection.rs"),
+    include_str!("../../client/src/input/camera/preview_tap.rs"),
+    include_str!("../../client/src/input/camera/source_description.rs"),
+);
 const MICROPHONE_SRC: &str = include_str!("../../client/src/input/microphone.rs");
 const LAUNCHER_MOD_SRC: &str = include_str!("../../client/src/launcher/mod.rs");
 const MAIN_SRC: &str = include_str!("../../client/src/main.rs");
-const UI_COMPONENTS_SRC: &str = include_str!("../../client/src/launcher/ui_components.rs");
-const PREVIEW_SRC: &str = include_str!("../../client/src/launcher/preview.rs");
+const UI_COMPONENTS_SRC: &str = concat!(
+    include_str!("../../client/src/launcher/ui_components.rs"),
+    include_str!("../../client/src/launcher/ui_components/build_shell.rs"),
+);
+const PREVIEW_SRC: &str = concat!(
+    include_str!("../../client/src/launcher/preview.rs"),
+    include_str!("../../client/src/launcher/preview/status_pipeline.rs"),
+);
 
 #[test]
 fn relay_child_gets_parent_identity_from_launcher() {
@@ -112,6 +145,7 @@ fn active_relay_keeps_local_upstream_camera_and_microphone_evidence_visible() {
 #[test]
 fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(UI_SRC.contains("selected_camera_quality(&camera_quality_combo"));
+    assert!(UI_SRC.contains("selected_camera_quality(&camera_quality_combo_read"));
     assert!(UI_SRC.contains("sync_camera_quality_selection"));
     assert!(UI_SRC.contains("let camera_quality_syncing = Rc::new(Cell::new(false));"));
     assert!(UI_SRC.contains("camera_quality_syncing.set(true);"));

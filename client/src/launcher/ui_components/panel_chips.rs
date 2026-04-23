@@ -1,0 +1,74 @@
+fn build_panel(title: &str) -> (gtk::Box, gtk::Box) {
+    build_panel_with_action(title, None)
+}
+
+fn build_panel_with_action(title: &str, action: Option<&gtk::Widget>) -> (gtk::Box, gtk::Box) {
+    let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    panel.add_css_class("panel");
+
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header.set_hexpand(true);
+    header.set_halign(gtk::Align::Fill);
+    let heading = gtk::Label::new(Some(title));
+    heading.add_css_class("panel-title");
+    heading.set_halign(gtk::Align::Start);
+    heading.set_hexpand(true);
+    header.append(&heading);
+    if let Some(action) = action {
+        header.append(action);
+    }
+    panel.append(&header);
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    panel.append(&body);
+    (panel, body)
+}
+
+fn build_subgroup(title: &str) -> gtk::Box {
+    let group = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    group.add_css_class("subgroup");
+    let heading = gtk::Label::new(Some(title));
+    heading.add_css_class("subgroup-title");
+    heading.set_halign(gtk::Align::Start);
+    group.append(&heading);
+    group
+}
+
+fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
+    let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    chip.add_css_class("status-chip");
+    chip.set_hexpand(false);
+
+    let label_widget = gtk::Label::new(Some(label));
+    label_widget.add_css_class("status-chip-label");
+    label_widget.set_halign(gtk::Align::Start);
+    let value_widget = gtk::Label::new(Some(value));
+    value_widget.add_css_class("status-chip-value");
+    value_widget.set_halign(gtk::Align::Start);
+    chip.append(&label_widget);
+    chip.append(&value_widget);
+    (chip, value_widget)
+}
+
+fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box, gtk::Label) {
+    let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    chip.add_css_class("status-chip");
+    chip.set_hexpand(false);
+
+    let meta = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    meta.add_css_class("status-chip-meta");
+    let light = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    light.add_css_class("status-light");
+    light.add_css_class("status-light-idle");
+    let label_widget = gtk::Label::new(Some(label));
+    label_widget.add_css_class("status-chip-label");
+    label_widget.set_halign(gtk::Align::Start);
+    meta.append(&light);
+    meta.append(&label_widget);
+    let value_widget = gtk::Label::new(Some(value));
+    value_widget.add_css_class("status-chip-value");
+    value_widget.set_halign(gtk::Align::Start);
+    chip.append(&meta);
+    chip.append(&value_widget);
+    (chip, light, value_widget)
+}

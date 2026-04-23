@@ -108,6 +108,14 @@ mod camera_include_contract {
     }
 
     #[test]
+    #[cfg(coverage)]
+    fn camera_bus_logger_coverage_stub_is_non_blocking() {
+        init_gst();
+        let pipeline = gst::Pipeline::new();
+        spawn_camera_bus_logger(&pipeline, "test-camera".to_string());
+    }
+
+    #[test]
     fn find_device_and_capture_detection_handle_missing_nodes() {
         assert!(CameraCapture::find_device("never-matches-this-fragment").is_none());
         assert!(!CameraCapture::is_capture(

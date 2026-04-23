@@ -134,4 +134,106 @@ mod server_main_eye_hub {
             });
         });
     }
+
+    #[test]
+    #[cfg(coverage)]
+    fn eye_hub_forwarder_handles_dropped_downstream() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let hub = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
+                hub.subscribers
+                    .store(1, std::sync::atomic::Ordering::Relaxed);
+                let (source_tx, source_rx) = tokio::sync::broadcast::channel(1);
+                let (out_tx, out_rx) = tokio::sync::mpsc::channel(1);
+                drop(out_rx);
+
+                source_tx
+                    .send(VideoPacket {
+                        id: 0,
+                        pts: 1,
+                        data: vec![1],
+                        ..Default::default()
+                    })
+                    .expect("send packet");
+                forward_eye_hub_packets(
+                    9,
+                    source_rx,
+                    out_tx,
+                    std::sync::Arc::clone(&hub.subscribers),
+                    std::sync::Arc::clone(&hub),
+                )
+                .await;
+
+                assert_eq!(
+                    hub.subscribers.load(std::sync::atomic::Ordering::Relaxed),
+                    0
+                );
+                assert!(!hub.running.load(std::sync::atomic::Ordering::Relaxed));
+            });
+        });
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    fn eye_hub_forwarder_skips_lagged_frames_and_closes_cleanly() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let hub = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
+                hub.subscribers
+                    .store(1, std::sync::atomic::Ordering::Relaxed);
+                let (source_tx, source_rx) = tokio::sync::broadcast::channel(1);
+                let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(2);
+
+                source_tx
+                    .send(VideoPacket {
+                        id: 0,
+                        pts: 1,
+                        data: vec![1],
+                        ..Default::default()
+                    })
+                    .expect("send first packet");
+                source_tx
+                    .send(VideoPacket {
+                        id: 0,
+                        pts: 2,
+                        data: vec![2],
+                        ..Default::default()
+                    })
+                    .expect("send second packet");
+                drop(source_tx);
+
+                forward_eye_hub_packets(
+                    7,
+                    source_rx,
+                    out_tx,
+                    std::sync::Arc::clone(&hub.subscribers),
+                    std::sync::Arc::clone(&hub),
+                )
+                .await;
+
+                let packet = out_rx
+                    .recv()
+                    .await
+                    .expect("forwarded packet")
+                    .expect("packet");
+                assert_eq!(packet.id, 7);
+                assert_eq!(packet.pts, 2);
+                assert_eq!(packet.data, vec![2]);
+                assert!(out_rx.recv().await.is_none());
+                assert_eq!(
+                    hub.subscribers.load(std::sync::atomic::Ordering::Relaxed),
+                    0
+                );
+                assert!(!hub.running.load(std::sync::atomic::Ordering::Relaxed));
+            });
+        });
+    }
 }

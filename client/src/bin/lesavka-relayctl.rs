@@ -83,6 +83,7 @@ where
     }))
 }
 
+#[cfg(test)]
 fn parse_args_from<I, S>(args: I) -> Result<Config>
 where
     I: IntoIterator<Item = S>,

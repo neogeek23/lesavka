@@ -80,6 +80,7 @@ mod gtk {
         }
 
         impl Object {
+            #[allow(clippy::extra_unused_type_parameters)]
             pub fn downcast<T>(self) -> Result<Monitor, Self> {
                 match self {
                     Self::Monitor(monitor) => Ok(monitor),

@@ -118,6 +118,12 @@ mod video_include_contract {
         with_var("LESAVKA_H264_DECODER", None::<&str>, || {
             assert!(!pick_h264_decoder().trim().is_empty());
         });
+        #[cfg(coverage)]
+        with_var("LESAVKA_TEST_DISABLE_H264_DECODERS", Some("1"), || {
+            with_var("LESAVKA_H264_DECODER", None::<&str>, || {
+                assert_eq!(pick_h264_decoder(), "decodebin");
+            });
+        });
         assert!(buildable_decoder("fakesink"));
         assert!(!buildable_decoder("definitely-not-a-real-gst-element"));
     }

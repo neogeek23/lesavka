@@ -116,6 +116,7 @@ impl CameraRuntime {
         self.generation.load(Ordering::Relaxed) == session_id
     }
 
+    #[allow(clippy::result_large_err)]
     #[cfg(not(coverage))]
     fn make_relay(&self, cfg: &camera::CameraConfig) -> Result<Arc<video::CameraRelay>, Status> {
         let relay = match cfg.output {
@@ -135,6 +136,12 @@ impl CameraRuntime {
                 .map_err(|e| Status::internal(format!("{e:#}")))?,
         };
         Ok(Arc::new(relay))
+    }
+}
+
+impl Default for CameraRuntime {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

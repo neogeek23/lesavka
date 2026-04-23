@@ -184,6 +184,10 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_TEST_CAM_U32` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_CAMERA` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_MIC` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_ASOUND_CARDS` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_ASOUND_PCM` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_DISABLE_H264_DECODERS` | test/build contract variable; not runtime operator config |
+| `LESAVKA_TEST_FORCE_PIPELINE_START_ERROR` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_GATE_PUSHGATEWAY_JOB` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_RECOVERY_STATE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_RECOVERY_STATE_ERROR` | test/build contract variable; not runtime operator config |

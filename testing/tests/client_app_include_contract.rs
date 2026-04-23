@@ -1,8 +1,8 @@
 //! Include-based coverage for client app startup reactor behavior.
 //!
-//! Scope: compile `client/src/app.rs` as a module with deterministic local
-//! stubs for capture/render dependencies, then exercise `new` + `run`.
-//! Targets: `client/src/app.rs`.
+//! Scope: compile the client app reactor with deterministic local stubs for
+//! capture/render dependencies, then exercise `new` + `run`.
+//! Targets: `client/src/app.rs`, `client/src/app/downlink_media.rs`.
 //! Why: app orchestration branches should stay stable in CI without physical
 //! devices.
 
@@ -228,7 +228,7 @@ mod tests {
     use temp_env::with_var;
     use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
-    const APP_SRC: &str = include_str!("../../client/src/app.rs");
+    const DOWNLINK_MEDIA_SRC: &str = include_str!("../../client/src/app/downlink_media.rs");
 
     #[test]
     #[serial]
@@ -377,9 +377,9 @@ mod tests {
 
     #[test]
     fn audio_loop_backoff_contract_protects_server_from_reconnect_storms() {
-        assert!(APP_SRC.contains("let mut delay = Duration::from_secs(1);"));
-        assert!(APP_SRC.contains("tokio::time::sleep(delay).await;"));
-        assert!(APP_SRC.contains("delay = app_support::next_delay(delay);"));
-        assert!(APP_SRC.contains("consecutive_source_failures = 0;"));
+        assert!(DOWNLINK_MEDIA_SRC.contains("let mut delay = Duration::from_secs(1);"));
+        assert!(DOWNLINK_MEDIA_SRC.contains("tokio::time::sleep(delay).await;"));
+        assert!(DOWNLINK_MEDIA_SRC.contains("delay = app_support::next_delay(delay);"));
+        assert!(DOWNLINK_MEDIA_SRC.contains("consecutive_source_failures = 0;"));
     }
 }
