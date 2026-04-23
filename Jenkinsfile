@@ -59,6 +59,7 @@ spec:
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               python3 \
               curl \
+              file \
               clang \
               llvm \
               pkg-config \
@@ -82,15 +83,7 @@ spec:
       }
     }
 
-    stage('Format') {
-      steps {
-        container('rust-ci') {
-          sh 'cargo fmt --all -- --check'
-        }
-      }
-    }
-
-    stage('Hygiene') {
+    stage('Style Docs LOC Naming') {
       steps {
         container('rust-ci') {
           sh 'scripts/ci/hygiene_gate.sh'
@@ -98,7 +91,15 @@ spec:
       }
     }
 
-    stage('Testing') {
+    stage('Coverage') {
+      steps {
+        container('rust-ci') {
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/quality_gate.sh'
+        }
+      }
+    }
+
+    stage('Tests') {
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/test_gate.sh'
@@ -106,49 +107,26 @@ spec:
       }
     }
 
-    stage('Run quality gate') {
+    stage('Media Reliability') {
       steps {
         container('rust-ci') {
-          sh '''
-            set -eu
-            mkdir -p target/quality-gate
-            set +e
-            QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/quality_gate.sh
-            gate_rc=$?
-            set -e
-            printf '%s\n' "${gate_rc}" > target/quality-gate/quality-gate.rc
-          '''
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/media_reliability_gate.sh'
         }
       }
     }
 
-    stage('Publish test metrics') {
+    stage('Gate Glue') {
       steps {
         container('rust-ci') {
-          sh '''
-            set -eu
-            if [ -f target/test-gate/metrics.prom ]; then
-              echo "test metrics published via scripts/ci/test_gate.sh"
-            else
-              echo "test metrics file missing; continuing without publish step failure"
-            fi
-            if [ -f target/quality-gate/metrics.prom ]; then
-              echo "quality gate metrics published via scripts/ci/quality_gate.sh"
-            else
-              echo "quality gate metrics file missing; continuing without publish step failure"
-            fi
-          '''
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/gate_glue_gate.sh'
         }
       }
     }
 
-    stage('Enforce quality gate') {
+    stage('SonarQube') {
       steps {
         container('rust-ci') {
-          sh '''
-            set -eu
-            exit "$(cat target/quality-gate/quality-gate.rc 2>/dev/null || echo 1)"
-          '''
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/sonarqube_gate.sh'
         }
       }
     }
@@ -157,6 +135,14 @@ spec:
       steps {
         container('rust-ci') {
           sh 'scripts/ci/build-dist.sh'
+        }
+      }
+    }
+
+    stage('Supply Chain Artifact Security') {
+      steps {
+        container('rust-ci') {
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/supply_chain_gate.sh'
         }
       }
     }
@@ -192,7 +178,7 @@ spec:
     always {
       script {
         try {
-          archiveArtifacts artifacts: 'dist/*.tar.gz,target/test-gate/**,target/quality-gate/**,target/hygiene-gate/**', fingerprint: true, allowEmptyArchive: true
+          archiveArtifacts artifacts: 'dist/**,target/test-gate/**,target/quality-gate/**,target/hygiene-gate/**,target/media-reliability-gate/**,target/gate-glue-gate/**,target/sonarqube-gate/**,target/supply-chain-gate/**', fingerprint: true, allowEmptyArchive: true
         } catch (Throwable err) {
           echo "archive step unavailable: ${err.class.simpleName}"
         }

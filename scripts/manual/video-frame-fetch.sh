@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# scripts/manual/video-stream.sh
+# scripts/manual/video-frame-fetch.sh
+#
+# Manual: fetch recent H.264 eye samples and render first frames for inspection.
+# Not part of CI; requires SSH access to a live server.
+set -euo pipefail
 
 PI_HOST="nikto@192.168.42.253"  # user@IP-of lesavka
 REMOTE_DIR="/tmp"               # where eye*-idr.h264 are written
 FIRST_FEW=10
 
-set -eu
 WORKDIR="$(mktemp -d)"
 echo "⏬ pulling h264 samples from $PI_HOST ..."
 scp "${PI_HOST}:${REMOTE_DIR}/eye*.h264" "$WORKDIR/"

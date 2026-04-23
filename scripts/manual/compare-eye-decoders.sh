@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Manual: compare H.264 decoder output from a live eye device.
+# Not part of CI; requires a live /dev/lesavka_* eye device.
 set -euo pipefail
 
 DEVICE="${1:-/dev/lesavka_r_eye}"

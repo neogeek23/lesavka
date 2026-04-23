@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
 # scripts/manual/vpn-test.sh
+#
+# Manual: show current public IP/geolocation after VPN changes.
+# Not part of CI; uses public HTTP APIs.
+set -euo pipefail
 
-set -x IP $(curl -s https://api.ipify.org) && echo "IP: $IP" && curl http://ip-api.com/json/$IP?fields=country,city,lat,lon
+IP="$(curl -fsS https://api.ipify.org)"
+echo "IP: $IP"
+curl -fsS "http://ip-api.com/json/${IP}?fields=country,city,lat,lon"

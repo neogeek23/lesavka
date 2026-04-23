@@ -103,6 +103,21 @@ fn operations_column_fills_height_and_splits_extra_space_between_logs() {
 }
 
 #[test]
+fn session_console_buttons_share_the_remaining_toolbar_width() {
+    assert!(
+        UI_SRC.contains("let console_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
+    );
+    assert!(UI_SRC.contains("console_buttons.set_hexpand(true);"));
+    assert!(UI_SRC.contains("console_buttons.set_homogeneous(true);"));
+    assert!(UI_SRC.contains("console_copy_button.set_hexpand(true);"));
+    assert!(UI_SRC.contains("console_popout_button.set_hexpand(true);"));
+    assert!(
+        source_index("console_toolbar.append(&console_level_combo);")
+            < source_index("console_toolbar.append(&console_buttons);")
+    );
+}
+
+#[test]
 fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_SRC.contains("build_panel(\"Relay Controls\")"));
     assert!(UI_SRC.contains("let relay_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));

@@ -53,6 +53,11 @@ These install scripts are intended to be the trusted, repeatable delivery path. 
 - Bump `minor` for new user-visible features, diagnostics, launcher controls, or protocol additions that remain backward-compatible when client and server are updated together.
 - Bump `major` for breaking changes to protocol, install behavior, or operator workflows that require a deliberate upgrade step.
 
+## Quality Gate
+- The CI gate order is documented in `docs/quality-gate.md`.
+- Runtime and test environment variables are indexed in `docs/operational-env.md`.
+- Media reliability is a first-class check, not just a subset of normal tests.
+
 ## Operator Workflow
 1. Install or update the client and server through the install scripts.
 2. Launch `Lesavka` from the KDE application launcher or run `lesavka`.

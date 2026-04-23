@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/eval_lesavka.sh - iterative health check for lesavka client/server/gadget
+# Manual: operator probe for live Lesavka hosts; not part of CI.
 # - Locally: probes TCP + gRPC handshake on LESAVKA_SERVER_ADDR
 # - Optional: if TETHYS_HOST is set, ssh to run lsusb + dmesg tail (enumeration check)
 # - Optional: if THEIA_HOST is set, ssh to show core/server status + hidg/uvc presence

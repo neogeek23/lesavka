@@ -12,11 +12,20 @@ PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
 
 mkdir -p "${REPORT_DIR}"
 
-cat >"${METRICS_FILE}" <<'METRICS'
+branch=${BRANCH_NAME:-${GIT_BRANCH:-}}
+if [[ -z "${branch}" ]]; then
+  branch=$(git -C "${ROOT_DIR}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
+fi
+commit=${GIT_COMMIT:-}
+if [[ -z "${commit}" ]]; then
+  commit=$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)
+fi
+
+cat >"${METRICS_FILE}" <<METRICS
 # HELP platform_quality_gate_runs_total Number of quality gate runs by result.
 # TYPE platform_quality_gate_runs_total counter
-platform_quality_gate_runs_total{suite="lesavka",status="ok"} 0
-platform_quality_gate_runs_total{suite="lesavka",status="failed"} 1
+platform_quality_gate_runs_total{suite="lesavka",branch="${branch}",commit="${commit}",status="ok"} 0
+platform_quality_gate_runs_total{suite="lesavka",branch="${branch}",commit="${commit}",status="failed"} 1
 METRICS
 
 fetch_remote_counter() {
@@ -58,8 +67,8 @@ refresh_counter_metrics() {
   {
     echo '# HELP platform_quality_gate_runs_total Number of quality gate runs by result.'
     echo '# TYPE platform_quality_gate_runs_total counter'
-    echo "platform_quality_gate_runs_total{suite=\"lesavka\",status=\"ok\"} ${ok_count}"
-    echo "platform_quality_gate_runs_total{suite=\"lesavka\",status=\"failed\"} ${failed_count}"
+    echo "platform_quality_gate_runs_total{suite=\"lesavka\",branch=\"${branch}\",commit=\"${commit}\",status=\"ok\"} ${ok_count}"
+    echo "platform_quality_gate_runs_total{suite=\"lesavka\",branch=\"${branch}\",commit=\"${commit}\",status=\"failed\"} ${failed_count}"
     awk '
       /^# HELP platform_quality_gate_runs_total / {next}
       /^# TYPE platform_quality_gate_runs_total / {next}
@@ -86,7 +95,7 @@ status=0
 # probe singleton runtime state. Keep coverage collection serial so per-file
 # percentages stay stable enough to serve as a baseline gate.
 if RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo llvm-cov --workspace --all-targets --summary-only --json --output-path "${COVERAGE_JSON}"; then
-  if python3 - "${COVERAGE_JSON}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" <<'PY'
+  if python3 - "${COVERAGE_JSON}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" "${branch}" "${commit}" <<'PY'
 import json
 import pathlib
 import sys
@@ -98,6 +107,8 @@ metrics_path = pathlib.Path(sys.argv[3])
 summary_path = pathlib.Path(sys.argv[4])
 root = pathlib.Path(sys.argv[5])
 contract_path = pathlib.Path(sys.argv[6])
+branch = sys.argv[7]
+commit = sys.argv[8]
 
 with coverage_path.open('r', encoding='utf-8') as fh:
     report = json.load(fh)
@@ -171,52 +182,59 @@ files_at_95 = sum(1 for item in files if item['line_percent'] >= 95.0)
 files_below_95 = len(files) - files_at_95
 over_500 = sum(1 for item in files if item['loc'] > 500)
 
+def esc(value: str) -> str:
+    return value.replace('\\', r'\\').replace('\n', r'\\n').replace('"', r'\"')
+
+labels = f'suite="lesavka",branch="{esc(branch)}",commit="{esc(commit)}"'
 metrics = []
 metrics.append('# HELP platform_quality_gate_runs_total Number of quality gate runs by result.')
 metrics.append('# TYPE platform_quality_gate_runs_total counter')
 status_label = 'ok' if not regressions and not missing_from_baseline and not contract_failures else 'failed'
-metrics.append(f'platform_quality_gate_runs_total{{suite="lesavka",status="{status_label}"}} 1')
+ok_value = 1 if status_label == 'ok' else 0
+failed_value = 1 if status_label == 'failed' else 0
+metrics.append(f'platform_quality_gate_runs_total{{{labels},status="{status_label}"}} 1')
+metrics.append('# HELP platform_quality_gate_checks_total Check outcomes from the latest lesavka gate run.')
+metrics.append('# TYPE platform_quality_gate_checks_total gauge')
+metrics.append(f'platform_quality_gate_checks_total{{{labels},check="coverage",status="ok"}} {ok_value}')
+metrics.append(f'platform_quality_gate_checks_total{{{labels},check="coverage",status="failed"}} {failed_value}')
 metrics.append('# HELP platform_quality_gate_workspace_line_coverage_percent Workspace line coverage percent.')
 metrics.append('# TYPE platform_quality_gate_workspace_line_coverage_percent gauge')
-metrics.append(f'platform_quality_gate_workspace_line_coverage_percent{{suite="lesavka"}} {workspace_lines:.2f}')
+metrics.append(f'platform_quality_gate_workspace_line_coverage_percent{{{labels}}} {workspace_lines:.2f}')
 metrics.append('# HELP platform_quality_gate_files_total Count of tracked source files in the quality gate.')
 metrics.append('# TYPE platform_quality_gate_files_total gauge')
-metrics.append(f'platform_quality_gate_files_total{{suite="lesavka"}} {len(files)}')
+metrics.append(f'platform_quality_gate_files_total{{{labels}}} {len(files)}')
 metrics.append('# HELP platform_quality_gate_files_at_or_above_95_total Count of files at or above the 95 percent line target.')
 metrics.append('# TYPE platform_quality_gate_files_at_or_above_95_total gauge')
-metrics.append(f'platform_quality_gate_files_at_or_above_95_total{{suite="lesavka"}} {files_at_95}')
+metrics.append(f'platform_quality_gate_files_at_or_above_95_total{{{labels}}} {files_at_95}')
 metrics.append('# HELP platform_quality_gate_files_below_95_total Count of files below the 95 percent line target.')
 metrics.append('# TYPE platform_quality_gate_files_below_95_total gauge')
-metrics.append(f'platform_quality_gate_files_below_95_total{{suite="lesavka"}} {files_below_95}')
+metrics.append(f'platform_quality_gate_files_below_95_total{{{labels}}} {files_below_95}')
 metrics.append('# HELP platform_quality_gate_source_lines_over_500_total Count of tracked source files over 500 LOC.')
 metrics.append('# TYPE platform_quality_gate_source_lines_over_500_total gauge')
-metrics.append(f'platform_quality_gate_source_lines_over_500_total{{suite="lesavka"}} {over_500}')
+metrics.append(f'platform_quality_gate_source_lines_over_500_total{{{labels}}} {over_500}')
 metrics.append('# HELP platform_quality_gate_contract_files_total Count of files covered by the strict testing coverage contract.')
 metrics.append('# TYPE platform_quality_gate_contract_files_total gauge')
-metrics.append(f'platform_quality_gate_contract_files_total{{suite="lesavka"}} {len(contract_files)}')
+metrics.append(f'platform_quality_gate_contract_files_total{{{labels}}} {len(contract_files)}')
 metrics.append('# HELP platform_quality_gate_contract_files_at_target_total Count of strict contract files meeting the line coverage target.')
 metrics.append('# TYPE platform_quality_gate_contract_files_at_target_total gauge')
-metrics.append(f'platform_quality_gate_contract_files_at_target_total{{suite="lesavka"}} {contract_files_at_target}')
+metrics.append(f'platform_quality_gate_contract_files_at_target_total{{{labels}}} {contract_files_at_target}')
 metrics.append('# HELP platform_quality_gate_contract_files_below_target_total Count of strict contract files missing the line coverage target or LOC cap.')
 metrics.append('# TYPE platform_quality_gate_contract_files_below_target_total gauge')
 metrics.append(
-    f'platform_quality_gate_contract_files_below_target_total{{suite="lesavka"}} {len(contract_failures)}'
+    f'platform_quality_gate_contract_files_below_target_total{{{labels}}} {len(contract_failures)}'
 )
 metrics.append('# HELP platform_quality_gate_file_line_coverage_percent Per-file line coverage percent.')
 metrics.append('# TYPE platform_quality_gate_file_line_coverage_percent gauge')
 metrics.append('# HELP platform_quality_gate_file_source_lines Per-file source line count.')
 metrics.append('# TYPE platform_quality_gate_file_source_lines gauge')
 
-def esc(value: str) -> str:
-    return value.replace('\\', r'\\').replace('\n', r'\\n').replace('"', r'\"')
-
 for item in files:
     label = esc(item['path'])
     metrics.append(
-        f'platform_quality_gate_file_line_coverage_percent{{suite="lesavka",file="{label}"}} {item["line_percent"]:.2f}'
+        f'platform_quality_gate_file_line_coverage_percent{{{labels},file="{label}"}} {item["line_percent"]:.2f}'
     )
     metrics.append(
-        f'platform_quality_gate_file_source_lines{{suite="lesavka",file="{label}"}} {item["loc"]}'
+        f'platform_quality_gate_file_source_lines{{{labels},file="{label}"}} {item["loc"]}'
     )
 
 metrics_path.write_text('\n'.join(metrics) + '\n', encoding='utf-8')

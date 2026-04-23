@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/usb-reset.sh - trigger USB reset RPC on the server
+# Manual: operator recovery action; not part of CI.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"

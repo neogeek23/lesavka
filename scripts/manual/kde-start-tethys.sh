@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/manual/kde-start-tethys.sh
 #
+# Manual: remote desktop recovery helper for tethys; not part of CI.
+#
 # Start/restart SDDM on tethys and set display geometry over :0.
 # Intended for remote use after SSH-ing into tethys.
 #

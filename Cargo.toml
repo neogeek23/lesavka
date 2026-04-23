@@ -1,8 +1,8 @@
 [workspace]
 members = [
     "common",
-    "server",
     "client",
+    "server",
     "testing",
 ]
 resolver = "3"

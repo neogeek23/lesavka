@@ -111,6 +111,10 @@ fn active_relay_keeps_local_upstream_camera_and_microphone_evidence_visible() {
 fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(UI_SRC.contains("selected_camera_quality(&camera_quality_combo"));
     assert!(UI_SRC.contains("sync_camera_quality_selection"));
+    assert!(UI_SRC.contains("let camera_quality_syncing = Rc::new(Cell::new(false));"));
+    assert!(UI_SRC.contains("camera_quality_syncing.set(true);"));
+    assert!(UI_SRC.contains("if camera_quality_syncing.get()"));
+    assert!(UI_SRC.contains("state.try_borrow_mut()"));
     assert!(UI_SRC.contains("tests.set_camera_quality"));
     assert!(DEVICE_TEST_SRC.contains("pub fn set_camera_quality"));
     assert!(DEVICE_TEST_SRC.contains("build_camera_preview_pipeline(&device, mode)"));

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Manual: capture V4L2/sysfs capability evidence from a live eye device.
+# Not part of CI; requires local device access.
 set -euo pipefail
 
 DEVICE="${1:-/dev/lesavka_r_eye}"

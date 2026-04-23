@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/soak-report.sh - summarize server stability/quality counters for a time window
+# Manual: operator soak evidence collector; not part of CI.
 set -euo pipefail
 
 SERVER_HOST=${LESAVKA_SERVER_HOST:-theia}

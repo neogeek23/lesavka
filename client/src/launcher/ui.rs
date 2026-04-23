@@ -800,6 +800,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let diagnostics_popout = Rc::clone(&view.diagnostics_popout);
             let log_popout = Rc::clone(&view.log_popout);
             let shutdown_cleaned = Rc::new(Cell::new(false));
+            let camera_quality_syncing = Rc::new(Cell::new(false));
 
             {
                 let shutdown_cleaned = Rc::clone(&shutdown_cleaned);
@@ -911,6 +912,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
+                let camera_quality_syncing = Rc::clone(&camera_quality_syncing);
                 let camera_combo = camera_combo.clone();
                 let camera_quality_combo = camera_quality_combo.clone();
                 let camera_combo_read = camera_combo.clone();
@@ -922,7 +924,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         let catalog = catalog.borrow();
                         let mut state = state.borrow_mut();
                         state.select_camera(selected.clone());
+                        camera_quality_syncing.set(true);
                         sync_camera_quality_selection(&camera_quality_combo, &mut state, &catalog);
+                        camera_quality_syncing.set(false);
                     }
                     let quality = state.borrow().camera_quality;
                     if let Err(err) = tests.borrow_mut().set_camera_selection(selected.as_deref()) {
@@ -952,13 +956,21 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
+                let camera_quality_syncing = Rc::clone(&camera_quality_syncing);
                 let camera_quality_combo = camera_quality_combo.clone();
                 let camera_quality_combo_read = camera_quality_combo.clone();
                 camera_quality_combo.connect_changed(move |_| {
+                    if camera_quality_syncing.get() {
+                        return;
+                    }
                     let selected = selected_camera_quality(&camera_quality_combo_read);
                     let preview_was_running =
                         tests.borrow_mut().is_running(DeviceTestKind::Camera);
-                    state.borrow_mut().select_camera_quality(selected);
+                    let Ok(mut state_mut) = state.try_borrow_mut() else {
+                        return;
+                    };
+                    state_mut.select_camera_quality(selected);
+                    drop(state_mut);
                     if let Err(err) = tests.borrow_mut().set_camera_quality(selected) {
                         widgets
                             .status_label
@@ -1343,6 +1355,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let speaker_combo = speaker_combo.clone();
                 let keyboard_combo = keyboard_combo.clone();
                 let mouse_combo = mouse_combo.clone();
+                let camera_quality_syncing = Rc::clone(&camera_quality_syncing);
                 widgets.device_refresh_button.connect_clicked(move |_| {
                     let fresh_catalog = DeviceCatalog::discover();
                     let (
@@ -1379,11 +1392,13 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     {
                         let mut state = state.borrow_mut();
                         state.select_camera(selected_camera);
+                        camera_quality_syncing.set(true);
                         sync_camera_quality_selection(
                             &camera_quality_combo,
                             &mut state,
                             &fresh_catalog,
                         );
+                        camera_quality_syncing.set(false);
                         state.select_microphone(selected_microphone);
                         state.select_speaker(selected_speaker);
                         state.select_keyboard(selected_keyboard);

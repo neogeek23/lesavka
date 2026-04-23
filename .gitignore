@@ -1,8 +1,16 @@
 target/
-Cargo.lock
+dist/
+coverage/
+logs/
+captures/
 override.toml
 .cache/sccache/
 /unit-graph.json
+*.log
+*.h264
+*.aac
+*.wav
+*.rgba
 /**/*.rs.bk
 **/*.rs.orig
 **/*.rs.rej
