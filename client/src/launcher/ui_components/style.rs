@@ -85,7 +85,15 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             padding: 12px;
         }
         picture.display-placeholder-art {
+            background: transparent;
+            background-color: transparent;
             opacity: 0.78;
+        }
+        overlay.eye-preview-surface,
+        aspectframe.eye-preview-surface,
+        picture.eye-preview-surface {
+            background: transparent;
+            background-color: transparent;
         }
         picture.camera-preview-frame {
             background: rgba(0, 0, 0, 0.28);

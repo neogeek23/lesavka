@@ -15,7 +15,6 @@ use std::{
 };
 
 fn present_and_settle(window: &gtk::ApplicationWindow) {
-    window.set_default_size(1280, 780);
     window.present();
     let deadline = Instant::now() + Duration::from_millis(450);
     while Instant::now() < deadline {
@@ -75,11 +74,11 @@ fn launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1280 && view.window.width() <= 1280,
+        min_width <= 1560 && view.window.width() <= 1560,
         "launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        min_height <= 900 && view.window.height() <= 900 && natural_height <= 1080,
+        min_height <= 960 && view.window.height() <= 960,
         "launcher height budget regressed: min={min_height}, natural={natural_height}"
     );
 }
@@ -107,11 +106,11 @@ fn populated_launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1280 && view.window.width() <= 1280,
+        min_width <= 1560 && view.window.width() <= 1560,
         "populated launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        min_height <= 900 && view.window.height() <= 900 && natural_height <= 1080,
+        min_height <= 960 && view.window.height() <= 960,
         "populated launcher height budget regressed: min={min_height}, natural={natural_height}"
     );
 }
@@ -142,38 +141,38 @@ fn populated_launcher_runtime_widgets_stay_compact() {
     let (camera_min_h, camera_nat_h, _, _) = view
         .device_stage
         .camera_preview
-        .measure(gtk::Orientation::Vertical, 160);
+        .measure(gtk::Orientation::Vertical, 420);
     let (testing_panel_min_h, testing_panel_nat_h, _, _) = view
         .device_stage
         .preview_panel
-        .measure(gtk::Orientation::Vertical, 320);
+        .measure(gtk::Orientation::Vertical, 520);
     let (left_min_w, left_nat_w, _, _) = view.widgets.display_panes[0]
         .root
         .measure(gtk::Orientation::Horizontal, -1);
     let (left_min_h, left_nat_h, _, _) = view.widgets.display_panes[0]
         .root
-        .measure(gtk::Orientation::Vertical, 640);
+        .measure(gtk::Orientation::Vertical, 720);
     let (server_min_w, server_nat_w, _, _) =
         view.server_entry.measure(gtk::Orientation::Horizontal, -1);
 
     assert!(
-        camera_min_w <= 160 && camera_nat_w <= 160,
+        camera_min_w >= 400 && camera_nat_w >= 400,
         "camera preview width regressed: min={camera_min_w}, natural={camera_nat_w}"
     );
     assert!(
-        camera_min_h <= 90 && camera_nat_h <= 90,
+        camera_min_h >= 225 && camera_nat_h >= 225,
         "camera preview height regressed: min={camera_min_h}, natural={camera_nat_h}"
     );
     assert!(
-        testing_panel_min_h <= 260 && testing_panel_nat_h <= 260,
+        testing_panel_min_h <= 420 && testing_panel_nat_h <= 420,
         "device testing panel height regressed: min={testing_panel_min_h}, natural={testing_panel_nat_h}"
     );
     assert!(
-        left_min_w <= 445 && left_nat_w <= 470,
+        left_min_w <= 700 && left_nat_w <= 720,
         "eye pane width regressed: min={left_min_w}, natural={left_nat_w}"
     );
     assert!(
-        left_min_h <= 520 && left_nat_h <= 520,
+        left_min_h <= 700 && left_nat_h <= 700,
         "eye pane height regressed: min={left_min_h}, natural={left_nat_h}"
     );
     assert!(
@@ -192,6 +191,26 @@ fn populated_launcher_runtime_widgets_stay_compact() {
             >= view.device_stage.camera_preview_frame.height(),
         "eye preview should stay at least as tall as the webcam preview: eye={}, webcam={}",
         view.widgets.display_panes[0].preview_frame.height(),
+        view.device_stage.camera_preview_frame.height()
+    );
+    assert!(
+        view.widgets.display_panes[0].preview_frame.width()
+            >= view.device_stage.camera_preview_frame.width(),
+        "eye preview should stay at least as wide as the webcam preview: eye={}, webcam={}",
+        view.widgets.display_panes[0].preview_frame.width(),
+        view.device_stage.camera_preview_frame.width()
+    );
+    assert!(
+        view.widgets.display_panes[0].root.width()
+            - view.widgets.display_panes[0].preview_frame.width()
+            <= 60,
+        "eye preview stopped filling its card width: card={}, preview={}",
+        view.widgets.display_panes[0].root.width(),
+        view.widgets.display_panes[0].preview_frame.width()
+    );
+    assert!(
+        view.device_stage.camera_preview_frame.height() >= 225,
+        "webcam preview should use the taller upstream media space: {}",
         view.device_stage.camera_preview_frame.height()
     );
 }

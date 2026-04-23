@@ -42,11 +42,11 @@ fn source_index(needle: &str) -> usize {
 
 #[test]
 fn launcher_default_size_stays_inside_1080p() {
-    assert_eq!(const_i32("LAUNCHER_DEFAULT_WIDTH"), 1280);
-    assert_eq!(const_i32("LAUNCHER_DEFAULT_HEIGHT"), 780);
+    assert_eq!(const_i32("LAUNCHER_DEFAULT_WIDTH"), 1540);
+    assert_eq!(const_i32("LAUNCHER_DEFAULT_HEIGHT"), 880);
     assert!(const_i32("LAUNCHER_DEFAULT_WIDTH") <= 1920);
     assert!(
-        const_i32("LAUNCHER_DEFAULT_HEIGHT") <= 900,
+        const_i32("LAUNCHER_DEFAULT_HEIGHT") <= 960,
         "leave room for desktop panels and window chrome on a 1080p monitor"
     );
     assert!(
@@ -57,7 +57,7 @@ fn launcher_default_size_stays_inside_1080p() {
     assert!(UI_LAYOUT_SRC.contains("let max_width = width.saturating_sub(72).max(640) as i32;"));
     assert!(UI_LAYOUT_SRC.contains("let max_height = height.saturating_sub(120).max(520) as i32;"));
     assert!(
-        UI_LAYOUT_SRC.contains("(1280.min(max_width), 780.min(max_height))"),
+        UI_LAYOUT_SRC.contains("(1540.min(max_width), 880.min(max_height))"),
         "the activation path must use the same compact startup budget as the shell"
     );
     assert!(UI_LAYOUT_SRC.contains("schedule_launcher_window_guard(app, &window, launcher_size);"));
@@ -68,14 +68,19 @@ fn launcher_default_size_stays_inside_1080p() {
 
 #[test]
 fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width() {
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 360);
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 203);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 560);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 315);
     assert!(UI_LAYOUT_SRC.contains("display_row.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("display_row.set_valign(gtk::Align::Start);"));
     assert!(
         !UI_LAYOUT_SRC.contains("display_row.set_vexpand(true);"),
         "a vertically expanding 16:9 eye row turns extra height into horizontal overflow"
     );
+    assert!(UI_LAYOUT_SRC.contains("preview_frame.set_hexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_frame.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_frame.set_halign(gtk::Align::Fill);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_box.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("stack.set_vexpand(true);"));
     assert!(
         UI_LAYOUT_SRC.contains("caption_label.set_halign(gtk::Align::End)")
             || UI_LAYOUT_SRC.contains("capture_label.set_halign(gtk::Align::End)")
@@ -122,7 +127,7 @@ fn device_staging_and_testing_stay_independent_so_preview_does_not_fill_dead_hei
     assert!(UI_LAYOUT_SRC.contains("staging_row.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("devices_panel.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_panel.set_valign(gtk::Align::Fill);"));
-    assert!(UI_LAYOUT_SRC.contains("preview_panel.set_hexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_panel.set_hexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("build_panel(\"Upstream Media\")"));
     assert!(
         !UI_LAYOUT_SRC.contains("gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical)"),
@@ -137,25 +142,41 @@ fn eye_placeholders_use_overlay_art_without_reflowing_the_shell() {
         UI_LAYOUT_SRC.contains("preview_placeholder.set_visible(picture.paintable().is_none());")
     );
     assert!(UI_LAYOUT_SRC.contains("stack.add_named(&placeholder_box, Some(\"placeholder\"));"));
+    assert!(UI_LAYOUT_SRC.contains("placeholder_overlay.add_overlay(&window_placeholder);"));
+    assert!(
+        !UI_LAYOUT_SRC.contains("placeholder_box.add_css_class(\"display-placeholder\");"),
+        "open-eye placeholder should sit on the clear eye surface rather than an extra box"
+    );
     assert!(UI_LAYOUT_SRC.contains("env!(\"CARGO_MANIFEST_DIR\")"));
     assert!(UI_LAYOUT_SRC.contains("/assets/placeholders/eye_{}_{}.png"));
+    assert!(UI_LAYOUT_SRC.contains("picture.add_css_class(\"eye-preview-surface\");"));
+    assert!(UI_LAYOUT_SRC.contains("preview_frame.add_css_class(\"eye-preview-surface\");"));
+    assert!(UI_LAYOUT_SRC.contains("placeholder_frame.add_css_class(\"eye-preview-surface\");"));
+    assert!(UI_LAYOUT_SRC.contains("overlay.eye-preview-surface"));
 }
 
 #[test]
 fn device_testing_keeps_webcam_and_mic_playback_compact() {
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 160);
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 90);
-    assert!(UI_LAYOUT_SRC.contains("testing_row.set_vexpand(false);"));
-    assert!(UI_LAYOUT_SRC.contains("testing_row.set_valign(gtk::Align::Start);"));
-    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_vexpand(false);"));
-    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_valign(gtk::Align::Start);"));
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 400);
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 225);
+    assert!(UI_LAYOUT_SRC.contains("devices_panel.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("devices_body.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("media_group.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("testing_row.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("testing_row.set_valign(gtk::Align::Fill);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_panel.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_body.set_hexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("webcam_group.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("camera_preview.set_can_shrink(true);"));
-    assert!(UI_LAYOUT_SRC.contains("camera_preview.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_valign(gtk::Align::End);"));
     assert!(UI_LAYOUT_SRC.contains("playback_group.set_valign(gtk::Align::Fill);"));
-    assert!(UI_LAYOUT_SRC.contains("playback_group.set_vexpand(false);"));
-    assert!(UI_LAYOUT_SRC.contains("preview_body.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("playback_group.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("preview_body.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("playback_body.set_valign(gtk::Align::Fill);"));
-    assert!(UI_LAYOUT_SRC.contains("audio_check_meter.set_vexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("audio_check_meter.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("playback_body.append(&audio_check_meter);"));
     assert!(UI_LAYOUT_SRC.contains("playback_body.append(&microphone_replay_button);"));
 }

@@ -77,7 +77,7 @@ fn normalize_breakout_limit(width: u32, height: u32) -> (u32, u32) {
 fn launcher_default_size(width: u32, height: u32) -> (i32, i32) {
     let max_width = width.saturating_sub(72).max(640) as i32;
     let max_height = height.saturating_sub(120).max(520) as i32;
-    (1280.min(max_width), 780.min(max_height))
+    (1540.min(max_width), 880.min(max_height))
 }
 
 #[cfg(not(coverage))]

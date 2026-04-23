@@ -19,19 +19,21 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     root.append(&header);
 
     let picture = gtk::Picture::new();
+    picture.add_css_class("eye-preview-surface");
     picture.set_hexpand(true);
-    picture.set_vexpand(false);
+    picture.set_vexpand(true);
     picture.set_halign(gtk::Align::Fill);
-    picture.set_valign(gtk::Align::Start);
+    picture.set_valign(gtk::Align::Fill);
     picture.set_can_shrink(true);
     picture.set_keep_aspect_ratio(true);
     picture.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
     let preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
-    preview_frame.set_hexpand(false);
-    preview_frame.set_vexpand(false);
-    preview_frame.set_halign(gtk::Align::Center);
-    preview_frame.set_valign(gtk::Align::Center);
+    preview_frame.add_css_class("eye-preview-surface");
+    preview_frame.set_hexpand(true);
+    preview_frame.set_vexpand(true);
+    preview_frame.set_halign(gtk::Align::Fill);
+    preview_frame.set_valign(gtk::Align::Fill);
     preview_frame.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     preview_frame.set_child(Some(&picture));
 
@@ -47,10 +49,11 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     preview_placeholder.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
     let preview_overlay = gtk::Overlay::new();
+    preview_overlay.add_css_class("eye-preview-surface");
     preview_overlay.set_hexpand(true);
-    preview_overlay.set_vexpand(false);
+    preview_overlay.set_vexpand(true);
     preview_overlay.set_halign(gtk::Align::Fill);
-    preview_overlay.set_valign(gtk::Align::Start);
+    preview_overlay.set_valign(gtk::Align::Fill);
     preview_overlay.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     preview_overlay.set_child(Some(&preview_frame));
     preview_overlay.add_overlay(&preview_placeholder);
@@ -58,9 +61,9 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
 
     let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     preview_box.set_hexpand(true);
-    preview_box.set_vexpand(false);
+    preview_box.set_vexpand(true);
     preview_box.set_halign(gtk::Align::Fill);
-    preview_box.set_valign(gtk::Align::Start);
+    preview_box.set_valign(gtk::Align::Fill);
     preview_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     preview_box.append(&preview_overlay);
 
@@ -75,13 +78,31 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     window_placeholder.set_sensitive(false);
     window_placeholder.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
+    let placeholder_overlay = gtk::Overlay::new();
+    placeholder_overlay.add_css_class("eye-preview-surface");
+    placeholder_overlay.set_hexpand(true);
+    placeholder_overlay.set_vexpand(true);
+    placeholder_overlay.set_halign(gtk::Align::Fill);
+    placeholder_overlay.set_valign(gtk::Align::Fill);
+    placeholder_overlay.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
+    let placeholder_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
+    placeholder_frame.add_css_class("eye-preview-surface");
+    placeholder_frame.set_hexpand(true);
+    placeholder_frame.set_vexpand(true);
+    placeholder_frame.set_halign(gtk::Align::Fill);
+    placeholder_frame.set_valign(gtk::Align::Fill);
+    placeholder_frame.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
+    placeholder_overlay.set_child(Some(&placeholder_frame));
+    placeholder_overlay.add_overlay(&window_placeholder);
+    placeholder_overlay.set_clip_overlay(&window_placeholder, true);
+
     let placeholder_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    placeholder_box.add_css_class("display-placeholder");
     placeholder_box.set_hexpand(true);
-    placeholder_box.set_vexpand(false);
-    placeholder_box.set_valign(gtk::Align::Start);
+    placeholder_box.set_vexpand(true);
+    placeholder_box.set_halign(gtk::Align::Fill);
+    placeholder_box.set_valign(gtk::Align::Fill);
     placeholder_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
-    placeholder_box.append(&window_placeholder);
+    placeholder_box.append(&placeholder_overlay);
 
     preview_placeholder.set_visible(picture.paintable().is_none());
     {
@@ -93,7 +114,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
 
     let stack = gtk::Stack::new();
     stack.set_hexpand(true);
-    stack.set_vexpand(false);
+    stack.set_vexpand(true);
     stack.add_named(&preview_box, Some("preview"));
     stack.add_named(&placeholder_box, Some("placeholder"));
     stack.set_visible_child_name("preview");

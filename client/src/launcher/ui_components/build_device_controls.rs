@@ -5,8 +5,9 @@
     let (devices_panel, devices_body) =
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
     devices_panel.set_hexpand(true);
-    devices_panel.set_vexpand(false);
+    devices_panel.set_vexpand(true);
     devices_panel.set_valign(gtk::Align::Fill);
+    devices_body.set_vexpand(true);
     devices_body.set_spacing(8);
 
     let control_group = build_subgroup("Control Inputs");
@@ -68,6 +69,8 @@
     devices_body.append(&control_group);
 
     let media_group = build_subgroup("Media Controls");
+    media_group.set_vexpand(true);
+    media_group.set_valign(gtk::Align::Fill);
     let media_grid = gtk::Grid::new();
     media_grid.set_row_spacing(10);
     media_grid.set_column_spacing(8);
@@ -185,21 +188,22 @@
     staging_row.append(&devices_panel);
 
     let (preview_panel, preview_body) = build_panel("Upstream Media");
-    preview_panel.set_hexpand(false);
-    preview_panel.set_vexpand(false);
+    preview_panel.set_hexpand(true);
+    preview_panel.set_vexpand(true);
     preview_panel.set_valign(gtk::Align::Fill);
-    preview_body.set_vexpand(false);
+    preview_body.set_hexpand(true);
+    preview_body.set_vexpand(true);
     preview_body.set_spacing(8);
     let testing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     testing_row.set_hexpand(true);
-    testing_row.set_vexpand(false);
-    testing_row.set_valign(gtk::Align::Start);
+    testing_row.set_vexpand(true);
+    testing_row.set_valign(gtk::Align::Fill);
     let camera_preview = gtk::Picture::new();
     camera_preview.set_can_shrink(true);
-    camera_preview.set_hexpand(false);
-    camera_preview.set_vexpand(false);
+    camera_preview.set_hexpand(true);
+    camera_preview.set_vexpand(true);
     camera_preview.set_halign(gtk::Align::Fill);
-    camera_preview.set_valign(gtk::Align::Start);
+    camera_preview.set_valign(gtk::Align::Fill);
     camera_preview.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
@@ -213,19 +217,19 @@
     camera_status.set_xalign(0.0);
     camera_status.set_visible(false);
     let camera_preview_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    camera_preview_shell.set_hexpand(false);
-    camera_preview_shell.set_vexpand(false);
+    camera_preview_shell.set_hexpand(true);
+    camera_preview_shell.set_vexpand(true);
     camera_preview_shell.set_halign(gtk::Align::Fill);
-    camera_preview_shell.set_valign(gtk::Align::Start);
+    camera_preview_shell.set_valign(gtk::Align::Fill);
     camera_preview_shell.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
     );
     let camera_preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
-    camera_preview_frame.set_hexpand(false);
+    camera_preview_frame.set_hexpand(true);
     camera_preview_frame.set_vexpand(false);
     camera_preview_frame.set_halign(gtk::Align::Fill);
-    camera_preview_frame.set_valign(gtk::Align::Start);
+    camera_preview_frame.set_valign(gtk::Align::End);
     camera_preview_frame.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
@@ -233,27 +237,27 @@
     camera_preview_frame.set_child(Some(&camera_preview));
     camera_preview_shell.append(&camera_preview_frame);
     let webcam_group = build_subgroup("Webcam Preview");
-    webcam_group.set_hexpand(false);
-    webcam_group.set_vexpand(false);
-    webcam_group.set_valign(gtk::Align::Start);
+    webcam_group.set_hexpand(true);
+    webcam_group.set_vexpand(true);
+    webcam_group.set_valign(gtk::Align::Fill);
     webcam_group.append(&camera_preview_shell);
     testing_row.append(&webcam_group);
 
     let playback_group = build_subgroup("Mic Playback");
     playback_group.set_hexpand(false);
-    playback_group.set_vexpand(false);
+    playback_group.set_vexpand(true);
     playback_group.set_valign(gtk::Align::Fill);
     playback_group.set_size_request(72, -1);
     let playback_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playback_body.set_halign(gtk::Align::Center);
-    playback_body.set_vexpand(false);
+    playback_body.set_vexpand(true);
     playback_body.set_valign(gtk::Align::Fill);
     let microphone_replay_button = gtk::Button::with_label("Replay");
     stabilize_button(&microphone_replay_button, 70);
     audio_check_meter.set_orientation(gtk::Orientation::Vertical);
     audio_check_meter.set_inverted(true);
     audio_check_meter.set_hexpand(false);
-    audio_check_meter.set_vexpand(false);
+    audio_check_meter.set_vexpand(true);
     audio_check_meter.set_halign(gtk::Align::Center);
     audio_check_meter.set_size_request(20, 0);
     audio_check_meter.set_show_text(false);
