@@ -33,6 +33,7 @@ struct DeviceControlsContext {
     audio_check_meter: gtk::ProgressBar,
     devices_panel: gtk::Box,
     preview_panel: gtk::Box,
+    camera_preview_stack: gtk::Stack,
     camera_preview_frame: gtk::AspectFrame,
     camera_preview: gtk::Picture,
     camera_mirror_button: gtk::ToggleButton,

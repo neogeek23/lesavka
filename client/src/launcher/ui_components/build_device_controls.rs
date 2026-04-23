@@ -219,6 +219,15 @@
     );
     camera_preview.set_keep_aspect_ratio(true);
     camera_preview.add_css_class("camera-preview-frame");
+    let camera_preview_idle = gtk::Picture::new();
+    camera_preview_idle.set_can_shrink(true);
+    camera_preview_idle.set_hexpand(true);
+    camera_preview_idle.set_vexpand(true);
+    camera_preview_idle.set_halign(gtk::Align::Fill);
+    camera_preview_idle.set_valign(gtk::Align::Fill);
+    camera_preview_idle.set_keep_aspect_ratio(true);
+    camera_preview_idle.add_css_class("display-placeholder-art");
+    camera_preview_idle.set_paintable(Some(&super::device_test::camera_preview_placeholder_texture()));
     let camera_mirror_button = gtk::ToggleButton::new();
     camera_mirror_button.add_css_class("camera-preview-mirror-toggle");
     camera_mirror_button.add_css_class("flat");
@@ -290,7 +299,35 @@
         }
     });
     camera_preview_overlay.add_controller(hover_controller);
-    camera_preview_shell.append(&camera_preview_overlay);
+    let camera_preview_idle_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
+    camera_preview_idle_frame.set_hexpand(true);
+    camera_preview_idle_frame.set_vexpand(false);
+    camera_preview_idle_frame.set_halign(gtk::Align::Fill);
+    camera_preview_idle_frame.set_valign(gtk::Align::End);
+    camera_preview_idle_frame.set_size_request(
+        CAMERA_PREVIEW_VIEWPORT_WIDTH,
+        CAMERA_PREVIEW_VIEWPORT_HEIGHT,
+    );
+    camera_preview_idle_frame.set_child(Some(&camera_preview_idle));
+    let camera_preview_idle_shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    camera_preview_idle_shell.set_hexpand(true);
+    camera_preview_idle_shell.set_vexpand(true);
+    camera_preview_idle_shell.set_halign(gtk::Align::Fill);
+    camera_preview_idle_shell.set_valign(gtk::Align::Fill);
+    camera_preview_idle_shell.append(&camera_preview_idle_frame);
+    let camera_preview_stack = gtk::Stack::new();
+    camera_preview_stack.set_hexpand(true);
+    camera_preview_stack.set_vexpand(true);
+    camera_preview_stack.set_halign(gtk::Align::Fill);
+    camera_preview_stack.set_valign(gtk::Align::Fill);
+    camera_preview_stack.set_size_request(
+        CAMERA_PREVIEW_VIEWPORT_WIDTH,
+        CAMERA_PREVIEW_VIEWPORT_HEIGHT,
+    );
+    camera_preview_stack.add_named(&camera_preview_idle_shell, Some("idle"));
+    camera_preview_stack.add_named(&camera_preview_overlay, Some("live"));
+    camera_preview_stack.set_visible_child_name("idle");
+    camera_preview_shell.append(&camera_preview_stack);
     let webcam_group = build_subgroup("Webcam Preview");
     webcam_group.set_hexpand(true);
     webcam_group.set_vexpand(true);
@@ -343,6 +380,7 @@
         audio_check_meter,
         devices_panel,
         preview_panel,
+        camera_preview_stack,
         camera_preview_frame,
         camera_preview,
         camera_mirror_button,

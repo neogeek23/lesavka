@@ -229,7 +229,7 @@ impl LocalCameraPreview {
     }
 }
 
-fn camera_preview_placeholder_texture() -> gdk::Texture {
+pub(super) fn camera_preview_placeholder_texture() -> gdk::Texture {
     let path = format!(
         "{}/assets/placeholders/webcam_disabled.png",
         env!("CARGO_MANIFEST_DIR")

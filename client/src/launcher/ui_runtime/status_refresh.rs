@@ -211,6 +211,9 @@ pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestCon
     } else {
         "Start Preview"
     });
+    widgets
+        .camera_preview_stack
+        .set_visible_child_name(if camera_running { "live" } else { "idle" });
     let camera_mirrored = tests.camera_preview_mirrored();
     if widgets.camera_mirror_button.is_active() != camera_mirrored {
         widgets.camera_mirror_button.set_active(camera_mirrored);

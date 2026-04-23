@@ -141,6 +141,7 @@
         device_refresh_button: device_refresh_button.clone(),
         swap_key_button: swap_key_button.clone(),
         camera_test_button: camera_test_button.clone(),
+        camera_preview_stack: camera_preview_stack.clone(),
         camera_mirror_button: camera_mirror_button.clone(),
         camera_mirror_revealer: camera_mirror_revealer.clone(),
         microphone_test_button: microphone_test_button.clone(),
@@ -173,6 +174,7 @@
         device_stage: DeviceStageWidgets {
             devices_panel,
             preview_panel,
+            camera_preview_stack,
             camera_preview_frame,
             camera_preview,
             camera_mirror_button,

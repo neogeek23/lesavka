@@ -186,6 +186,18 @@ fn populated_launcher_runtime_widgets_stay_compact() {
         view.device_stage.devices_panel.height(),
         view.device_stage.preview_panel.height()
     );
+    assert_eq!(
+        view.device_stage
+            .camera_preview_stack
+            .visible_child_name()
+            .as_deref(),
+        Some("idle"),
+        "idle launcher should show the placeholder webcam surface until preview wakes up"
+    );
+    view.device_stage
+        .camera_preview_stack
+        .set_visible_child_name("live");
+    present_and_settle(&view.window);
     assert!(
         view.widgets.display_panes[0].preview_frame.height()
             >= view.device_stage.camera_preview_frame.height(),

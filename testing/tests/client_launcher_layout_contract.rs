@@ -170,6 +170,19 @@ fn device_testing_keeps_webcam_and_mic_playback_compact() {
     assert!(UI_LAYOUT_SRC.contains("webcam_group.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("camera_preview.set_can_shrink(true);"));
     assert!(UI_LAYOUT_SRC.contains("camera_preview.set_vexpand(true);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("camera_preview_idle.add_css_class(\"display-placeholder-art\");")
+    );
+    assert!(
+        UI_LAYOUT_SRC.contains(
+            "camera_preview_stack.add_named(&camera_preview_idle_shell, Some(\"idle\"));"
+        )
+    );
+    assert!(
+        UI_LAYOUT_SRC
+            .contains("camera_preview_stack.add_named(&camera_preview_overlay, Some(\"live\"));")
+    );
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_stack.set_visible_child_name(\"idle\");"));
     assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_valign(gtk::Align::End);"));
     assert!(UI_LAYOUT_SRC.contains("playback_group.set_valign(gtk::Align::Fill);"));
