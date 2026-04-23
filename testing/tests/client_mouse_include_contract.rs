@@ -158,9 +158,6 @@ mod mouse_contract {
     #[test]
     #[serial]
     fn relative_events_emit_button_motion_and_wheel_packets() {
-        if cfg!(coverage) {
-            return;
-        }
         let Some((mut vdev, dev)) = build_relative_mouse("lesavka-include-mouse-rel") else {
             return;
         };
@@ -205,9 +202,6 @@ mod mouse_contract {
     #[test]
     #[serial]
     fn touch_tracking_updates_touch_state_and_clears_abs_origins_on_release() {
-        if cfg!(coverage) {
-            return;
-        }
         let Some((mut vdev, dev)) = build_touch_device("lesavka-include-mouse-touch") else {
             return;
         };
@@ -342,9 +336,6 @@ mod mouse_contract {
     #[test]
     #[serial]
     fn absolute_motion_ignores_large_jumps_without_touch_state() {
-        if cfg!(coverage) {
-            return;
-        }
         let Some((mut vdev, dev)) = build_absolute_mouse_without_touch("lesavka-include-abs-jump")
         else {
             return;
@@ -382,9 +373,6 @@ mod mouse_contract {
     #[test]
     #[serial]
     fn absolute_motion_applies_scaled_delta_within_threshold() {
-        if cfg!(coverage) {
-            return;
-        }
         let Some((mut vdev, dev)) = build_absolute_mouse_without_touch("lesavka-include-abs-delta")
         else {
             return;
@@ -418,9 +406,6 @@ mod mouse_contract {
     #[test]
     #[serial]
     fn touch_guarded_inactive_abs_events_only_update_origins() {
-        if cfg!(coverage) {
-            return;
-        }
         let Some((mut vdev, dev)) = build_touch_device("lesavka-include-touch-guarded") else {
             return;
         };
