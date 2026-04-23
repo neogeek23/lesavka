@@ -28,6 +28,29 @@
             {
                 let widgets = widgets.clone();
                 let tests = Rc::clone(&tests);
+                let camera_mirror_button = widgets.camera_mirror_button.clone();
+                camera_mirror_button.connect_toggled(move |button| {
+                    tests
+                        .borrow_mut()
+                        .set_camera_preview_mirrored(button.is_active());
+                    button.set_tooltip_text(Some(if button.is_active() {
+                        "Launcher preview mirrored."
+                    } else {
+                        "Mirror launcher preview only."
+                    }));
+                    if tests.borrow_mut().is_running(DeviceTestKind::Camera) {
+                        widgets.status_label.set_text(if button.is_active() {
+                            "Launcher webcam preview mirrored. The actual uplink stays untouched."
+                        } else {
+                            "Launcher webcam preview returned to the real uplink orientation."
+                        });
+                    }
+                });
+            }
+
+            {
+                let widgets = widgets.clone();
+                let tests = Rc::clone(&tests);
                 let microphone_combo = microphone_combo.clone();
                 let speaker_combo = speaker_combo.clone();
                 let microphone_test_button = widgets.microphone_test_button.clone();

@@ -219,6 +219,25 @@
     );
     camera_preview.set_keep_aspect_ratio(true);
     camera_preview.add_css_class("camera-preview-frame");
+    let camera_mirror_button = gtk::ToggleButton::new();
+    camera_mirror_button.add_css_class("camera-preview-mirror-toggle");
+    camera_mirror_button.add_css_class("flat");
+    camera_mirror_button.set_focus_on_click(false);
+    camera_mirror_button.set_halign(gtk::Align::End);
+    camera_mirror_button.set_valign(gtk::Align::Start);
+    camera_mirror_button.set_margin_top(10);
+    camera_mirror_button.set_margin_end(10);
+    camera_mirror_button.set_tooltip_text(Some("Mirror launcher preview only."));
+    camera_mirror_button.set_visible(false);
+    let camera_mirror_icon = gtk::Image::from_icon_name("object-flip-horizontal-symbolic");
+    camera_mirror_button.set_child(Some(&camera_mirror_icon));
+    let camera_mirror_revealer = gtk::Revealer::new();
+    camera_mirror_revealer.set_transition_type(gtk::RevealerTransitionType::Crossfade);
+    camera_mirror_revealer.set_transition_duration(120);
+    camera_mirror_revealer.set_halign(gtk::Align::End);
+    camera_mirror_revealer.set_valign(gtk::Align::Start);
+    camera_mirror_revealer.set_reveal_child(false);
+    camera_mirror_revealer.set_child(Some(&camera_mirror_button));
     let camera_status = gtk::Label::new(Some("Select a webcam and click Start Preview."));
     camera_status.add_css_class("dim-label");
     camera_status.set_wrap(false);
@@ -244,7 +263,34 @@
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
     );
     camera_preview_frame.set_child(Some(&camera_preview));
-    camera_preview_shell.append(&camera_preview_frame);
+    let camera_preview_overlay = gtk::Overlay::new();
+    camera_preview_overlay.set_hexpand(true);
+    camera_preview_overlay.set_vexpand(true);
+    camera_preview_overlay.set_halign(gtk::Align::Fill);
+    camera_preview_overlay.set_valign(gtk::Align::Fill);
+    camera_preview_overlay.set_size_request(
+        CAMERA_PREVIEW_VIEWPORT_WIDTH,
+        CAMERA_PREVIEW_VIEWPORT_HEIGHT,
+    );
+    camera_preview_overlay.set_child(Some(&camera_preview_frame));
+    camera_preview_overlay.add_overlay(&camera_mirror_revealer);
+    let hover_revealer = camera_mirror_revealer.clone();
+    let hover_button = camera_mirror_button.clone();
+    let hover_controller = gtk::EventControllerMotion::new();
+    hover_controller.connect_enter(move |_, _, _| {
+        if hover_button.is_visible() {
+            hover_revealer.set_reveal_child(true);
+        }
+    });
+    let leave_revealer = camera_mirror_revealer.clone();
+    let leave_button = camera_mirror_button.clone();
+    hover_controller.connect_leave(move |_| {
+        if leave_button.is_visible() {
+            leave_revealer.set_reveal_child(false);
+        }
+    });
+    camera_preview_overlay.add_controller(hover_controller);
+    camera_preview_shell.append(&camera_preview_overlay);
     let webcam_group = build_subgroup("Webcam Preview");
     webcam_group.set_hexpand(true);
     webcam_group.set_vexpand(true);
@@ -299,6 +345,8 @@
         preview_panel,
         camera_preview_frame,
         camera_preview,
+        camera_mirror_button,
+        camera_mirror_revealer,
         camera_status,
         camera_test_button,
         microphone_test_button,

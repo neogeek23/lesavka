@@ -74,10 +74,15 @@ impl DeviceTestController {
         camera_picture: &gtk::Picture,
         camera_status: &gtk::Label,
     ) -> Result<()> {
+        let mirrored = self
+            .camera
+            .as_ref()
+            .is_some_and(LocalCameraPreview::mirrored);
         if let Some(camera) = self.camera.as_mut() {
             camera.stop();
         }
         let mut preview = LocalCameraPreview::new(camera_picture, camera_status);
+        preview.set_mirrored(mirrored);
         preview.set_selected(self.selected_camera.as_deref())?;
         preview.set_selected_mode(self.selected_camera_mode)?;
         self.camera = Some(preview);
@@ -129,6 +134,24 @@ impl DeviceTestController {
         preview.toggle()
     }
 
+    pub fn stop_camera_preview(&mut self) {
+        if let Some(camera) = self.camera.as_mut() {
+            camera.stop();
+        }
+    }
+
+    pub fn set_camera_preview_mirrored(&mut self, mirrored: bool) {
+        if let Some(camera) = self.camera.as_mut() {
+            camera.set_mirrored(mirrored);
+        }
+    }
+
+    pub fn camera_preview_mirrored(&self) -> bool {
+        self.camera
+            .as_ref()
+            .is_some_and(LocalCameraPreview::mirrored)
+    }
+
     pub fn toggle_microphone(&mut self, source: Option<&str>, sink: Option<&str>) -> Result<bool> {
         self.cleanup_finished();
         if self.microphone.is_some() {
@@ -144,6 +167,10 @@ impl DeviceTestController {
         )?;
         self.microphone = Some(monitor);
         Ok(true)
+    }
+
+    pub fn stop_microphone_monitor(&mut self) {
+        self.stop(DeviceTestKind::Microphone);
     }
 
     pub fn stop_local_capture_for_relay(&mut self) {
@@ -215,6 +242,12 @@ impl DeviceTestController {
         self.toggle_child(DeviceTestKind::Speaker, build_speaker_test(sink))
     }
 
+    pub fn stop_speaker_test(&mut self) {
+        if self.speaker.is_some() {
+            self.stop(DeviceTestKind::Speaker);
+        }
+    }
+
     pub fn toggle_microphone_replay(&mut self, sink: Option<&str>) -> Result<bool> {
         self.cleanup_finished();
         if self.microphone_replay.is_some() {
@@ -229,6 +262,12 @@ impl DeviceTestController {
             .context("starting microphone replay")?;
         self.microphone_replay = Some(child);
         Ok(true)
+    }
+
+    pub fn stop_microphone_replay(&mut self) {
+        if self.microphone_replay.is_some() {
+            self.stop(DeviceTestKind::MicrophoneReplay);
+        }
     }
 
     pub fn microphone_level_fraction(&mut self) -> f64 {
@@ -370,10 +409,12 @@ impl DeviceTestController {
 }
 
 struct LocalCameraPreview {
+    picture: gtk::Picture,
     latest: Arc<Mutex<Option<PreviewFrame>>>,
     status_text: Arc<Mutex<String>>,
     generation: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
+    mirrored: Arc<AtomicBool>,
     selected_device: Option<String>,
     selected_mode: Option<CameraMode>,
     relay_preview_path: Option<PathBuf>,

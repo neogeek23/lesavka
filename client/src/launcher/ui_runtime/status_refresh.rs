@@ -211,6 +211,15 @@ pub fn refresh_test_buttons(widgets: &LauncherWidgets, tests: &mut DeviceTestCon
     } else {
         "Start Preview"
     });
+    let camera_mirrored = tests.camera_preview_mirrored();
+    if widgets.camera_mirror_button.is_active() != camera_mirrored {
+        widgets.camera_mirror_button.set_active(camera_mirrored);
+    }
+    widgets.camera_mirror_button.set_visible(camera_running);
+    widgets.camera_mirror_button.set_sensitive(camera_running);
+    if !camera_running {
+        widgets.camera_mirror_revealer.set_reveal_child(false);
+    }
     widgets
         .microphone_test_button
         .set_label(if microphone_running {

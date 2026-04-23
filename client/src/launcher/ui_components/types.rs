@@ -145,6 +145,8 @@ pub struct LauncherWidgets {
     pub device_refresh_button: gtk::Button,
     pub swap_key_button: gtk::Button,
     pub camera_test_button: gtk::Button,
+    pub camera_mirror_button: gtk::ToggleButton,
+    pub camera_mirror_revealer: gtk::Revealer,
     pub microphone_test_button: gtk::Button,
     pub microphone_replay_button: gtk::Button,
     pub speaker_test_button: gtk::Button,
@@ -164,6 +166,7 @@ pub struct DeviceStageWidgets {
     pub preview_panel: gtk::Box,
     pub camera_preview_frame: gtk::AspectFrame,
     pub camera_preview: gtk::Picture,
+    pub camera_mirror_button: gtk::ToggleButton,
     pub camera_status: gtk::Label,
 }
 

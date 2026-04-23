@@ -35,6 +35,8 @@ struct DeviceControlsContext {
     preview_panel: gtk::Box,
     camera_preview_frame: gtk::AspectFrame,
     camera_preview: gtk::Picture,
+    camera_mirror_button: gtk::ToggleButton,
+    camera_mirror_revealer: gtk::Revealer,
     camera_status: gtk::Label,
     camera_test_button: gtk::Button,
     microphone_test_button: gtk::Button,

@@ -4,17 +4,22 @@ impl LocalCameraPreview {
         let status_text = Arc::new(Mutex::new(CAMERA_PREVIEW_IDLE.to_string()));
         let generation = Arc::new(AtomicU64::new(0));
         let running = Arc::new(AtomicBool::new(false));
+        let mirrored = Arc::new(AtomicBool::new(false));
 
-        picture.set_paintable(Some(&blank_camera_preview_texture()));
+        picture.set_paintable(Some(&camera_preview_placeholder_texture()));
 
         {
             let picture = picture.clone();
             let status_label = status_label.clone();
             let latest = Arc::clone(&latest);
             let status_text = Arc::clone(&status_text);
+            let mirrored = Arc::clone(&mirrored);
             glib::timeout_add_local(Duration::from_millis(120), move || {
                 let next = latest.lock().ok().and_then(|mut slot| slot.take());
-                if let Some(frame) = next {
+                if let Some(mut frame) = next {
+                    if mirrored.load(Ordering::Acquire) {
+                        mirror_preview_frame(&mut frame);
+                    }
                     let bytes = glib::Bytes::from_owned(frame.rgba);
                     let texture = gdk::MemoryTexture::new(
                         frame.width,
@@ -33,10 +38,12 @@ impl LocalCameraPreview {
         }
 
         Self {
+            picture: picture.clone(),
             latest,
             status_text,
             generation,
             running,
+            mirrored,
             selected_device: None,
             selected_mode: None,
             relay_preview_path: None,
@@ -53,6 +60,14 @@ impl LocalCameraPreview {
 
     fn is_relay_file_running(&self) -> bool {
         self.is_running() && self.relay_preview_path.is_some()
+    }
+
+    fn set_mirrored(&mut self, mirrored: bool) {
+        self.mirrored.store(mirrored, Ordering::Release);
+    }
+
+    fn mirrored(&self) -> bool {
+        self.mirrored.load(Ordering::Acquire)
     }
 
     fn set_selected(&mut self, camera: Option<&str>) -> Result<()> {
@@ -186,6 +201,8 @@ impl LocalCameraPreview {
         if let Ok(mut latest) = self.latest.lock() {
             *latest = None;
         }
+        self.picture
+            .set_paintable(Some(&camera_preview_placeholder_texture()));
         let message = if was_relay_file {
             "Relay webcam preview stopped.".to_string()
         } else {
@@ -212,17 +229,41 @@ impl LocalCameraPreview {
     }
 }
 
-fn blank_camera_preview_texture() -> gdk::MemoryTexture {
-    let rgba =
-        vec![12_u8; (CAMERA_PREVIEW_DEFAULT_WIDTH * CAMERA_PREVIEW_DEFAULT_HEIGHT * 4) as usize];
-    let bytes = glib::Bytes::from_owned(rgba);
-    gdk::MemoryTexture::new(
-        CAMERA_PREVIEW_DEFAULT_WIDTH,
-        CAMERA_PREVIEW_DEFAULT_HEIGHT,
-        gdk::MemoryFormat::R8g8b8a8,
-        &bytes,
-        (CAMERA_PREVIEW_DEFAULT_WIDTH * 4) as usize,
-    )
+fn camera_preview_placeholder_texture() -> gdk::Texture {
+    let path = format!(
+        "{}/assets/placeholders/webcam_disabled.png",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    gdk::Texture::from_filename(path).unwrap_or_else(|_| {
+        let rgba = vec![
+            12_u8;
+            (CAMERA_PREVIEW_DEFAULT_WIDTH * CAMERA_PREVIEW_DEFAULT_HEIGHT * 4) as usize
+        ];
+        let bytes = glib::Bytes::from_owned(rgba);
+        glib::object::Cast::upcast(gdk::MemoryTexture::new(
+            CAMERA_PREVIEW_DEFAULT_WIDTH,
+            CAMERA_PREVIEW_DEFAULT_HEIGHT,
+            gdk::MemoryFormat::R8g8b8a8,
+            &bytes,
+            (CAMERA_PREVIEW_DEFAULT_WIDTH * 4) as usize,
+        ))
+    })
+}
+
+fn mirror_preview_frame(frame: &mut PreviewFrame) {
+    let width = frame.width.max(0) as usize;
+    if width == 0 {
+        return;
+    }
+    for row in frame.rgba.chunks_exact_mut(frame.stride) {
+        let row = &mut row[..width * 4];
+        for left_pixel in 0..(width / 2) {
+            let right_pixel = width - 1 - left_pixel;
+            for channel in 0..4 {
+                row.swap(left_pixel * 4 + channel, right_pixel * 4 + channel);
+            }
+        }
+    }
 }
 
 impl LocalMicrophoneMonitor {

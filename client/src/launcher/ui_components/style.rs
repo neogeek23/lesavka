@@ -100,6 +100,23 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             border: 1px solid rgba(255, 255, 255, 0.10);
             border-radius: 14px;
         }
+        button.camera-preview-mirror-toggle {
+            min-width: 36px;
+            min-height: 36px;
+            padding: 0;
+            border-radius: 999px;
+            background: rgba(16, 19, 25, 0.28);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            color: rgba(238, 242, 247, 0.92);
+        }
+        button.camera-preview-mirror-toggle:checked {
+            background: rgba(76, 154, 255, 0.26);
+            border-color: rgba(76, 154, 255, 0.58);
+            color: #eef6ff;
+        }
+        button.camera-preview-mirror-toggle image {
+            -gtk-icon-size: 18px;
+        }
         label.status-line {
             opacity: 0.9;
         }

@@ -1,7 +1,8 @@
 use super::{
-    MIC_REPLAY_MAX_BYTES, build_wav_bytes, camera_preview_mode, camera_preview_pipeline_desc,
-    microphone_monitor_pipeline_desc, normalize_camera_selection, push_recent_audio,
-    read_camera_preview_tap, read_microphone_level_tap, resolve_camera_device,
+    MIC_REPLAY_MAX_BYTES, PreviewFrame, build_wav_bytes, camera_preview_mode,
+    camera_preview_pipeline_desc, microphone_monitor_pipeline_desc, mirror_preview_frame,
+    normalize_camera_selection, push_recent_audio, read_camera_preview_tap,
+    read_microphone_level_tap, resolve_camera_device,
 };
 use crate::launcher::devices::CameraMode;
 use std::sync::{Arc, Mutex};
@@ -113,4 +114,16 @@ fn relay_microphone_level_tap_clamps_values() {
     std::fs::write(&path, "not-a-number\n").expect("write invalid");
     assert_eq!(read_microphone_level_tap(&path), None);
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn mirror_preview_frame_flips_each_row_without_changing_channels() {
+    let mut frame = PreviewFrame {
+        width: 2,
+        height: 1,
+        stride: 8,
+        rgba: vec![1, 2, 3, 4, 9, 10, 11, 12],
+    };
+    mirror_preview_frame(&mut frame);
+    assert_eq!(frame.rgba, vec![9, 10, 11, 12, 1, 2, 3, 4]);
 }

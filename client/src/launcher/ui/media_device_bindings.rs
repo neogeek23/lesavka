@@ -84,11 +84,18 @@
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let toggle = widgets.camera_channel_toggle.clone();
                 toggle.connect_toggled(move |toggle| {
                     if let Ok(mut state) = state.try_borrow_mut() {
                         state.set_camera_channel_enabled(toggle.is_active());
                     }
+                    if !toggle.is_active() {
+                        tests.borrow_mut().stop_camera_preview();
+                        widgets
+                            .status_label
+                            .set_text("Camera stream disabled. Webcam preview stopped.");
+                    }
                     if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
                         refresh_launcher_ui(
                             &widgets,
@@ -96,6 +103,7 @@
                             child_proc.borrow().is_some(),
                         );
                     }
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
 
@@ -103,11 +111,20 @@
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let toggle = widgets.microphone_channel_toggle.clone();
                 toggle.connect_toggled(move |toggle| {
                     if let Ok(mut state) = state.try_borrow_mut() {
                         state.set_microphone_channel_enabled(toggle.is_active());
                     }
+                    if !toggle.is_active() {
+                        let mut tests = tests.borrow_mut();
+                        tests.stop_microphone_monitor();
+                        tests.stop_microphone_replay();
+                        widgets
+                            .status_label
+                            .set_text("Mic stream disabled. Mic monitor and replay stopped.");
+                    }
                     if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
                         refresh_launcher_ui(
                             &widgets,
@@ -115,6 +132,7 @@
                             child_proc.borrow().is_some(),
                         );
                     }
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
 
@@ -122,10 +140,19 @@
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
                 let toggle = widgets.audio_channel_toggle.clone();
                 toggle.connect_toggled(move |toggle| {
                     if let Ok(mut state) = state.try_borrow_mut() {
                         state.set_audio_channel_enabled(toggle.is_active());
+                    }
+                    if !toggle.is_active() {
+                        let mut tests = tests.borrow_mut();
+                        tests.stop_speaker_test();
+                        tests.stop_microphone_replay();
+                        widgets
+                            .status_label
+                            .set_text("Speaker stream disabled. Local audio playback stopped.");
                     }
                     if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
                         refresh_launcher_ui(
@@ -134,6 +161,7 @@
                             child_proc.borrow().is_some(),
                         );
                     }
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
 }

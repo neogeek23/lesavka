@@ -65,6 +65,8 @@ pub fn build_launcher_view(
         preview_panel,
         camera_preview_frame,
         camera_preview,
+        camera_mirror_button,
+        camera_mirror_revealer,
         camera_status,
         camera_test_button,
         microphone_test_button,
