@@ -500,6 +500,7 @@ impl LesavkaClientApp {
     async fn audio_loop(ep: Channel, out: AudioOut) {
         let mut consecutive_source_failures = 0_u32;
         let mut last_usb_recovery_at: Option<Instant> = None;
+        let mut delay = Duration::from_secs(1);
         loop {
             let mut cli = RelayClient::new(ep.clone());
             let req = MonitorRequest {
@@ -515,6 +516,7 @@ impl LesavkaClientApp {
                     tracing::info!("🔊 audio stream opened");
                     let mut packet_count: u64 = 0;
                     let mut warned_no_packets = false;
+                    delay = Duration::from_secs(1);
                     loop {
                         match tokio::time::timeout(
                             Duration::from_secs(1),
@@ -533,9 +535,13 @@ impl LesavkaClientApp {
                                     );
                                 }
                                 out.push(pkt);
+                                consecutive_source_failures = 0;
                             }
                             Ok(Ok(None)) => {
                                 tracing::warn!(packets = packet_count, "⚠️🔊 audio stream ended");
+                                if packet_count == 0 {
+                                    delay = app_support::next_delay(delay);
+                                }
                                 break;
                             }
                             Ok(Err(err)) => {
@@ -548,6 +554,7 @@ impl LesavkaClientApp {
                                     &message,
                                 )
                                 .await;
+                                delay = app_support::next_delay(delay);
                                 break;
                             }
                             Err(_) => {
@@ -571,9 +578,10 @@ impl LesavkaClientApp {
                         &message,
                     )
                     .await;
+                    delay = app_support::next_delay(delay);
                 }
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(delay).await;
         }
     }
 

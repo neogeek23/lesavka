@@ -130,11 +130,20 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .camera_combo
         .set_sensitive(!relay_live && state.channels.camera);
+    widgets.camera_quality_combo.set_sensitive(
+        !relay_live
+            && state.channels.camera
+            && state.devices.camera.is_some()
+            && state.camera_quality.is_some(),
+    );
     widgets
         .microphone_combo
         .set_sensitive(!relay_live && state.channels.microphone);
     widgets
         .speaker_combo
+        .set_sensitive(!relay_live && state.channels.audio);
+    widgets
+        .audio_gain_scale
         .set_sensitive(!relay_live && state.channels.audio);
     widgets.keyboard_combo.set_sensitive(!relay_live);
     widgets.mouse_combo.set_sensitive(!relay_live);
@@ -146,6 +155,9 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .set_sensitive(!relay_live && state.channels.camera);
     widgets
         .microphone_test_button
+        .set_sensitive(!relay_live && state.channels.microphone);
+    widgets
+        .mic_gain_scale
         .set_sensitive(!relay_live && state.channels.microphone);
     widgets
         .speaker_test_button

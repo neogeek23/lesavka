@@ -4,7 +4,7 @@ use evdev::Device;
 use gtk::{pango, prelude::*};
 
 use super::{
-    devices::DeviceCatalog,
+    devices::{CameraMode, DeviceCatalog},
     diagnostics::DiagnosticsLog,
     preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::{
@@ -67,6 +67,7 @@ pub struct LauncherWidgets {
     pub server_entry: gtk::Entry,
     pub start_button: gtk::Button,
     pub camera_combo: gtk::ComboBoxText,
+    pub camera_quality_combo: gtk::ComboBoxText,
     pub microphone_combo: gtk::ComboBoxText,
     pub speaker_combo: gtk::ComboBoxText,
     pub keyboard_combo: gtk::ComboBoxText,
@@ -108,6 +109,7 @@ pub struct LauncherView {
     pub window: gtk::ApplicationWindow,
     pub server_entry: gtk::Entry,
     pub camera_combo: gtk::ComboBoxText,
+    pub camera_quality_combo: gtk::ComboBoxText,
     pub microphone_combo: gtk::ComboBoxText,
     pub speaker_combo: gtk::ComboBoxText,
     pub keyboard_combo: gtk::ComboBoxText,
@@ -123,12 +125,12 @@ pub struct LauncherView {
 pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1360;
-const LAUNCHER_DEFAULT_HEIGHT: i32 = 820;
+const LAUNCHER_DEFAULT_HEIGHT: i32 = 940;
 const OPERATIONS_RAIL_WIDTH: i32 = 288;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 158;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 280;
-const EYE_PREVIEW_MIN_HEIGHT: i32 = 258;
-const EYE_PREVIEW_MIN_WIDTH: i32 = 460;
+const EYE_PREVIEW_MIN_HEIGHT: i32 = 320;
+const EYE_PREVIEW_MIN_WIDTH: i32 = 568;
 const SIDE_LOG_MIN_HEIGHT: i32 = 124;
 
 pub fn build_launcher_view(
@@ -244,6 +246,16 @@ pub fn build_launcher_view(
         &catalog.cameras,
         state.devices.camera.as_deref(),
     );
+    let camera_quality_combo = gtk::ComboBoxText::new();
+    sync_camera_quality_combo(
+        &camera_quality_combo,
+        &state.camera_quality_options(catalog),
+        state.selected_camera_quality(catalog),
+    );
+    camera_quality_combo.set_size_request(88, -1);
+    camera_quality_combo.set_tooltip_text(Some(
+        "Choose the webcam quality Lesavka should capture and send to the relay host.",
+    ));
     let camera_test_button = gtk::Button::with_label("Start Preview");
     stabilize_button(&camera_test_button, 118);
     camera_test_button.set_tooltip_text(Some(
@@ -292,14 +304,82 @@ pub fn build_launcher_view(
     media_grid.set_row_spacing(10);
     media_grid.set_column_spacing(8);
     media_group.append(&media_grid);
+    let camera_channel_toggle = gtk::CheckButton::with_label("Camera");
+    camera_channel_toggle.set_active(state.channels.camera);
+    camera_channel_toggle.set_tooltip_text(Some(
+        "Include the local webcam uplink in the next relay session.",
+    ));
+    let audio_channel_toggle = gtk::CheckButton::with_label("Speaker");
+    audio_channel_toggle.set_active(state.channels.audio);
+    audio_channel_toggle.set_tooltip_text(Some(
+        "Play remote audio on this client during the next relay session.",
+    ));
+    let microphone_channel_toggle = gtk::CheckButton::with_label("Mic");
+    microphone_channel_toggle.set_active(state.channels.microphone);
+    microphone_channel_toggle.set_tooltip_text(Some(
+        "Include the local microphone uplink in the next relay session.",
+    ));
+
+    let audio_gain_adjustment = gtk::Adjustment::new(
+        state.audio_gain_percent as f64,
+        0.0,
+        super::state::MAX_AUDIO_GAIN_PERCENT as f64,
+        25.0,
+        100.0,
+        0.0,
+    );
+    let audio_gain_scale =
+        gtk::Scale::new(gtk::Orientation::Horizontal, Some(&audio_gain_adjustment));
+    audio_gain_scale.set_draw_value(false);
+    audio_gain_scale.set_hexpand(false);
+    audio_gain_scale.set_size_request(96, -1);
+    audio_gain_scale.set_tooltip_text(Some(
+        "Boost or lower remote speaker playback on this client. Changes apply live while the relay is connected.",
+    ));
+    let audio_gain_value = gtk::Label::new(Some(&state.audio_gain_label()));
+    audio_gain_value.set_visible(false);
+
+    let mic_gain_adjustment = gtk::Adjustment::new(
+        state.mic_gain_percent as f64,
+        0.0,
+        super::state::MAX_MIC_GAIN_PERCENT as f64,
+        25.0,
+        100.0,
+        0.0,
+    );
+    let mic_gain_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&mic_gain_adjustment));
+    mic_gain_scale.set_draw_value(false);
+    mic_gain_scale.set_hexpand(false);
+    mic_gain_scale.set_size_request(96, -1);
+    mic_gain_scale.set_tooltip_text(Some(
+        "Boost or lower local microphone uplink gain. Changes apply live while microphone uplink is running.",
+    ));
+    let mic_gain_value = gtk::Label::new(Some(&state.mic_gain_label()));
+    mic_gain_value.set_visible(false);
+
     camera_combo.set_size_request(0, -1);
+    let camera_selectors = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    camera_combo.set_hexpand(true);
+    camera_quality_combo.set_hexpand(false);
+    camera_selectors.append(&camera_combo);
+    camera_selectors.append(&camera_quality_combo);
     speaker_combo.set_size_request(0, -1);
-    attach_device_row(&media_grid, 0, "Camera", &camera_combo, &camera_test_button);
-    attach_device_row(
+    attach_device_control_row(
+        &media_grid,
+        0,
+        &camera_channel_toggle,
+        &camera_selectors,
+        &camera_test_button,
+    );
+    let speaker_selectors = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    speaker_combo.set_hexpand(true);
+    speaker_selectors.append(&speaker_combo);
+    speaker_selectors.append(&audio_gain_scale);
+    attach_device_control_row(
         &media_grid,
         1,
-        "Speaker",
-        &speaker_combo,
+        &audio_channel_toggle,
+        &speaker_selectors,
         &speaker_test_button,
     );
 
@@ -315,11 +395,15 @@ pub fn build_launcher_view(
         "Monitor the selected microphone through the selected speaker until you stop the test.",
     ));
     microphone_combo.set_size_request(0, -1);
-    attach_device_row(
+    let microphone_selectors = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    microphone_combo.set_hexpand(true);
+    microphone_selectors.append(&microphone_combo);
+    microphone_selectors.append(&mic_gain_scale);
+    attach_device_control_row(
         &media_grid,
         2,
-        "Microphone",
-        &microphone_combo,
+        &microphone_channel_toggle,
+        &microphone_selectors,
         &microphone_test_button,
     );
 
@@ -464,37 +548,6 @@ pub fn build_launcher_view(
     live_actions_row.append(&usb_recover_button);
     connection_body.append(&live_actions_row);
 
-    let channel_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    channel_row.set_hexpand(true);
-    let channel_heading = gtk::Label::new(Some("Streams"));
-    channel_heading.add_css_class("subgroup-title");
-    channel_heading.set_halign(gtk::Align::Start);
-    channel_heading.set_width_chars(10);
-    channel_row.append(&channel_heading);
-    let channel_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    channel_buttons.set_hexpand(true);
-    channel_buttons.set_homogeneous(true);
-    let camera_channel_toggle = gtk::CheckButton::with_label("Webcam");
-    camera_channel_toggle.set_active(state.channels.camera);
-    camera_channel_toggle.set_tooltip_text(Some(
-        "Include the local webcam uplink in the next relay session.",
-    ));
-    let microphone_channel_toggle = gtk::CheckButton::with_label("Mic");
-    microphone_channel_toggle.set_active(state.channels.microphone);
-    microphone_channel_toggle.set_tooltip_text(Some(
-        "Include the local microphone uplink in the next relay session.",
-    ));
-    let audio_channel_toggle = gtk::CheckButton::with_label("Audio");
-    audio_channel_toggle.set_active(state.channels.audio);
-    audio_channel_toggle.set_tooltip_text(Some(
-        "Play remote audio on this client during the next relay session.",
-    ));
-    channel_buttons.append(&camera_channel_toggle);
-    channel_buttons.append(&microphone_channel_toggle);
-    channel_buttons.append(&audio_channel_toggle);
-    channel_row.append(&channel_buttons);
-    connection_body.append(&channel_row);
-
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let power_heading = gtk::Label::new(Some("GPIO Power"));
     power_heading.add_css_class("subgroup-title");
@@ -529,66 +582,7 @@ pub fn build_launcher_view(
     power_buttons.append(&power_auto_button);
     power_buttons.append(&power_off_button);
     power_row.append(&power_buttons);
-    let audio_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    audio_gain_row.set_size_request(220, -1);
-    audio_gain_row.set_hexpand(true);
-    let audio_gain_label = gtk::Label::new(Some("Audio"));
-    audio_gain_label.add_css_class("dim-label");
-    audio_gain_label.set_halign(gtk::Align::Start);
-    audio_gain_label.set_width_chars(10);
-    let audio_gain_adjustment = gtk::Adjustment::new(
-        state.audio_gain_percent as f64,
-        0.0,
-        super::state::MAX_AUDIO_GAIN_PERCENT as f64,
-        25.0,
-        100.0,
-        0.0,
-    );
-    let audio_gain_scale =
-        gtk::Scale::new(gtk::Orientation::Horizontal, Some(&audio_gain_adjustment));
-    audio_gain_scale.set_draw_value(false);
-    audio_gain_scale.set_hexpand(true);
-    audio_gain_scale.set_tooltip_text(Some(
-        "Boost or lower remote speaker playback on this client. Changes apply live while the relay is connected.",
-    ));
-    let audio_gain_value = gtk::Label::new(Some(&state.audio_gain_label()));
-    audio_gain_value.add_css_class("dim-label");
-    audio_gain_value.set_width_chars(5);
-    audio_gain_value.set_xalign(1.0);
-    audio_gain_row.append(&audio_gain_label);
-    audio_gain_row.append(&audio_gain_scale);
-    audio_gain_row.append(&audio_gain_value);
-    let mic_gain_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    mic_gain_row.set_size_request(220, -1);
-    mic_gain_row.set_hexpand(true);
-    let mic_gain_label = gtk::Label::new(Some("Mic Gain"));
-    mic_gain_label.add_css_class("dim-label");
-    mic_gain_label.set_halign(gtk::Align::Start);
-    mic_gain_label.set_width_chars(10);
-    let mic_gain_adjustment = gtk::Adjustment::new(
-        state.mic_gain_percent as f64,
-        0.0,
-        super::state::MAX_MIC_GAIN_PERCENT as f64,
-        25.0,
-        100.0,
-        0.0,
-    );
-    let mic_gain_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&mic_gain_adjustment));
-    mic_gain_scale.set_draw_value(false);
-    mic_gain_scale.set_hexpand(true);
-    mic_gain_scale.set_tooltip_text(Some(
-        "Boost or lower local microphone uplink gain. Changes apply live while microphone uplink is running.",
-    ));
-    let mic_gain_value = gtk::Label::new(Some(&state.mic_gain_label()));
-    mic_gain_value.add_css_class("dim-label");
-    mic_gain_value.set_width_chars(5);
-    mic_gain_value.set_xalign(1.0);
-    mic_gain_row.append(&mic_gain_label);
-    mic_gain_row.append(&mic_gain_scale);
-    mic_gain_row.append(&mic_gain_value);
     power_shell.append(&power_row);
-    power_shell.append(&audio_gain_row);
-    power_shell.append(&mic_gain_row);
     connection_body.append(&power_shell);
     let routing_heading = gtk::Label::new(Some("Inputs"));
     routing_heading.add_css_class("subgroup-title");
@@ -830,6 +824,7 @@ pub fn build_launcher_view(
         server_entry: server_entry.clone(),
         start_button: start_button.clone(),
         camera_combo: camera_combo.clone(),
+        camera_quality_combo: camera_quality_combo.clone(),
         microphone_combo: microphone_combo.clone(),
         speaker_combo: speaker_combo.clone(),
         keyboard_combo: keyboard_combo.clone(),
@@ -872,6 +867,7 @@ pub fn build_launcher_view(
         window,
         server_entry,
         camera_combo,
+        camera_quality_combo,
         microphone_combo,
         speaker_combo,
         keyboard_combo,
@@ -1207,6 +1203,29 @@ pub fn sync_stage_device_combo(
     set_stage_combo_active_text(combo, selected);
 }
 
+pub fn sync_camera_quality_combo(
+    combo: &gtk::ComboBoxText,
+    options: &[CameraMode],
+    selected: Option<CameraMode>,
+) {
+    combo.remove_all();
+    if options.is_empty() {
+        combo.append(Some("none"), "Quality");
+        combo.set_active_id(Some("none"));
+        combo.set_sensitive(false);
+        return;
+    }
+
+    for option in options {
+        combo.append(Some(&option.id()), &option.short_label());
+    }
+    let active = selected
+        .filter(|mode| options.contains(mode))
+        .or_else(|| options.first().copied())
+        .map(CameraMode::id);
+    combo.set_active_id(active.as_deref());
+}
+
 pub fn sync_input_device_combo(
     combo: &gtk::ComboBoxText,
     values: &[String],
@@ -1221,18 +1240,17 @@ pub fn sync_input_device_combo(
     super::ui_runtime::set_combo_active_text(combo, selected);
 }
 
-fn attach_device_row(
+fn attach_device_control_row(
     grid: &gtk::Grid,
     row: i32,
-    label: &str,
-    combo: &gtk::ComboBoxText,
+    stream_toggle: &gtk::CheckButton,
+    selector: &impl IsA<gtk::Widget>,
     test_button: &gtk::Button,
 ) {
-    let label_widget = gtk::Label::new(Some(label));
-    label_widget.set_halign(gtk::Align::Start);
-    combo.set_hexpand(true);
-    grid.attach(&label_widget, 0, row, 1, 1);
-    grid.attach(combo, 1, row, 1, 1);
+    stream_toggle.set_halign(gtk::Align::Start);
+    selector.set_hexpand(true);
+    grid.attach(stream_toggle, 0, row, 1, 1);
+    grid.attach(selector, 1, row, 1, 1);
     grid.attach(test_button, 2, row, 1, 1);
 }
 

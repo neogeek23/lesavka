@@ -4,7 +4,7 @@ use anyhow::Result;
 use {
     super::clipboard::send_clipboard_text_to_remote,
     super::device_test::{DeviceTestController, DeviceTestKind},
-    super::devices::DeviceCatalog,
+    super::devices::{CameraMode, DeviceCatalog},
     super::diagnostics::{PerformanceSample, quality_probe_command},
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
@@ -14,7 +14,10 @@ use {
         FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
         MAX_MIC_GAIN_PERCENT,
     },
-    super::ui_components::{build_launcher_view, sync_input_device_combo, sync_stage_device_combo},
+    super::ui_components::{
+        build_launcher_view, sync_camera_quality_combo, sync_input_device_combo,
+        sync_stage_device_combo,
+    },
     super::ui_runtime::{
         RelayChild, append_session_log, apply_popout_window_size, attach_child_log_streams,
         audio_gain_control_path, capture_swap_key, copy_plain_text, copy_session_log,
@@ -151,6 +154,25 @@ fn retained_input_selection(current: Option<&str>, values: &[String]) -> Option<
     current
         .filter(|selected| values.iter().any(|value| value == *selected))
         .map(str::to_string)
+}
+
+#[cfg(not(coverage))]
+fn selected_camera_quality(combo: &gtk::ComboBoxText) -> Option<CameraMode> {
+    combo.active_id().as_deref().and_then(CameraMode::from_id)
+}
+
+#[cfg(not(coverage))]
+fn sync_camera_quality_selection(
+    combo: &gtk::ComboBoxText,
+    state: &mut LauncherState,
+    catalog: &DeviceCatalog,
+) {
+    state.normalize_camera_quality(catalog);
+    sync_camera_quality_combo(
+        combo,
+        &state.camera_quality_options(catalog),
+        state.camera_quality,
+    );
 }
 
 #[cfg(not(coverage))]
@@ -705,9 +727,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
     let app = gtk::Application::builder()
         .application_id("dev.lesavka.launcher")
         .build();
-    let catalog = Rc::new(DeviceCatalog::discover());
+    let catalog = Rc::new(RefCell::new(DeviceCatalog::discover()));
     let state = Rc::new(RefCell::new(LauncherState::new()));
-    state.borrow_mut().apply_catalog_defaults(&catalog);
+    state.borrow_mut().apply_catalog_defaults(&catalog.borrow());
     let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
     let tests = Rc::new(RefCell::new(DeviceTestController::new()));
     let server_addr = Rc::new(server_addr);
@@ -760,12 +782,14 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 state.set_breakout_display_size(display_width, display_height);
                 state.set_breakout_limit_size(physical_width, physical_height);
             }
-            let view = build_launcher_view(app, server_addr.as_ref(), &catalog, &state.borrow());
+            let view =
+                build_launcher_view(app, server_addr.as_ref(), &catalog.borrow(), &state.borrow());
             let window = view.window.clone();
             let (launcher_width, launcher_height) = launcher_default_size(display_width, display_height);
             window.set_default_size(launcher_width, launcher_height);
             let server_entry = view.server_entry.clone();
             let camera_combo = view.camera_combo.clone();
+            let camera_quality_combo = view.camera_quality_combo.clone();
             let microphone_combo = view.microphone_combo.clone();
             let speaker_combo = view.speaker_combo.clone();
             let keyboard_combo = view.keyboard_combo.clone();
@@ -848,6 +872,11 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         .status_label
                         .set_text(&format!("Camera staging setup failed: {err}"));
                 }
+                if let Err(err) = tests.set_camera_quality(state.borrow().camera_quality) {
+                    widgets
+                        .status_label
+                        .set_text(&format!("Camera quality staging setup failed: {err}"));
+                }
             }
 
             refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
@@ -878,24 +907,68 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             {
                 let state = Rc::clone(&state);
+                let catalog = Rc::clone(&catalog);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
                 let camera_combo = camera_combo.clone();
+                let camera_quality_combo = camera_quality_combo.clone();
                 let camera_combo_read = camera_combo.clone();
                 camera_combo.connect_changed(move |_| {
                     let selected = selected_combo_value(&camera_combo_read);
                     let preview_was_running =
                         tests.borrow_mut().is_running(DeviceTestKind::Camera);
-                    state.borrow_mut().select_camera(selected.clone());
+                    {
+                        let catalog = catalog.borrow();
+                        let mut state = state.borrow_mut();
+                        state.select_camera(selected.clone());
+                        sync_camera_quality_selection(&camera_quality_combo, &mut state, &catalog);
+                    }
+                    let quality = state.borrow().camera_quality;
                     if let Err(err) = tests.borrow_mut().set_camera_selection(selected.as_deref()) {
                         widgets
                             .status_label
                             .set_text(&format!("Camera preview update failed: {err}"));
+                    } else if let Err(err) = tests.borrow_mut().set_camera_quality(quality) {
+                        widgets
+                            .status_label
+                            .set_text(&format!("Camera quality update failed: {err}"));
+                    } else if preview_was_running {
+                        widgets.status_label.set_text(&format!(
+                            "Local camera preview switched to {}{}.",
+                            selected.as_deref().unwrap_or("no camera"),
+                            quality
+                                .map(|mode| format!(" at {}", mode.short_label()))
+                                .unwrap_or_default()
+                        ));
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    refresh_test_buttons(&widgets, &mut tests.borrow_mut());
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
+                let tests = Rc::clone(&tests);
+                let camera_quality_combo = camera_quality_combo.clone();
+                let camera_quality_combo_read = camera_quality_combo.clone();
+                camera_quality_combo.connect_changed(move |_| {
+                    let selected = selected_camera_quality(&camera_quality_combo_read);
+                    let preview_was_running =
+                        tests.borrow_mut().is_running(DeviceTestKind::Camera);
+                    state.borrow_mut().select_camera_quality(selected);
+                    if let Err(err) = tests.borrow_mut().set_camera_quality(selected) {
+                        widgets
+                            .status_label
+                            .set_text(&format!("Camera quality update failed: {err}"));
                     } else if preview_was_running {
                         widgets.status_label.set_text(&format!(
                             "Local camera preview switched to {}.",
-                            selected.as_deref().unwrap_or("no camera")
+                            selected
+                                .map(CameraMode::short_label)
+                                .unwrap_or_else(|| "default quality".to_string())
                         ));
                     }
                     refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
@@ -1259,17 +1332,19 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
 
             {
                 let state = Rc::clone(&state);
+                let catalog_state = Rc::clone(&catalog);
                 let widgets = widgets.clone();
                 let widgets_handle = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
                 let camera_combo = camera_combo.clone();
+                let camera_quality_combo = camera_quality_combo.clone();
                 let microphone_combo = microphone_combo.clone();
                 let speaker_combo = speaker_combo.clone();
                 let keyboard_combo = keyboard_combo.clone();
                 let mouse_combo = mouse_combo.clone();
                 widgets.device_refresh_button.connect_clicked(move |_| {
-                    let catalog = DeviceCatalog::discover();
+                    let fresh_catalog = DeviceCatalog::discover();
                     let (
                         selected_camera,
                         selected_microphone,
@@ -1281,56 +1356,65 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         (
                             retained_stage_selection(
                                 state.devices.camera.as_deref(),
-                                &catalog.cameras,
+                                &fresh_catalog.cameras,
                             ),
                             retained_stage_selection(
                                 state.devices.microphone.as_deref(),
-                                &catalog.microphones,
+                                &fresh_catalog.microphones,
                             ),
                             retained_stage_selection(
                                 state.devices.speaker.as_deref(),
-                                &catalog.speakers,
+                                &fresh_catalog.speakers,
                             ),
                             retained_input_selection(
                                 state.devices.keyboard.as_deref(),
-                                &catalog.keyboards,
+                                &fresh_catalog.keyboards,
                             ),
-                            retained_input_selection(state.devices.mouse.as_deref(), &catalog.mice),
+                            retained_input_selection(
+                                state.devices.mouse.as_deref(),
+                                &fresh_catalog.mice,
+                            ),
                         )
                     };
                     {
                         let mut state = state.borrow_mut();
                         state.select_camera(selected_camera);
+                        sync_camera_quality_selection(
+                            &camera_quality_combo,
+                            &mut state,
+                            &fresh_catalog,
+                        );
                         state.select_microphone(selected_microphone);
                         state.select_speaker(selected_speaker);
                         state.select_keyboard(selected_keyboard);
                         state.select_mouse(selected_mouse);
                     }
+                    *catalog_state.borrow_mut() = fresh_catalog.clone();
                     let state_snapshot = state.borrow().clone();
                     sync_stage_device_combo(
                         &camera_combo,
-                        &catalog.cameras,
+                        &fresh_catalog.cameras,
                         state_snapshot.devices.camera.as_deref(),
                     );
                     sync_stage_device_combo(
                         &microphone_combo,
-                        &catalog.microphones,
+                        &fresh_catalog.microphones,
                         state_snapshot.devices.microphone.as_deref(),
                     );
                     sync_stage_device_combo(
                         &speaker_combo,
-                        &catalog.speakers,
+                        &fresh_catalog.speakers,
                         state_snapshot.devices.speaker.as_deref(),
                     );
                     sync_input_device_combo(
                         &keyboard_combo,
-                        &catalog.keyboards,
+                        &fresh_catalog.keyboards,
                         state_snapshot.devices.keyboard.as_deref(),
                         "all keyboards",
                     );
                     sync_input_device_combo(
                         &mouse_combo,
-                        &catalog.mice,
+                        &fresh_catalog.mice,
                         state_snapshot.devices.mouse.as_deref(),
                         "all mice",
                     );
@@ -1341,6 +1425,12 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                         widgets_handle
                             .status_label
                             .set_text(&format!("Device refresh succeeded, but the webcam test could not switch cleanly: {err}"));
+                    } else if let Err(err) =
+                        tests.borrow_mut().set_camera_quality(state_snapshot.camera_quality)
+                    {
+                        widgets_handle.status_label.set_text(&format!(
+                            "Device refresh succeeded, but the webcam quality test could not switch cleanly: {err}"
+                        ));
                     } else {
                         let message = if usb_audio_kernel_support_missing() {
                             "Device staging refreshed. USB audio devices may still stay invisible until the host boots a kernel with snd_usb_audio available; reconnect the relay if you want the live session to use a new webcam, mic, or speaker."
@@ -1365,6 +1455,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let server_entry = server_entry.clone();
                 let camera_combo = camera_combo.clone();
+                let camera_quality_combo = camera_quality_combo.clone();
                 let microphone_combo = microphone_combo.clone();
                 let speaker_combo = speaker_combo.clone();
                 let input_control_path = Rc::clone(&input_control_path);
@@ -1433,6 +1524,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                     {
                         let mut state = state.borrow_mut();
                         state.select_camera(selected_combo_value(&camera_combo));
+                        state.select_camera_quality(selected_camera_quality(&camera_quality_combo));
                         state.select_microphone(selected_combo_value(&microphone_combo));
                         state.select_speaker(selected_combo_value(&speaker_combo));
                         state.select_keyboard(selected_combo_value(&keyboard_combo));
@@ -1729,13 +1821,16 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 let widgets = widgets.clone();
                 let tests = Rc::clone(&tests);
                 let camera_combo = camera_combo.clone();
+                let camera_quality_combo = camera_quality_combo.clone();
                 let camera_test_button = widgets.camera_test_button.clone();
                 let widgets_handle = widgets.clone();
                 camera_test_button.connect_clicked(move |_| {
                     let selected = selected_combo_value(&camera_combo);
+                    let quality = selected_camera_quality(&camera_quality_combo);
                     let result = {
                         let mut tests = tests.borrow_mut();
                         let _ = tests.set_camera_selection(selected.as_deref());
+                        let _ = tests.set_camera_quality(quality);
                         tests.toggle_camera()
                     };
                     update_test_action_result(

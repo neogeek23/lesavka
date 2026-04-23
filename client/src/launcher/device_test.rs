@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::devices::CameraMode;
+
 const CAMERA_PREVIEW_WIDTH: i32 = 128;
 const CAMERA_PREVIEW_HEIGHT: i32 = 72;
 const CAMERA_PREVIEW_IDLE: &str = "Select a webcam and click Start Preview.";
@@ -36,6 +38,7 @@ pub enum DeviceTestKind {
 pub struct DeviceTestController {
     camera: Option<LocalCameraPreview>,
     selected_camera: Option<String>,
+    selected_camera_mode: Option<CameraMode>,
     microphone: Option<LocalMicrophoneMonitor>,
     microphone_probe: Option<LocalMicrophoneLevelProbe>,
     speaker: Option<Child>,
@@ -49,6 +52,7 @@ impl Default for DeviceTestController {
         Self {
             camera: None,
             selected_camera: None,
+            selected_camera_mode: None,
             microphone: None,
             microphone_probe: None,
             speaker: None,
@@ -74,6 +78,7 @@ impl DeviceTestController {
         }
         let mut preview = LocalCameraPreview::new(camera_picture, camera_status);
         preview.set_selected(self.selected_camera.as_deref())?;
+        preview.set_selected_mode(self.selected_camera_mode)?;
         self.camera = Some(preview);
         Ok(())
     }
@@ -103,6 +108,14 @@ impl DeviceTestController {
         self.selected_camera = normalize_camera_selection(camera);
         if let Some(preview) = self.camera.as_mut() {
             preview.set_selected(self.selected_camera.as_deref())?;
+        }
+        Ok(())
+    }
+
+    pub fn set_camera_quality(&mut self, mode: Option<CameraMode>) -> Result<()> {
+        self.selected_camera_mode = mode;
+        if let Some(preview) = self.camera.as_mut() {
+            preview.set_selected_mode(mode)?;
         }
         Ok(())
     }
@@ -361,6 +374,7 @@ struct LocalCameraPreview {
     generation: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
     selected_device: Option<String>,
+    selected_mode: Option<CameraMode>,
     relay_preview_path: Option<PathBuf>,
 }
 
@@ -422,6 +436,7 @@ impl LocalCameraPreview {
             generation,
             running,
             selected_device: None,
+            selected_mode: None,
             relay_preview_path: None,
         }
     }
@@ -456,6 +471,27 @@ impl LocalCameraPreview {
         Ok(())
     }
 
+    fn set_selected_mode(&mut self, mode: Option<CameraMode>) -> Result<()> {
+        self.selected_mode = mode;
+
+        if self.is_device_preview_running() {
+            self.stop();
+            self.start()?;
+            return Ok(());
+        }
+
+        if let Some(camera) = self.selected_device.as_deref() {
+            let quality = self
+                .selected_mode
+                .map(CameraMode::short_label)
+                .unwrap_or_else(|| "default quality".to_string());
+            self.set_status(format!(
+                "Selected {camera} at {quality}. Start Preview to confirm webcam framing here before you launch the relay."
+            ));
+        }
+        Ok(())
+    }
+
     fn toggle(&mut self) -> Result<bool> {
         if self.is_running() {
             self.stop();
@@ -472,6 +508,7 @@ impl LocalCameraPreview {
             .clone()
             .ok_or_else(|| anyhow!("select a camera before starting the in-launcher preview"))?;
         self.relay_preview_path = None;
+        let mode = self.selected_mode;
         let device = resolve_camera_device(&selected);
         let latest = Arc::clone(&self.latest);
         let status_text = Arc::clone(&self.status_text);
@@ -485,6 +522,7 @@ impl LocalCameraPreview {
             if let Err(err) = run_camera_preview_feed(
                 selected,
                 device,
+                mode,
                 token,
                 latest,
                 status_text.clone(),
@@ -551,8 +589,12 @@ impl LocalCameraPreview {
         } else {
             match self.selected_device.as_deref() {
                 Some(camera) => {
+                    let quality = self
+                        .selected_mode
+                        .map(CameraMode::short_label)
+                        .unwrap_or_else(|| "default quality".to_string());
                     format!(
-                        "Local preview stopped. {camera} stays selected for the next relay launch."
+                        "Local preview stopped. {camera} at {quality} stays selected for the next relay launch."
                     )
                 }
                 None => CAMERA_PREVIEW_IDLE.to_string(),
@@ -728,19 +770,23 @@ fn run_microphone_monitor_feed(
 fn run_camera_preview_feed(
     selected: String,
     device: String,
+    mode: Option<CameraMode>,
     token: u64,
     latest: Arc<Mutex<Option<PreviewFrame>>>,
     status_text: Arc<Mutex<String>>,
     generation: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
 ) -> Result<()> {
-    let (pipeline, appsink) = build_camera_preview_pipeline(&device)?;
+    let (pipeline, appsink) = build_camera_preview_pipeline(&device, mode)?;
     pipeline
         .set_state(gst::State::Playing)
         .context("starting in-launcher camera preview pipeline")?;
 
     if let Ok(mut status) = status_text.lock() {
-        *status = format!("Local preview live for {selected}.");
+        let quality = mode
+            .map(CameraMode::short_label)
+            .unwrap_or_else(|| "default quality".to_string());
+        *status = format!("Local preview live for {selected} at {quality}.");
     }
 
     while running.load(Ordering::Acquire) && generation.load(Ordering::Acquire) == token {
@@ -815,8 +861,11 @@ fn run_microphone_level_probe(
     running.store(false, Ordering::Release);
 }
 
-fn build_camera_preview_pipeline(device: &str) -> Result<(gst::Pipeline, gst_app::AppSink)> {
-    let desc = camera_preview_pipeline_desc(device);
+fn build_camera_preview_pipeline(
+    device: &str,
+    mode: Option<CameraMode>,
+) -> Result<(gst::Pipeline, gst_app::AppSink)> {
+    let desc = camera_preview_pipeline_desc(device, mode);
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
         .expect("camera preview pipeline");
@@ -858,11 +907,19 @@ fn build_microphone_monitor_pipeline(
     Ok((pipeline, appsink))
 }
 
-fn camera_preview_pipeline_desc(device: &str) -> String {
+fn camera_preview_pipeline_desc(device: &str, mode: Option<CameraMode>) -> String {
     let device = gst_quote(device);
+    let source_caps = mode
+        .map(|mode| {
+            format!(
+                "capsfilter caps=\"video/x-raw,width=(int){},height=(int){},framerate=(fraction){}/1;image/jpeg,width=(int){},height=(int){},framerate=(fraction){}/1\" ! decodebin ! ",
+                mode.width, mode.height, mode.fps, mode.width, mode.height, mode.fps
+            )
+        })
+        .unwrap_or_default();
     format!(
         "v4l2src device=\"{device}\" do-timestamp=true ! \
-         videoconvert ! videoscale ! videorate ! \
+         {source_caps}videoconvert ! videoscale ! videorate ! \
          video/x-raw,format=RGBA,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},framerate=30/1,pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true"
     )
@@ -1053,6 +1110,7 @@ mod tests {
         microphone_monitor_pipeline_desc, normalize_camera_selection, push_recent_audio,
         read_camera_preview_tap, read_microphone_level_tap, resolve_camera_device,
     };
+    use crate::launcher::devices::CameraMode;
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -1077,10 +1135,23 @@ mod tests {
 
     #[test]
     fn camera_preview_pipeline_scales_after_source_instead_of_pinning_raw_source_caps() {
-        let desc = camera_preview_pipeline_desc("/dev/video0");
+        let desc = camera_preview_pipeline_desc("/dev/video0", None);
         assert!(desc.contains("v4l2src device=\"/dev/video0\""));
         assert!(desc.contains("videoconvert ! videoscale ! videorate !"));
         assert!(!desc.contains("v4l2src device=\"/dev/video0\" do-timestamp=true ! video/x-raw,"));
+    }
+
+    #[test]
+    fn camera_preview_pipeline_requests_selected_webcam_quality_before_scaling() {
+        let desc =
+            camera_preview_pipeline_desc("/dev/video0", Some(CameraMode::new(1920, 1080, 30)));
+        assert!(
+            desc.contains("video/x-raw,width=(int)1920,height=(int)1080,framerate=(fraction)30/1")
+        );
+        assert!(
+            desc.contains("image/jpeg,width=(int)1920,height=(int)1080,framerate=(fraction)30/1")
+        );
+        assert!(desc.contains("decodebin ! videoconvert ! videoscale"));
     }
 
     #[test]

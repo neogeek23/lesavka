@@ -38,6 +38,10 @@ fn relay_address_entry_is_locked_while_relay_is_live() {
             ".camera_combo\n        .set_sensitive(!relay_live && state.channels.camera);"
         )
     );
+    assert!(UI_RUNTIME_SRC.contains(".camera_quality_combo"));
+    assert!(UI_RUNTIME_SRC.contains("widgets.camera_quality_combo.set_sensitive("));
+    assert!(UI_RUNTIME_SRC.contains("state.devices.camera.is_some()"));
+    assert!(UI_RUNTIME_SRC.contains("state.camera_quality.is_some()"));
     assert!(UI_RUNTIME_SRC.contains(
         ".microphone_combo\n        .set_sensitive(!relay_live && state.channels.microphone);"
     ));
@@ -46,6 +50,10 @@ fn relay_address_entry_is_locked_while_relay_is_live() {
             ".speaker_combo\n        .set_sensitive(!relay_live && state.channels.audio);"
         )
     );
+    assert!(UI_RUNTIME_SRC.contains(".audio_gain_scale"));
+    assert!(UI_RUNTIME_SRC.contains(".set_sensitive(!relay_live && state.channels.audio);"));
+    assert!(UI_RUNTIME_SRC.contains(".mic_gain_scale"));
+    assert!(UI_RUNTIME_SRC.contains(".set_sensitive(!relay_live && state.channels.microphone);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.keyboard_combo.set_sensitive(!relay_live);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.mouse_combo.set_sensitive(!relay_live);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.camera_channel_toggle.set_sensitive(!relay_live);"));
@@ -97,4 +105,17 @@ fn active_relay_keeps_local_upstream_camera_and_microphone_evidence_visible() {
     assert!(MICROPHONE_SRC.contains("LESAVKA_UPLINK_MIC_LEVEL"));
     assert!(MICROPHONE_SRC.contains("appsink name=level_sink"));
     assert!(MICROPHONE_SRC.contains("spawn_mic_level_tap"));
+}
+
+#[test]
+fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
+    assert!(UI_SRC.contains("selected_camera_quality(&camera_quality_combo"));
+    assert!(UI_SRC.contains("sync_camera_quality_selection"));
+    assert!(UI_SRC.contains("tests.set_camera_quality"));
+    assert!(DEVICE_TEST_SRC.contains("pub fn set_camera_quality"));
+    assert!(DEVICE_TEST_SRC.contains("build_camera_preview_pipeline(&device, mode)"));
+    assert!(DEVICE_TEST_SRC.contains("capsfilter caps=\\\"video/x-raw"));
+    assert!(CAMERA_SRC.contains("env_u32(\"LESAVKA_CAM_WIDTH\", cfg.map_or"));
+    assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_WIDTH\""));
+    assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_H264_KBIT\""));
 }

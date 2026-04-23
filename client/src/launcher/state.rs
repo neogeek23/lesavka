@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::devices::DeviceCatalog;
+use super::devices::{CameraMode, DeviceCatalog};
 use lesavka_common::eye_source::{
     EyeSourceMode, default_eye_source_mode, display_size_for_source_mode, native_eye_source_modes,
 };
@@ -336,6 +336,7 @@ pub struct LauncherState {
     pub capture_bitrates_kbit: [u32; 2],
     pub breakout_sizes: [BreakoutSizePreset; 2],
     pub devices: DeviceSelection,
+    pub camera_quality: Option<CameraMode>,
     pub channels: ChannelSelection,
     pub audio_gain_percent: u32,
     pub mic_gain_percent: u32,
@@ -364,6 +365,7 @@ impl Default for LauncherState {
             capture_bitrates_kbit: [18_000, 18_000],
             breakout_sizes: [BreakoutSizePreset::Source, BreakoutSizePreset::Source],
             devices: DeviceSelection::default(),
+            camera_quality: None,
             channels: ChannelSelection::default(),
             audio_gain_percent: DEFAULT_AUDIO_GAIN_PERCENT,
             mic_gain_percent: DEFAULT_MIC_GAIN_PERCENT,
@@ -658,6 +660,30 @@ impl LauncherState {
         self.devices.camera = normalize_selection(camera);
     }
 
+    pub fn select_camera_quality(&mut self, mode: Option<CameraMode>) {
+        self.camera_quality = mode;
+    }
+
+    pub fn camera_quality_options(&self, catalog: &DeviceCatalog) -> Vec<CameraMode> {
+        self.devices
+            .camera
+            .as_ref()
+            .and_then(|camera| catalog.camera_modes.get(camera))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn selected_camera_quality(&self, catalog: &DeviceCatalog) -> Option<CameraMode> {
+        let options = self.camera_quality_options(catalog);
+        self.camera_quality
+            .filter(|selected| options.contains(selected))
+            .or_else(|| options.first().copied())
+    }
+
+    pub fn normalize_camera_quality(&mut self, catalog: &DeviceCatalog) {
+        self.camera_quality = self.selected_camera_quality(catalog);
+    }
+
     pub fn select_microphone(&mut self, microphone: Option<String>) {
         self.devices.microphone = normalize_selection(microphone);
     }
@@ -720,6 +746,7 @@ impl LauncherState {
 
     pub fn apply_catalog_defaults(&mut self, catalog: &DeviceCatalog) {
         keep_or_select_first(&mut self.devices.camera, &catalog.cameras);
+        self.normalize_camera_quality(catalog);
         keep_or_select_first(&mut self.devices.microphone, &catalog.microphones);
         keep_or_select_first(&mut self.devices.speaker, &catalog.speakers);
     }
@@ -778,7 +805,7 @@ impl LauncherState {
 
     pub fn status_line(&self) -> String {
         format!(
-            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} mic={} speaker={} channels=cam:{}/mic:{}/audio:{} audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
+            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} camera_quality={} mic={} speaker={} channels=cam:{}/mic:{}/audio:{} audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
             self.server_available,
             match self.routing {
                 InputRouting::Local => "local",
@@ -801,6 +828,9 @@ impl LauncherState {
             self.feed_source_preset(0).as_id(),
             self.feed_source_preset(1).as_id(),
             media_status_label(self.channels.camera, self.devices.camera.as_deref()),
+            self.camera_quality
+                .map(CameraMode::short_label)
+                .unwrap_or_else(|| "default".to_string()),
             media_status_label(self.channels.microphone, self.devices.microphone.as_deref()),
             media_status_label(self.channels.audio, self.devices.speaker.as_deref()),
             self.channels.camera,
@@ -1179,6 +1209,12 @@ mod tests {
 
         let catalog = DeviceCatalog {
             cameras: vec!["/dev/video0".to_string()],
+            camera_modes: [(
+                "/dev/video0".to_string(),
+                vec![CameraMode::new(1920, 1080, 30)],
+            )]
+            .into_iter()
+            .collect(),
             microphones: vec!["alsa_input.usb".to_string()],
             speakers: vec!["alsa_output.usb".to_string()],
             keyboards: vec!["/dev/input/event10".to_string()],
@@ -1197,8 +1233,54 @@ mod tests {
         let mut fresh = LauncherState::new();
         fresh.apply_catalog_defaults(&catalog);
         assert_eq!(fresh.devices.camera.as_deref(), Some("/dev/video0"));
+        assert_eq!(fresh.camera_quality, Some(CameraMode::new(1920, 1080, 30)));
         assert_eq!(fresh.devices.microphone.as_deref(), Some("alsa_input.usb"));
         assert_eq!(fresh.devices.speaker.as_deref(), Some("alsa_output.usb"));
+    }
+
+    #[test]
+    fn camera_quality_tracks_selected_camera_supported_modes() {
+        let catalog = DeviceCatalog {
+            cameras: vec!["cam-a".to_string(), "cam-b".to_string()],
+            camera_modes: [
+                (
+                    "cam-a".to_string(),
+                    vec![
+                        CameraMode::new(1920, 1080, 30),
+                        CameraMode::new(1280, 720, 30),
+                    ],
+                ),
+                ("cam-b".to_string(), vec![CameraMode::new(1280, 720, 30)]),
+            ]
+            .into_iter()
+            .collect(),
+            ..DeviceCatalog::default()
+        };
+
+        let mut state = LauncherState::new();
+        state.apply_catalog_defaults(&catalog);
+        assert_eq!(state.devices.camera.as_deref(), Some("cam-a"));
+        assert_eq!(
+            state.camera_quality_options(&catalog),
+            vec![
+                CameraMode::new(1920, 1080, 30),
+                CameraMode::new(1280, 720, 30)
+            ]
+        );
+
+        state.select_camera_quality(Some(CameraMode::new(1280, 720, 30)));
+        assert_eq!(
+            state.selected_camera_quality(&catalog),
+            Some(CameraMode::new(1280, 720, 30))
+        );
+
+        state.select_camera(Some("cam-b".to_string()));
+        state.normalize_camera_quality(&catalog);
+        assert_eq!(state.camera_quality, Some(CameraMode::new(1280, 720, 30)));
+
+        state.select_camera(None);
+        state.normalize_camera_quality(&catalog);
+        assert_eq!(state.camera_quality, None);
     }
 
     #[test]
@@ -1244,6 +1326,7 @@ mod tests {
         state.set_routing(InputRouting::Local);
         state.set_view_mode(ViewMode::Unified);
         state.select_camera(Some("/dev/video0".to_string()));
+        state.select_camera_quality(Some(CameraMode::new(1920, 1080, 30)));
         state.select_microphone(Some("alsa_input.usb".to_string()));
         state.select_speaker(Some("alsa_output.usb".to_string()));
         state.set_camera_channel_enabled(true);
@@ -1263,6 +1346,7 @@ mod tests {
         assert!(status.contains("d1=preview"));
         assert!(status.contains("d2=preview"));
         assert!(status.contains("camera=/dev/video0"));
+        assert!(status.contains("camera_quality=1080p@30"));
         assert!(status.contains("mic=alsa_input.usb"));
         assert!(status.contains("speaker=alsa_output.usb"));
         assert!(status.contains("audio_gain=200%"));

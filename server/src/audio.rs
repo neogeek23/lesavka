@@ -44,6 +44,57 @@ impl Drop for AudioStream {
     }
 }
 
+pub(crate) fn start_pipeline_or_reset(
+    pipeline: &gst::Pipeline,
+    context: &'static str,
+) -> anyhow::Result<()> {
+    match pipeline.set_state(gst::State::Playing) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            let _ = pipeline.set_state(gst::State::Null);
+            Err(error).context(context)
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+fn spawn_pipeline_bus_logger(bus: gst::Bus, label: &'static str, playing_message: &'static str) {
+    std::thread::spawn(move || {
+        for msg in bus.iter_timed(gst::ClockTime::NONE) {
+            match msg.view() {
+                Error(e) => error!(
+                    "💥 {label} pipeline from {:?}: {} ({})",
+                    msg.src().map(gst::prelude::GstObjectExt::path_string),
+                    e.error(),
+                    e.debug().unwrap_or_default()
+                ),
+                Warning(w) => warn!(
+                    "⚠️  {label} pipeline from {:?}: {} ({})",
+                    msg.src().map(gst::prelude::GstObjectExt::path_string),
+                    w.error(),
+                    w.debug().unwrap_or_default()
+                ),
+                StateChanged(s)
+                    if s.current() == gst::State::Playing
+                        && msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) =>
+                {
+                    debug!("{playing_message}")
+                }
+                Element(e) => {
+                    if let Some(structure) = e.structure() {
+                        if structure.name() == "level" {
+                            info!("🔊 source audio level {}", structure);
+                        } else {
+                            debug!("🔎 audio element message: {}", structure);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
 /*───────────────────────────────────────────────────────────────────────────*/
 /*  ear() - capture from ALSA (“speaker”) and push AAC AUs via gRPC          */
 /*───────────────────────────────────────────────────────────────────────────*/
@@ -104,35 +155,6 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     let source_health = Arc::new(AudioSourceHealth::new());
 
     let bus = pipeline.bus().expect("bus");
-    std::thread::spawn(move || {
-        for msg in bus.iter_timed(gst::ClockTime::NONE) {
-            match msg.view() {
-                Error(e) => error!(
-                    "💥 audio pipeline: {} ({})",
-                    e.error(),
-                    e.debug().unwrap_or_default()
-                ),
-                Warning(w) => warn!(
-                    "⚠️  audio pipeline: {} ({})",
-                    w.error(),
-                    w.debug().unwrap_or_default()
-                ),
-                StateChanged(s) if s.current() == gst::State::Playing => {
-                    debug!("🎶 audio pipeline PLAYING")
-                }
-                Element(e) => {
-                    if let Some(structure) = e.structure() {
-                        if structure.name() == "level" {
-                            info!("🔊 source audio level {}", structure);
-                        } else {
-                            debug!("🔎 audio element message: {}", structure);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    });
 
     /*──────────── callbacks ────────────*/
     sink.set_callbacks(
@@ -183,9 +205,8 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
             .build(),
     );
 
-    pipeline
-        .set_state(gst::State::Playing)
-        .context("starting audio pipeline")?;
+    start_pipeline_or_reset(&pipeline, "starting audio pipeline")?;
+    spawn_pipeline_bus_logger(bus, "audio", "🎶 audio pipeline PLAYING");
 
     spawn_audio_source_watchdog(
         pipeline.clone(),
@@ -465,6 +486,12 @@ pub struct Voice {
     tap: ClipTap,
 }
 
+impl Drop for Voice {
+    fn drop(&mut self) {
+        let _ = self._pipe.set_state(gst::State::Null);
+    }
+}
+
 fn voice_input_caps() -> gst::Caps {
     gst::Caps::builder("audio/mpeg")
         .field("mpegversion", 4i32)
@@ -494,7 +521,7 @@ impl Voice {
             .context("make fakesink")?;
         pipeline.add_many(&[appsrc.upcast_ref(), &sink])?;
         gst::Element::link_many(&[appsrc.upcast_ref(), &sink])?;
-        pipeline.set_state(gst::State::Playing)?;
+        start_pipeline_or_reset(&pipeline, "starting voice pipeline")?;
 
         Ok(Self {
             appsrc,
@@ -582,31 +609,6 @@ impl Voice {
         });
 
         let bus = pipeline.bus().context("voice pipeline bus")?;
-        std::thread::spawn(move || {
-            for msg in bus.iter_timed(gst::ClockTime::NONE) {
-                match msg.view() {
-                    Error(e) => error!(
-                        "🎤💥 voice pipeline from {:?}: {} ({})",
-                        msg.src().map(gst::prelude::GstObjectExt::path_string),
-                        e.error(),
-                        e.debug().unwrap_or_default()
-                    ),
-                    Warning(w) => warn!(
-                        "🎤⚠️ voice pipeline from {:?}: {} ({})",
-                        msg.src().map(gst::prelude::GstObjectExt::path_string),
-                        w.error(),
-                        w.debug().unwrap_or_default()
-                    ),
-                    StateChanged(s)
-                        if s.current() == gst::State::Playing
-                            && msg.src().map(|s| s.is::<gst::Pipeline>()).unwrap_or(false) =>
-                    {
-                        debug!("🎤 voice pipeline ▶️")
-                    }
-                    _ => {}
-                }
-            }
-        });
 
         // underrun ≠ error – just show a warning
         // let _id = alsa_sink.connect("underrun", false, |_| {
@@ -614,7 +616,8 @@ impl Voice {
         //     None
         // });
 
-        pipeline.set_state(gst::State::Playing)?;
+        start_pipeline_or_reset(&pipeline, "starting voice pipeline")?;
+        spawn_pipeline_bus_logger(bus, "voice", "🎤 voice pipeline ▶️");
 
         Ok(Self {
             appsrc,

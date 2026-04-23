@@ -1,15 +1,59 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use evdev::{AbsoluteAxisCode, Device, EventType, KeyCode, RelativeAxisCode};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceCatalog {
     pub cameras: Vec<String>,
+    pub camera_modes: BTreeMap<String, Vec<CameraMode>>,
     pub microphones: Vec<String>,
     pub speakers: Vec<String>,
     pub keyboards: Vec<String>,
     pub mice: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CameraMode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl CameraMode {
+    pub const fn new(width: u32, height: u32, fps: u32) -> Self {
+        Self { width, height, fps }
+    }
+
+    pub fn id(self) -> String {
+        format!("{}x{}@{}", self.width, self.height, self.fps)
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        let (size, fps) = raw.split_once('@')?;
+        let (width, height) = size.split_once('x')?;
+        Some(Self {
+            width: width.parse().ok()?,
+            height: height.parse().ok()?,
+            fps: fps.parse().ok()?,
+        })
+        .filter(|mode| mode.width > 0 && mode.height > 0 && mode.fps > 0)
+    }
+
+    pub fn short_label(self) -> String {
+        format!("{}p@{}", self.height, self.fps)
+    }
+
+    pub fn h264_bitrate_kbit(self) -> u32 {
+        if self.width >= 1920 || self.height >= 1080 {
+            12_000
+        } else if self.width >= 1280 || self.height >= 720 {
+            6_000
+        } else {
+            3_000
+        }
+    }
 }
 
 impl DeviceCatalog {
@@ -27,12 +71,14 @@ impl DeviceCatalog {
 
     fn discover_with_camera_override(override_dir: Option<String>) -> Self {
         let cameras = discover_camera_devices(override_dir);
+        let camera_modes = discover_camera_modes(&cameras);
         let microphones = discover_microphone_devices();
         let speakers = discover_speaker_devices();
         let keyboards = discover_input_devices(InputDeviceKind::Keyboard);
         let mice = discover_input_devices(InputDeviceKind::Mouse);
         Self {
             cameras,
+            camera_modes,
             microphones,
             speakers,
             keyboards,
@@ -116,6 +162,87 @@ fn discover_camera_devices(override_dir: Option<String>) -> Vec<String> {
         }
     }
     dedupe_camera_devices(set)
+}
+
+fn discover_camera_modes(cameras: &[String]) -> BTreeMap<String, Vec<CameraMode>> {
+    cameras
+        .iter()
+        .filter_map(|camera| {
+            let modes = discover_camera_modes_for(camera);
+            (!modes.is_empty()).then(|| (camera.clone(), modes))
+        })
+        .collect()
+}
+
+fn discover_camera_modes_for(camera: &str) -> Vec<CameraMode> {
+    let device = if camera.starts_with("/dev/") {
+        camera.to_string()
+    } else {
+        format!("/dev/v4l/by-id/{camera}")
+    };
+    let output = std::process::Command::new("v4l2-ctl")
+        .args(["--list-formats-ext", "-d", &device])
+        .output();
+
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parse_supported_camera_modes(&String::from_utf8_lossy(&output.stdout))
+}
+
+pub fn lesavka_supported_camera_modes() -> Vec<CameraMode> {
+    vec![
+        CameraMode::new(1920, 1080, 30),
+        CameraMode::new(1280, 720, 30),
+    ]
+}
+
+pub fn parse_supported_camera_modes(stdout: &str) -> Vec<CameraMode> {
+    let mut discovered = BTreeSet::new();
+    let mut current_size = None::<(u32, u32)>;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(size) = parse_v4l2_size_line(trimmed) {
+            current_size = Some(size);
+            continue;
+        }
+        if trimmed.starts_with("Interval:")
+            && let Some((width, height)) = current_size
+            && let Some(fps) = parse_v4l2_interval_fps(trimmed)
+        {
+            discovered.insert(CameraMode::new(width, height, fps));
+        }
+    }
+
+    lesavka_supported_camera_modes()
+        .into_iter()
+        .filter(|supported| {
+            discovered.iter().any(|actual| {
+                actual.width == supported.width
+                    && actual.height == supported.height
+                    && actual.fps >= supported.fps
+            })
+        })
+        .collect()
+}
+
+fn parse_v4l2_size_line(line: &str) -> Option<(u32, u32)> {
+    let (_, rest) = line.split_once("Size:")?;
+    let token = rest.split_whitespace().find(|part| part.contains('x'))?;
+    let (width, height) = token.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+        .filter(|(width, height)| *width > 0 && *height > 0)
+}
+
+fn parse_v4l2_interval_fps(line: &str) -> Option<u32> {
+    let (_, rest) = line.split_once('(')?;
+    let (fps, _) = rest.split_once(" fps")?;
+    let rounded = fps.parse::<f32>().ok()?.round() as u32;
+    (rounded > 0).then_some(rounded)
 }
 
 fn discover_pactl_devices(kind: &str) -> Vec<String> {
@@ -329,6 +456,43 @@ mod tests {
     #[test]
     fn camera_discovery_default_path_is_stable_without_overrides() {
         let _ = discover_camera_devices(None);
+    }
+
+    #[test]
+    fn camera_mode_parser_keeps_only_supported_lesavka_qualities() {
+        let stdout = r#"
+ioctl: VIDIOC_ENUM_FMT
+        Type: Video Capture
+
+        [0]: 'MJPG' (Motion-JPEG, compressed)
+                Size: Discrete 1920x1080
+                        Interval: Discrete 0.033s (30.000 fps)
+                        Interval: Discrete 0.067s (15.000 fps)
+                Size: Discrete 1280x720
+                        Interval: Discrete 0.017s (60.000 fps)
+                Size: Discrete 640x480
+                        Interval: Discrete 0.033s (30.000 fps)
+        [1]: 'YUYV' (YUYV 4:2:2)
+                Size: Discrete 1920x1080
+                        Interval: Discrete 0.200s (5.000 fps)
+"#;
+
+        assert_eq!(
+            parse_supported_camera_modes(stdout),
+            vec![
+                CameraMode::new(1920, 1080, 30),
+                CameraMode::new(1280, 720, 30)
+            ]
+        );
+    }
+
+    #[test]
+    fn camera_mode_ids_are_short_and_round_trippable() {
+        let mode = CameraMode::new(1920, 1080, 30);
+        assert_eq!(mode.id(), "1920x1080@30");
+        assert_eq!(mode.short_label(), "1080p@30");
+        assert_eq!(CameraMode::from_id("1920x1080@30"), Some(mode));
+        assert_eq!(CameraMode::from_id("not-a-mode"), None);
     }
 
     #[test]

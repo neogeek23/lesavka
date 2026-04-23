@@ -2,14 +2,14 @@
   "files": {
     "client/src/app.rs": {
       "line_percent": 97.4,
-      "loc": 808
+      "loc": 816
     },
     "client/src/app_support.rs": {
       "line_percent": 100.0,
       "loc": 132
     },
     "client/src/bin/lesavka-relayctl.rs": {
-      "line_percent": 0.0,
+      "line_percent": 25.24,
       "loc": 140
     },
     "client/src/handshake.rs": {
@@ -17,8 +17,8 @@
       "loc": 381
     },
     "client/src/input/camera.rs": {
-      "line_percent": 95.24,
-      "loc": 719
+      "line_percent": 96.51,
+      "loc": 717
     },
     "client/src/input/inputs.rs": {
       "line_percent": 96.39,
@@ -45,24 +45,24 @@
       "loc": 178
     },
     "client/src/launcher/devices.rs": {
-      "line_percent": 95.93,
-      "loc": 400
+      "line_percent": 96.0,
+      "loc": 564
     },
     "client/src/launcher/diagnostics.rs": {
       "line_percent": 84.3,
       "loc": 1021
     },
     "client/src/launcher/mod.rs": {
-      "line_percent": 84.2,
-      "loc": 480
+      "line_percent": 84.85,
+      "loc": 497
     },
     "client/src/launcher/state.rs": {
-      "line_percent": 85.06,
-      "loc": 1478
+      "line_percent": 86.04,
+      "loc": 1562
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 2524
+      "loc": 2619
     },
     "client/src/layout.rs": {
       "line_percent": 97.73,
@@ -73,7 +73,7 @@
       "loc": 100
     },
     "client/src/output/audio.rs": {
-      "line_percent": 76.92,
+      "line_percent": 89.42,
       "loc": 371
     },
     "client/src/output/display.rs": {
@@ -93,8 +93,8 @@
       "loc": 82
     },
     "client/src/video_support.rs": {
-      "line_percent": 0.0,
-      "loc": 45
+      "line_percent": 83.87,
+      "loc": 48
     },
     "common/src/bin/cli.rs": {
       "line_percent": 100.0,
@@ -125,20 +125,20 @@
       "loc": 105
     },
     "server/src/audio.rs": {
-      "line_percent": 98.97,
-      "loc": 680
+      "line_percent": 96.88,
+      "loc": 737
     },
     "server/src/bin/lesavka-uvc.rs": {
       "line_percent": 95.92,
       "loc": 712
     },
     "server/src/camera.rs": {
-      "line_percent": 99.1,
-      "loc": 392
+      "line_percent": 96.6,
+      "loc": 623
     },
     "server/src/camera_runtime.rs": {
       "line_percent": 100.0,
-      "loc": 200
+      "loc": 204
     },
     "server/src/capture_power.rs": {
       "line_percent": 100.0,
@@ -173,8 +173,8 @@
       "loc": 844
     },
     "server/src/video_sinks.rs": {
-      "line_percent": 100.0,
-      "loc": 574
+      "line_percent": 95.8,
+      "loc": 679
     },
     "server/src/video_support.rs": {
       "line_percent": 97.62,

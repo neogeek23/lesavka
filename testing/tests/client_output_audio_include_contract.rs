@@ -231,4 +231,49 @@ exit 0
         fs::write(&path, "bad nonce\n").expect("write invalid gain");
         assert_eq!(read_audio_gain_control(&path), None);
     }
+
+    #[test]
+    fn audio_gain_parsing_and_formatting_are_stable() {
+        assert_eq!(parse_audio_gain("3.5 ignored"), Some(3.5));
+        assert_eq!(parse_audio_gain("99"), Some(MAX_AUDIO_GAIN));
+        assert_eq!(parse_audio_gain("-1"), Some(0.0));
+        assert_eq!(parse_audio_gain("nan"), None);
+        assert_eq!(parse_audio_gain(""), None);
+        assert_eq!(format_audio_gain_for_gst(2.1256), "2.126");
+    }
+
+    #[test]
+    fn sink_override_escaping_and_pactl_ranking_are_stable() {
+        assert_eq!(normalize_sink_override("autoaudiosink"), "autoaudiosink");
+        assert_eq!(
+            normalize_sink_override("fakesink sync=false"),
+            "fakesink sync=false"
+        );
+        let normal = normalize_sink_override("alsa_output.pci");
+        assert!(normal.contains("pulsesink device=\"alsa_output.pci\""));
+        assert!(normal.contains("buffer-time=350000"));
+        let bluetooth = pulsesink_device_element("bluez_output.headset");
+        assert!(bluetooth.contains("buffer-time=750000"));
+        let escaped = pulsesink_device_element("sink\\\"name");
+        assert!(escaped.contains("sink\\\\\\\"name"));
+
+        assert_eq!(
+            parse_pactl_default_sink("Server: x\nDefault Sink:  my.default  \n"),
+            Some("my.default".to_string())
+        );
+        assert_eq!(parse_pactl_default_sink("Default Sink:   \n"), None);
+        let sinks = parse_pactl_short_sinks(
+            "bad\n1 idle.sink module IDLE\n2 run.sink module RUNNING\n3 suspended.sink module SUSPENDED\n",
+            Some("missing.default"),
+        );
+        assert_eq!(
+            sinks[0],
+            ("missing.default".to_string(), "DEFAULT".to_string())
+        );
+        assert_eq!(sinks[1], ("run.sink".to_string(), "RUNNING".to_string()));
+        assert_eq!(sink_state_rank("RUNNING"), 0);
+        assert_eq!(sink_state_rank("IDLE"), 1);
+        assert_eq!(sink_state_rank("SUSPENDED"), 2);
+        assert_eq!(sink_state_rank("UNKNOWN"), 3);
+    }
 }

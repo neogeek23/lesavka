@@ -157,6 +157,15 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         && let Some(camera) = state.devices.camera.as_ref()
     {
         envs.insert("LESAVKA_CAM_SOURCE".to_string(), camera.clone());
+        if let Some(mode) = state.camera_quality {
+            envs.insert("LESAVKA_CAM_WIDTH".to_string(), mode.width.to_string());
+            envs.insert("LESAVKA_CAM_HEIGHT".to_string(), mode.height.to_string());
+            envs.insert("LESAVKA_CAM_FPS".to_string(), mode.fps.to_string());
+            envs.insert(
+                "LESAVKA_CAM_H264_KBIT".to_string(),
+                mode.h264_bitrate_kbit().to_string(),
+            );
+        }
     } else {
         envs.insert("LESAVKA_CAM_DISABLE".to_string(), "1".to_string());
     }
@@ -256,6 +265,7 @@ mod tests {
         state.set_routing(InputRouting::Local);
         state.set_view_mode(ViewMode::Unified);
         state.select_camera(Some("/dev/video0".to_string()));
+        state.select_camera_quality(Some(devices::CameraMode::new(1920, 1080, 30)));
         state.select_microphone(Some("alsa_input.test".to_string()));
         state.select_speaker(Some("alsa_output.test".to_string()));
         state.set_camera_channel_enabled(true);
@@ -275,6 +285,13 @@ mod tests {
         );
         assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"2.000".to_string()));
         assert_eq!(envs.get("LESAVKA_MIC_GAIN"), Some(&"1.000".to_string()));
+        assert_eq!(envs.get("LESAVKA_CAM_WIDTH"), Some(&"1920".to_string()));
+        assert_eq!(envs.get("LESAVKA_CAM_HEIGHT"), Some(&"1080".to_string()));
+        assert_eq!(envs.get("LESAVKA_CAM_FPS"), Some(&"30".to_string()));
+        assert_eq!(
+            envs.get("LESAVKA_CAM_H264_KBIT"),
+            Some(&"12000".to_string())
+        );
         assert_eq!(
             envs.get(REMOTE_INPUT_FAILSAFE_SECONDS_ENV),
             Some(&DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string())

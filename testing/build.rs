@@ -66,6 +66,14 @@ fn main() {
         .join("client/src/output/video.rs")
         .canonicalize()
         .expect("canonical client output video path");
+    let client_video_support = workspace_dir
+        .join("client/src/video_support.rs")
+        .canonicalize()
+        .expect("canonical client video_support path");
+    let client_relayctl = workspace_dir
+        .join("client/src/bin/lesavka-relayctl.rs")
+        .canonicalize()
+        .expect("canonical client relayctl bin path");
     let common_cli = workspace_dir
         .join("common/src/bin/cli.rs")
         .canonicalize()
@@ -130,6 +138,14 @@ fn main() {
     println!(
         "cargo:rustc-env=LESAVKA_CLIENT_OUTPUT_VIDEO_SRC={}",
         client_output_video.display()
+    );
+    println!(
+        "cargo:rustc-env=LESAVKA_CLIENT_VIDEO_SUPPORT_SRC={}",
+        client_video_support.display()
+    );
+    println!(
+        "cargo:rustc-env=LESAVKA_CLIENT_RELAYCTL_BIN_SRC={}",
+        client_relayctl.display()
     );
     println!(
         "cargo:rustc-env=LESAVKA_COMMON_CLI_BIN_SRC={}",

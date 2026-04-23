@@ -11,11 +11,46 @@
 mod server_audio_contract;
 
 mod tests {
-    use super::server_audio_contract::{ClipTap, Voice, ear};
+    use super::server_audio_contract::{ClipTap, Voice, ear, start_pipeline_or_reset};
     #[cfg(coverage)]
     use futures_util::StreamExt;
+    use gstreamer as gst;
+    use gstreamer::prelude::*;
     use lesavka_common::lesavka::AudioPacket;
     use serial_test::serial;
+
+    const AUDIO_SRC: &str = include_str!("../../server/src/audio.rs");
+
+    fn source_index(needle: &str) -> usize {
+        AUDIO_SRC
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing source marker: {needle}"))
+    }
+
+    #[test]
+    fn failed_pipeline_start_contract_resets_and_does_not_spawn_bus_first() {
+        assert!(AUDIO_SRC.contains("let _ = pipeline.set_state(gst::State::Null);"));
+        assert!(AUDIO_SRC.contains("impl Drop for Voice"));
+        assert!(
+            source_index("start_pipeline_or_reset(&pipeline, \"starting audio pipeline\")?")
+                < source_index("spawn_pipeline_bus_logger(bus, \"audio\"")
+        );
+        assert!(
+            source_index("start_pipeline_or_reset(&pipeline, \"starting voice pipeline\")?")
+                < source_index("spawn_pipeline_bus_logger(bus, \"voice\"")
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn start_pipeline_or_reset_starts_empty_pipeline() {
+        let _ = gst::init();
+        let pipeline = gst::Pipeline::new();
+        start_pipeline_or_reset(&pipeline, "starting contract pipeline")
+            .expect("empty pipeline should enter playing");
+        assert_eq!(pipeline.current_state(), gst::State::Playing);
+        let _ = pipeline.set_state(gst::State::Null);
+    }
 
     #[test]
     #[serial]

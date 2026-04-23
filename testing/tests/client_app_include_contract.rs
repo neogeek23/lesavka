@@ -228,6 +228,8 @@ mod tests {
     use temp_env::with_var;
     use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
+    const APP_SRC: &str = include_str!("../../client/src/app.rs");
+
     #[test]
     #[serial]
     fn run_headless_reaches_pending_reactor_branch() {
@@ -371,5 +373,13 @@ mod tests {
             dropped.is_none(),
             "stale mouse packets should be dropped locally"
         );
+    }
+
+    #[test]
+    fn audio_loop_backoff_contract_protects_server_from_reconnect_storms() {
+        assert!(APP_SRC.contains("let mut delay = Duration::from_secs(1);"));
+        assert!(APP_SRC.contains("tokio::time::sleep(delay).await;"));
+        assert!(APP_SRC.contains("delay = app_support::next_delay(delay);"));
+        assert!(APP_SRC.contains("consecutive_source_failures = 0;"));
     }
 }

@@ -41,5 +41,8 @@ pub fn pick_h264_decoder() -> String {
 }
 
 fn buildable_decoder(name: &str) -> bool {
+    if gst::init().is_err() {
+        return false;
+    }
     gst::ElementFactory::find(name).is_some() && gst::ElementFactory::make(name).build().is_ok()
 }

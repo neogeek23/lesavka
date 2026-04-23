@@ -72,6 +72,33 @@ mod video_sinks_include_contract {
 
     #[test]
     #[serial]
+    #[cfg(not(coverage))]
+    fn build_hdmi_sink_configures_fbdev_override_for_capture_adapters() {
+        init_gst();
+        if gst::ElementFactory::find("fbdevsink").is_none() {
+            return;
+        }
+
+        with_var("LESAVKA_HDMI_SINK", Some("fbdevsink"), || {
+            with_var("LESAVKA_HDMI_FBDEV", Some("/dev/fb42"), || {
+                let sink = build_hdmi_sink(&cfg(CameraCodec::H264))
+                    .expect("fbdevsink override should build");
+
+                if sink.has_property("device", None) {
+                    assert_eq!(sink.property::<String>("device"), "/dev/fb42");
+                }
+                if sink.has_property("sync", None) {
+                    assert!(
+                        !sink.property::<bool>("sync"),
+                        "fbdev HDMI output should not clock-sync WAN camera frames"
+                    );
+                }
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
     fn build_hdmi_sink_invalid_override_surfaces_error() {
         init_gst();
         with_var(
@@ -112,22 +139,44 @@ mod video_sinks_include_contract {
 
         with_var("LESAVKA_HDMI_SINK", None::<&str>, || {
             with_var("LESAVKA_HDMI_DRIVER", Some("vc4"), || {
-                let sink = build_hdmi_sink(&hdmi_cfg_with_ugreen_like_modes(CameraCodec::H264))
-                    .expect("kmssink should build");
+                with_var("LESAVKA_HDMI_RESTORE_CRTC", None::<&str>, || {
+                    let sink = build_hdmi_sink(&hdmi_cfg_with_ugreen_like_modes(CameraCodec::H264))
+                        .expect("kmssink should build");
 
-                if sink.has_property("force-modesetting", None) {
-                    assert!(
-                        sink.property::<bool>("force-modesetting"),
-                        "kmssink must drive the HDMI mode instead of relying on desktop state"
-                    );
-                }
-                if sink.has_property("connector-id", None) {
-                    assert_eq!(sink.property::<i32>("connector-id"), 43);
-                }
-                if sink.has_property("driver-name", None) {
-                    assert_eq!(sink.property::<String>("driver-name"), "vc4");
-                }
+                    if sink.has_property("force-modesetting", None) {
+                        assert!(
+                            sink.property::<bool>("force-modesetting"),
+                            "kmssink must drive the HDMI mode instead of relying on desktop state"
+                        );
+                    }
+                    if sink.has_property("restore-crtc", None) {
+                        assert!(
+                            !sink.property::<bool>("restore-crtc"),
+                            "dedicated HDMI capture output should not restore the console CRTC"
+                        );
+                    }
+                    if sink.has_property("connector-id", None) {
+                        assert_eq!(sink.property::<i32>("connector-id"), 43);
+                    }
+                    if sink.has_property("driver-name", None) {
+                        assert_eq!(sink.property::<String>("driver-name"), "vc4");
+                    }
+                });
             });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn bool_env_parser_accepts_operator_friendly_values() {
+        with_var("LESAVKA_BOOL_TEST", Some("yes"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(true));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("off"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), Some(false));
+        });
+        with_var("LESAVKA_BOOL_TEST", Some("shrug"), || {
+            assert_eq!(read_bool_env("LESAVKA_BOOL_TEST"), None);
         });
     }
 

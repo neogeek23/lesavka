@@ -193,13 +193,24 @@ fn parse_camera_output(raw: &str) -> Option<CameraOutput> {
 
 fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
     let hw_decode = has_hw_h264_decode();
-    let (width, height) = if hw_decode { (1920, 1080) } else { (1280, 720) };
-    let fps = 30;
+    let (default_width, default_height) = if hw_decode { (1920, 1080) } else { (1280, 720) };
+    let width = read_u32_from_env("LESAVKA_CAM_WIDTH").unwrap_or(default_width);
+    let height = read_u32_from_env("LESAVKA_CAM_HEIGHT").unwrap_or(default_height);
+    let fps = read_u32_from_env("LESAVKA_CAM_FPS").unwrap_or(30).max(1);
     #[cfg(not(coverage))]
     if !hw_decode {
-        warn!(
-            "📷 HDMI output: hardware H264 decoder not detected; requesting 720p30 camera uplink"
-        );
+        if width == default_width && height == default_height {
+            warn!(
+                "📷 HDMI output: hardware H264 decoder not detected; requesting 720p30 camera uplink"
+            );
+        } else {
+            warn!(
+                width,
+                height,
+                fps,
+                "📷 HDMI output: hardware H264 decoder not detected; using configured camera uplink size"
+            );
+        }
     }
     CameraConfig {
         output: CameraOutput::Hdmi,
@@ -484,6 +495,25 @@ mod tests {
                         assert_eq!(cached.width, 800);
                         assert_eq!(cached.height, 600);
                         assert_eq!(cached.fps, 24);
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn hdmi_camera_profile_honors_installed_1080p_override() {
+        with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+            with_var("LESAVKA_CAM_WIDTH", Some("1920"), || {
+                with_var("LESAVKA_CAM_HEIGHT", Some("1080"), || {
+                    with_var("LESAVKA_CAM_FPS", Some("30"), || {
+                        let cfg = update_camera_config();
+                        assert_eq!(cfg.output, CameraOutput::Hdmi);
+                        assert_eq!(cfg.codec, CameraCodec::H264);
+                        assert_eq!(cfg.width, 1920);
+                        assert_eq!(cfg.height, 1080);
+                        assert_eq!(cfg.fps, 30);
                     });
                 });
             });

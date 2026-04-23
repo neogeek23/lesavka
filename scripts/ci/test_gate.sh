@@ -27,8 +27,14 @@ build_url=${BUILD_URL:-}
 start_seconds=$(date +%s)
 status=0
 set +e
-cargo test --workspace --all-targets --color never 2>&1 | tee "${TEST_LOG}"
-status=${PIPESTATUS[0]}
+cargo build --workspace --bins --color never 2>&1 | tee "${TEST_LOG}"
+build_status=${PIPESTATUS[0]}
+if [[ "${build_status}" -eq 0 ]]; then
+  cargo test --workspace --all-targets --color never 2>&1 | tee -a "${TEST_LOG}"
+  status=${PIPESTATUS[0]}
+else
+  status=${build_status}
+fi
 set -e
 end_seconds=$(date +%s)
 duration_seconds=$((end_seconds - start_seconds))

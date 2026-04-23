@@ -95,6 +95,25 @@ fn camera_config_forced_hdmi_tracks_cached_state() {
 
 #[test]
 #[serial]
+fn camera_config_forced_hdmi_honors_1080p_uplink_override() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+        with_var("LESAVKA_CAM_WIDTH", Some("1920"), || {
+            with_var("LESAVKA_CAM_HEIGHT", Some("1080"), || {
+                with_var("LESAVKA_CAM_FPS", Some("30"), || {
+                    let cfg = update_camera_config();
+                    assert_eq!(cfg.output, CameraOutput::Hdmi);
+                    assert_eq!(cfg.codec, CameraCodec::H264);
+                    assert_eq!(cfg.width, 1920);
+                    assert_eq!(cfg.height, 1080);
+                    assert_eq!(cfg.fps, 30);
+                });
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
 fn camera_config_output_override_is_case_insensitive() {
     with_var("LESAVKA_CAM_OUTPUT", Some("  UVC  "), || {
         with_var("LESAVKA_UVC_WIDTH", Some("1024"), || {

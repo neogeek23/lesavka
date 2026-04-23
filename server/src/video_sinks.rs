@@ -3,6 +3,8 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::AtomicU64;
 use tracing::warn;
 
@@ -423,12 +425,20 @@ fn build_hdmi_sink(_cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
 #[cfg(not(coverage))]
 fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
     if let Ok(name) = std::env::var("LESAVKA_HDMI_SINK") {
-        return gst::ElementFactory::make(&name)
+        let normalized = name.trim().to_ascii_lowercase();
+        if normalized == "fbdev" || normalized == "fbdevsink" {
+            return build_fbdev_hdmi_sink();
+        }
+
+        let sink = gst::ElementFactory::make(&name)
             .build()
-            .context("building HDMI sink");
+            .context("building HDMI sink")?;
+        disable_sink_clock_sync(&sink);
+        return Ok(sink);
     }
 
     if gst::ElementFactory::find("kmssink").is_some() {
+        unblank_framebuffer(&hdmi_fbdev_device());
         let sink = gst::ElementFactory::make("kmssink").build()?;
         if sink.has_property("driver-name", None) {
             let driver = std::env::var("LESAVKA_HDMI_DRIVER").unwrap_or_else(|_| "vc4".to_string());
@@ -448,15 +458,96 @@ fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
         if sink.has_property("force-modesetting", None) {
             sink.set_property("force-modesetting", &true);
         }
-        sink.set_property("sync", &false);
+        if sink.has_property("restore-crtc", None) {
+            let restore = read_bool_env("LESAVKA_HDMI_RESTORE_CRTC").unwrap_or(false);
+            sink.set_property("restore-crtc", &restore);
+        }
+        if sink.has_property("skip-vsync", None) {
+            let skip = read_bool_env("LESAVKA_HDMI_SKIP_VSYNC").unwrap_or(false);
+            sink.set_property("skip-vsync", &skip);
+        }
+        disable_sink_clock_sync(&sink);
         return Ok(sink);
     }
 
     let sink = gst::ElementFactory::make("autovideosink")
         .build()
         .context("building HDMI sink")?;
-    let _ = sink.set_property("sync", &false);
+    disable_sink_clock_sync(&sink);
     Ok(sink)
+}
+
+#[cfg(not(coverage))]
+fn build_fbdev_hdmi_sink() -> anyhow::Result<gst::Element> {
+    let device = hdmi_fbdev_device();
+    unblank_framebuffer(&device);
+
+    let sink = gst::ElementFactory::make("fbdevsink")
+        .property("device", &device)
+        .build()
+        .context("building framebuffer HDMI sink")?;
+    disable_sink_clock_sync(&sink);
+
+    tracing::info!(
+        target: "lesavka_server::video",
+        %device,
+        "📺 HDMI sink using framebuffer scanout"
+    );
+
+    Ok(sink)
+}
+
+#[cfg(not(coverage))]
+fn hdmi_fbdev_device() -> String {
+    std::env::var("LESAVKA_HDMI_FBDEV")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "/dev/fb0".to_string())
+}
+
+#[cfg(not(coverage))]
+fn unblank_framebuffer(device: &str) {
+    let Some(name) = Path::new(device)
+        .file_name()
+        .and_then(|value| value.to_str())
+    else {
+        return;
+    };
+    if !name.starts_with("fb") {
+        return;
+    }
+
+    let blank_path = format!("/sys/class/graphics/{name}/blank");
+    match fs::write(&blank_path, b"0\n") {
+        Ok(()) => tracing::debug!(
+            target: "lesavka_server::video",
+            %device,
+            %blank_path,
+            "📺 HDMI framebuffer unblanked"
+        ),
+        Err(error) => tracing::debug!(
+            target: "lesavka_server::video",
+            %device,
+            %blank_path,
+            %error,
+            "📺 HDMI framebuffer unblank skipped"
+        ),
+    }
+}
+
+fn disable_sink_clock_sync(sink: &gst::Element) {
+    if sink.has_property("sync", None) {
+        sink.set_property("sync", &false);
+    }
+}
+
+fn read_bool_env(name: &str) -> Option<bool> {
+    let value = std::env::var(name).ok()?;
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 enum CameraSink {
