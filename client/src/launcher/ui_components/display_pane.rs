@@ -27,12 +27,6 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     picture.set_keep_aspect_ratio(true);
     picture.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
-    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    preview_box.set_hexpand(true);
-    preview_box.set_vexpand(false);
-    preview_box.set_halign(gtk::Align::Fill);
-    preview_box.set_valign(gtk::Align::Start);
-    preview_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     let preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     preview_frame.set_hexpand(false);
     preview_frame.set_vexpand(false);
@@ -40,22 +34,62 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     preview_frame.set_valign(gtk::Align::Center);
     preview_frame.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
     preview_frame.set_child(Some(&picture));
-    preview_box.append(&preview_frame);
 
-    let placeholder = gtk::Label::new(Some(
-        "This feed is running in its own window.\nUse Return To Preview to dock it back here.",
-    ));
-    placeholder.set_wrap(true);
-    placeholder.set_justify(gtk::Justification::Center);
-    placeholder.set_halign(gtk::Align::Center);
-    placeholder.set_valign(gtk::Align::Center);
+    let preview_placeholder = eye_placeholder_picture(title, false);
+    preview_placeholder.add_css_class("display-placeholder-art");
+    preview_placeholder.set_hexpand(true);
+    preview_placeholder.set_vexpand(true);
+    preview_placeholder.set_halign(gtk::Align::Center);
+    preview_placeholder.set_valign(gtk::Align::Center);
+    preview_placeholder.set_can_shrink(true);
+    preview_placeholder.set_keep_aspect_ratio(true);
+    preview_placeholder.set_sensitive(false);
+    preview_placeholder.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
 
-    let placeholder_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let preview_overlay = gtk::Overlay::new();
+    preview_overlay.set_hexpand(true);
+    preview_overlay.set_vexpand(false);
+    preview_overlay.set_halign(gtk::Align::Fill);
+    preview_overlay.set_valign(gtk::Align::Start);
+    preview_overlay.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
+    preview_overlay.set_child(Some(&preview_frame));
+    preview_overlay.add_overlay(&preview_placeholder);
+    preview_overlay.set_clip_overlay(&preview_placeholder, true);
+
+    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview_box.set_hexpand(true);
+    preview_box.set_vexpand(false);
+    preview_box.set_halign(gtk::Align::Fill);
+    preview_box.set_valign(gtk::Align::Start);
+    preview_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
+    preview_box.append(&preview_overlay);
+
+    let window_placeholder = eye_placeholder_picture(title, true);
+    window_placeholder.add_css_class("display-placeholder-art");
+    window_placeholder.set_hexpand(true);
+    window_placeholder.set_vexpand(true);
+    window_placeholder.set_halign(gtk::Align::Center);
+    window_placeholder.set_valign(gtk::Align::Center);
+    window_placeholder.set_can_shrink(true);
+    window_placeholder.set_keep_aspect_ratio(true);
+    window_placeholder.set_sensitive(false);
+    window_placeholder.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
+
+    let placeholder_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     placeholder_box.add_css_class("display-placeholder");
     placeholder_box.set_hexpand(true);
     placeholder_box.set_vexpand(false);
+    placeholder_box.set_valign(gtk::Align::Start);
     placeholder_box.set_size_request(EYE_PREVIEW_MIN_WIDTH, EYE_PREVIEW_MIN_HEIGHT);
-    placeholder_box.append(&placeholder);
+    placeholder_box.append(&window_placeholder);
+
+    preview_placeholder.set_visible(picture.paintable().is_none());
+    {
+        let preview_placeholder = preview_placeholder.clone();
+        picture.connect_paintable_notify(move |picture| {
+            preview_placeholder.set_visible(picture.paintable().is_none());
+        });
+    }
 
     let stack = gtk::Stack::new();
     stack.set_hexpand(true);
@@ -70,19 +104,23 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     feed_source_combo.set_tooltip_text(Some("Eye source for this pane."));
     feed_source_combo.set_hexpand(true);
     feed_source_combo.set_size_request(0, -1);
+
     let capture_resolution_combo = gtk::ComboBoxText::new();
     capture_resolution_combo.add_css_class("compact-combo");
     capture_resolution_combo.set_tooltip_text(Some("Eye capture mode."));
     capture_resolution_combo.set_size_request(0, -1);
     capture_resolution_combo.set_hexpand(true);
+
     let breakout_combo = gtk::ComboBoxText::new();
     breakout_combo.add_css_class("compact-combo");
     breakout_combo.set_tooltip_text(Some("Breakout window size."));
     breakout_combo.set_size_request(0, -1);
     breakout_combo.set_hexpand(true);
+
     let action_button = gtk::Button::with_label("Break Out");
     stabilize_button(&action_button, 96);
     action_button.set_halign(gtk::Align::End);
+
     let stream_status = gtk::Label::new(Some("Preview pending"));
     stream_status.add_css_class("status-line");
     stream_status.add_css_class("eye-inline-status");
@@ -94,12 +132,14 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stream_status.set_width_chars(10);
     stream_status.set_max_width_chars(16);
     stream_status.set_tooltip_text(Some("Eye stream status."));
+
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
     footer_shell.set_vexpand(false);
     let controls_grid = gtk::Grid::new();
     controls_grid.set_column_spacing(8);
     controls_grid.set_row_spacing(8);
     controls_grid.set_hexpand(true);
+
     let feed_row = build_inline_combo_row("Feed", &feed_source_combo, 6);
     let capture_row = build_inline_combo_row("Capture", &capture_resolution_combo, 6);
     let breakout_row = build_inline_combo_row("Display", &breakout_combo, 6);
@@ -120,7 +160,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
         preview_frame,
         picture,
         stream_status,
-        placeholder,
+        preview_placeholder,
         feed_source_combo,
         capture_resolution_combo,
         breakout_combo,
@@ -128,4 +168,21 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
         preview_binding: Rc::new(RefCell::new(None)),
         title: title.to_string(),
     }
+}
+
+fn eye_placeholder_picture(title: &str, is_open: bool) -> gtk::Picture {
+    let side = if title.contains("Left") { "left" } else { "right" };
+    let state = if is_open { "open" } else { "closed" };
+    let path = format!(
+        "{}/assets/placeholders/eye_{}_{}.png",
+        env!("CARGO_MANIFEST_DIR"),
+        state,
+        side,
+    );
+
+    let picture = gtk::Picture::new();
+    if let Ok(texture) = gtk::gdk::Texture::from_filename(path) {
+        picture.set_paintable(Some(&texture));
+    }
+    picture
 }

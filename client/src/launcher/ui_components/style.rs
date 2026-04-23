@@ -82,7 +82,10 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(255, 255, 255, 0.03);
             border: 1px dashed rgba(255, 255, 255, 0.18);
             border-radius: 16px;
-            padding: 24px;
+            padding: 12px;
+        }
+        picture.display-placeholder-art {
+            opacity: 0.78;
         }
         picture.camera-preview-frame {
             background: rgba(0, 0, 0, 0.28);

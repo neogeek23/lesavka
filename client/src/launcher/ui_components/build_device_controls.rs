@@ -184,14 +184,14 @@
     devices_body.append(&media_group);
     staging_row.append(&devices_panel);
 
-    let (preview_panel, preview_body) = build_panel("Device Testing");
+    let (preview_panel, preview_body) = build_panel("Upstream Media");
     preview_panel.set_hexpand(false);
     preview_panel.set_vexpand(false);
     preview_panel.set_valign(gtk::Align::Fill);
     preview_body.set_vexpand(false);
     preview_body.set_spacing(8);
     let testing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    testing_row.set_hexpand(false);
+    testing_row.set_hexpand(true);
     testing_row.set_vexpand(false);
     testing_row.set_valign(gtk::Align::Start);
     let camera_preview = gtk::Picture::new();
@@ -282,7 +282,9 @@
         mic_gain_value,
         audio_check_detail,
         audio_check_meter,
+        devices_panel,
         preview_panel,
+        camera_preview_frame,
         camera_preview,
         camera_status,
         camera_test_button,

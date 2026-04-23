@@ -117,6 +117,7 @@ pub fn open_popout_window(
         let mut popouts = popouts.borrow_mut();
         popouts[monitor_id] = Some(PopoutWindowHandle {
             window: window.clone(),
+            root: root.clone(),
             frame: frame.clone(),
             picture: picture.clone(),
             status_label: stream_status.clone(),
@@ -141,18 +142,18 @@ pub fn apply_popout_window_size(
     size: BreakoutSizeChoice,
     display_limit: super::state::PreviewSourceSize,
 ) {
-    let Some(root) = handle
-        .picture
-        .parent()
-        .and_then(|widget| widget.downcast::<gtk::Box>().ok())
-    else {
-        return;
-    };
-    apply_popout_window_geometry(&handle.window, &root, &handle.picture, size, display_limit);
+    handle.frame.set_size_request(size.width, size.height);
+    apply_popout_window_geometry(
+        &handle.window,
+        &handle.root,
+        &handle.picture,
+        size,
+        display_limit,
+    );
     handle.window.present();
     schedule_popout_window_geometry(
         handle.window.clone(),
-        root.clone(),
+        handle.root.clone(),
         handle.picture.clone(),
         size,
         display_limit,
@@ -242,21 +243,16 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
         DisplaySurface::Preview => {
             pane.stack.set_visible_child_name("preview");
             pane.action_button.set_label("Break Out");
-            pane.placeholder.set_text(
-                "This feed is running in its own window.\nUse Return To Preview to dock it back here.",
-            );
             if pane.preview_binding.borrow().is_none() {
                 pane.stream_status.set_text("Preview unavailable");
+                pane.preview_placeholder.set_visible(true);
             }
         }
         DisplaySurface::Window => {
             pane.stack.set_visible_child_name("placeholder");
             pane.action_button.set_label("Return To Preview");
-            pane.placeholder.set_text(&format!(
-                "{} is running in a dedicated window.\nReturn it here when you want the in-launcher preview back.",
-                pane.title
-            ));
             pane.stream_status.set_text("Streaming in its own window");
+            pane.preview_placeholder.set_visible(false);
         }
     }
 }

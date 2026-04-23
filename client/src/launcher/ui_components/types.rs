@@ -16,7 +16,7 @@ pub struct DisplayPaneWidgets {
     pub preview_frame: gtk::AspectFrame,
     pub picture: gtk::Picture,
     pub stream_status: gtk::Label,
-    pub placeholder: gtk::Label,
+    pub preview_placeholder: gtk::Picture,
     pub feed_source_combo: gtk::ComboBoxText,
     pub capture_resolution_combo: gtk::ComboBoxText,
     pub breakout_combo: gtk::ComboBoxText,
@@ -27,6 +27,7 @@ pub struct DisplayPaneWidgets {
 
 pub struct PopoutWindowHandle {
     pub window: gtk::ApplicationWindow,
+    pub root: gtk::Box,
     pub frame: gtk::AspectFrame,
     pub picture: gtk::Picture,
     pub status_label: gtk::Label,
@@ -155,9 +156,13 @@ pub struct LauncherWidgets {
     pub session_log_level: Rc<RefCell<ConsoleLogLevel>>,
 }
 
+/// Runtime handles the GTK layout contract tests read directly.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct DeviceStageWidgets {
-    pub _preview_panel: gtk::Box,
+    pub devices_panel: gtk::Box,
+    pub preview_panel: gtk::Box,
+    pub camera_preview_frame: gtk::AspectFrame,
     pub camera_preview: gtk::Picture,
     pub camera_status: gtk::Label,
 }

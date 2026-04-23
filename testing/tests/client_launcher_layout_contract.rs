@@ -123,10 +123,22 @@ fn device_staging_and_testing_stay_independent_so_preview_does_not_fill_dead_hei
     assert!(UI_LAYOUT_SRC.contains("devices_panel.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_panel.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_panel.set_hexpand(false);"));
+    assert!(UI_LAYOUT_SRC.contains("build_panel(\"Upstream Media\")"));
     assert!(
         !UI_LAYOUT_SRC.contains("gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical)"),
         "the webcam testing column must not inherit the full height of the staging controls"
     );
+}
+
+#[test]
+fn eye_placeholders_use_overlay_art_without_reflowing_the_shell() {
+    assert!(UI_LAYOUT_SRC.contains("preview_overlay.add_overlay(&preview_placeholder);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("preview_placeholder.set_visible(picture.paintable().is_none());")
+    );
+    assert!(UI_LAYOUT_SRC.contains("stack.add_named(&placeholder_box, Some(\"placeholder\"));"));
+    assert!(UI_LAYOUT_SRC.contains("env!(\"CARGO_MANIFEST_DIR\")"));
+    assert!(UI_LAYOUT_SRC.contains("/assets/placeholders/eye_{}_{}.png"));
 }
 
 #[test]

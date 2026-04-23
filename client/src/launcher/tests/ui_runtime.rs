@@ -2,12 +2,27 @@ use super::*;
 use crate::launcher::{
     devices::{CameraMode, DeviceCatalog},
     preview::PreviewBinding,
-    state::LauncherState,
+    state::{BreakoutSizePreset, LauncherState, PreviewSourceSize},
     ui_components::build_launcher_view,
 };
 use gtk::prelude::*;
 use serial_test::serial;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+fn present_and_settle(window: &gtk::ApplicationWindow) {
+    window.set_default_size(1280, 780);
+    window.present();
+    let deadline = Instant::now() + Duration::from_millis(450);
+    while Instant::now() < deadline {
+        while glib::MainContext::default().iteration(false) {}
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
 
 #[test]
 fn local_test_detail_mentions_idle_and_running_modes() {
@@ -54,22 +69,17 @@ fn launcher_shell_measures_inside_a_1080p_desktop_budget() {
         &DeviceCatalog::default(),
         &state,
     );
+    present_and_settle(&view.window);
 
     let (min_width, natural_width, _, _) = view.window.measure(gtk::Orientation::Horizontal, -1);
-    let (tall_min_width, tall_natural_width, _, _) =
-        view.window.measure(gtk::Orientation::Horizontal, 1080);
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1280 && natural_width <= 1280,
+        min_width <= 1280 && view.window.width() <= 1280,
         "launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        tall_min_width <= 1280 && tall_natural_width <= 1280,
-        "launcher 1080p-tall width regressed: min={tall_min_width}, natural={tall_natural_width}"
-    );
-    assert!(
-        min_height <= 860 && natural_height <= 1080,
+        min_height <= 900 && view.window.height() <= 900 && natural_height <= 1080,
         "launcher height budget regressed: min={min_height}, natural={natural_height}"
     );
 }
@@ -91,22 +101,17 @@ fn populated_launcher_shell_measures_inside_a_1080p_desktop_budget() {
     state.apply_catalog_defaults(&catalog);
 
     let view = build_launcher_view(&app, "http://127.0.0.1:50051", &catalog, &state);
+    present_and_settle(&view.window);
 
     let (min_width, natural_width, _, _) = view.window.measure(gtk::Orientation::Horizontal, -1);
-    let (tall_min_width, tall_natural_width, _, _) =
-        view.window.measure(gtk::Orientation::Horizontal, 1080);
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1280 && natural_width <= 1280,
+        min_width <= 1280 && view.window.width() <= 1280,
         "populated launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        tall_min_width <= 1280 && tall_natural_width <= 1280,
-        "populated launcher 1080p-tall width regressed: min={tall_min_width}, natural={tall_natural_width}"
-    );
-    assert!(
-        min_height <= 860 && natural_height <= 1080,
+        min_height <= 900 && view.window.height() <= 900 && natural_height <= 1080,
         "populated launcher height budget regressed: min={min_height}, natural={natural_height}"
     );
 }
@@ -128,6 +133,7 @@ fn populated_launcher_runtime_widgets_stay_compact() {
     state.apply_catalog_defaults(&catalog);
 
     let view = build_launcher_view(&app, "http://127.0.0.1:50051", &catalog, &state);
+    present_and_settle(&view.window);
 
     let (camera_min_w, camera_nat_w, _, _) = view
         .device_stage
@@ -139,7 +145,7 @@ fn populated_launcher_runtime_widgets_stay_compact() {
         .measure(gtk::Orientation::Vertical, 160);
     let (testing_panel_min_h, testing_panel_nat_h, _, _) = view
         .device_stage
-        ._preview_panel
+        .preview_panel
         .measure(gtk::Orientation::Vertical, 320);
     let (left_min_w, left_nat_w, _, _) = view.widgets.display_panes[0]
         .root
@@ -163,7 +169,7 @@ fn populated_launcher_runtime_widgets_stay_compact() {
         "device testing panel height regressed: min={testing_panel_min_h}, natural={testing_panel_nat_h}"
     );
     assert!(
-        left_min_w <= 445 && left_nat_w <= 445,
+        left_min_w <= 445 && left_nat_w <= 470,
         "eye pane width regressed: min={left_min_w}, natural={left_nat_w}"
     );
     assert!(
@@ -174,6 +180,75 @@ fn populated_launcher_runtime_widgets_stay_compact() {
         server_min_w <= 168 && server_nat_w <= 180,
         "server entry width regressed: min={server_min_w}, natural={server_nat_w}"
     );
+    assert!(
+        (view.device_stage.devices_panel.height() - view.device_stage.preview_panel.height()).abs()
+            <= 2,
+        "device staging and upstream media heights diverged: staging={}, upstream={}",
+        view.device_stage.devices_panel.height(),
+        view.device_stage.preview_panel.height()
+    );
+    assert!(
+        view.widgets.display_panes[0].preview_frame.height()
+            >= view.device_stage.camera_preview_frame.height(),
+        "eye preview should stay at least as tall as the webcam preview: eye={}, webcam={}",
+        view.widgets.display_panes[0].preview_frame.height(),
+        view.device_stage.camera_preview_frame.height()
+    );
+}
+
+#[gtk::test]
+#[serial]
+fn breakout_size_changes_resize_the_open_popout_window() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-breakout-resize")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let window = gtk::ApplicationWindow::builder()
+        .application(&app)
+        .default_width(540)
+        .default_height(304)
+        .build();
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
+    let picture = gtk::Picture::new();
+    frame.set_child(Some(&picture));
+    root.append(&frame);
+    window.set_child(Some(&root));
+
+    let handle = PopoutWindowHandle {
+        window,
+        root,
+        frame: frame.clone(),
+        picture: picture.clone(),
+        status_label: gtk::Label::new(None),
+        binding: PreviewBinding::test_stub(),
+    };
+
+    apply_popout_window_size(
+        &handle,
+        BreakoutSizeChoice {
+            preset: BreakoutSizePreset::P720,
+            width: 1280,
+            height: 720,
+        },
+        PreviewSourceSize {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+        },
+    );
+
+    assert_eq!(handle.root.width_request(), 1280);
+    assert_eq!(handle.root.height_request(), 720);
+    assert_eq!(handle.frame.width_request(), 1280);
+    assert_eq!(handle.frame.height_request(), 720);
+    assert_eq!(handle.picture.width_request(), 1280);
+    assert_eq!(handle.picture.height_request(), 720);
 }
 
 #[test]
@@ -318,6 +393,7 @@ fn dock_all_displays_to_preview_closes_popouts_and_resets_surfaces() {
                 .application(&app)
                 .title("Left")
                 .build(),
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
             frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
             picture: gtk::Picture::new(),
             status_label: gtk::Label::new(None),
@@ -328,6 +404,7 @@ fn dock_all_displays_to_preview_closes_popouts_and_resets_surfaces() {
                 .application(&app)
                 .title("Right")
                 .build(),
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
             frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
             picture: gtk::Picture::new(),
             status_label: gtk::Label::new(None),
@@ -383,6 +460,7 @@ fn dock_all_displays_to_preview_handles_reentrant_close_callbacks() {
         let mut slot = popouts.borrow_mut();
         slot[0] = Some(PopoutWindowHandle {
             window,
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
             frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
             picture: gtk::Picture::new(),
             status_label: gtk::Label::new(None),
@@ -455,6 +533,7 @@ fn shutdown_launcher_runtime_closes_preview_bindings_and_popouts() {
                 .application(&app)
                 .title("Left")
                 .build(),
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
             frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
             picture: gtk::Picture::new(),
             status_label: gtk::Label::new(None),

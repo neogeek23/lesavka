@@ -26,7 +26,9 @@
             };
     } else {
         left_pane.stream_status.set_text("Preview unavailable");
+        left_pane.preview_placeholder.set_visible(true);
         right_pane.stream_status.set_text("Preview unavailable");
+        right_pane.preview_placeholder.set_visible(true);
     }
     sync_feed_source_combo(
         &left_pane.feed_source_combo,
@@ -167,7 +169,9 @@
         keyboard_combo,
         mouse_combo,
         device_stage: DeviceStageWidgets {
-            _preview_panel: preview_panel,
+            devices_panel,
+            preview_panel,
+            camera_preview_frame,
             camera_preview,
             camera_status,
         },
