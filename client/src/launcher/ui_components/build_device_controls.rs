@@ -75,15 +75,24 @@
     media_grid.set_row_spacing(10);
     media_grid.set_column_spacing(8);
     media_group.append(&media_grid);
-    let camera_channel_toggle = gtk::CheckButton::with_label("Camera");
+    let camera_channel_toggle = gtk::ToggleButton::with_label("Camera");
     camera_channel_toggle.set_active(state.channels.camera);
     camera_channel_toggle.set_tooltip_text(Some("Send webcam during relay."));
-    let audio_channel_toggle = gtk::CheckButton::with_label("Speaker");
+    camera_channel_toggle.add_css_class("pill-toggle");
+    camera_channel_toggle.add_css_class("media-toggle");
+    stabilize_button(&camera_channel_toggle, 92);
+    let audio_channel_toggle = gtk::ToggleButton::with_label("Speaker");
     audio_channel_toggle.set_active(state.channels.audio);
     audio_channel_toggle.set_tooltip_text(Some("Play remote audio here."));
-    let microphone_channel_toggle = gtk::CheckButton::with_label("Mic");
+    audio_channel_toggle.add_css_class("pill-toggle");
+    audio_channel_toggle.add_css_class("media-toggle");
+    stabilize_button(&audio_channel_toggle, 92);
+    let microphone_channel_toggle = gtk::ToggleButton::with_label("Mic");
     microphone_channel_toggle.set_active(state.channels.microphone);
     microphone_channel_toggle.set_tooltip_text(Some("Send mic during relay."));
+    microphone_channel_toggle.add_css_class("pill-toggle");
+    microphone_channel_toggle.add_css_class("media-toggle");
+    stabilize_button(&microphone_channel_toggle, 92);
 
     let audio_gain_adjustment = gtk::Adjustment::new(
         f64::from(state.audio_gain_percent),

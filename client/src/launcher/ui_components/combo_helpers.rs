@@ -113,7 +113,7 @@ pub fn sync_input_device_combo(
 fn attach_device_control_row(
     grid: &gtk::Grid,
     row: i32,
-    stream_toggle: &gtk::CheckButton,
+    stream_toggle: &impl IsA<gtk::Widget>,
     selector: &impl IsA<gtk::Widget>,
     test_button: &gtk::Button,
 ) {

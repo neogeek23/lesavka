@@ -147,6 +147,20 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             min-height: 36px;
             padding: 0 14px;
         }
+        button.media-toggle {
+            background: rgba(214, 81, 81, 0.18);
+            border-color: rgba(214, 81, 81, 0.42);
+            color: #f7d6d6;
+            font-weight: 700;
+        }
+        button.media-toggle:checked {
+            background: rgba(96, 214, 126, 0.20);
+            border-color: rgba(96, 214, 126, 0.46);
+            color: #dff7e4;
+        }
+        button.media-toggle:disabled {
+            opacity: 0.7;
+        }
         button.pill-toggle-active {
             background: rgba(91, 179, 162, 0.2);
             border-color: rgba(91, 179, 162, 0.45);

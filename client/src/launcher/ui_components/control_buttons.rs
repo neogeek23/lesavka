@@ -28,6 +28,6 @@ pub(crate) fn set_rail_button_label(button: &gtk::Button, label: &str) {
     }
 }
 
-fn stabilize_button(button: &gtk::Button, width: i32) {
-    button.set_size_request(width, 36);
+fn stabilize_button(button: &impl IsA<gtk::Widget>, width: i32) {
+    button.as_ref().set_size_request(width, 36);
 }
