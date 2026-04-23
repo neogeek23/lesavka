@@ -16,8 +16,6 @@ use std::{
 };
 
 const CAMERA_PREVIEW_TAP_ENV: &str = "LESAVKA_UPLINK_CAMERA_PREVIEW";
-const CAMERA_PREVIEW_WIDTH: i32 = 128;
-const CAMERA_PREVIEW_HEIGHT: i32 = 72;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CameraSourceProfile {
@@ -161,6 +159,7 @@ impl CameraCapture {
         //  * vaapih264enc wants system-memory caps;
         //  * x264enc needs the usual raw caps.
         let preview_tap_path = camera_preview_tap_path();
+        let preview_tap_branch = camera_preview_tap_branch(width, height, fps);
         let raw_source_chain =
             camera_raw_source_chain(&src_desc, &src_caps, width, height, fps, source_profile);
         let desc = if preview_tap_path.is_some() {
@@ -173,8 +172,7 @@ impl CameraCapture {
                          t. ! queue max-size-buffers=30 leaky=downstream ! \
                               appsink name=asink emit-signals=true max-buffers=60 drop=true \
                          t. ! queue max-size-buffers=2 leaky=downstream ! jpegdec ! \
-                              {}",
-                        camera_preview_tap_branch()
+                              {preview_tap_branch}"
                     )
                 } else {
                     format!(
@@ -184,8 +182,7 @@ impl CameraCapture {
                               videoconvert ! jpegenc quality={jpeg_quality} ! \
                               appsink name=asink emit-signals=true max-buffers=60 drop=true \
                          t. ! queue max-size-buffers=2 leaky=downstream ! \
-                              {}",
-                        camera_preview_tap_branch()
+                              {preview_tap_branch}"
                     )
                 }
             } else if use_mjpg_source {
@@ -199,8 +196,7 @@ impl CameraCapture {
                           h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                           appsink name=asink emit-signals=true max-buffers=60 drop=true \
                      t. ! queue max-size-buffers=2 leaky=downstream ! \
-                          {}",
-                    camera_preview_tap_branch()
+                          {preview_tap_branch}"
                 )
             } else {
                 format!(
@@ -211,8 +207,7 @@ impl CameraCapture {
                           h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                           appsink name=asink emit-signals=true max-buffers=60 drop=true \
                      t. ! queue max-size-buffers=2 leaky=downstream ! \
-                          {}",
-                    camera_preview_tap_branch()
+                          {preview_tap_branch}"
                 )
             }
         } else if output_mjpeg {
@@ -558,15 +553,18 @@ fn camera_preview_tap_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn camera_preview_tap_branch() -> String {
+fn camera_preview_tap_branch(width: u32, height: u32, fps: u32) -> String {
+    let preview_width = width.clamp(1, i32::MAX as u32);
+    let preview_height = height.clamp(1, i32::MAX as u32);
+    let preview_fps = fps.clamp(1, 60);
     format!(
         "videoconvert ! videoscale ! videorate ! \
-         video/x-raw,format=RGBA,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},framerate=10/1,pixel-aspect-ratio=1/1 ! \
+         video/x-raw,format=RGBA,width={preview_width},height={preview_height},framerate={preview_fps}/1,pixel-aspect-ratio=1/1 ! \
          appsink name=preview_sink emit-signals=false sync=false max-buffers=1 drop=true"
     )
 }
 
-/// Publish tiny local preview frames so the launcher can prove uplink activity.
+/// Publish actual-size local preview frames so the launcher mirrors uplink quality.
 fn spawn_camera_preview_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<AtomicBool> {
     let running = Arc::new(AtomicBool::new(true));
     let thread_running = Arc::clone(&running);

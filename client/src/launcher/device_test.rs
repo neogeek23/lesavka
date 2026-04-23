@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use super::devices::CameraMode;
 
-const CAMERA_PREVIEW_WIDTH: i32 = 128;
-const CAMERA_PREVIEW_HEIGHT: i32 = 72;
+const CAMERA_PREVIEW_DEFAULT_WIDTH: i32 = 1280;
+const CAMERA_PREVIEW_DEFAULT_HEIGHT: i32 = 720;
+const CAMERA_PREVIEW_DEFAULT_FPS: u32 = 30;
 const CAMERA_PREVIEW_IDLE: &str = "Select a webcam and click Start Preview.";
 const MIC_MONITOR_RATE: i32 = 16_000;
 const MIC_MONITOR_CHANNELS: i32 = 1;
@@ -611,14 +612,15 @@ impl LocalCameraPreview {
 }
 
 fn blank_camera_preview_texture() -> gdk::MemoryTexture {
-    let rgba = vec![12_u8; (CAMERA_PREVIEW_WIDTH * CAMERA_PREVIEW_HEIGHT * 4) as usize];
+    let rgba =
+        vec![12_u8; (CAMERA_PREVIEW_DEFAULT_WIDTH * CAMERA_PREVIEW_DEFAULT_HEIGHT * 4) as usize];
     let bytes = glib::Bytes::from_owned(rgba);
     gdk::MemoryTexture::new(
-        CAMERA_PREVIEW_WIDTH,
-        CAMERA_PREVIEW_HEIGHT,
+        CAMERA_PREVIEW_DEFAULT_WIDTH,
+        CAMERA_PREVIEW_DEFAULT_HEIGHT,
         gdk::MemoryFormat::R8g8b8a8,
         &bytes,
-        (CAMERA_PREVIEW_WIDTH * 4) as usize,
+        (CAMERA_PREVIEW_DEFAULT_WIDTH * 4) as usize,
     )
 }
 
@@ -786,15 +788,30 @@ fn run_camera_preview_feed(
         let quality = mode
             .map(CameraMode::short_label)
             .unwrap_or_else(|| "default quality".to_string());
-        *status = format!("Local preview live for {selected} at {quality}.");
+        *status = format!("Local preview live for {selected} at {quality}; waiting for frames...");
     }
 
+    let mut announced_size = None::<(i32, i32)>;
     while running.load(Ordering::Acquire) && generation.load(Ordering::Acquire) == token {
         if let Some(sample) = appsink.try_pull_sample(gst::ClockTime::from_mseconds(250))
             && let Some(frame) = sample_to_frame(&sample)
-            && let Ok(mut slot) = latest.lock()
         {
-            *slot = Some(frame);
+            let size = (frame.width, frame.height);
+            if announced_size != Some(size) {
+                announced_size = Some(size);
+                if let Ok(mut status) = status_text.lock() {
+                    let quality = mode
+                        .map(CameraMode::short_label)
+                        .unwrap_or_else(|| "default quality".to_string());
+                    *status = format!(
+                        "Local preview live for {selected} at {quality}; showing {}x{}.",
+                        size.0, size.1
+                    );
+                }
+            }
+            if let Ok(mut slot) = latest.lock() {
+                *slot = Some(frame);
+            }
         }
     }
 
@@ -812,16 +829,22 @@ fn run_camera_file_preview_feed(
     running: Arc<AtomicBool>,
 ) {
     let mut has_frame = false;
+    let mut announced_size = None::<(i32, i32)>;
     while running.load(Ordering::Acquire) && generation.load(Ordering::Acquire) == token {
         match read_camera_preview_tap(&path) {
             Ok(frame) => {
+                let size = (frame.width, frame.height);
                 if let Ok(mut slot) = latest.lock() {
                     *slot = Some(frame);
                 }
-                if !has_frame {
+                if !has_frame || announced_size != Some(size) {
                     has_frame = true;
+                    announced_size = Some(size);
                     if let Ok(mut status) = status_text.lock() {
-                        *status = format!("Relay webcam preview live for {selected}.");
+                        *status = format!(
+                            "Relay webcam preview live for {selected}; showing {}x{}.",
+                            size.0, size.1
+                        );
                     }
                 }
             }
@@ -866,6 +889,7 @@ fn build_camera_preview_pipeline(
     mode: Option<CameraMode>,
 ) -> Result<(gst::Pipeline, gst_app::AppSink)> {
     let desc = camera_preview_pipeline_desc(device, mode);
+    let (width, height, _fps) = camera_preview_mode(mode);
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
         .expect("camera preview pipeline");
@@ -877,8 +901,8 @@ fn build_camera_preview_pipeline(
     appsink.set_caps(Some(
         &gst::Caps::builder("video/x-raw")
             .field("format", "RGBA")
-            .field("width", CAMERA_PREVIEW_WIDTH)
-            .field("height", CAMERA_PREVIEW_HEIGHT)
+            .field("width", width)
+            .field("height", height)
             .build(),
     ));
     Ok((pipeline, appsink))
@@ -909,6 +933,7 @@ fn build_microphone_monitor_pipeline(
 
 fn camera_preview_pipeline_desc(device: &str, mode: Option<CameraMode>) -> String {
     let device = gst_quote(device);
+    let (preview_width, preview_height, preview_fps) = camera_preview_mode(mode);
     let source_caps = mode
         .map(|mode| {
             format!(
@@ -920,9 +945,24 @@ fn camera_preview_pipeline_desc(device: &str, mode: Option<CameraMode>) -> Strin
     format!(
         "v4l2src device=\"{device}\" do-timestamp=true ! \
          {source_caps}videoconvert ! videoscale ! videorate ! \
-         video/x-raw,format=RGBA,width={CAMERA_PREVIEW_WIDTH},height={CAMERA_PREVIEW_HEIGHT},framerate=30/1,pixel-aspect-ratio=1/1 ! \
+         video/x-raw,format=RGBA,width={preview_width},height={preview_height},framerate={preview_fps}/1,pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true"
     )
+}
+
+fn camera_preview_mode(mode: Option<CameraMode>) -> (i32, i32, u32) {
+    mode.map(|mode| {
+        (
+            i32::try_from(mode.width).unwrap_or(i32::MAX).max(1),
+            i32::try_from(mode.height).unwrap_or(i32::MAX).max(1),
+            mode.fps.max(1),
+        )
+    })
+    .unwrap_or((
+        CAMERA_PREVIEW_DEFAULT_WIDTH,
+        CAMERA_PREVIEW_DEFAULT_HEIGHT,
+        CAMERA_PREVIEW_DEFAULT_FPS,
+    ))
 }
 
 fn microphone_monitor_pipeline_desc(source: &str, sink: Option<&str>) -> String {
@@ -1106,7 +1146,7 @@ fn build_wav_bytes(audio: &[u8], sample_rate: u32, channels: u16, bits_per_sampl
 #[cfg(test)]
 mod tests {
     use super::{
-        MIC_REPLAY_MAX_BYTES, build_wav_bytes, camera_preview_pipeline_desc,
+        MIC_REPLAY_MAX_BYTES, build_wav_bytes, camera_preview_mode, camera_preview_pipeline_desc,
         microphone_monitor_pipeline_desc, normalize_camera_selection, push_recent_audio,
         read_camera_preview_tap, read_microphone_level_tap, resolve_camera_device,
     };
@@ -1152,6 +1192,17 @@ mod tests {
             desc.contains("image/jpeg,width=(int)1920,height=(int)1080,framerate=(fraction)30/1")
         );
         assert!(desc.contains("decodebin ! videoconvert ! videoscale"));
+        assert!(desc.contains("video/x-raw,format=RGBA,width=1920,height=1080,framerate=30/1"));
+        assert!(!desc.contains("width=128,height=72"));
+    }
+
+    #[test]
+    fn camera_preview_mode_defaults_to_hd_and_tracks_selected_quality() {
+        assert_eq!(camera_preview_mode(None), (1280, 720, 30));
+        assert_eq!(
+            camera_preview_mode(Some(CameraMode::new(1920, 1080, 30))),
+            (1920, 1080, 30)
+        );
     }
 
     #[test]

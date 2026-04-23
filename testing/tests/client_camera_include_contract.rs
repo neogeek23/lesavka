@@ -69,6 +69,21 @@ mod camera_include_contract {
     }
 
     #[test]
+    fn camera_preview_tap_uses_the_actual_uplink_dimensions() {
+        let branch = camera_preview_tap_branch(1920, 1080, 30);
+        assert!(branch.contains("width=1920,height=1080"));
+        assert!(branch.contains("framerate=30/1"));
+        assert!(!branch.contains("width=128,height=72"));
+
+        let branch = camera_preview_tap_branch(1280, 720, 120);
+        assert!(branch.contains("width=1280,height=720"));
+        assert!(
+            branch.contains("framerate=60/1"),
+            "preview tap should cap frame production while preserving resolution"
+        );
+    }
+
+    #[test]
     fn encoder_helpers_return_supported_defaults() {
         init_gst();
         let (enc, _caps) = CameraCapture::pick_encoder();
@@ -201,6 +216,16 @@ mod camera_include_contract {
                         assert!(
                             bytes.starts_with(b"LESAVKA_RGBA "),
                             "preview tap should publish an RGBA frame header"
+                        );
+                        let header_end = bytes
+                            .iter()
+                            .position(|byte| *byte == b'\n')
+                            .expect("preview header newline");
+                        let header =
+                            std::str::from_utf8(&bytes[..header_end]).expect("utf8 header");
+                        assert!(
+                            header.starts_with("LESAVKA_RGBA 160 90 "),
+                            "preview tap should prove the selected uplink size, got {header:?}"
                         );
                         return;
                     }
