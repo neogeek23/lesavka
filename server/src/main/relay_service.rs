@@ -110,23 +110,55 @@ impl Relay for Handler {
         req: Request<tonic::Streaming<AudioPacket>>,
     ) -> Result<Response<Self::StreamMicrophoneStream>, Status> {
         let rpc_id = runtime_support::next_stream_id();
-        info!(rpc_id, "🎤 stream_microphone opened");
+        let lease = self.upstream_media_rt.activate_microphone();
+        info!(rpc_id, session_id = lease.session_id, "🎤 stream_microphone opened");
+        let Some(microphone_sink_permit) = self
+            .upstream_media_rt
+            .reserve_microphone_sink(lease.generation)
+            .await
+        else {
+            info!(
+                rpc_id,
+                session_id = lease.session_id,
+                "🎤 stream_microphone stood down before the sink became available"
+            );
+            return Err(Status::aborted(
+                "microphone stream superseded before sink became available",
+            ));
+        };
         // 1 ─ build once, early
         let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
         info!(%uac_dev, "🎤 stream_microphone using UAC sink");
         let mut sink = runtime_support::open_voice_with_retry(&uac_dev)
             .await
-            .map_err(|e| Status::internal(format!("{e:#}")))?;
+            .map_err(|e| {
+                self.upstream_media_rt.close_microphone(lease.generation);
+                Status::internal(format!("{e:#}"))
+            })?;
 
         // 2 ─ dummy outbound stream (same trick as before)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let upstream_media_rt = self.upstream_media_rt.clone();
 
         // 3 ─ drive the sink in a background task
         tokio::spawn(async move {
+            let _microphone_sink_permit = microphone_sink_permit;
             let mut inbound = req.into_inner();
             static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-            while let Some(pkt) = inbound.next().await.transpose()? {
+            loop {
+                if !upstream_media_rt.is_microphone_active(lease.generation) {
+                    info!(rpc_id, session_id = lease.session_id, "🎤 stream_microphone session superseded");
+                    break;
+                }
+                let next_packet = tokio::select! {
+                    packet = inbound.next() => packet,
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => continue,
+                };
+                let Some(mut pkt) = next_packet.transpose()? else {
+                    break;
+                };
+                pkt.pts = upstream_media_rt.map_audio_pts(pkt.pts);
                 let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n < 5 || n.is_multiple_of(3_000) {
                     tracing::info!(rpc_id, "🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
@@ -134,8 +166,9 @@ impl Relay for Handler {
                 sink.push(&pkt);
             }
             sink.finish(); // flush on EOS
+            upstream_media_rt.close_microphone(lease.generation);
             let _ = tx.send(Ok(Empty {})).await;
-            info!(rpc_id, "🎤 stream_microphone closed");
+            info!(rpc_id, session_id = lease.session_id, "🎤 stream_microphone closed");
             Ok::<(), Status>(())
         });
 
@@ -160,22 +193,36 @@ impl Relay for Handler {
             "🎥 stream_camera output selected"
         );
 
+        let upstream_lease = self.upstream_media_rt.activate_camera();
         let (session_id, relay) = self.camera_rt.activate(&cfg).await?;
         let camera_rt = self.camera_rt.clone();
+        let upstream_media_rt = self.upstream_media_rt.clone();
         info!(rpc_id, session_id, "🎥 stream_camera opened");
+        let frame_step_us = (1_000_000u64 / u64::from(cfg.fps.max(1))).max(1);
 
         // dummy outbound (same pattern as other streams)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
-            while let Some(pkt) = s.next().await.transpose()? {
-                if !camera_rt.is_active(session_id) {
+            loop {
+                if !camera_rt.is_active(session_id)
+                    || !upstream_media_rt.is_camera_active(upstream_lease.generation)
+                {
                     info!(rpc_id, session_id, "🎥 stream_camera session superseded");
                     break;
                 }
+                let next_packet = tokio::select! {
+                    packet = s.next() => packet,
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => continue,
+                };
+                let Some(mut pkt) = next_packet.transpose()? else {
+                    break;
+                };
+                pkt.pts = upstream_media_rt.map_video_pts(pkt.pts, frame_step_us);
                 relay.feed(pkt); // ← all logging inside video.rs
             }
+            upstream_media_rt.close_camera(upstream_lease.generation);
             tx.send(Ok(Empty {})).await.ok();
             info!(rpc_id, session_id, "🎥 stream_camera closed");
             Ok::<(), Status>(())

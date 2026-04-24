@@ -382,7 +382,7 @@ JSON
     }
 
     #[test]
-    fn pull_returns_packet_when_appsink_has_buffered_sample() {
+    fn pull_returns_packet_when_appsink_has_buffered_sample_with_shared_capture_clock_pts() {
         gst::init().ok();
         let pipeline = gst::Pipeline::new();
         let src = gst::ElementFactory::make("appsrc")
@@ -406,21 +406,33 @@ JSON
         src.link(&sink).expect("link appsrc->appsink");
         pipeline.set_state(gst::State::Playing).ok();
 
-        let mut buf = gst::Buffer::from_slice(vec![1_u8, 2, 3, 4]);
-        buf.get_mut()
+        let mut first = gst::Buffer::from_slice(vec![1_u8, 2, 3, 4]);
+        first
+            .get_mut()
             .expect("buffer mut")
             .set_pts(Some(gst::ClockTime::from_useconds(321)));
-        src.push_buffer(buf).expect("push sample");
+        src.push_buffer(first).expect("push first sample");
+
+        let mut second = gst::Buffer::from_slice(vec![5_u8, 6, 7, 8]);
+        second
+            .get_mut()
+            .expect("buffer mut")
+            .set_pts(Some(gst::ClockTime::from_useconds(999_999)));
+        src.push_buffer(second).expect("push second sample");
 
         let cap = MicrophoneCapture {
             pipeline,
             sink,
             level_tap_running: None,
         };
-        let pkt = cap.pull().expect("audio packet");
-        assert_eq!(pkt.id, 0);
-        assert_eq!(pkt.pts, 321);
-        assert_eq!(pkt.data, vec![1, 2, 3, 4]);
+        let first_pkt = cap.pull().expect("first audio packet");
+        let second_pkt = cap.pull().expect("second audio packet");
+        assert_eq!(first_pkt.id, 0);
+        assert_eq!(first_pkt.data, vec![1, 2, 3, 4]);
+        assert_eq!(second_pkt.data, vec![5, 6, 7, 8]);
+        assert!(second_pkt.pts >= first_pkt.pts);
+        assert_ne!(first_pkt.pts, 321);
+        assert_ne!(second_pkt.pts, 999_999);
     }
 
     #[test]

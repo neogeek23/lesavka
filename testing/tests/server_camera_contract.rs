@@ -75,21 +75,25 @@ fn camera_config_zero_interval_falls_back_to_default_fps() {
 
 #[test]
 #[serial]
-fn camera_config_forced_hdmi_tracks_cached_state() {
+fn camera_config_forced_hdmi_defaults_to_mjpeg_without_hardware_decode() {
     with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
-        let cfg = update_camera_config();
-        assert_eq!(cfg.output, CameraOutput::Hdmi);
-        assert_eq!(cfg.codec, CameraCodec::H264);
-        assert_eq!(cfg.fps, 30);
-        assert!(matches!(
-            (cfg.width, cfg.height),
-            (1920, 1080) | (1280, 720)
-        ));
+        with_var("LESAVKA_HW_H264", None::<&str>, || {
+            with_var("LESAVKA_CAM_CODEC", None::<&str>, || {
+                let cfg = update_camera_config();
+                assert_eq!(cfg.output, CameraOutput::Hdmi);
+                assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                assert_eq!(cfg.width, 1280);
+                assert_eq!(cfg.height, 720);
+                assert_eq!(cfg.fps, 30);
 
-        let cached = current_camera_config();
-        assert_eq!(cached.output, CameraOutput::Hdmi);
-        assert_eq!(cached.codec, CameraCodec::H264);
-        assert_eq!(cached.fps, 30);
+                let cached = current_camera_config();
+                assert_eq!(cached.output, CameraOutput::Hdmi);
+                assert_eq!(cached.codec, CameraCodec::Mjpeg);
+                assert_eq!(cached.width, 1280);
+                assert_eq!(cached.height, 720);
+                assert_eq!(cached.fps, 30);
+            });
+        });
     });
 }
 
@@ -97,16 +101,37 @@ fn camera_config_forced_hdmi_tracks_cached_state() {
 #[serial]
 fn camera_config_forced_hdmi_honors_1080p_uplink_override() {
     with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
-        with_var("LESAVKA_CAM_WIDTH", Some("1920"), || {
-            with_var("LESAVKA_CAM_HEIGHT", Some("1080"), || {
-                with_var("LESAVKA_CAM_FPS", Some("30"), || {
-                    let cfg = update_camera_config();
-                    assert_eq!(cfg.output, CameraOutput::Hdmi);
-                    assert_eq!(cfg.codec, CameraCodec::H264);
-                    assert_eq!(cfg.width, 1920);
-                    assert_eq!(cfg.height, 1080);
-                    assert_eq!(cfg.fps, 30);
+        with_var("LESAVKA_HW_H264", None::<&str>, || {
+            with_var("LESAVKA_CAM_WIDTH", Some("1920"), || {
+                with_var("LESAVKA_CAM_HEIGHT", Some("1080"), || {
+                    with_var("LESAVKA_CAM_FPS", Some("30"), || {
+                        with_var("LESAVKA_CAM_CODEC", None::<&str>, || {
+                            let cfg = update_camera_config();
+                            assert_eq!(cfg.output, CameraOutput::Hdmi);
+                            assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                            assert_eq!(cfg.width, 1920);
+                            assert_eq!(cfg.height, 1080);
+                            assert_eq!(cfg.fps, 30);
+                        });
+                    });
                 });
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn camera_config_forced_hdmi_honors_explicit_h264_override() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+        with_var("LESAVKA_HW_H264", None::<&str>, || {
+            with_var("LESAVKA_CAM_CODEC", Some("h264"), || {
+                let cfg = update_camera_config();
+                assert_eq!(cfg.output, CameraOutput::Hdmi);
+                assert_eq!(cfg.codec, CameraCodec::H264);
+                assert_eq!(cfg.width, 1280);
+                assert_eq!(cfg.height, 720);
+                assert_eq!(cfg.fps, 30);
             });
         });
     });
@@ -184,7 +209,7 @@ fn camera_config_invalid_output_falls_back_to_detected_policy() {
                 assert!(cfg.fps > 0);
             }
             CameraOutput::Hdmi => {
-                assert_eq!(cfg.codec, CameraCodec::H264);
+                assert!(matches!(cfg.codec, CameraCodec::Mjpeg | CameraCodec::H264));
                 assert_eq!(cfg.fps, 30);
             }
         }

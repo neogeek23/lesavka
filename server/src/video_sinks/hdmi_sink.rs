@@ -12,6 +12,11 @@ pub struct HdmiSink {
     frame_step_us: u64,
 }
 
+#[cfg(any(not(coverage), test))]
+fn hdmi_queue_buffers() -> u32 {
+    crate::video_support::env_u32("LESAVKA_HDMI_QUEUE_BUFFERS", 1).max(1)
+}
+
 impl HdmiSink {
     /// Build a new HDMI sink pipeline.
     ///
@@ -76,13 +81,21 @@ impl HdmiSink {
             .property("caps", &raw_caps)
             .build()?;
 
+        let queue_depth = hdmi_queue_buffers();
         let queue = gst::ElementFactory::make("queue")
-            .property("max-size-buffers", 4u32)
+            .property("max-size-buffers", queue_depth)
+            .property("max-size-bytes", 0u32)
+            .property("max-size-time", 0u64)
             .build()?;
         let convert = gst::ElementFactory::make("videoconvert").build()?;
         let rate = gst::ElementFactory::make("videorate").build()?;
         let scale = gst::ElementFactory::make("videoscale").build()?;
         let sink = build_hdmi_sink(cfg)?;
+        tracing::info!(
+            target: "lesavka_server::video",
+            queue_depth,
+            "📺 HDMI sink queue depth armed"
+        );
 
         if (display_width, display_height) != (cfg.width, cfg.height) {
             tracing::info!(
@@ -190,7 +203,8 @@ impl HdmiSink {
     pub fn push(&self, pkt: VideoPacket) {
         let mut buf = gst::Buffer::from_slice(pkt.data);
         if let Some(meta) = buf.get_mut() {
-            let pts_us = next_local_pts(&self.next_pts_us, self.frame_step_us);
+            let pts_us =
+                crate::video_support::reserve_local_pts(&self.next_pts_us, pkt.pts, self.frame_step_us);
             let ts = gst::ClockTime::from_useconds(pts_us);
             meta.set_pts(Some(ts));
             meta.set_dts(Some(ts));
@@ -350,5 +364,30 @@ fn read_bool_env(name: &str) -> Option<bool> {
         "1" | "true" | "yes" | "on" => Some(true),
         "0" | "false" | "no" | "off" => Some(false),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod hdmi_queue_tests {
+    use super::hdmi_queue_buffers;
+
+    #[test]
+    fn hdmi_queue_depth_defaults_to_one_frame() {
+        temp_env::with_var_unset("LESAVKA_HDMI_QUEUE_BUFFERS", || {
+            assert_eq!(hdmi_queue_buffers(), 1);
+        });
+    }
+
+    #[test]
+    fn hdmi_queue_depth_accepts_positive_env_override_only() {
+        temp_env::with_var("LESAVKA_HDMI_QUEUE_BUFFERS", Some("3"), || {
+            assert_eq!(hdmi_queue_buffers(), 3);
+        });
+        temp_env::with_var("LESAVKA_HDMI_QUEUE_BUFFERS", Some("0"), || {
+            assert_eq!(hdmi_queue_buffers(), 1);
+        });
+        temp_env::with_var("LESAVKA_HDMI_QUEUE_BUFFERS", Some("nope"), || {
+            assert_eq!(hdmi_queue_buffers(), 1);
+        });
     }
 }

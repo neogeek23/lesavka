@@ -166,11 +166,30 @@ pub fn next_local_pts(counter: &AtomicU64, frame_step_us: u64) -> u64 {
     counter.fetch_add(frame_step_us, Ordering::Relaxed)
 }
 
+/// Reserve a monotonic local timestamp while preferring a caller-provided value.
+///
+/// Inputs: the shared counter, a preferred local timestamp, and the minimum
+/// step to enforce between consecutive values.
+/// Outputs: a timestamp that never goes backwards for the current sink.
+/// Why: upstream media can now arrive with a shared session timeline, so sink
+/// playback should honor that timing when possible while still guarding against
+/// repeated values that would destabilize live playback.
+#[must_use]
+pub fn reserve_local_pts(counter: &AtomicU64, preferred_pts_us: u64, frame_step_us: u64) -> u64 {
+    let next_allowed_pts_us = counter.load(Ordering::Relaxed);
+    let chosen_pts_us = preferred_pts_us.max(next_allowed_pts_us);
+    counter.store(
+        chosen_pts_us.saturating_add(frame_step_us.max(1)),
+        Ordering::Relaxed,
+    );
+    chosen_pts_us
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         adjust_effective_fps, contains_idr, default_eye_fps, env_u32, env_usize, next_local_pts,
-        should_send_frame,
+        reserve_local_pts, should_send_frame,
     };
     use serial_test::serial;
     use std::sync::atomic::AtomicU64;
@@ -210,6 +229,14 @@ mod tests {
         let counter = AtomicU64::new(0);
         assert_eq!(next_local_pts(&counter, 40_000), 0);
         assert_eq!(next_local_pts(&counter, 40_000), 40_000);
+    }
+
+    #[test]
+    fn reserve_local_pts_prefers_preferred_value_but_stays_monotonic() {
+        let counter = AtomicU64::new(0);
+        assert_eq!(reserve_local_pts(&counter, 0, 40_000), 0);
+        assert_eq!(reserve_local_pts(&counter, 10_000, 40_000), 40_000);
+        assert_eq!(reserve_local_pts(&counter, 120_000, 40_000), 120_000);
     }
 
     #[test]

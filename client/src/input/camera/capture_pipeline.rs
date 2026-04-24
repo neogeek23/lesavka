@@ -1,3 +1,21 @@
+#[cfg(any(coverage, test))]
+fn shared_capture_pts_us() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static CAPTURE_ORIGIN: OnceLock<Instant> = OnceLock::new();
+    CAPTURE_ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_micros()
+        .min(u64::MAX as u128) as u64
+}
+
+#[cfg(not(any(coverage, test)))]
+fn shared_capture_pts_us() -> u64 {
+    crate::live_capture_clock::capture_pts_us()
+}
+
 impl CameraCapture {
     pub fn new(device_fragment: Option<&str>, cfg: Option<CameraConfig>) -> anyhow::Result<Self> {
         gst::init().ok();
@@ -234,7 +252,7 @@ impl CameraCapture {
         let sample = self.sink.pull_sample().ok()?;
         let buf = sample.buffer()?;
         let map = buf.map_readable().ok()?;
-        let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
+        let pts = shared_capture_pts_us();
         static FIRST_CAMERA_PACKET: AtomicBool = AtomicBool::new(false);
         if !FIRST_CAMERA_PACKET.swap(true, Ordering::Relaxed) {
             tracing::info!(

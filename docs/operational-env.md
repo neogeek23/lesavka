@@ -181,6 +181,11 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_SONAR_ENFORCE` | CI gate enforcement override |
 | `LESAVKA_SUPPLY_CHAIN_ENFORCE_TOOLS` | CI gate enforcement override |
 | `LESAVKA_TAP_AUDIO` | client media capture/playback override |
+| `LESAVKA_UAC_BUFFER_TIME_US` | server audio sink latency override |
+| `LESAVKA_UAC_COMPENSATION_US` | server audio sink latency override |
+| `LESAVKA_UAC_DEV` | server hardware/device override |
+| `LESAVKA_UAC_HDMI_COMPENSATION_US` | server audio sink latency override |
+| `LESAVKA_UAC_LATENCY_TIME_US` | server audio sink latency override |
 | `LESAVKA_TEST_CAM_U32` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_CAMERA` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_MIC` | test/build contract variable; not runtime operator config |

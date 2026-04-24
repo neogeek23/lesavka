@@ -6,6 +6,8 @@
 //! Why: audio pipeline setup is branchy and should stay stable without requiring
 //! physical ALSA/UAC hardware in CI.
 
+pub use lesavka_server::camera;
+
 #[path = "../../server/src/audio.rs"]
 #[allow(warnings)]
 mod server_audio_contract;

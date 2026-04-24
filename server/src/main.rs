@@ -25,8 +25,8 @@ use lesavka_common::lesavka::{
 
 use lesavka_server::{
     camera, camera_runtime::CameraRuntime, capture_power::CapturePowerManager, gadget::UsbGadget,
-    handshake::HandshakeSvc, paste, runtime_support, runtime_support::init_tracing, uvc_runtime,
-    video,
+    handshake::HandshakeSvc, paste, runtime_support, runtime_support::init_tracing,
+    upstream_media_runtime::UpstreamMediaRuntime, uvc_runtime, video,
 };
 
 /*──────────────── constants ────────────────*/
@@ -65,6 +65,7 @@ struct Handler {
     gadget: UsbGadget,
     did_cycle: Arc<AtomicBool>,
     camera_rt: Arc<CameraRuntime>,
+    upstream_media_rt: Arc<UpstreamMediaRuntime>,
     capture_power: CapturePowerManager,
     eye_hubs: Arc<Mutex<HashMap<EyeHubKey, Arc<EyeHub>>>>,
 }

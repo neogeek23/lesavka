@@ -62,6 +62,47 @@ fn voice_input_caps() -> gst::Caps {
         .build()
 }
 
+fn voice_sink_buffer_time_us() -> i64 {
+    positive_voice_sink_timing_env("LESAVKA_UAC_BUFFER_TIME_US", 20_000)
+}
+
+fn voice_sink_latency_time_us() -> i64 {
+    positive_voice_sink_timing_env("LESAVKA_UAC_LATENCY_TIME_US", 5_000)
+}
+
+fn voice_sink_compensation_us() -> i64 {
+    std::env::var("LESAVKA_UAC_COMPENSATION_US")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|value| *value >= 0)
+        .unwrap_or_else(default_voice_sink_compensation_us)
+}
+
+fn default_voice_sink_compensation_us() -> i64 {
+    let cfg = crate::camera::current_camera_config();
+    if cfg.output == crate::camera::CameraOutput::Hdmi {
+        non_negative_voice_sink_timing_env("LESAVKA_UAC_HDMI_COMPENSATION_US", 105_000)
+    } else {
+        0
+    }
+}
+
+fn positive_voice_sink_timing_env(name: &str, default: i64) -> i64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+fn non_negative_voice_sink_timing_env(name: &str, default: i64) -> i64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|value| *value >= 0)
+        .unwrap_or(default)
+}
+
 impl Voice {
     #[cfg(coverage)]
     pub async fn new(_alsa_dev: &str) -> anyhow::Result<Self> {
@@ -133,11 +174,32 @@ impl Voice {
         let alsa_sink = gst::ElementFactory::make("alsasink")
             .build()
             .context("make alsasink")?;
+        let delay_queue = gst::ElementFactory::make("queue")
+            .build()
+            .context("make voice delay queue")?;
+        let buffer_time_us = voice_sink_buffer_time_us();
+        let latency_time_us = voice_sink_latency_time_us();
+        let compensation_us = voice_sink_compensation_us();
 
         alsa_sink.set_property("device", alsa_dev);
         alsa_sink.set_property("sync", false);
         alsa_sink.set_property("async", false);
         alsa_sink.set_property("enable-last-sample", false);
+        alsa_sink.set_property("provide-clock", false);
+        alsa_sink.set_property("buffer-time", buffer_time_us);
+        alsa_sink.set_property("latency-time", latency_time_us);
+        let compensation_ns = (compensation_us.max(0) as u64).saturating_mul(1_000);
+        delay_queue.set_property("max-size-buffers", 0u32);
+        delay_queue.set_property("max-size-bytes", 0u32);
+        delay_queue.set_property("max-size-time", compensation_ns);
+        delay_queue.set_property("min-threshold-time", compensation_ns);
+        tracing::info!(
+            %alsa_dev,
+            buffer_time_us,
+            latency_time_us,
+            compensation_us,
+            "🎤 UAC sink low-latency timing armed"
+        );
 
         pipeline.add_many([
             appsrc.upcast_ref(),
@@ -145,10 +207,11 @@ impl Voice {
             &convert,
             &resample,
             &capsfilter,
+            &delay_queue,
             &alsa_sink,
         ])?;
         appsrc.link(&decodebin)?;
-        gst::Element::link_many([&convert, &resample, &capsfilter, &alsa_sink])?;
+        gst::Element::link_many([&convert, &resample, &capsfilter, &delay_queue, &alsa_sink])?;
 
         /*------------ decodebin autolink ----------------*/
         let convert_sink = convert
@@ -200,5 +263,96 @@ impl Voice {
     pub fn finish(&mut self) {
         self.tap.flush();
         let _ = self.appsrc.end_of_stream();
+    }
+}
+
+#[cfg(test)]
+mod voice_sink_timing_tests {
+    use crate::camera::update_camera_config;
+    use super::{voice_sink_buffer_time_us, voice_sink_latency_time_us};
+    use super::{default_voice_sink_compensation_us, voice_sink_compensation_us};
+
+    #[test]
+    fn voice_sink_timing_defaults_stay_live_call_friendly() {
+        temp_env::with_var_unset("LESAVKA_UAC_BUFFER_TIME_US", || {
+            temp_env::with_var_unset("LESAVKA_UAC_LATENCY_TIME_US", || {
+                temp_env::with_var_unset("LESAVKA_UAC_COMPENSATION_US", || {
+                    temp_env::with_var_unset("LESAVKA_UAC_HDMI_COMPENSATION_US", || {
+                        temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+                            update_camera_config();
+                            assert_eq!(voice_sink_buffer_time_us(), 20_000);
+                            assert_eq!(voice_sink_latency_time_us(), 5_000);
+                            assert_eq!(voice_sink_compensation_us(), 0);
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn voice_sink_timing_env_accepts_positive_overrides_only() {
+        temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+            update_camera_config();
+            temp_env::with_var("LESAVKA_UAC_BUFFER_TIME_US", Some("42000"), || {
+                temp_env::with_var("LESAVKA_UAC_LATENCY_TIME_US", Some("7000"), || {
+                    assert_eq!(voice_sink_buffer_time_us(), 42_000);
+                    assert_eq!(voice_sink_latency_time_us(), 7_000);
+                    assert_eq!(voice_sink_compensation_us(), 0);
+                });
+            });
+        });
+
+        temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+            update_camera_config();
+            temp_env::with_var("LESAVKA_UAC_BUFFER_TIME_US", Some("0"), || {
+                temp_env::with_var("LESAVKA_UAC_LATENCY_TIME_US", Some("-5"), || {
+                    temp_env::with_var("LESAVKA_UAC_COMPENSATION_US", Some("166667"), || {
+                        assert_eq!(voice_sink_buffer_time_us(), 20_000);
+                        assert_eq!(voice_sink_latency_time_us(), 5_000);
+                        assert_eq!(voice_sink_compensation_us(), 166_667);
+                    });
+                });
+            });
+        });
+
+        temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+            update_camera_config();
+            temp_env::with_var("LESAVKA_UAC_COMPENSATION_US", Some("-5"), || {
+                temp_env::with_var("LESAVKA_UAC_BUFFER_TIME_US", Some("0"), || {
+                    temp_env::with_var("LESAVKA_UAC_LATENCY_TIME_US", Some("-5"), || {
+                        assert_eq!(voice_sink_buffer_time_us(), 20_000);
+                        assert_eq!(voice_sink_latency_time_us(), 5_000);
+                        assert_eq!(voice_sink_compensation_us(), 0);
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn hdmi_sink_compensation_defaults_to_hdmi_specific_delay() {
+        temp_env::with_var_unset("LESAVKA_UAC_COMPENSATION_US", || {
+            temp_env::with_var_unset("LESAVKA_UAC_HDMI_COMPENSATION_US", || {
+                temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+                    update_camera_config();
+                    assert_eq!(default_voice_sink_compensation_us(), 105_000);
+                    assert_eq!(voice_sink_compensation_us(), 105_000);
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn explicit_compensation_override_wins_over_hdmi_default() {
+        temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+            update_camera_config();
+            temp_env::with_var("LESAVKA_UAC_HDMI_COMPENSATION_US", Some("120000"), || {
+                temp_env::with_var("LESAVKA_UAC_COMPENSATION_US", Some("90000"), || {
+                    assert_eq!(default_voice_sink_compensation_us(), 120_000);
+                    assert_eq!(voice_sink_compensation_us(), 90_000);
+                });
+            });
+        });
     }
 }

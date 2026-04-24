@@ -208,18 +208,46 @@ fn handshake_uses_uvc_interval_when_fps_is_unset() {
 
 #[test]
 #[serial]
-fn handshake_returns_hdmi_caps_with_h264_codec() {
+fn handshake_returns_hdmi_caps_with_mjpeg_when_h264_decode_is_unavailable() {
     with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
         with_var("LESAVKA_DISABLE_UAC", Some("1"), || {
-            let rt = Runtime::new().expect("create runtime");
-            let caps = rt.block_on(negotiate_against_local_server());
-            assert_eq!(caps.camera_output, Some(String::from("hdmi")));
-            assert_eq!(caps.camera_codec, Some(String::from("h264")));
-            assert_eq!(caps.camera_fps, Some(30));
-            assert!(!caps.microphone);
-            assert!(caps.camera);
-            assert!(matches!(caps.camera_width, Some(1280) | Some(1920)));
-            assert!(matches!(caps.camera_height, Some(720) | Some(1080)));
+            with_var("LESAVKA_HW_H264", None::<&str>, || {
+                with_var("LESAVKA_CAM_CODEC", None::<&str>, || {
+                    let _ = lesavka_server::camera::update_camera_config();
+                    let rt = Runtime::new().expect("create runtime");
+                    let caps = rt.block_on(negotiate_against_local_server());
+                    assert_eq!(caps.camera_output, Some(String::from("hdmi")));
+                    assert_eq!(caps.camera_codec, Some(String::from("mjpeg")));
+                    assert_eq!(caps.camera_fps, Some(30));
+                    assert!(!caps.microphone);
+                    assert!(caps.camera);
+                    assert_eq!(caps.camera_width, Some(1280));
+                    assert_eq!(caps.camera_height, Some(720));
+                });
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn handshake_honors_explicit_hdmi_h264_override() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+        with_var("LESAVKA_DISABLE_UAC", Some("1"), || {
+            with_var("LESAVKA_HW_H264", None::<&str>, || {
+                with_var("LESAVKA_CAM_CODEC", Some("h264"), || {
+                    let _ = lesavka_server::camera::update_camera_config();
+                    let rt = Runtime::new().expect("create runtime");
+                    let caps = rt.block_on(negotiate_against_local_server());
+                    assert_eq!(caps.camera_output, Some(String::from("hdmi")));
+                    assert_eq!(caps.camera_codec, Some(String::from("h264")));
+                    assert_eq!(caps.camera_fps, Some(30));
+                    assert!(!caps.microphone);
+                    assert!(caps.camera);
+                    assert_eq!(caps.camera_width, Some(1280));
+                    assert_eq!(caps.camera_height, Some(720));
+                });
+            });
         });
     });
 }
@@ -237,7 +265,10 @@ fn handshake_auto_mode_falls_back_to_a_valid_camera_configuration() {
                 assert!(matches!(caps.camera_height, Some(720) | Some(360)));
             }
             Some("hdmi") => {
-                assert_eq!(caps.camera_codec.as_deref(), Some("h264"));
+                assert!(matches!(
+                    caps.camera_codec.as_deref(),
+                    Some("mjpeg") | Some("h264")
+                ));
                 assert!(matches!(caps.camera_width, Some(1280) | Some(1920)));
                 assert!(matches!(caps.camera_height, Some(720) | Some(1080)));
             }

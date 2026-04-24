@@ -1,6 +1,7 @@
+use super::selection::{parse_hdmi_mode, parse_hdmi_modes, preferred_hdmi_mode};
 use super::{
     CameraCodec, CameraConfig, CameraOutput, HdmiConnector, HdmiMode, current_camera_config,
-    parse_hdmi_mode, parse_hdmi_modes, preferred_hdmi_mode, update_camera_config,
+    update_camera_config,
 };
 use serial_test::serial;
 use temp_env::with_var;
@@ -35,16 +36,49 @@ fn camera_config_env_override_prefers_uvc_values() {
 #[serial]
 fn hdmi_camera_profile_honors_installed_1080p_override() {
     with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
-        with_var("LESAVKA_CAM_WIDTH", Some("1920"), || {
-            with_var("LESAVKA_CAM_HEIGHT", Some("1080"), || {
-                with_var("LESAVKA_CAM_FPS", Some("30"), || {
-                    let cfg = update_camera_config();
-                    assert_eq!(cfg.output, CameraOutput::Hdmi);
-                    assert_eq!(cfg.codec, CameraCodec::H264);
-                    assert_eq!(cfg.width, 1920);
-                    assert_eq!(cfg.height, 1080);
-                    assert_eq!(cfg.fps, 30);
+        with_var("LESAVKA_CAM_CODEC", Some("h264"), || {
+            with_var("LESAVKA_CAM_WIDTH", Some("1920"), || {
+                with_var("LESAVKA_CAM_HEIGHT", Some("1080"), || {
+                    with_var("LESAVKA_CAM_FPS", Some("30"), || {
+                        let cfg = update_camera_config();
+                        assert_eq!(cfg.output, CameraOutput::Hdmi);
+                        assert_eq!(cfg.codec, CameraCodec::H264);
+                        assert_eq!(cfg.width, 1920);
+                        assert_eq!(cfg.height, 1080);
+                        assert_eq!(cfg.fps, 30);
+                    });
                 });
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn hdmi_camera_profile_prefers_mjpeg_without_hardware_decoder() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+        with_var("LESAVKA_HW_H264", None::<&str>, || {
+            with_var("LESAVKA_CAM_CODEC", None::<&str>, || {
+                let cfg = update_camera_config();
+                assert_eq!(cfg.output, CameraOutput::Hdmi);
+                assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                assert_eq!(cfg.width, 1280);
+                assert_eq!(cfg.height, 720);
+                assert_eq!(cfg.fps, 30);
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn hdmi_camera_profile_honors_explicit_codec_override() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
+        with_var("LESAVKA_HW_H264", None::<&str>, || {
+            with_var("LESAVKA_CAM_CODEC", Some("h264"), || {
+                let cfg = update_camera_config();
+                assert_eq!(cfg.output, CameraOutput::Hdmi);
+                assert_eq!(cfg.codec, CameraCodec::H264);
             });
         });
     });

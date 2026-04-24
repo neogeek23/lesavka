@@ -20,6 +20,24 @@ use tracing::{debug, warn};
 #[cfg(not(coverage))]
 use tracing::{error, info, trace};
 
+#[cfg(any(coverage, test))]
+fn shared_capture_pts_us() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static CAPTURE_ORIGIN: OnceLock<Instant> = OnceLock::new();
+    CAPTURE_ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_micros()
+        .min(u64::MAX as u128) as u64
+}
+
+#[cfg(not(any(coverage, test)))]
+fn shared_capture_pts_us() -> u64 {
+    crate::live_capture_clock::capture_pts_us()
+}
+
 const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
 const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
@@ -122,7 +140,7 @@ impl MicrophoneCapture {
             Ok(sample) => {
                 let buf = sample.buffer().unwrap();
                 let map = buf.map_readable().unwrap();
-                let pts = buf.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
+                let pts = shared_capture_pts_us();
                 #[cfg(not(coverage))]
                 {
                     static CNT: AtomicU64 = AtomicU64::new(0);

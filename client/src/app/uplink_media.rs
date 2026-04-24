@@ -19,11 +19,10 @@ impl LesavkaClientApp {
             let telemetry_thread = telemetry.clone();
             let queue_thread = queue.clone();
             std::thread::spawn(move || {
-                let mut age_tracker = PacketAgeTracker::default();
                 while stop_rx.try_recv().is_err() {
                     if let Some(pkt) = mic_clone.pull() {
                         trace!("🎤📤 cli  {} bytes → gRPC", pkt.data.len());
-                        let enqueue_age = age_tracker.packet_age(pkt.pts);
+                        let enqueue_age = crate::live_capture_clock::packet_age(pkt.pts);
                         let stats = queue_thread.push(pkt, enqueue_age);
                         if stats.dropped_queue_full > 0 {
                             telemetry_thread.record_queue_full_drop(stats.dropped_queue_full);
@@ -102,7 +101,6 @@ impl LesavkaClientApp {
                 let telemetry = telemetry.clone();
                 let queue = queue.clone();
                 move || {
-                    let mut age_tracker = PacketAgeTracker::default();
                     loop {
                         if stop_rx.try_recv().is_ok() {
                             break;
@@ -118,7 +116,7 @@ impl LesavkaClientApp {
                             tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
                         }
                         tracing::trace!("📸⬆️ sent webcam AU pts={} {} B", pkt.pts, pkt.data.len());
-                        let enqueue_age = age_tracker.packet_age(pkt.pts);
+                        let enqueue_age = crate::live_capture_clock::packet_age(pkt.pts);
                         let stats = queue.push(pkt, enqueue_age);
                         if stats.dropped_queue_full > 0 {
                             telemetry.record_queue_full_drop(stats.dropped_queue_full);
@@ -204,22 +202,4 @@ fn queue_depth_u32(depth: usize) -> u32 {
 #[cfg(not(coverage))]
 fn duration_ms(duration: Duration) -> f32 {
     duration.as_secs_f32() * 1_000.0
-}
-
-#[cfg(not(coverage))]
-#[derive(Default)]
-struct PacketAgeTracker {
-    origin: Option<Instant>,
-}
-
-#[cfg(not(coverage))]
-impl PacketAgeTracker {
-    fn packet_age(&mut self, pts_us: u64) -> Duration {
-        let pts = Duration::from_micros(pts_us);
-        let now = Instant::now();
-        let origin = self
-            .origin
-            .get_or_insert_with(|| now.checked_sub(pts).unwrap_or(now));
-        now.saturating_duration_since(*origin + pts)
-    }
 }

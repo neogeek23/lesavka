@@ -45,6 +45,7 @@ mod server_main_rpc_reset {
             gadget: UsbGadget::new("lesavka"),
             did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+            upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
             capture_power: CapturePowerManager::new(),
             eye_hubs: std::sync::Arc::new(
                 tokio::sync::Mutex::new(std::collections::HashMap::new()),
@@ -102,6 +103,7 @@ mod server_main_rpc_reset {
                                 false,
                             )),
                             camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+                            upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
                             capture_power: CapturePowerManager::new(),
                             eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
                                 std::collections::HashMap::new(),

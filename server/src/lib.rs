@@ -12,6 +12,7 @@ pub mod gadget;
 pub mod handshake;
 pub mod paste;
 pub mod runtime_support;
+pub mod upstream_media_runtime;
 pub mod uvc_runtime;
 pub mod video;
 pub(crate) mod video_sinks;

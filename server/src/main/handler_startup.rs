@@ -45,6 +45,7 @@ impl Handler {
             gadget,
             did_cycle: Arc::new(AtomicBool::new(false)),
             camera_rt: Arc::new(CameraRuntime::new()),
+            upstream_media_rt: Arc::new(UpstreamMediaRuntime::new()),
             capture_power: CapturePowerManager::new(),
             eye_hubs: Arc::new(Mutex::new(HashMap::new())),
         })

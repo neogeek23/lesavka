@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicU64;
 use tracing::warn;
 
 use crate::camera::{CameraCodec, CameraConfig};
-use crate::video_support::{contains_idr, dev_mode_enabled, next_local_pts, pick_h264_decoder};
+use crate::video_support::{contains_idr, dev_mode_enabled, pick_h264_decoder, reserve_local_pts};
 
 /// Push H.264 or MJPEG frames into the USB UVC gadget.
 ///
@@ -180,7 +180,7 @@ impl WebcamSink {
     pub fn push(&self, pkt: VideoPacket) {
         let mut buf = gst::Buffer::from_slice(pkt.data);
         if let Some(meta) = buf.get_mut() {
-            let pts_us = next_local_pts(&self.next_pts_us, self.frame_step_us);
+            let pts_us = reserve_local_pts(&self.next_pts_us, pkt.pts, self.frame_step_us);
             let ts = gst::ClockTime::from_useconds(pts_us);
             meta.set_pts(Some(ts));
             meta.set_dts(Some(ts));

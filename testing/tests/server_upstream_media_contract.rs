@@ -60,6 +60,7 @@ mod server_upstream_media {
                 gadget: UsbGadget::new("lesavka"),
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
+                upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
                 capture_power: CapturePowerManager::new(),
                 eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashMap::new(),
@@ -123,6 +124,70 @@ mod server_upstream_media {
                 assert_eq!(ack, Empty {});
 
                 server.abort();
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn stream_microphone_supersedes_the_previous_owner_cleanly() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
+            rt.block_on(async {
+                let (_dir, handler) = build_handler_for_tests();
+                let (server, mut cli) = serve_handler(handler).await;
+                let (first_tx, first_rx) = tokio::sync::mpsc::channel(1);
+                let (_second_tx, second_rx) = tokio::sync::mpsc::channel(1);
+
+                let mut first = cli
+                    .stream_microphone(tonic::Request::new(
+                        tokio_stream::wrappers::ReceiverStream::new(first_rx),
+                    ))
+                    .await
+                    .expect("first microphone stream")
+                    .into_inner();
+
+                let _second = cli
+                    .stream_microphone(tonic::Request::new(
+                        tokio_stream::wrappers::ReceiverStream::new(second_rx),
+                    ))
+                    .await
+                    .expect("second microphone stream supersedes first");
+
+                drop(first_tx);
+                let ack = tokio::time::timeout(std::time::Duration::from_secs(1), first.message())
+                    .await
+                    .expect("superseded microphone ack timeout")
+                    .expect("superseded microphone ack grpc")
+                    .expect("superseded microphone ack item");
+                assert_eq!(ack, Empty {});
+
+                server.abort();
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn stream_microphone_surfaces_internal_error_when_sink_open_fails() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
+            with_var("LESAVKA_TEST_FORCE_PIPELINE_START_ERROR", Some("1"), || {
+                rt.block_on(async {
+                    let (_dir, handler) = build_handler_for_tests();
+                    let (server, mut cli) = serve_handler(handler).await;
+                    let (_tx, rx) = tokio::sync::mpsc::channel(1);
+
+                    let err = cli
+                        .stream_microphone(tonic::Request::new(
+                            tokio_stream::wrappers::ReceiverStream::new(rx),
+                        ))
+                        .await
+                        .expect_err("missing sink should fail the stream");
+                    assert_eq!(err.code(), tonic::Code::Internal);
+
+                    server.abort();
+                });
             });
         });
     }
