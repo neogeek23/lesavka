@@ -7,6 +7,12 @@ use crate::handshake;
 use crate::sync_probe::capture::SyncProbeCapture;
 use crate::sync_probe::config::{ParseOutcome, ProbeConfig, parse_args_outcome_from, usage};
 use crate::sync_probe::schedule::PulseSchedule;
+#[cfg(not(coverage))]
+use std::fs::File;
+#[cfg(not(coverage))]
+use std::io::Write;
+#[cfg(not(coverage))]
+use std::path::PathBuf;
 
 #[cfg(not(coverage))]
 use lesavka_common::lesavka::relay_client::RelayClient;
@@ -81,14 +87,32 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
 
     let audio_task = tokio::spawn(async move {
         let mut client = RelayClient::new(audio_channel);
+        let mut audio_dump = open_debug_dump("LESAVKA_SYNC_PROBE_AUDIO_DUMP")
+            .context("opening sync probe audio dump")?;
+        let mut sent_packets = 0u64;
         let outbound = async_stream::stream! {
             loop {
                 let next = audio_queue.pop_fresh().await;
                 if let Some(packet) = next.packet {
+                    sent_packets = sent_packets.saturating_add(1);
+                    if sent_packets <= 5 || sent_packets.is_multiple_of(500) {
+                        tracing::info!(
+                            packet = sent_packets,
+                            pts = packet.pts,
+                            bytes = packet.data.len(),
+                            "🧪 sync probe microphone packet"
+                        );
+                    }
+                    if let Some(file) = audio_dump.as_mut() {
+                        let _ = file.write_all(&packet.data);
+                    }
                     yield packet;
                     continue;
                 }
                 break;
+            }
+            if let Some(file) = audio_dump.as_mut() {
+                let _ = file.flush();
             }
         };
         let mut response = client
@@ -116,6 +140,17 @@ async fn connect(server_addr: &str) -> Result<Channel> {
         .connect()
         .await
         .with_context(|| format!("connecting to relay at {server_addr}"))
+}
+
+#[cfg(not(coverage))]
+fn open_debug_dump(env_var: &str) -> Result<Option<File>> {
+    let Some(path) = std::env::var_os(env_var) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(path);
+    let file = File::create(&path)
+        .with_context(|| format!("creating debug dump at {}", path.display()))?;
+    Ok(Some(file))
 }
 
 #[cfg(coverage)]

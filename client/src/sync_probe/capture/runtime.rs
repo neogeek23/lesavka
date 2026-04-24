@@ -130,7 +130,7 @@ fn build_pipeline(camera: CameraConfig, _schedule: &PulseSchedule) -> Result<gst
          queue max-size-buffers=8 leaky=downstream ! \
          audioconvert ! audioresample ! audio/x-raw,channels=2,rate={} ! \
          {} ! aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate={},channels=2 ! \
-         appsink name=sync_probe_audio_sink emit-signals=false sync=false max-buffers=32 drop=true",
+         appsink name=sync_probe_audio_sink emit-signals=false sync=false max-buffers=256 drop=false",
         AUDIO_CHANNELS,
         AUDIO_SAMPLE_RATE,
         AUDIO_SAMPLE_RATE,
@@ -290,12 +290,12 @@ fn spawn_audio_thread(
                 break;
             }
 
-            drain_audio_samples(&sink, &queue, duration, gst::ClockTime::ZERO);
+            drain_audio_samples(&sink, &queue, duration, gst::ClockTime::from_mseconds(25));
             chunk_index = chunk_index.saturating_add(1);
         }
 
         let _ = src.end_of_stream();
-        drain_audio_samples(&sink, &queue, duration, gst::ClockTime::from_mseconds(100));
+        drain_audio_samples(&sink, &queue, duration, gst::ClockTime::from_mseconds(500));
         queue.close();
     })
 }

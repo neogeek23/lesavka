@@ -71,12 +71,12 @@ alsa_audio_dev="hw:3,0"
 pulse_source=""
 if [[ "${remote_audio_source}" == "auto" ]]; then
   if pulse_source="$(resolve_pulse_source)"; then
-    audio_mode="pipewire"
+    audio_mode="pulse"
   else
     printf 'PipeWire Lesavka source not found; falling back to hw:3,0\n' >&2
   fi
 elif [[ "${remote_audio_source}" == pulse:* ]]; then
-  audio_mode="pipewire"
+  audio_mode="pulse"
   pulse_source="${remote_audio_source#pulse:}"
 elif [[ "${remote_audio_source}" == alsa:* ]]; then
   alsa_audio_dev="${remote_audio_source#alsa:}"
@@ -85,21 +85,15 @@ else
   exit 64
 fi
 
-if [[ "${audio_mode}" == "pipewire" ]]; then
-  printf 'using PipeWire source: %s\n' "${pulse_source}" >&2
-  pw-record --target "${pulse_source}" \
-    --rate 48000 \
-    --channels 2 \
-    --format s16 \
-    --latency 10ms \
-    --raw - | \
+if [[ "${audio_mode}" == "pulse" ]]; then
+  printf 'using Pulse source: %s\n' "${pulse_source}" >&2
   ffmpeg -hide_banner -loglevel error -y \
     -thread_queue_size 1024 \
     "${video_args[@]}" \
     -i /dev/video0 \
     -thread_queue_size 1024 \
-    -f s16le -ac 2 -ar 48000 \
-    -i pipe:0 \
+    -f pulse \
+    -i "${pulse_source}" \
     -t "${capture_seconds}" \
     -c:v ffv1 -level 3 -g 1 \
     -c:a pcm_s16le \

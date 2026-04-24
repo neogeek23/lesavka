@@ -175,6 +175,11 @@ impl Voice {
             .property("caps", &caps)
             .build()
             .context("make capsfilter")?;
+        let level = gst::ElementFactory::make("level")
+            .property("interval", 1_000_000_000u64)
+            .property("message", true)
+            .build()
+            .context("make voice level probe")?;
         let alsa_sink = gst::ElementFactory::make("alsasink")
             .build()
             .context("make alsasink")?;
@@ -212,11 +217,19 @@ impl Voice {
             &convert,
             &resample,
             &capsfilter,
+            &level,
             &delay_queue,
             &alsa_sink,
         ])?;
         appsrc.link(&decodebin)?;
-        gst::Element::link_many([&convert, &resample, &capsfilter, &delay_queue, &alsa_sink])?;
+        gst::Element::link_many([
+            &convert,
+            &resample,
+            &capsfilter,
+            &level,
+            &delay_queue,
+            &alsa_sink,
+        ])?;
 
         /*------------ decodebin autolink ----------------*/
         let convert_sink = convert

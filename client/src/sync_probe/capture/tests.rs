@@ -5,7 +5,10 @@ use crate::input::camera::{CameraCodec, CameraConfig};
 use crate::sync_probe::analyze::detect_audio_onsets;
 use crate::sync_probe::schedule::PulseSchedule;
 use lesavka_common::lesavka::{AudioPacket, VideoPacket};
+use std::fs;
+use std::process::Command;
 use std::time::Duration;
+use tempfile::tempdir;
 
 fn stub_camera() -> CameraConfig {
     CameraConfig {
@@ -14,6 +17,45 @@ fn stub_camera() -> CameraConfig {
         height: 720,
         fps: 30,
     }
+}
+
+fn decode_adts_aac_to_mono_samples(aac_bytes: &[u8]) -> Vec<i16> {
+    let dir = tempdir().expect("tempdir");
+    let input = dir.path().join("runtime-probe.aac");
+    fs::write(&input, aac_bytes).expect("write runtime AAC");
+
+    let output = Command::new("ffmpeg")
+        .arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-i")
+        .arg(&input)
+        .arg("-ac")
+        .arg("1")
+        .arg("-ar")
+        .arg(super::AUDIO_SAMPLE_RATE.to_string())
+        .arg("-f")
+        .arg("s16le")
+        .arg("-acodec")
+        .arg("pcm_s16le")
+        .arg("-")
+        .output()
+        .expect("decode runtime AAC with ffmpeg");
+    assert!(
+        output.status.success(),
+        "ffmpeg decode failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.len() >= 2,
+        "decoded runtime AAC did not yield enough PCM bytes"
+    );
+
+    output
+        .stdout
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect()
 }
 
 #[tokio::test]
@@ -128,4 +170,132 @@ fn probe_video_frames_render_distinct_idle_regular_and_marker_patterns() {
             != dark.iter().map(|byte| u64::from(*byte)).sum::<u64>()
     );
     assert_ne!(regular, marker);
+}
+
+#[cfg(not(coverage))]
+#[tokio::test]
+async fn runtime_audio_probe_emits_nontrivial_aac_packets() {
+    let capture = SyncProbeCapture::new(
+        stub_camera(),
+        PulseSchedule::new(
+            Duration::from_secs(1),
+            Duration::from_millis(500),
+            Duration::from_millis(120),
+            4,
+        ),
+        Duration::from_secs(3),
+    )
+    .expect("runtime capture");
+
+    let audio_queue = capture.audio_queue();
+    let mut packet_count = 0usize;
+    let mut total_bytes = 0usize;
+    let mut largest_packet = 0usize;
+
+    loop {
+        let next = audio_queue.pop_fresh().await;
+        let Some(packet) = next.packet else {
+            break;
+        };
+        packet_count += 1;
+        total_bytes += packet.data.len();
+        largest_packet = largest_packet.max(packet.data.len());
+    }
+
+    assert!(
+        packet_count >= 16,
+        "expected the runtime probe to emit many AAC packets, got {packet_count}"
+    );
+    assert!(
+        total_bytes >= 8_000,
+        "expected the runtime probe to emit a meaningful AAC payload, got {total_bytes} bytes"
+    );
+    assert!(
+        largest_packet >= 64,
+        "expected at least one non-trivial AAC packet, largest was {largest_packet} bytes"
+    );
+}
+
+#[cfg(not(coverage))]
+#[tokio::test]
+async fn runtime_audio_probe_decodes_detectable_click_onsets() {
+    let schedule = PulseSchedule::new(
+        Duration::from_secs(1),
+        Duration::from_millis(500),
+        Duration::from_millis(120),
+        4,
+    );
+    let capture = SyncProbeCapture::new(stub_camera(), schedule.clone(), Duration::from_secs(3))
+        .expect("runtime capture");
+
+    let audio_queue = capture.audio_queue();
+    let mut aac = Vec::new();
+    loop {
+        let next = audio_queue.pop_fresh().await;
+        let Some(packet) = next.packet else {
+            break;
+        };
+        aac.extend_from_slice(&packet.data);
+    }
+
+    assert!(
+        aac.len() >= 8_000,
+        "expected the runtime probe AAC stream to carry a meaningful payload, got {} bytes",
+        aac.len()
+    );
+
+    let decoded = decode_adts_aac_to_mono_samples(&aac);
+    let onsets =
+        detect_audio_onsets(&decoded, super::AUDIO_SAMPLE_RATE as u32, 5).expect("audio onsets");
+    assert!(
+        onsets.len() >= 4,
+        "expected at least four decoded click onsets, got {onsets:?}"
+    );
+
+    let expected = [1.0, 1.5, 2.0, 2.5];
+    for (actual, expected) in onsets.iter().zip(expected) {
+        assert!(
+            (*actual - expected).abs() <= 0.08,
+            "expected onset near {expected:.3}s, got {actual:.3}s"
+        );
+    }
+}
+
+#[cfg(not(coverage))]
+#[tokio::test]
+async fn runtime_audio_probe_decodes_detectable_click_onsets_for_manual_harness_timing() {
+    let schedule = PulseSchedule::new(
+        Duration::from_secs(4),
+        Duration::from_secs(1),
+        Duration::from_millis(120),
+        5,
+    );
+    let capture = SyncProbeCapture::new(stub_camera(), schedule.clone(), Duration::from_secs(10))
+        .expect("runtime capture");
+
+    let audio_queue = capture.audio_queue();
+    let mut aac = Vec::new();
+    loop {
+        let next = audio_queue.pop_fresh().await;
+        let Some(packet) = next.packet else {
+            break;
+        };
+        aac.extend_from_slice(&packet.data);
+    }
+
+    let decoded = decode_adts_aac_to_mono_samples(&aac);
+    let onsets =
+        detect_audio_onsets(&decoded, super::AUDIO_SAMPLE_RATE as u32, 5).expect("audio onsets");
+    assert!(
+        onsets.len() >= 6,
+        "expected at least six decoded click onsets, got {onsets:?}"
+    );
+
+    let expected = [4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+    for (actual, expected) in onsets.iter().zip(expected) {
+        assert!(
+            (*actual - expected).abs() <= 0.1,
+            "expected onset near {expected:.3}s, got {actual:.3}s"
+        );
+    }
 }
