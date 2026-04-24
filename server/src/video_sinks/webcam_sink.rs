@@ -5,7 +5,7 @@ use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use tracing::warn;
 
 use crate::camera::{CameraCodec, CameraConfig};

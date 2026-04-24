@@ -8,6 +8,7 @@
 pub struct HdmiSink {
     appsrc: gst_app::AppSrc,
     pipe: gst::Pipeline,
+    clock_aligned: AtomicBool,
     next_pts_us: AtomicU64,
     frame_step_us: u64,
     presentation_delay_us: u64,
@@ -49,6 +50,7 @@ impl HdmiSink {
         src.set_property("do-timestamp", &false);
 
         let sink = build_hdmi_sink(cfg)?;
+        crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
         pipeline.add_many(&[src.upcast_ref(), &sink])?;
         gst::Element::link_many(&[src.upcast_ref(), &sink])?;
         pipeline.set_state(gst::State::Playing)?;
@@ -57,6 +59,7 @@ impl HdmiSink {
         Ok(Self {
             appsrc: src,
             pipe: pipeline,
+            clock_aligned: AtomicBool::new(false),
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             presentation_delay_us: 0,
@@ -103,6 +106,7 @@ impl HdmiSink {
         let rate = gst::ElementFactory::make("videorate").build()?;
         let scale = gst::ElementFactory::make("videoscale").build()?;
         let sink = build_hdmi_sink(cfg)?;
+        crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
         tracing::info!(
             target: "lesavka_server::video",
             queue_depth,
@@ -195,6 +199,7 @@ impl HdmiSink {
         Ok(Self {
             appsrc: src,
             pipe: pipeline,
+            clock_aligned: AtomicBool::new(false),
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             presentation_delay_us,
@@ -222,6 +227,12 @@ impl HdmiSink {
                 pkt.pts.saturating_add(self.presentation_delay_us),
                 self.frame_step_us,
             );
+            if !self
+                .clock_aligned
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                crate::media_timing::align_pipeline_to_session_clock(&self.pipe, pts_us);
+            }
             let ts = gst::ClockTime::from_useconds(pts_us);
             meta.set_pts(Some(ts));
             meta.set_dts(Some(ts));
@@ -245,14 +256,14 @@ fn build_hdmi_sink(_cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
         let sink = gst::ElementFactory::make(&name)
             .build()
             .context("building HDMI sink")?;
-        disable_sink_clock_sync(&sink);
+        crate::media_timing::enable_sink_clock_sync(&sink);
         return Ok(sink);
     }
 
     let sink = gst::ElementFactory::make("fakesink")
         .build()
         .context("building fallback HDMI sink")?;
-    disable_sink_clock_sync(&sink);
+    crate::media_timing::enable_sink_clock_sync(&sink);
     Ok(sink)
 }
 
@@ -267,7 +278,7 @@ fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
         let sink = gst::ElementFactory::make(&name)
             .build()
             .context("building HDMI sink")?;
-        disable_sink_clock_sync(&sink);
+        crate::media_timing::enable_sink_clock_sync(&sink);
         return Ok(sink);
     }
 
@@ -300,14 +311,14 @@ fn build_hdmi_sink(cfg: &CameraConfig) -> anyhow::Result<gst::Element> {
             let skip = read_bool_env("LESAVKA_HDMI_SKIP_VSYNC").unwrap_or(false);
             sink.set_property("skip-vsync", skip);
         }
-        disable_sink_clock_sync(&sink);
+        crate::media_timing::enable_sink_clock_sync(&sink);
         return Ok(sink);
     }
 
     let sink = gst::ElementFactory::make("autovideosink")
         .build()
         .context("building HDMI sink")?;
-    disable_sink_clock_sync(&sink);
+    crate::media_timing::enable_sink_clock_sync(&sink);
     Ok(sink)
 }
 
@@ -320,7 +331,7 @@ fn build_fbdev_hdmi_sink() -> anyhow::Result<gst::Element> {
         .property("device", &device)
         .build()
         .context("building framebuffer HDMI sink")?;
-    disable_sink_clock_sync(&sink);
+    crate::media_timing::enable_sink_clock_sync(&sink);
 
     tracing::info!(
         target: "lesavka_server::video",
@@ -366,12 +377,6 @@ fn unblank_framebuffer(device: &str) {
             %error,
             "📺 HDMI framebuffer unblank skipped"
         ),
-    }
-}
-
-fn disable_sink_clock_sync(sink: &gst::Element) {
-    if sink.has_property("sync", None) {
-        sink.set_property("sync", false);
     }
 }
 

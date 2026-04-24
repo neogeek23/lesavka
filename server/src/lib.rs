@@ -10,6 +10,7 @@ pub mod camera_runtime;
 pub mod capture_power;
 pub mod gadget;
 pub mod handshake;
+pub(crate) mod media_timing;
 pub mod paste;
 pub mod runtime_support;
 pub mod upstream_media_runtime;

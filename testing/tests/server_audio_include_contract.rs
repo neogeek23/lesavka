@@ -8,6 +8,10 @@
 
 pub use lesavka_server::camera;
 
+#[path = "../../server/src/media_timing.rs"]
+#[allow(warnings)]
+mod media_timing;
+
 #[path = "../../server/src/audio.rs"]
 #[allow(warnings)]
 mod server_audio_contract;

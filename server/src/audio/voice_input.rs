@@ -44,6 +44,7 @@ impl Drop for ClipTap {
 pub struct Voice {
     appsrc: gst_app::AppSrc,
     _pipe: gst::Pipeline, // keep pipeline alive
+    clock_aligned: bool,
     tap: ClipTap,
 }
 
@@ -130,6 +131,7 @@ impl Voice {
         Ok(Self {
             appsrc,
             _pipe: pipeline,
+            clock_aligned: false,
             tap: ClipTap::new("voice", Duration::from_secs(60)),
         })
     }
@@ -184,8 +186,8 @@ impl Voice {
         let compensation_us = voice_sink_compensation_us();
 
         alsa_sink.set_property("device", alsa_dev);
-        alsa_sink.set_property("sync", false);
-        alsa_sink.set_property("async", false);
+        alsa_sink.set_property("sync", true);
+        alsa_sink.set_property("async", true);
         alsa_sink.set_property("enable-last-sample", false);
         alsa_sink.set_property("provide-clock", false);
         alsa_sink.set_property("buffer-time", buffer_time_us);
@@ -202,6 +204,7 @@ impl Voice {
             compensation_us,
             "🎤 UAC sink low-latency timing armed"
         );
+        crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
 
         pipeline.add_many([
             appsrc.upcast_ref(),
@@ -248,17 +251,24 @@ impl Voice {
         Ok(Self {
             appsrc,
             _pipe: pipeline,
+            clock_aligned: false,
             tap: ClipTap::new("voice", Duration::from_secs(60)),
         })
     }
 
     pub fn push(&mut self, pkt: &AudioPacket) {
         self.tap.feed(&pkt.data);
+        if !self.clock_aligned {
+            crate::media_timing::align_pipeline_to_session_clock(&self._pipe, pkt.pts);
+            self.clock_aligned = true;
+        }
 
         let mut buf = gst::Buffer::from_slice(pkt.data.clone());
-        buf.get_mut()
-            .unwrap()
-            .set_pts(Some(gst::ClockTime::from_useconds(pkt.pts)));
+        if let Some(meta) = buf.get_mut() {
+            let ts = gst::ClockTime::from_useconds(pkt.pts);
+            meta.set_pts(Some(ts));
+            meta.set_dts(Some(ts));
+        }
 
         let _ = self.appsrc.push_buffer(buf);
     }

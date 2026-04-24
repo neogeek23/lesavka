@@ -13,6 +13,10 @@ mod video_support {
     pub use lesavka_server::video_support::*;
 }
 
+#[path = "../../server/src/media_timing.rs"]
+#[allow(warnings)]
+mod media_timing;
+
 #[allow(warnings)]
 mod video_sinks_include_contract {
     include!(env!("LESAVKA_SERVER_VIDEO_SINKS_SRC"));
@@ -89,8 +93,8 @@ mod video_sinks_include_contract {
                 }
                 if sink.has_property("sync", None) {
                     assert!(
-                        !sink.property::<bool>("sync"),
-                        "fbdev HDMI output should not clock-sync WAN camera frames"
+                        sink.property::<bool>("sync"),
+                        "fbdev HDMI output should honor the shared session clock"
                     );
                 }
             });
