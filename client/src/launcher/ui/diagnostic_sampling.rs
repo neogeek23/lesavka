@@ -69,6 +69,7 @@ fn record_diagnostics_sample(
     widgets: &super::ui_components::LauncherWidgets,
     state: &LauncherState,
     preview: Option<&super::preview::LauncherPreview>,
+    uplink: Option<&crate::uplink_telemetry::UplinkTelemetrySnapshot>,
     network: NetworkSnapshot,
     client_process_cpu_pct: f32,
 ) {
@@ -148,6 +149,10 @@ fn record_diagnostics_sample(
             right_stream_caps_label: right_metrics.stream_caps_label.clone(),
             right_decoded_caps_label: right_metrics.decoded_caps_label.clone(),
             right_rendered_caps_label: right_metrics.rendered_caps_label.clone(),
+            upstream_camera: uplink.map(|snapshot| snapshot.camera.clone()).unwrap_or_default(),
+            upstream_microphone: uplink
+                .map(|snapshot| snapshot.microphone.clone())
+                .unwrap_or_default(),
             dropped_frames: left_metrics
                 .dropped_frames
                 .saturating_add(right_metrics.dropped_frames),

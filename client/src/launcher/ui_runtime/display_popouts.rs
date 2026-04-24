@@ -187,6 +187,12 @@ pub fn dock_display_to_preview(
         state.set_display_surface(monitor_id, DisplaySurface::Preview);
     }
     let child_running = child_proc.borrow().is_some();
+    if !child_running {
+        let pane = &widgets.display_panes[monitor_id];
+        pane.picture.set_paintable(Option::<&gdk::Paintable>::None);
+        pane.preview_placeholder.set_visible(true);
+        pane.stream_status.set_text("Connect relay to preview.");
+    }
     let state_snapshot = state.borrow().clone();
     refresh_launcher_ui(widgets, &state_snapshot, child_running);
 }
@@ -229,6 +235,13 @@ pub fn dock_all_displays_to_preview(
     }
 
     let child_running = child_proc.borrow().is_some();
+    if !child_running {
+        for pane in &widgets.display_panes {
+            pane.picture.set_paintable(Option::<&gdk::Paintable>::None);
+            pane.preview_placeholder.set_visible(true);
+            pane.stream_status.set_text("Connect relay to preview.");
+        }
+    }
     let state_snapshot = state.borrow().clone();
     refresh_launcher_ui(widgets, &state_snapshot, child_running);
 }
@@ -243,9 +256,10 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
         DisplaySurface::Preview => {
             pane.stack.set_visible_child_name("preview");
             pane.action_button.set_label("Break Out");
+            pane.preview_placeholder
+                .set_visible(pane.picture.paintable().is_none());
             if pane.preview_binding.borrow().is_none() {
                 pane.stream_status.set_text("Preview unavailable");
-                pane.preview_placeholder.set_visible(true);
             }
         }
         DisplaySurface::Window => {

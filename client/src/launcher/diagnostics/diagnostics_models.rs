@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
+use crate::uplink_telemetry::UpstreamStreamTelemetry;
+
 use super::{
     devices::CameraMode,
     state::{CaptureSizeChoice, FeedSourcePreset, InputRouting, LauncherState, ViewMode},
@@ -48,6 +50,8 @@ pub struct PerformanceSample {
     pub right_stream_caps_label: String,
     pub right_decoded_caps_label: String,
     pub right_rendered_caps_label: String,
+    pub upstream_camera: UpstreamStreamTelemetry,
+    pub upstream_microphone: UpstreamStreamTelemetry,
     pub dropped_frames: u64,
     pub queue_depth: u32,
 }
@@ -154,6 +158,8 @@ pub struct SnapshotReport {
     pub media_channels: MediaChannelState,
     pub audio_gain_label: String,
     pub mic_gain_label: String,
+    pub upstream_camera: UpstreamStreamTelemetry,
+    pub upstream_microphone: UpstreamStreamTelemetry,
     pub selected_keyboard: Option<String>,
     pub selected_mouse: Option<String>,
     pub status: String,

@@ -14,6 +14,9 @@ pub mod launcher;
 pub mod layout;
 pub mod output;
 pub mod paste;
+pub(crate) mod uplink_fresh_queue;
+pub(crate) mod uplink_latency_harness;
+pub(crate) mod uplink_telemetry;
 pub(crate) mod video_support;
 
 pub use app::LesavkaClientApp;

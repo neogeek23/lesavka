@@ -19,8 +19,7 @@ use winit::{
 };
 
 use lesavka_common::lesavka::{
-    AudioPacket, Empty, KeyboardReport, MonitorRequest, MouseReport, VideoPacket,
-    relay_client::RelayClient,
+    Empty, KeyboardReport, MonitorRequest, MouseReport, VideoPacket, relay_client::RelayClient,
 };
 
 #[cfg(not(coverage))]

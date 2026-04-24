@@ -25,6 +25,7 @@
                 let log_tx = log_tx.clone();
                 let camera_preview_path = uplink_camera_preview_path();
                 let mic_level_path = uplink_mic_level_path();
+                let uplink_telemetry_path = uplink_telemetry_path();
                 glib::timeout_add_local(Duration::from_millis(180), move || {
                     let child_running = reap_exited_child(&child_proc);
                     if let Some(preview) = preview.as_ref() {
@@ -328,6 +329,8 @@
 
                     if now >= next_diagnostics_sample.get() {
                         let network = diagnostics_network.borrow_mut().snapshot();
+                        let uplink =
+                            crate::uplink_telemetry::load_uplink_telemetry(&uplink_telemetry_path);
                         let client_process_cpu_pct = diagnostics_process
                             .borrow_mut()
                             .sample_percent()
@@ -336,6 +339,7 @@
                             &widgets,
                             &state.borrow(),
                             preview.as_ref().map(|preview| preview.as_ref()),
+                            uplink.as_ref(),
                             network,
                             client_process_cpu_pct,
                         );

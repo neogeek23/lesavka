@@ -289,19 +289,19 @@ fn server_chip_state_tracks_connection_not_just_reachability() {
     assert_eq!(server_version_label(&state), "-");
 
     state.set_server_available(true);
-    state.set_server_version(Some("0.12.3".to_string()));
+    state.set_server_version(Some("0.12.4".to_string()));
     assert_eq!(server_light_state(&state, false), StatusLightState::Live);
-    assert_eq!(server_version_label(&state), "v0.12.3");
+    assert_eq!(server_version_label(&state), "v0.12.4");
 
     assert_eq!(
         server_light_state(&state, true),
         StatusLightState::Connected
     );
 
-    state.set_server_version(Some("v0.12.4".to_string()));
+    state.set_server_version(Some("v0.12.5".to_string()));
     assert_eq!(server_light_state(&state, false), StatusLightState::Warning);
     assert_eq!(server_light_state(&state, true), StatusLightState::Caution);
-    assert_eq!(server_version_label(&state), "v0.12.4");
+    assert_eq!(server_version_label(&state), "v0.12.5");
 
     state.set_server_version(Some("  ".to_string()));
     assert_eq!(server_light_state(&state, false), StatusLightState::Idle);
@@ -413,6 +413,7 @@ fn dock_all_displays_to_preview_closes_popouts_and_resets_surfaces() {
         &DeviceCatalog::default(),
         &state_snapshot,
     );
+    present_and_settle(&view.window);
     let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
 
     let left_binding = PreviewBinding::test_stub();
@@ -503,6 +504,73 @@ fn dock_all_displays_to_preview_handles_reentrant_close_callbacks() {
 
     assert!(popouts.borrow().iter().all(|handle| handle.is_none()));
     assert_eq!(state.borrow().display_surface(0), DisplaySurface::Preview);
+}
+
+#[gtk::test]
+#[serial]
+fn dock_display_to_preview_restores_closed_eye_placeholder_when_relay_is_idle() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-dock-placeholder")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let state = Rc::new(RefCell::new(LauncherState::new()));
+    state
+        .borrow_mut()
+        .set_display_surface(1, DisplaySurface::Window);
+    let state_snapshot = state.borrow().clone();
+    let view = build_launcher_view(
+        &app,
+        "http://127.0.0.1:50051",
+        &DeviceCatalog::default(),
+        &state_snapshot,
+    );
+    let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
+
+    *view.widgets.display_panes[1].preview_binding.borrow_mut() = Some(PreviewBinding::test_stub());
+    view.widgets.display_panes[1]
+        .preview_placeholder
+        .set_visible(false);
+
+    {
+        let mut popouts = view.popouts.borrow_mut();
+        popouts[1] = Some(PopoutWindowHandle {
+            window: gtk::ApplicationWindow::builder()
+                .application(&app)
+                .title("Right")
+                .build(),
+            root: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            frame: gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false),
+            picture: gtk::Picture::new(),
+            status_label: gtk::Label::new(None),
+            binding: PreviewBinding::test_stub(),
+        });
+    }
+
+    dock_display_to_preview(&state, &child_proc, &view.popouts, &view.widgets, 1);
+
+    present_and_settle(&view.window);
+
+    assert_eq!(state.borrow().display_surface(1), DisplaySurface::Preview);
+    assert!(view.popouts.borrow()[1].is_none());
+    assert!(
+        view.widgets.display_panes[1].picture.paintable().is_none(),
+        "idle docked pane should not retain a stale preview texture"
+    );
+    assert!(
+        view.widgets.display_panes[1]
+            .preview_placeholder
+            .is_visible(),
+        "closed-eye placeholder should return when docking back after disconnect"
+    );
+    assert_eq!(
+        view.widgets.display_panes[1].stream_status.text(),
+        "Connect relay to preview."
+    );
 }
 
 fn realistic_device_catalog() -> DeviceCatalog {

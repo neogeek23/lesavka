@@ -45,6 +45,9 @@ pub fn spawn_client_process(
     let mic_level_path = uplink_mic_level_path();
     let _ = std::fs::remove_file(&mic_level_path);
     command.env(UPLINK_MIC_LEVEL_ENV, mic_level_path);
+    let uplink_telemetry_path = uplink_telemetry_path();
+    let _ = std::fs::remove_file(&uplink_telemetry_path);
+    command.env(UPLINK_TELEMETRY_ENV, uplink_telemetry_path);
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }

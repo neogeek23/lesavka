@@ -87,6 +87,12 @@ pub fn uplink_mic_level_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_UPLINK_MIC_LEVEL_PATH))
 }
 
+pub fn uplink_telemetry_path() -> PathBuf {
+    std::env::var(UPLINK_TELEMETRY_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_UPLINK_TELEMETRY_PATH))
+}
+
 pub fn write_input_routing_request(path: &Path, routing: InputRouting) -> Result<()> {
     std::fs::write(
         path,

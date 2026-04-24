@@ -58,6 +58,10 @@ impl LesavkaClientApp {
         let caps = handshake::negotiate(&self.server_addr).await;
         tracing::info!("🤝 server capabilities = {:?}", caps);
         let camera_cfg = app_support::camera_config_from_caps(&caps);
+        let uplink_telemetry = crate::uplink_telemetry::UplinkTelemetryPublisher::from_env(
+            caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err(),
+            caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err(),
+        );
 
         /*────────── persistent gRPC channels ──────────*/
         let hid_ep = Channel::from_shared(self.server_addr.clone())?
@@ -223,6 +227,8 @@ impl LesavkaClientApp {
             }
             let ep = vid_ep.clone();
             let cam_source = std::env::var("LESAVKA_CAM_SOURCE").ok();
+            let cam_telemetry =
+                uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Camera);
             tokio::spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
                     CameraCapture::new(cam_source.as_deref(), camera_cfg)
@@ -231,14 +237,20 @@ impl LesavkaClientApp {
                 match result {
                     Ok(Ok(cam)) => {
                         let cam = Arc::new(cam);
-                        tokio::spawn(Self::cam_loop(ep, cam));
+                        tokio::spawn(Self::cam_loop(ep, cam, cam_telemetry.clone()));
                     }
                     Ok(Err(err)) => {
+                        cam_telemetry.record_disconnect(format!(
+                            "webcam uplink setup failed: {err:#}"
+                        ));
                         warn!(
                             "📸 webcam uplink is unavailable for this relay session; continuing without StreamCamera: {err:#}"
                         );
                     }
                     Err(err) => {
+                        cam_telemetry.record_disconnect(format!(
+                            "webcam uplink setup task failed: {err}"
+                        ));
                         warn!(
                             "📸 webcam uplink setup task failed before StreamCamera could start: {err}"
                         );
@@ -248,19 +260,27 @@ impl LesavkaClientApp {
         }
         if caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err() {
             let ep = vid_ep.clone();
+            let mic_telemetry =
+                uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Microphone);
             tokio::spawn(async move {
                 let result = tokio::task::spawn_blocking(MicrophoneCapture::new).await;
                 match result {
                     Ok(Ok(mic)) => {
                         let mic = Arc::new(mic);
-                        tokio::spawn(Self::voice_loop(ep, mic));
+                        tokio::spawn(Self::voice_loop(ep, mic, mic_telemetry.clone()));
                     }
                     Ok(Err(err)) => {
+                        mic_telemetry.record_disconnect(format!(
+                            "microphone uplink setup failed: {err:#}"
+                        ));
                         warn!(
                             "🎤 microphone uplink is unavailable for this relay session; continuing without StreamMicrophone: {err:#}"
                         );
                     }
                     Err(err) => {
+                        mic_telemetry.record_disconnect(format!(
+                            "microphone uplink setup task failed: {err}"
+                        ));
                         warn!(
                             "🎤 microphone uplink setup task failed before StreamMicrophone could start: {err}"
                         );

@@ -128,6 +128,53 @@ fn recommendations_for(state: &LauncherState, log: &DiagnosticsLog) -> Vec<Strin
                     .to_string(),
             );
         }
+        if sample.upstream_camera.enabled
+            && (sample.upstream_camera.latest_enqueue_age_ms >= 120.0
+                || sample.upstream_camera.enqueue_age_peak_ms >= 250.0
+                || sample.upstream_camera.enqueue_block_peak_ms >= 40.0)
+        {
+            items.push(
+                "The webcam uplink queue is aging packets before they even leave the client. That points at backlog inside the relay child, so freshness-first dropping should help more than extra bitrate."
+                    .to_string(),
+            );
+        }
+        if sample.upstream_microphone.enabled
+            && (sample.upstream_microphone.latest_enqueue_age_ms >= 80.0
+                || sample.upstream_microphone.enqueue_age_peak_ms >= 180.0
+                || sample.upstream_microphone.enqueue_block_peak_ms >= 25.0)
+        {
+            items.push(
+                "The microphone uplink queue is aging live audio before transport. That is a direct path to lip-sync drift, so stale audio needs to be dropped instead of drained."
+                    .to_string(),
+            );
+        }
+        if sample.upstream_camera.reconnect_count >= 3 || sample.upstream_microphone.reconnect_count >= 3
+        {
+            items.push(
+                "The upstream media loops have already reconnected several times during this session. Treat repeated connect churn as part of the lag budget, not just a cosmetic log problem."
+                    .to_string(),
+            );
+        }
+        if sample.upstream_camera.enabled
+            && (sample.upstream_camera.delivery_age_peak_ms >= 250.0
+                || sample.upstream_camera.dropped_queue_full_packets > 0
+                || sample.upstream_camera.dropped_stale_packets > 0)
+        {
+            items.push(
+                "The webcam uplink is now choosing freshness over completeness. If delivery age or stale-drop counts keep climbing, the source path is outrunning the live-call budget and needs more than bitrate tweaks."
+                    .to_string(),
+            );
+        }
+        if sample.upstream_microphone.enabled
+            && (sample.upstream_microphone.delivery_age_peak_ms >= 180.0
+                || sample.upstream_microphone.dropped_queue_full_packets > 0
+                || sample.upstream_microphone.dropped_stale_packets > 0)
+        {
+            items.push(
+                "The microphone uplink is dropping or aging live chunks to stay current. A few drops are healthier than minutes of lag, but persistent churn means the upstream path is still unstable."
+                    .to_string(),
+            );
+        }
         if sample.client_process_cpu_pct >= 85.0 {
             items.push(if hardware_decode_active {
                 "Client process CPU is high even though hardware decode is active. If motion still looks rough, favor lighter breakout layouts or a cheaper source mode before adding more bitrate."

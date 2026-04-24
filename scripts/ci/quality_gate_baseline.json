@@ -6,7 +6,7 @@
     },
     "client/src/app/session_lifecycle.rs": {
       "line_percent": 97.56,
-      "loc": 304
+      "loc": 324
     },
     "client/src/app_support.rs": {
       "line_percent": 100.0,
@@ -102,15 +102,15 @@
     },
     "client/src/launcher/diagnostics/diagnostics_models.rs": {
       "line_percent": 100.0,
-      "loc": 164
+      "loc": 170
     },
     "client/src/launcher/diagnostics/recommendations.rs": {
-      "line_percent": 97.56,
-      "loc": 230
+      "line_percent": 97.62,
+      "loc": 277
     },
     "client/src/launcher/diagnostics/snapshot_report.rs": {
-      "line_percent": 99.35,
-      "loc": 410
+      "line_percent": 98.22,
+      "loc": 465
     },
     "client/src/launcher/mod.rs": {
       "line_percent": 100.0,
@@ -167,6 +167,18 @@
     "client/src/paste.rs": {
       "line_percent": 100.0,
       "loc": 82
+    },
+    "client/src/uplink_fresh_queue.rs": {
+      "line_percent": 100.0,
+      "loc": 288
+    },
+    "client/src/uplink_latency_harness.rs": {
+      "line_percent": 98.65,
+      "loc": 270
+    },
+    "client/src/uplink_telemetry.rs": {
+      "line_percent": 95.76,
+      "loc": 301
     },
     "client/src/video_support.rs": {
       "line_percent": 97.3,

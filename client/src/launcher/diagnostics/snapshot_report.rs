@@ -214,6 +214,12 @@ impl SnapshotReport {
             },
             audio_gain_label: state.audio_gain_label(),
             mic_gain_label: state.mic_gain_label(),
+            upstream_camera: latest
+                .map(|sample| sample.upstream_camera.clone())
+                .unwrap_or_default(),
+            upstream_microphone: latest
+                .map(|sample| sample.upstream_microphone.clone())
+                .unwrap_or_default(),
             selected_keyboard: state.devices.keyboard.clone(),
             selected_mouse: state.devices.mouse.clone(),
             status: state.status_line(),
@@ -336,6 +342,16 @@ impl SnapshotReport {
         );
         let _ = writeln!(
             text,
+            "  uplink camera: {}",
+            uplink_summary(&self.upstream_camera)
+        );
+        let _ = writeln!(
+            text,
+            "  uplink microphone: {}",
+            uplink_summary(&self.upstream_microphone)
+        );
+        let _ = writeln!(
+            text,
             "  keyboard: {}",
             self.selected_keyboard.as_deref().unwrap_or("all")
         );
@@ -388,6 +404,12 @@ impl SnapshotReport {
                     sample.right_server_send_gap_peak_ms,
                     sample.right_server_queue_peak
                 );
+                let _ = writeln!(
+                    text,
+                    "    uplink: cam={} mic={}",
+                    uplink_summary(&sample.upstream_camera),
+                    uplink_summary(&sample.upstream_microphone)
+                );
             }
         }
         let _ = writeln!(text);
@@ -407,4 +429,37 @@ impl SnapshotReport {
         let _ = writeln!(text, "  {}", self.probe_command);
         text
     }
+}
+
+fn uplink_summary(stream: &crate::uplink_telemetry::UpstreamStreamTelemetry) -> String {
+    if !stream.enabled {
+        return "disabled".to_string();
+    }
+    let connection = if stream.connected {
+        "live"
+    } else if stream.reconnect_count > 0 {
+        "reconnecting"
+    } else {
+        "idle"
+    };
+    let error = if stream.last_error.is_empty() {
+        "ok".to_string()
+    } else {
+        stream.last_error.clone()
+    };
+    format!(
+        "{connection} queue={}/{} enq-age={:.0}/{:.0}ms delivery={:.0}/{:.0}ms block-peak={:.0}ms reconnects={} streamed={} drops(total/full/stale)={}/{}/{} error={error}",
+        stream.queue_depth,
+        stream.queue_peak,
+        stream.latest_enqueue_age_ms,
+        stream.enqueue_age_peak_ms,
+        stream.latest_delivery_age_ms,
+        stream.delivery_age_peak_ms,
+        stream.enqueue_block_peak_ms,
+        stream.reconnect_count,
+        stream.packets_streamed,
+        stream.dropped_packets,
+        stream.dropped_queue_full_packets,
+        stream.dropped_stale_packets
+    )
 }
