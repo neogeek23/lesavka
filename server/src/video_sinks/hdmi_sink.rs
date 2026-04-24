@@ -10,11 +10,21 @@ pub struct HdmiSink {
     pipe: gst::Pipeline,
     next_pts_us: AtomicU64,
     frame_step_us: u64,
+    presentation_delay_us: u64,
 }
 
 #[cfg(any(not(coverage), test))]
 fn hdmi_queue_buffers() -> u32 {
     crate::video_support::env_u32("LESAVKA_HDMI_QUEUE_BUFFERS", 1).max(1)
+}
+
+#[cfg(any(not(coverage), test))]
+fn hdmi_presentation_delay_us() -> u64 {
+    // The HDMI + capture-adapter path still lands video earlier than the UAC
+    // path on Tethys-style consumers, even after the stale audio holdback was
+    // removed. Start with a measured default that keeps A/V within one video
+    // frame instead of requiring per-host hand tuning.
+    crate::video_support::env_u32("LESAVKA_HDMI_PRESENTATION_DELAY_US", 180_000) as u64
 }
 
 impl HdmiSink {
@@ -49,6 +59,7 @@ impl HdmiSink {
             pipe: pipeline,
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
+            presentation_delay_us: 0,
         })
     }
 
@@ -82,6 +93,7 @@ impl HdmiSink {
             .build()?;
 
         let queue_depth = hdmi_queue_buffers();
+        let presentation_delay_us = hdmi_presentation_delay_us();
         let queue = gst::ElementFactory::make("queue")
             .property("max-size-buffers", queue_depth)
             .property("max-size-bytes", 0u32)
@@ -94,6 +106,7 @@ impl HdmiSink {
         tracing::info!(
             target: "lesavka_server::video",
             queue_depth,
+            presentation_delay_us,
             "📺 HDMI sink queue depth armed"
         );
 
@@ -184,6 +197,7 @@ impl HdmiSink {
             pipe: pipeline,
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
+            presentation_delay_us,
         })
     }
 
@@ -203,8 +217,11 @@ impl HdmiSink {
     pub fn push(&self, pkt: VideoPacket) {
         let mut buf = gst::Buffer::from_slice(pkt.data);
         if let Some(meta) = buf.get_mut() {
-            let pts_us =
-                crate::video_support::reserve_local_pts(&self.next_pts_us, pkt.pts, self.frame_step_us);
+            let pts_us = crate::video_support::reserve_local_pts(
+                &self.next_pts_us,
+                pkt.pts.saturating_add(self.presentation_delay_us),
+                self.frame_step_us,
+            );
             let ts = gst::ClockTime::from_useconds(pts_us);
             meta.set_pts(Some(ts));
             meta.set_dts(Some(ts));
@@ -369,7 +386,7 @@ fn read_bool_env(name: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod hdmi_queue_tests {
-    use super::hdmi_queue_buffers;
+    use super::{hdmi_presentation_delay_us, hdmi_queue_buffers};
 
     #[test]
     fn hdmi_queue_depth_defaults_to_one_frame() {
@@ -388,6 +405,19 @@ mod hdmi_queue_tests {
         });
         temp_env::with_var("LESAVKA_HDMI_QUEUE_BUFFERS", Some("nope"), || {
             assert_eq!(hdmi_queue_buffers(), 1);
+        });
+    }
+
+    #[test]
+    fn hdmi_presentation_delay_defaults_to_measured_holdback_and_accepts_override() {
+        temp_env::with_var_unset("LESAVKA_HDMI_PRESENTATION_DELAY_US", || {
+            assert_eq!(hdmi_presentation_delay_us(), 180_000);
+        });
+        temp_env::with_var("LESAVKA_HDMI_PRESENTATION_DELAY_US", Some("185000"), || {
+            assert_eq!(hdmi_presentation_delay_us(), 185_000);
+        });
+        temp_env::with_var("LESAVKA_HDMI_PRESENTATION_DELAY_US", Some("nope"), || {
+            assert_eq!(hdmi_presentation_delay_us(), 180_000);
         });
     }
 }

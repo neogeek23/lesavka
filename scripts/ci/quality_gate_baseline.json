@@ -278,7 +278,7 @@
     },
     "server/src/audio/voice_input.rs": {
       "line_percent": 100.0,
-      "loc": 358
+      "loc": 360
     },
     "server/src/bin/lesavka_uvc/control_payloads.rs": {
       "line_percent": 100.0,
@@ -410,7 +410,7 @@
     },
     "server/src/video_sinks/hdmi_sink.rs": {
       "line_percent": 100.0,
-      "loc": 393
+      "loc": 423
     },
     "server/src/video_sinks/webcam_sink.rs": {
       "line_percent": 100.0,

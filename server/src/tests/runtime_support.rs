@@ -107,10 +107,7 @@ fn preferred_uac_candidates_include_detected_cards_before_alias_fallbacks() {
         ],
         || {
             let candidates = preferred_uac_device_candidates("hw:UAC2Gadget,0");
-            assert_eq!(
-                candidates.first().map(String::as_str),
-                Some("hw:7,3")
-            );
+            assert_eq!(candidates.first().map(String::as_str), Some("hw:7,3"));
             assert!(candidates.iter().any(|value| value == "plughw:7,3"));
             assert!(
                 candidates

@@ -98,6 +98,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_HDMI_CONNECTOR` | server hardware/device override |
 | `LESAVKA_HDMI_DRIVER` | server hardware/device override |
 | `LESAVKA_HDMI_FBDEV` | server hardware/device override |
+| `LESAVKA_HDMI_PRESENTATION_DELAY_US` | server HDMI video latency override |
 | `LESAVKA_HDMI_HEIGHT` | server hardware/device override |
 | `LESAVKA_HDMI_MODES` | server hardware/device override |
 | `LESAVKA_HDMI_RESTORE_CRTC` | server hardware/device override |
@@ -184,7 +185,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_UAC_BUFFER_TIME_US` | server audio sink latency override |
 | `LESAVKA_UAC_COMPENSATION_US` | server audio sink latency override |
 | `LESAVKA_UAC_DEV` | server hardware/device override |
-| `LESAVKA_UAC_HDMI_COMPENSATION_US` | server audio sink latency override |
+| `LESAVKA_UAC_HDMI_COMPENSATION_US` | server HDMI audio sink latency override |
 | `LESAVKA_UAC_LATENCY_TIME_US` | server audio sink latency override |
 | `LESAVKA_TEST_CAM_U32` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_CAMERA` | test/build contract variable; not runtime operator config |
