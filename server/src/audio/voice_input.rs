@@ -176,16 +176,23 @@ impl Voice {
             .build()
             .context("make capsfilter")?;
         let level = gst::ElementFactory::make("level")
+            .name("voice_level_pre_queue")
             .property("interval", 1_000_000_000u64)
             .property("message", true)
             .build()
-            .context("make voice level probe")?;
+            .context("make voice pre-queue level probe")?;
         let alsa_sink = gst::ElementFactory::make("alsasink")
             .build()
             .context("make alsasink")?;
         let delay_queue = gst::ElementFactory::make("queue")
             .build()
             .context("make voice delay queue")?;
+        let post_level = gst::ElementFactory::make("level")
+            .name("voice_level_post_queue")
+            .property("interval", 1_000_000_000u64)
+            .property("message", true)
+            .build()
+            .context("make voice post-queue level probe")?;
         let buffer_time_us = voice_sink_buffer_time_us();
         let latency_time_us = voice_sink_latency_time_us();
         let compensation_us = voice_sink_compensation_us();
@@ -219,6 +226,7 @@ impl Voice {
             &capsfilter,
             &level,
             &delay_queue,
+            &post_level,
             &alsa_sink,
         ])?;
         appsrc.link(&decodebin)?;
@@ -228,6 +236,7 @@ impl Voice {
             &capsfilter,
             &level,
             &delay_queue,
+            &post_level,
             &alsa_sink,
         ])?;
 

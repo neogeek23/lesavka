@@ -98,7 +98,11 @@ fn spawn_pipeline_bus_logger(bus: gst::Bus, label: &'static str, playing_message
                 Element(e) => {
                     if let Some(structure) = e.structure() {
                         if structure.name() == "level" {
-                            info!("🔊 {label} audio level {}", structure);
+                            let source = msg
+                                .src()
+                                .map(gst::prelude::GstObjectExt::path_string)
+                                .unwrap_or_else(|| "<unknown>".into());
+                            info!("🔊 {label} audio level src={source} {}", structure);
                         } else {
                             debug!("🔎 audio element message: {}", structure);
                         }
