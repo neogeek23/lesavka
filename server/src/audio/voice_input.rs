@@ -106,6 +106,19 @@ fn non_negative_voice_sink_timing_env(name: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
+fn voice_sink_session_clock_align_enabled() -> bool {
+    std::env::var("LESAVKA_UAC_SESSION_CLOCK_ALIGN")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
 impl Voice {
     #[cfg(coverage)]
     pub async fn new(_alsa_dev: &str) -> anyhow::Result<Self> {
@@ -196,10 +209,11 @@ impl Voice {
         let buffer_time_us = voice_sink_buffer_time_us();
         let latency_time_us = voice_sink_latency_time_us();
         let compensation_us = voice_sink_compensation_us();
+        let clock_align_enabled = voice_sink_session_clock_align_enabled();
 
         alsa_sink.set_property("device", alsa_dev);
-        alsa_sink.set_property("sync", true);
-        alsa_sink.set_property("async", true);
+        alsa_sink.set_property("sync", clock_align_enabled);
+        alsa_sink.set_property("async", clock_align_enabled);
         alsa_sink.set_property("enable-last-sample", false);
         alsa_sink.set_property("provide-clock", false);
         alsa_sink.set_property("buffer-time", buffer_time_us);
@@ -214,9 +228,12 @@ impl Voice {
             buffer_time_us,
             latency_time_us,
             compensation_us,
+            clock_align_enabled,
             "🎤 UAC sink low-latency timing armed"
         );
-        crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
+        if clock_align_enabled {
+            crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
+        }
 
         pipeline.add_many([
             appsrc.upcast_ref(),
@@ -273,7 +290,7 @@ impl Voice {
         Ok(Self {
             appsrc,
             _pipe: pipeline,
-            clock_aligned: false,
+            clock_aligned: !clock_align_enabled,
             tap: ClipTap::new("voice", Duration::from_secs(60)),
         })
     }
@@ -387,6 +404,23 @@ mod voice_sink_timing_tests {
                     assert_eq!(voice_sink_compensation_us(), 90_000);
                 });
             });
+        });
+    }
+
+    #[test]
+    fn session_clock_alignment_defaults_on_and_accepts_disable_overrides() {
+        temp_env::with_var_unset("LESAVKA_UAC_SESSION_CLOCK_ALIGN", || {
+            assert!(super::voice_sink_session_clock_align_enabled());
+        });
+
+        for disabled in ["0", "false", "no", "off"] {
+            temp_env::with_var("LESAVKA_UAC_SESSION_CLOCK_ALIGN", Some(disabled), || {
+                assert!(!super::voice_sink_session_clock_align_enabled());
+            });
+        }
+
+        temp_env::with_var("LESAVKA_UAC_SESSION_CLOCK_ALIGN", Some("1"), || {
+            assert!(super::voice_sink_session_clock_align_enabled());
         });
     }
 }

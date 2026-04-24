@@ -187,6 +187,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_UAC_DEV` | server hardware/device override |
 | `LESAVKA_UAC_HDMI_COMPENSATION_US` | server HDMI audio sink latency override |
 | `LESAVKA_UAC_LATENCY_TIME_US` | server audio sink latency override |
+| `LESAVKA_UAC_SESSION_CLOCK_ALIGN` | server audio sink clock-alignment override |
 | `LESAVKA_TEST_CAM_U32` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_CAMERA` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TEST_CAP_MIC` | test/build contract variable; not runtime operator config |
@@ -211,6 +212,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_TEST_VIDEO_SOURCE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_TOUCHPAD_SCALE` | input routing/clipboard override |
 | `LESAVKA_UAC_DEV` | server hardware/device override |
+| `LESAVKA_UAC_SESSION_CLOCK_ALIGN` | disable only for A/B diagnosing UAC sink timing vs silence |
 | `LESAVKA_UPLINK_CAMERA_PREVIEW` | client media capture/playback override |
 | `LESAVKA_UPLINK_MIC_LEVEL` | client media capture/playback override |
 | `LESAVKA_USB_RECOVERY_` | USB recovery timing override |
