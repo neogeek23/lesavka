@@ -129,15 +129,17 @@ fn preferred_uac_device_candidates(preferred: &str) -> Vec<String> {
         "hw:Lesavka,0",
     ];
     let allow_aliases = auto_family.contains(&preferred);
-    push_audio_candidate_family(&mut out, &mut seen, preferred);
     if allow_aliases {
         for detected in detect_uac_card_candidates() {
             push_audio_candidate_family(&mut out, &mut seen, &detected);
         }
         for alias in auto_family {
-            push_audio_candidate_family(&mut out, &mut seen, alias);
+            if alias != preferred {
+                push_audio_candidate_family(&mut out, &mut seen, alias);
+            }
         }
     }
+    push_audio_candidate_family(&mut out, &mut seen, preferred);
     out
 }
 
@@ -177,13 +179,13 @@ fn detect_uac_card_candidates() -> Vec<String> {
         .map(parse_uac_numeric_card_ids)
         .unwrap_or_default();
 
-    if let Some(cards) = card_data.as_deref() {
-        for candidate in parse_uac_named_card_candidates(cards) {
+    if let Some(pcm) = asound_pcm_snapshot() {
+        for candidate in parse_uac_pcm_candidates(&pcm, &numeric_card_ids) {
             push_audio_candidate(&mut out, &mut seen, &candidate);
         }
     }
-    if let Some(pcm) = asound_pcm_snapshot() {
-        for candidate in parse_uac_pcm_candidates(&pcm, &numeric_card_ids) {
+    if let Some(cards) = card_data.as_deref() {
+        for candidate in parse_uac_named_card_candidates(cards) {
             push_audio_candidate(&mut out, &mut seen, &candidate);
         }
     }

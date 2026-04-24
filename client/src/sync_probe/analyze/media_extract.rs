@@ -3,6 +3,8 @@ use serde::Deserialize;
 use std::path::Path;
 use std::process::Command;
 
+const VIDEO_ANALYSIS_SIDE_PX: usize = 32;
+
 #[derive(Debug, Deserialize)]
 struct ProbeFrameResponse {
     #[serde(default)]
@@ -44,7 +46,13 @@ pub(super) fn extract_video_timestamps(capture_path: &Path) -> Result<Vec<f64>> 
     Ok(timestamps)
 }
 
-pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
+pub(super) fn extract_video_brightness(
+    capture_path: &Path,
+    expected_frames: usize,
+) -> Result<Vec<u8>> {
+    if expected_frames == 0 {
+        bail!("expected at least one video frame when extracting brightness");
+    }
     let output = run_command(
         Command::new("ffmpeg")
             .arg("-hide_banner")
@@ -55,7 +63,10 @@ pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
             .arg("-map")
             .arg("0:v:0")
             .arg("-vf")
-            .arg("scale=1:1,format=gray")
+            .arg(format!(
+                "scale={side}:{side}:flags=area,format=gray",
+                side = VIDEO_ANALYSIS_SIDE_PX
+            ))
             .arg("-f")
             .arg("rawvideo")
             .arg("-pix_fmt")
@@ -66,7 +77,27 @@ pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
     if output.is_empty() {
         bail!("ffmpeg did not emit any video brightness data");
     }
-    Ok(output)
+
+    let frame_pixels = VIDEO_ANALYSIS_SIDE_PX * VIDEO_ANALYSIS_SIDE_PX;
+    if output.len() % frame_pixels != 0 {
+        bail!(
+            "ffmpeg emitted {} bytes of video brightness data, which is not divisible by the {}-pixel analysis frame size",
+            output.len(),
+            frame_pixels
+        );
+    }
+    let extracted_frames = output.len() / frame_pixels;
+    if extracted_frames < expected_frames {
+        bail!(
+            "ffmpeg emitted only {extracted_frames} brightness frames for {expected_frames} expected timestamps"
+        );
+    }
+
+    Ok(output
+        .chunks_exact(frame_pixels)
+        .take(expected_frames)
+        .map(summarize_frame_brightness)
+        .collect())
 }
 
 pub(super) fn extract_audio_samples(capture_path: &Path) -> Result<Vec<i16>> {
@@ -110,13 +141,27 @@ pub(super) fn run_command(command: &mut Command, description: &str) -> Result<Ve
     Ok(output.stdout)
 }
 
+fn summarize_frame_brightness(frame: &[u8]) -> u8 {
+    let crop_start = VIDEO_ANALYSIS_SIDE_PX / 4;
+    let crop_end = VIDEO_ANALYSIS_SIDE_PX - crop_start;
+    let mut total = 0u64;
+    let mut pixels = 0u64;
+    for y in crop_start..crop_end {
+        for x in crop_start..crop_end {
+            total += u64::from(frame[y * VIDEO_ANALYSIS_SIDE_PX + x]);
+            pixels += 1;
+        }
+    }
+    ((total / pixels.max(1)).min(u64::from(u8::MAX))) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         extract_audio_samples, extract_video_brightness, extract_video_timestamps, run_command,
     };
     use crate::sync_probe::analyze::test_support::{
-        audio_samples_to_bytes, frame_json, with_fake_media_tools,
+        audio_samples_to_bytes, frame_json, thumbnail_video_bytes, with_fake_media_tools,
     };
     use std::process::Command;
 
@@ -162,11 +207,11 @@ mod tests {
         let brightness = vec![5u8, 100, 250];
         with_fake_media_tools(
             br#"{"frames":[{"best_effort_timestamp_time":"0.0"}]}"#,
-            &brightness,
+            &thumbnail_video_bytes(&brightness),
             &[1, 0],
             |capture_path| {
-                let parsed = extract_video_brightness(capture_path).expect("video brightness");
-                assert_eq!(parsed, brightness);
+                let parsed = extract_video_brightness(capture_path, 1).expect("video brightness");
+                assert_eq!(parsed, vec![brightness[0]]);
             },
         );
     }
@@ -178,7 +223,8 @@ mod tests {
             &[],
             &[1, 0],
             |capture_path| {
-                let error = extract_video_brightness(capture_path).expect_err("empty brightness");
+                let error =
+                    extract_video_brightness(capture_path, 1).expect_err("empty brightness");
                 assert!(
                     error
                         .to_string()
@@ -186,6 +232,29 @@ mod tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn extract_video_brightness_uses_center_weighted_thumbnail_average() {
+        let brightness = vec![20u8, 45, 20];
+        with_fake_media_tools(
+            &frame_json(&[0.0, 0.1, 0.2]),
+            &thumbnail_video_bytes(&brightness),
+            &[1, 0],
+            |capture_path| {
+                let parsed = extract_video_brightness(capture_path, 3).expect("video brightness");
+                assert_eq!(parsed, brightness);
+            },
+        );
+    }
+
+    #[test]
+    fn extract_video_brightness_rejects_truncated_frame_data() {
+        with_fake_media_tools(&frame_json(&[0.0]), &[1, 2, 3], &[1, 0], |capture_path| {
+            let error =
+                extract_video_brightness(capture_path, 1).expect_err("truncated frame bytes");
+            assert!(error.to_string().contains("not divisible"));
+        });
     }
 
     #[test]

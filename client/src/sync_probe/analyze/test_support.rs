@@ -69,6 +69,21 @@ pub(super) fn click_track_samples(click_times_s: &[f64], total_samples: usize) -
     samples
 }
 
+pub(super) fn thumbnail_video_bytes(brightness_values: &[u8]) -> Vec<u8> {
+    const SIDE: usize = 32;
+    let mut bytes = Vec::with_capacity(brightness_values.len() * SIDE * SIDE);
+    for brightness in brightness_values {
+        let mut frame = vec![20u8; SIDE * SIDE];
+        for y in SIDE / 4..SIDE - SIDE / 4 {
+            for x in SIDE / 4..SIDE - SIDE / 4 {
+                frame[y * SIDE + x] = *brightness;
+            }
+        }
+        bytes.extend_from_slice(&frame);
+    }
+    bytes
+}
+
 pub(super) fn audio_samples_to_bytes(samples: &[i16]) -> Vec<u8> {
     samples
         .iter()

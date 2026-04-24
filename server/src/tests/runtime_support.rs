@@ -85,23 +85,33 @@ fn audio_candidate_helpers_dedupe_and_pair_hw_plughw_forms() {
 #[test]
 #[cfg(coverage)]
 #[serial]
-fn preferred_uac_candidates_include_detected_cards_before_static_aliases() {
+fn preferred_uac_candidates_include_detected_cards_before_alias_fallbacks() {
     temp_env::with_vars(
         [
             (
                 "LESAVKA_TEST_ASOUND_CARDS",
                 Some(
-                    " 7 [DetectedGadget ]: USB-Audio - UAC2 Gadget\n\
-                     8 [LesavkaAudio   ]: USB-Audio - Lesavka\n",
+                    " 7 [DetectedGadget ]: USB-Audio - UAC2 Gadget
+\
+                     8 [LesavkaAudio   ]: USB-Audio - Lesavka
+",
                 ),
             ),
             (
                 "LESAVKA_TEST_ASOUND_PCM",
-                Some("07-03: USB Audio : USB Audio : playback 1 : capture 1\n"),
+                Some(
+                    "07-03: USB Audio : USB Audio : playback 1 : capture 1
+",
+                ),
             ),
         ],
         || {
             let candidates = preferred_uac_device_candidates("hw:UAC2Gadget,0");
+            assert_eq!(
+                candidates.first().map(String::as_str),
+                Some("hw:7,3")
+            );
+            assert!(candidates.iter().any(|value| value == "plughw:7,3"));
             assert!(
                 candidates
                     .iter()
@@ -109,6 +119,20 @@ fn preferred_uac_candidates_include_detected_cards_before_static_aliases() {
             );
             assert!(candidates.iter().any(|value| value == "hw:LesavkaAudio,0"));
             assert!(candidates.iter().any(|value| value == "hw:7,3"));
+            let preferred_index = candidates
+                .iter()
+                .position(|value| value == "hw:UAC2Gadget,0")
+                .expect("preferred alias present");
+            let numeric_index = candidates
+                .iter()
+                .position(|value| value == "hw:7,3")
+                .expect("numeric candidate present");
+            let detected_index = candidates
+                .iter()
+                .position(|value| value == "hw:DetectedGadget,0")
+                .expect("detected candidate present");
+            assert!(numeric_index < detected_index);
+            assert!(detected_index < preferred_index);
         },
     );
 }

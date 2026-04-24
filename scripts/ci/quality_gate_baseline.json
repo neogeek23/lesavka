@@ -182,11 +182,11 @@
     },
     "client/src/sync_probe/analyze.rs": {
       "line_percent": 97.92,
-      "loc": 86
+      "loc": 87
     },
     "client/src/sync_probe/analyze/media_extract.rs": {
-      "line_percent": 98.36,
-      "loc": 240
+      "line_percent": 97.88,
+      "loc": 309
     },
     "client/src/sync_probe/analyze/onset_detection.rs": {
       "line_percent": 96.77,
@@ -201,8 +201,8 @@
       "loc": 59
     },
     "client/src/sync_probe/analyze/test_support.rs": {
-      "line_percent": 98.44,
-      "loc": 85
+      "line_percent": 98.67,
+      "loc": 100
     },
     "client/src/sync_probe/capture.rs": {
       "line_percent": 100.0,
@@ -377,8 +377,8 @@
       "loc": 260
     },
     "server/src/runtime_support/audio_discovery.rs": {
-      "line_percent": 98.54,
-      "loc": 279
+      "line_percent": 98.55,
+      "loc": 281
     },
     "server/src/runtime_support/hid_recovery.rs": {
       "line_percent": 100.0,

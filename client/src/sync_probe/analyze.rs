@@ -24,7 +24,7 @@ pub fn analyze_capture(
     options: &SyncAnalysisOptions,
 ) -> Result<SyncAnalysisReport> {
     let timestamps = extract_video_timestamps(capture_path)?;
-    let brightness = extract_video_brightness(capture_path)?;
+    let brightness = extract_video_brightness(capture_path, timestamps.len())?;
     let video_segments = detect_video_segments(&timestamps, &brightness)?;
 
     let audio_samples = extract_audio_samples(capture_path)?;
@@ -47,7 +47,8 @@ pub fn analyze_capture(
 #[cfg(test)]
 mod tests {
     use super::test_support::{
-        audio_samples_to_bytes, click_track_samples, frame_json, with_fake_media_tools,
+        audio_samples_to_bytes, click_track_samples, frame_json, thumbnail_video_bytes,
+        with_fake_media_tools,
     };
     use super::{SyncAnalysisOptions, analyze_capture};
 
@@ -63,7 +64,7 @@ mod tests {
 
         with_fake_media_tools(
             &frame_json(&timestamps),
-            &brightness,
+            &thumbnail_video_bytes(&brightness),
             &audio_samples_to_bytes(&audio),
             |capture_path| {
                 let report = analyze_capture(
