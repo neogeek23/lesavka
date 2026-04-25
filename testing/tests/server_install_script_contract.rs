@@ -55,3 +55,19 @@ fn server_install_grants_operator_audio_group_access() {
         "install script should target the sudo-invoking operator instead of a hard-coded account"
     );
 }
+
+#[test]
+fn server_install_builds_eye_links_from_capture_nodes_only() {
+    assert!(
+        SERVER_INSTALL.contains("/sys/class/video4linux/$(basename \"$dev\")/index"),
+        "install script should inspect the kernel video index so it only links real capture nodes"
+    );
+    assert!(
+        SERVER_INSTALL.contains("GC_CAPTURE_PAIRS"),
+        "install script should assemble eye-link candidates from udev-tagged capture devices"
+    );
+    assert!(
+        SERVER_INSTALL.contains("[ \"$LEFT_TAG\" = \"$RIGHT_TAG\" ]"),
+        "install script should refuse duplicated path tags instead of assigning both eyes to one card"
+    );
+}
