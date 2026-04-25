@@ -320,7 +320,7 @@ if systemctl list-unit-files | grep -q '^relay.service'; then
   sleep 2
 fi
 
-mapfile -t GC_CAPTURE_PAIRS < <(
+discover_gc_capture_pairs() {
     for dev in /dev/video*; do
         props=$(sudo udevadm info -q property -n "$dev" 2>/dev/null || true)
         index=$(cat "/sys/class/video4linux/$(basename "$dev")/index" 2>/dev/null || true)
@@ -333,7 +333,16 @@ mapfile -t GC_CAPTURE_PAIRS < <(
             fi
         fi
     done | sort -u
-)
+}
+
+mapfile -t GC_CAPTURE_PAIRS < <(discover_gc_capture_pairs)
+if [ "${#GC_CAPTURE_PAIRS[@]}" -ne 2 ]; then
+    for _ in {1..20}; do
+        sleep 0.5
+        mapfile -t GC_CAPTURE_PAIRS < <(discover_gc_capture_pairs)
+        [ "${#GC_CAPTURE_PAIRS[@]}" -eq 2 ] && break
+    done
+fi
 
 if [ "${#GC_CAPTURE_PAIRS[@]}" -ne 2 ]; then
     echo "⚠️  GC311 capture cards not fully present; skipping udev eye-link refresh." >&2

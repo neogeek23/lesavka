@@ -67,6 +67,14 @@ fn server_install_builds_eye_links_from_capture_nodes_only() {
         "install script should assemble eye-link candidates from udev-tagged capture devices"
     );
     assert!(
+        SERVER_INSTALL.contains("discover_gc_capture_pairs"),
+        "install script should retry capture-node discovery instead of trusting a single early snapshot"
+    );
+    assert!(
+        SERVER_INSTALL.contains("for _ in {1..20}; do"),
+        "install script should wait briefly for both GC311 capture nodes to finish enumerating"
+    );
+    assert!(
         SERVER_INSTALL.contains("[ \"$LEFT_TAG\" = \"$RIGHT_TAG\" ]"),
         "install script should refuse duplicated path tags instead of assigning both eyes to one card"
     );
