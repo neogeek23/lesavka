@@ -31,3 +31,15 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_SINK:-fbdevsink}"));
 }
+
+#[test]
+fn server_install_keeps_uac_sanity_helper_available() {
+    assert!(
+        SERVER_INSTALL.contains("run_uac_output_sanity.sh"),
+        "install script should ship the root UAC sanity helper"
+    );
+    assert!(
+        SERVER_INSTALL.contains("/usr/local/bin/lesavka-uac-sanity"),
+        "install script should install the UAC sanity helper to a stable path"
+    );
+}
