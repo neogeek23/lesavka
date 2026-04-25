@@ -278,7 +278,7 @@
     },
     "server/src/audio/voice_input.rs": {
       "line_percent": 100.0,
-      "loc": 426
+      "loc": 469
     },
     "server/src/bin/lesavka_uvc/control_payloads.rs": {
       "line_percent": 100.0,

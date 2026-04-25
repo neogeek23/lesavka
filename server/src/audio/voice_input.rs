@@ -119,6 +119,10 @@ fn voice_sink_session_clock_align_enabled() -> bool {
         .unwrap_or(true)
 }
 
+fn voice_sink_delay_queue_enabled(compensation_us: i64) -> bool {
+    compensation_us > 0
+}
+
 impl Voice {
     #[cfg(coverage)]
     pub async fn new(_alsa_dev: &str) -> anyhow::Result<Self> {
@@ -210,24 +214,31 @@ impl Voice {
         let latency_time_us = voice_sink_latency_time_us();
         let compensation_us = voice_sink_compensation_us();
         let clock_align_enabled = voice_sink_session_clock_align_enabled();
+        let compensation_ns = (compensation_us.max(0) as u64).saturating_mul(1_000);
+        let delay_queue_enabled = voice_sink_delay_queue_enabled(compensation_us);
 
         alsa_sink.set_property("device", alsa_dev);
         alsa_sink.set_property("sync", clock_align_enabled);
-        alsa_sink.set_property("async", clock_align_enabled);
+        // The UAC gadget is a live sink, so async preroll buys us little and
+        // has repeatedly stranded post-queue buffers behind a sink that never
+        // fully arms. Keep timestamp sync, but let the sink start immediately.
+        alsa_sink.set_property("async", false);
         alsa_sink.set_property("enable-last-sample", false);
         alsa_sink.set_property("provide-clock", false);
         alsa_sink.set_property("buffer-time", buffer_time_us);
         alsa_sink.set_property("latency-time", latency_time_us);
-        let compensation_ns = (compensation_us.max(0) as u64).saturating_mul(1_000);
-        delay_queue.set_property("max-size-buffers", 0u32);
-        delay_queue.set_property("max-size-bytes", 0u32);
-        delay_queue.set_property("max-size-time", compensation_ns);
-        delay_queue.set_property("min-threshold-time", compensation_ns);
+        if delay_queue_enabled {
+            delay_queue.set_property("max-size-buffers", 0u32);
+            delay_queue.set_property("max-size-bytes", 0u32);
+            delay_queue.set_property("max-size-time", compensation_ns);
+            delay_queue.set_property("min-threshold-time", compensation_ns);
+        }
         tracing::info!(
             %alsa_dev,
             buffer_time_us,
             latency_time_us,
             compensation_us,
+            delay_queue_enabled,
             clock_align_enabled,
             "🎤 UAC sink low-latency timing armed"
         );
@@ -235,27 +246,51 @@ impl Voice {
             crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
         }
 
-        pipeline.add_many([
-            appsrc.upcast_ref(),
-            &decodebin,
-            &convert,
-            &resample,
-            &capsfilter,
-            &level,
-            &delay_queue,
-            &post_level,
-            &alsa_sink,
-        ])?;
+        if delay_queue_enabled {
+            pipeline.add_many([
+                appsrc.upcast_ref(),
+                &decodebin,
+                &convert,
+                &resample,
+                &capsfilter,
+                &level,
+                &delay_queue,
+                &post_level,
+                &alsa_sink,
+            ])?;
+        } else {
+            pipeline.add_many([
+                appsrc.upcast_ref(),
+                &decodebin,
+                &convert,
+                &resample,
+                &capsfilter,
+                &level,
+                &post_level,
+                &alsa_sink,
+            ])?;
+        }
         appsrc.link(&decodebin)?;
-        gst::Element::link_many([
-            &convert,
-            &resample,
-            &capsfilter,
-            &level,
-            &delay_queue,
-            &post_level,
-            &alsa_sink,
-        ])?;
+        if delay_queue_enabled {
+            gst::Element::link_many([
+                &convert,
+                &resample,
+                &capsfilter,
+                &level,
+                &delay_queue,
+                &post_level,
+                &alsa_sink,
+            ])?;
+        } else {
+            gst::Element::link_many([
+                &convert,
+                &resample,
+                &capsfilter,
+                &level,
+                &post_level,
+                &alsa_sink,
+            ])?;
+        }
 
         /*------------ decodebin autolink ----------------*/
         let convert_sink = convert
@@ -422,5 +457,13 @@ mod voice_sink_timing_tests {
         temp_env::with_var("LESAVKA_UAC_SESSION_CLOCK_ALIGN", Some("1"), || {
             assert!(super::voice_sink_session_clock_align_enabled());
         });
+    }
+
+    #[test]
+    fn delay_queue_turns_on_only_for_positive_compensation() {
+        assert!(!super::voice_sink_delay_queue_enabled(-1));
+        assert!(!super::voice_sink_delay_queue_enabled(0));
+        assert!(super::voice_sink_delay_queue_enabled(1));
+        assert!(super::voice_sink_delay_queue_enabled(90_000));
     }
 }

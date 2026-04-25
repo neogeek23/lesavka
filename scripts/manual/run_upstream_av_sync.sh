@@ -22,8 +22,12 @@ VIDEO_SIZE=${VIDEO_SIZE:-1280x720}
 VIDEO_FPS=${VIDEO_FPS:-30}
 VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
+REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=5"}
 LOCAL_AUDIO_SANITY=${LOCAL_AUDIO_SANITY:-1}
+PROBE_PREBUILD=${PROBE_PREBUILD:-1}
+PROBE_BIN=${PROBE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-probe"}
+ANALYZE_BIN=${ANALYZE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-analyze"}
 
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -34,6 +38,23 @@ if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
   "${SCRIPT_DIR}/run_local_audio_sanity.sh"
 fi
 
+if [[ "${PROBE_PREBUILD}" != "0" ]]; then
+  echo "==> prebuilding sync probe/analyzer before opening the capture window"
+  (
+    cd "${REPO_ROOT}"
+    cargo build -p lesavka_client --bin lesavka-sync-probe --bin lesavka-sync-analyze
+  )
+fi
+
+if [[ ! -x "${PROBE_BIN}" ]]; then
+  echo "sync probe binary not found at ${PROBE_BIN}" >&2
+  exit 1
+fi
+if [[ ! -x "${ANALYZE_BIN}" ]]; then
+  echo "sync analyzer binary not found at ${ANALYZE_BIN}" >&2
+  exit 1
+fi
+
 echo "==> starting Tethys capture on ${TETHYS_HOST}"
 ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${REMOTE_CAPTURE}" \
@@ -41,7 +62,8 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${VIDEO_SIZE}" \
   "${VIDEO_FPS}" \
   "${VIDEO_FORMAT}" \
-  "${REMOTE_AUDIO_SOURCE}" <<'REMOTE_CAPTURE_SCRIPT' &
+  "${REMOTE_AUDIO_SOURCE}" \
+  "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" <<'REMOTE_CAPTURE_SCRIPT' &
 set -euo pipefail
 remote_capture=$1
 capture_seconds=$2
@@ -49,12 +71,25 @@ video_size=$3
 video_fps=$4
 video_format=$5
 remote_audio_source=$6
+remote_audio_quiesce_user_audio=$7
 
 rm -f "${remote_capture}"
 video_args=(-f video4linux2 -framerate "${video_fps}" -video_size "${video_size}")
 if [[ -n "${video_format}" ]]; then
   video_args+=(-input_format "${video_format}")
 fi
+
+restore_user_audio() {
+  systemctl --user start pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 || true
+  sleep 1
+  systemctl --user start pipewire.service pipewire-pulse.service >/dev/null 2>&1 || true
+}
+
+quiesce_user_audio() {
+  systemctl --user stop pipewire-pulse.service pipewire.service wireplumber.service \
+    pipewire-pulse.socket pipewire.socket >/dev/null 2>&1 || true
+  sleep 1
+}
 
 resolve_pulse_source() {
   if ! command -v pactl >/dev/null 2>&1; then
@@ -89,6 +124,31 @@ elif [[ "${remote_audio_source}" == alsa:* ]]; then
 else
   printf 'unsupported REMOTE_AUDIO_SOURCE=%s\n' "${remote_audio_source}" >&2
   exit 64
+fi
+
+quiesce_for_alsa=0
+case "${remote_audio_quiesce_user_audio}" in
+  1|true|yes)
+    quiesce_for_alsa=1
+    ;;
+  auto)
+    if [[ "${audio_mode}" == "alsa" ]]; then
+      quiesce_for_alsa=1
+    fi
+    ;;
+  0|false|no)
+    quiesce_for_alsa=0
+    ;;
+  *)
+    printf 'unsupported REMOTE_AUDIO_QUIESCE_USER_AUDIO=%s\n' "${remote_audio_quiesce_user_audio}" >&2
+    exit 64
+    ;;
+esac
+
+if [[ "${quiesce_for_alsa}" == "1" ]]; then
+  printf 'quiescing Tethys user audio before raw ALSA capture\n' >&2
+  quiesce_user_audio
+  trap restore_user_audio EXIT
 fi
 
 if [[ "${audio_mode}" == "pulse" ]]; then
@@ -126,7 +186,7 @@ echo "==> running local Lesavka sync probe against ${LESAVKA_SERVER_ADDR}"
 probe_status=0
 (
   cd "${REPO_ROOT}"
-  cargo run -p lesavka_client --bin lesavka-sync-probe -- \
+  "${PROBE_BIN}" \
     --server "${LESAVKA_SERVER_ADDR}" \
     --duration-seconds "${PROBE_DURATION_SECONDS}" \
     --warmup-seconds "${PROBE_WARMUP_SECONDS}"
@@ -158,7 +218,7 @@ fi
 echo "==> analyzing capture"
 (
   cd "${REPO_ROOT}"
-  cargo run -p lesavka_client --bin lesavka-sync-analyze -- "${LOCAL_CAPTURE}"
+  "${ANALYZE_BIN}" "${LOCAL_CAPTURE}"
 )
 
 echo "==> done"
