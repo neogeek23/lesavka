@@ -75,6 +75,18 @@ fn server_install_builds_eye_links_from_capture_nodes_only() {
         "install script should wait briefly for both GC311 capture nodes to finish enumerating"
     );
     assert!(
+        SERVER_INSTALL.contains("borrowing relay GPIO power for capture discovery"),
+        "install script should temporarily power capture cards for discovery when relay GPIO is available"
+    );
+    assert!(
+        SERVER_INSTALL.contains("returning relay GPIO power control to Lesavka auto mode"),
+        "install script should restore relay power control after capture discovery"
+    );
+    assert!(
+        SERVER_INSTALL.contains("trap restore_capture_power_after_discovery EXIT"),
+        "install script should restore borrowed capture power even if discovery exits early"
+    );
+    assert!(
         SERVER_INSTALL.contains("[ \"$LEFT_TAG\" = \"$RIGHT_TAG\" ]"),
         "install script should refuse duplicated path tags instead of assigning both eyes to one card"
     );
