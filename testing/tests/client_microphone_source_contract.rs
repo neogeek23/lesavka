@@ -7,6 +7,11 @@
 //! negotiation when the catalog already provides a concrete Pulse device name.
 
 #[allow(warnings)]
+mod live_capture_clock {
+    include!("support/live_capture_clock_shim.rs");
+}
+
+#[allow(warnings)]
 mod microphone_source_contract {
     include!(env!("LESAVKA_CLIENT_MICROPHONE_SRC"));
 

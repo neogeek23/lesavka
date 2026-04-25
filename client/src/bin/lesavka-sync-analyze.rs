@@ -1,19 +1,36 @@
 #[cfg(any(not(coverage), test))]
 use anyhow::{Context, Result, bail};
+#[cfg(not(coverage))]
+use serde::Serialize;
 
 #[cfg(not(coverage))]
-use lesavka_client::sync_probe::analyze::{SyncAnalysisOptions, analyze_capture};
+use lesavka_client::sync_probe::analyze::{
+    SyncAnalysisOptions, SyncAnalysisReport, SyncCalibrationRecommendation, analyze_capture,
+};
+
+#[cfg(not(coverage))]
+#[derive(Serialize)]
+struct SyncAnalyzeOutput<'a> {
+    #[serde(flatten)]
+    report: &'a SyncAnalysisReport,
+    calibration: SyncCalibrationRecommendation,
+}
 
 #[cfg(not(coverage))]
 fn main() -> Result<()> {
     let (capture_path, emit_json) = parse_args(std::env::args().skip(1))?;
     let report = analyze_capture(&capture_path, &SyncAnalysisOptions::default())
         .with_context(|| format!("analyzing sync capture {}", capture_path.display()))?;
+    let calibration = report.calibration_recommendation();
 
     if emit_json {
+        let output = SyncAnalyzeOutput {
+            report: &report,
+            calibration,
+        };
         println!(
             "{}",
-            serde_json::to_string_pretty(&report).context("serializing JSON report")?
+            serde_json::to_string_pretty(&output).context("serializing JSON report")?
         );
     } else {
         println!("A/V sync report for {}", capture_path.display());
@@ -29,6 +46,16 @@ fn main() -> Result<()> {
         println!("- median skew: {:+.1} ms", report.median_skew_ms);
         println!("- max abs skew: {:.1} ms", report.max_abs_skew_ms);
         println!("- drift: {:+.1} ms", report.drift_ms);
+        println!("- calibration ready: {}", calibration.ready);
+        println!(
+            "- recommended audio offset adjust: {:+} us",
+            calibration.recommended_audio_offset_adjust_us
+        );
+        println!(
+            "- alternative video offset adjust: {:+} us",
+            calibration.recommended_video_offset_adjust_us
+        );
+        println!("- calibration note: {}", calibration.note);
     }
 
     Ok(())

@@ -241,29 +241,8 @@ impl CameraCapture {
         static CAMERA_PACKET_COUNT: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
         let packet_index = CAMERA_PACKET_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if packet_index == 0 {
-            tracing::info!(
-                bytes = map.as_slice().len(),
-                pts_us = pts,
-                "📸 upstream webcam frames flowing"
-            );
-        }
-        if crate::live_capture_clock::upstream_timing_trace_enabled()
-            && (packet_index < 10 || packet_index.is_multiple_of(300))
-        {
-            tracing::info!(
-                packet_index,
-                source_pts_us = timing.source_pts_us.unwrap_or_default(),
-                source_base_us = timing.source_base_us.unwrap_or_default(),
-                capture_base_us = timing.capture_base_us.unwrap_or_default(),
-                capture_now_us = timing.capture_now_us,
-                packet_pts_us = timing.packet_pts_us,
-                pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
-                used_source_pts = timing.used_source_pts,
-                bytes = map.as_slice().len(),
-                "📸 upstream webcam timing sample"
-            );
-        }
+        log_camera_first_packet(packet_index, map.as_slice().len(), pts);
+        log_camera_timing_sample(packet_index, timing, map.as_slice().len());
         Some(VideoPacket {
             id: 2,
             pts,
@@ -271,5 +250,36 @@ impl CameraCapture {
             ..Default::default()
         })
     }
+}
 
+fn log_camera_first_packet(packet_index: u64, bytes: usize, pts_us: u64) {
+    if packet_index == 0 {
+        tracing::info!(bytes, pts_us, "📸 upstream webcam frames flowing");
+    }
+}
+
+fn should_log_camera_timing_sample(packet_index: u64) -> bool {
+    crate::live_capture_clock::upstream_timing_trace_enabled()
+        && (packet_index < 10 || packet_index.is_multiple_of(300))
+}
+
+fn log_camera_timing_sample(
+    packet_index: u64,
+    timing: crate::live_capture_clock::RebasedSourcePts,
+    bytes: usize,
+) {
+    if should_log_camera_timing_sample(packet_index) {
+        tracing::info!(
+            packet_index,
+            source_pts_us = timing.source_pts_us.unwrap_or_default(),
+            source_base_us = timing.source_base_us.unwrap_or_default(),
+            capture_base_us = timing.capture_base_us.unwrap_or_default(),
+            capture_now_us = timing.capture_now_us,
+            packet_pts_us = timing.packet_pts_us,
+            pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
+            used_source_pts = timing.used_source_pts,
+            bytes,
+            "📸 upstream webcam timing sample"
+        );
+    }
 }

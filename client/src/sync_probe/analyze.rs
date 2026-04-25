@@ -15,7 +15,7 @@ use onset_detection::{
 };
 
 pub use onset_detection::{detect_audio_onsets, detect_video_onsets};
-pub use report::{SyncAnalysisOptions, SyncAnalysisReport};
+pub use report::{SyncAnalysisOptions, SyncAnalysisReport, SyncCalibrationRecommendation};
 
 /// Analyzes a captured upstream sync-probe file by extracting video and audio
 /// pulses, then correlating them into skew and drift metrics.

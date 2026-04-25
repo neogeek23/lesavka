@@ -7,6 +7,11 @@
 //! capture object returns an error.
 
 #[allow(warnings)]
+mod live_capture_clock {
+    include!("support/live_capture_clock_shim.rs");
+}
+
+#[allow(warnings)]
 mod microphone_startup_contract {
     include!(env!("LESAVKA_CLIENT_MICROPHONE_SRC"));
 

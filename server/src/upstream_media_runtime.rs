@@ -2,7 +2,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 use tracing::info;
 
 /// Logical upstream media kinds that share one live-call session timeline.
@@ -23,6 +25,17 @@ pub struct UpstreamStreamLease {
     pub generation: u64,
 }
 
+/// One rebased upstream packet plus its planned server playout time.
+#[derive(Clone, Copy, Debug)]
+pub struct PlannedUpstreamPacket {
+    /// Session-local packet timestamp after rebase onto the shared server clock.
+    pub local_pts_us: u64,
+    /// Wall-clock deadline when the server should present this packet.
+    pub due_at: Instant,
+    /// How late the packet already is when planned, if any.
+    pub late_by: Duration,
+}
+
 #[derive(Debug, Default)]
 struct UpstreamClockState {
     session_id: u64,
@@ -35,6 +48,7 @@ struct UpstreamClockState {
     camera_packet_count: u64,
     microphone_packet_count: u64,
     startup_anchor_logged: bool,
+    playout_epoch: Option<Instant>,
 }
 
 fn upstream_timing_trace_enabled() -> bool {
@@ -48,6 +62,34 @@ fn upstream_timing_trace_enabled() -> bool {
                 || trimmed.eq_ignore_ascii_case("off"))
         })
         .unwrap_or(false)
+}
+
+fn upstream_playout_delay() -> Duration {
+    let delay_ms = std::env::var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(1_000);
+    Duration::from_millis(delay_ms)
+}
+
+fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
+    let name = match kind {
+        UpstreamMediaKind::Camera => "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",
+        UpstreamMediaKind::Microphone => "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
+    };
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+fn apply_playout_offset(base: Instant, offset_us: i64) -> Instant {
+    if offset_us >= 0 {
+        base + Duration::from_micros(offset_us as u64)
+    } else {
+        base.checked_sub(Duration::from_micros(offset_us.unsigned_abs()))
+            .unwrap_or(base)
+    }
 }
 
 /// Coordinate upstream stream ownership and keep audio/video on one timeline.
@@ -136,6 +178,7 @@ impl UpstreamMediaRuntime {
             state.camera_packet_count = 0;
             state.microphone_packet_count = 0;
             state.startup_anchor_logged = false;
+            state.playout_epoch = None;
         }
         match kind {
             UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
@@ -205,26 +248,45 @@ impl UpstreamMediaRuntime {
             state.camera_packet_count = 0;
             state.microphone_packet_count = 0;
             state.startup_anchor_logged = false;
+            state.playout_epoch = None;
         }
     }
 
     /// Rebase one upstream video packet timestamp onto the shared session clock.
     #[must_use]
     pub fn map_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> u64 {
-        self.map_pts(
+        self.plan_video_pts(remote_pts_us, frame_step_us.max(1))
+            .local_pts_us
+    }
+
+    /// Rebase one upstream audio packet timestamp onto the shared session clock.
+    #[must_use]
+    pub fn map_audio_pts(&self, remote_pts_us: u64) -> u64 {
+        self.plan_audio_pts(remote_pts_us).local_pts_us
+    }
+
+    /// Rebase and schedule one upstream video packet on the shared playout epoch.
+    #[must_use]
+    pub fn plan_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> PlannedUpstreamPacket {
+        self.plan_pts(
             UpstreamMediaKind::Camera,
             remote_pts_us,
             frame_step_us.max(1),
         )
     }
 
-    /// Rebase one upstream audio packet timestamp onto the shared session clock.
+    /// Rebase and schedule one upstream audio packet on the shared playout epoch.
     #[must_use]
-    pub fn map_audio_pts(&self, remote_pts_us: u64) -> u64 {
-        self.map_pts(UpstreamMediaKind::Microphone, remote_pts_us, 1)
+    pub fn plan_audio_pts(&self, remote_pts_us: u64) -> PlannedUpstreamPacket {
+        self.plan_pts(UpstreamMediaKind::Microphone, remote_pts_us, 1)
     }
 
-    fn map_pts(&self, kind: UpstreamMediaKind, remote_pts_us: u64, min_step_us: u64) -> u64 {
+    fn plan_pts(
+        &self,
+        kind: UpstreamMediaKind,
+        remote_pts_us: u64,
+        min_step_us: u64,
+    ) -> PlannedUpstreamPacket {
         let mut state = self
             .state
             .lock()
@@ -274,10 +336,20 @@ impl UpstreamMediaRuntime {
             local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
         }
         *last_slot = Some(local_pts_us);
+        let now = Instant::now();
+        let epoch = *state
+            .playout_epoch
+            .get_or_insert_with(|| now + upstream_playout_delay());
+        let sink_offset_us = upstream_playout_offset_us(kind);
+        let due_at =
+            apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
+        let late_by = now.checked_duration_since(due_at).unwrap_or_default();
         if upstream_timing_trace_enabled()
             && (packet_count <= 10 || packet_count.is_multiple_of(300))
         {
             let remote_elapsed_us = remote_pts_us.saturating_sub(first_remote_for_kind);
+            let playout_delay_us = epoch.saturating_duration_since(now).as_micros();
+            let late_by_us = late_by.as_micros();
             info!(
                 session_id,
                 ?kind,
@@ -286,175 +358,19 @@ impl UpstreamMediaRuntime {
                 first_remote_for_kind,
                 remote_elapsed_us,
                 local_pts_us,
+                playout_delay_us,
+                sink_offset_us,
+                late_by_us,
                 "upstream media rebase sample"
             );
         }
-        local_pts_us
+        PlannedUpstreamPacket {
+            local_pts_us,
+            due_at,
+            late_by,
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{UpstreamMediaKind, UpstreamMediaRuntime};
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    #[test]
-    fn first_stream_starts_a_new_shared_session() {
-        let runtime = UpstreamMediaRuntime::new();
-        let camera = runtime.activate_camera();
-        let microphone = runtime.activate_microphone();
-
-        assert_eq!(camera.session_id, 1);
-        assert_eq!(microphone.session_id, 1);
-        assert!(runtime.is_camera_active(camera.generation));
-        assert!(runtime.is_microphone_active(microphone.generation));
-    }
-
-    #[test]
-    fn replacing_one_kind_keeps_the_session_but_preempts_the_old_owner() {
-        let runtime = UpstreamMediaRuntime::new();
-        let first = runtime.activate_microphone();
-        let second = runtime.activate_microphone();
-
-        assert_eq!(first.session_id, second.session_id);
-        assert!(!runtime.is_microphone_active(first.generation));
-        assert!(runtime.is_microphone_active(second.generation));
-    }
-
-    #[test]
-    fn closing_the_last_stream_resets_the_next_session_anchor() {
-        let runtime = UpstreamMediaRuntime::new();
-        let camera = runtime.activate_camera();
-        let microphone = runtime.activate_microphone();
-        runtime.close_camera(camera.generation);
-        runtime.close_microphone(microphone.generation);
-
-        let next = runtime.activate_camera();
-        assert_eq!(next.session_id, 2);
-    }
-
-    #[test]
-    fn shared_clock_rebases_audio_and_video_against_the_same_origin() {
-        let runtime = UpstreamMediaRuntime::new();
-        let _camera = runtime.activate_camera();
-        let _microphone = runtime.activate_microphone();
-
-        let video_first = runtime.map_video_pts(1_000_000, 16_666);
-        let audio_first = runtime.map_audio_pts(1_000_000);
-        let audio_next = runtime.map_audio_pts(1_010_000);
-        let video_next = runtime.map_video_pts(1_033_333, 16_666);
-
-        assert_eq!(video_first, 0);
-        assert_eq!(audio_first, 0);
-        assert_eq!(audio_next, 10_000);
-        assert_eq!(video_next, 33_333);
-    }
-
-    #[test]
-    fn per_kind_session_bases_cancel_constant_startup_path_offsets() {
-        let runtime = UpstreamMediaRuntime::new();
-        let _camera = runtime.activate_camera();
-        let _microphone = runtime.activate_microphone();
-
-        let audio_first = runtime.map_audio_pts(1_000_000);
-        let video_first = runtime.map_video_pts(1_300_000, 16_666);
-        let audio_next = runtime.map_audio_pts(1_010_000);
-        let video_next = runtime.map_video_pts(1_333_333, 16_666);
-
-        assert_eq!(audio_first, 0);
-        assert_eq!(video_first, 0);
-        assert_eq!(audio_next, 10_000);
-        assert_eq!(video_next, 33_333);
-    }
-
-    #[test]
-    fn shared_clock_keeps_each_kind_monotonic_when_remote_pts_repeat() {
-        let runtime = UpstreamMediaRuntime::new();
-        let _camera = runtime.activate_camera();
-
-        let first = runtime.map_video_pts(50_000, 16_666);
-        let repeated = runtime.map_video_pts(50_000, 16_666);
-
-        assert_eq!(first, 0);
-        assert_eq!(repeated, 16_666);
-    }
-
-    #[test]
-    fn close_ignores_superseded_generation_values() {
-        let runtime = UpstreamMediaRuntime::new();
-        let first = runtime.activate_camera();
-        let second = runtime.activate_camera();
-        runtime.close_camera(first.generation);
-
-        assert!(runtime.is_camera_active(second.generation));
-        runtime.close(UpstreamMediaKind::Camera, second.generation);
-        let next = runtime.activate_camera();
-        assert_eq!(next.session_id, 2);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn new_microphone_owner_waits_for_the_previous_sink_to_release() {
-        let runtime = Arc::new(UpstreamMediaRuntime::new());
-        let first = runtime.activate_microphone();
-        let first_permit = runtime
-            .reserve_microphone_sink(first.generation)
-            .await
-            .expect("first owner should acquire the sink gate");
-        let second = runtime.activate_microphone();
-
-        let waiter = tokio::spawn({
-            let runtime = runtime.clone();
-            async move {
-                runtime
-                    .reserve_microphone_sink(second.generation)
-                    .await
-                    .is_some()
-            }
-        });
-
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        assert!(!waiter.is_finished());
-
-        drop(first_permit);
-        assert!(waiter.await.expect("waiter task should finish"));
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn superseded_microphone_waiter_stands_down_before_opening_a_sink() {
-        let runtime = Arc::new(UpstreamMediaRuntime::new());
-        let first = runtime.activate_microphone();
-        let first_permit = runtime
-            .reserve_microphone_sink(first.generation)
-            .await
-            .expect("first owner should acquire the sink gate");
-        let second = runtime.activate_microphone();
-
-        let superseded_waiter = tokio::spawn({
-            let runtime = runtime.clone();
-            async move {
-                runtime
-                    .reserve_microphone_sink(second.generation)
-                    .await
-                    .is_some()
-            }
-        });
-
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        let third = runtime.activate_microphone();
-        drop(first_permit);
-
-        assert!(
-            !superseded_waiter
-                .await
-                .expect("superseded waiter task should finish"),
-            "older waiter should stand down instead of opening a sink after supersession"
-        );
-
-        let third_permit = runtime
-            .reserve_microphone_sink(third.generation)
-            .await
-            .expect("latest owner should acquire the sink gate");
-        drop(third_permit);
-    }
-}
+mod tests;

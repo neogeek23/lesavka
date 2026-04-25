@@ -89,7 +89,9 @@ impl Relay for Handler {
                 let Some(mut pkt) = next_packet.transpose()? else {
                     break;
                 };
-                pkt.pts = upstream_media_rt.map_audio_pts(pkt.pts);
+                let plan = upstream_media_rt.plan_audio_pts(pkt.pts);
+                tokio::time::sleep_until(plan.due_at).await;
+                pkt.pts = plan.local_pts_us;
                 sink.push(&pkt);
             }
             sink.finish();
@@ -128,7 +130,9 @@ impl Relay for Handler {
                 let Some(mut pkt) = next_packet.transpose()? else {
                     break;
                 };
-                pkt.pts = upstream_media_rt.map_video_pts(pkt.pts, frame_step_us);
+                let plan = upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us);
+                tokio::time::sleep_until(plan.due_at).await;
+                pkt.pts = plan.local_pts_us;
                 relay.feed(pkt);
             }
             upstream_media_rt.close_camera(upstream_lease.generation);

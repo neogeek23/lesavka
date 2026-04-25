@@ -158,7 +158,18 @@ impl Relay for Handler {
                 let Some(mut pkt) = next_packet.transpose()? else {
                     break;
                 };
-                pkt.pts = upstream_media_rt.map_audio_pts(pkt.pts);
+                let plan = upstream_media_rt.plan_audio_pts(pkt.pts);
+                if plan.late_by > Duration::from_millis(20) {
+                    tracing::warn!(
+                        rpc_id,
+                        session_id = lease.session_id,
+                        late_by_ms = plan.late_by.as_millis(),
+                        pts = plan.local_pts_us,
+                        "🎤 upstream audio packet missed its planned playout deadline"
+                    );
+                }
+                tokio::time::sleep_until(plan.due_at).await;
+                pkt.pts = plan.local_pts_us;
                 let n = CNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if n < 5 || n.is_multiple_of(3_000) {
                     tracing::info!(rpc_id, "🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
@@ -219,7 +230,18 @@ impl Relay for Handler {
                 let Some(mut pkt) = next_packet.transpose()? else {
                     break;
                 };
-                pkt.pts = upstream_media_rt.map_video_pts(pkt.pts, frame_step_us);
+                let plan = upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us);
+                if plan.late_by > Duration::from_millis(20) {
+                    tracing::warn!(
+                        rpc_id,
+                        session_id,
+                        late_by_ms = plan.late_by.as_millis(),
+                        pts = plan.local_pts_us,
+                        "🎥 upstream video packet missed its planned playout deadline"
+                    );
+                }
+                tokio::time::sleep_until(plan.due_at).await;
+                pkt.pts = plan.local_pts_us;
                 relay.feed(pkt); // ← all logging inside video.rs
             }
             upstream_media_rt.close_camera(upstream_lease.generation);

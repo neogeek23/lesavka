@@ -6,6 +6,11 @@
 //! Why: camera startup should remain robust across codec/env permutations.
 
 #[allow(warnings)]
+mod live_capture_clock {
+    include!("support/live_capture_clock_shim.rs");
+}
+
+#[allow(warnings)]
 mod camera_include_contract {
     include!(env!("LESAVKA_CLIENT_CAMERA_SRC"));
 
@@ -416,5 +421,27 @@ mod camera_include_contract {
                 assert!(!err.to_string().trim().is_empty());
             }
         }
+    }
+
+    #[test]
+    fn camera_timing_helpers_cover_first_packet_and_trace_enabled_paths() {
+        log_camera_first_packet(0, 128, 42_000);
+        assert!(!should_log_camera_timing_sample(11));
+
+        with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("1"), || {
+            assert!(should_log_camera_timing_sample(0));
+            log_camera_timing_sample(
+                0,
+                crate::live_capture_clock::RebasedSourcePts {
+                    packet_pts_us: 12_345,
+                    capture_now_us: 12_999,
+                    source_pts_us: Some(5_000),
+                    source_base_us: Some(5_000),
+                    capture_base_us: Some(7_345),
+                    used_source_pts: true,
+                },
+                256,
+            );
+        });
     }
 }

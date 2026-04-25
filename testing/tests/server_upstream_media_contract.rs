@@ -94,36 +94,38 @@ mod server_upstream_media {
     fn stream_microphone_accepts_upstream_audio_packets() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            rt.block_on(async {
-                let (_dir, handler) = build_handler_for_tests();
-                let (server, mut cli) = serve_handler(handler).await;
-                let (tx, rx) = tokio::sync::mpsc::channel(4);
+            with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+                rt.block_on(async {
+                    let (_dir, handler) = build_handler_for_tests();
+                    let (server, mut cli) = serve_handler(handler).await;
+                    let (tx, rx) = tokio::sync::mpsc::channel(4);
 
-                tx.send(AudioPacket {
-                    id: 0,
-                    pts: 12_345,
-                    data: vec![1, 2, 3, 4, 5, 6],
-                })
-                .await
-                .expect("send synthetic upstream audio");
-                drop(tx);
-
-                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                let mut response = cli
-                    .stream_microphone(tonic::Request::new(outbound))
+                    tx.send(AudioPacket {
+                        id: 0,
+                        pts: 12_345,
+                        data: vec![1, 2, 3, 4, 5, 6],
+                    })
                     .await
-                    .expect("microphone stream should open");
-                let ack = tokio::time::timeout(
-                    std::time::Duration::from_secs(1),
-                    response.get_mut().message(),
-                )
-                .await
-                .expect("microphone ack timeout")
-                .expect("microphone ack grpc")
-                .expect("microphone ack item");
-                assert_eq!(ack, Empty {});
+                    .expect("send synthetic upstream audio");
+                    drop(tx);
 
-                server.abort();
+                    let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                    let mut response = cli
+                        .stream_microphone(tonic::Request::new(outbound))
+                        .await
+                        .expect("microphone stream should open");
+                    let ack = tokio::time::timeout(
+                        std::time::Duration::from_secs(1),
+                        response.get_mut().message(),
+                    )
+                    .await
+                    .expect("microphone ack timeout")
+                    .expect("microphone ack grpc")
+                    .expect("microphone ack item");
+                    assert_eq!(ack, Empty {});
+
+                    server.abort();
+                });
             });
         });
     }
@@ -133,36 +135,39 @@ mod server_upstream_media {
     fn stream_microphone_supersedes_the_previous_owner_cleanly() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            rt.block_on(async {
-                let (_dir, handler) = build_handler_for_tests();
-                let (server, mut cli) = serve_handler(handler).await;
-                let (first_tx, first_rx) = tokio::sync::mpsc::channel(1);
-                let (_second_tx, second_rx) = tokio::sync::mpsc::channel(1);
+            with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+                rt.block_on(async {
+                    let (_dir, handler) = build_handler_for_tests();
+                    let (server, mut cli) = serve_handler(handler).await;
+                    let (first_tx, first_rx) = tokio::sync::mpsc::channel(1);
+                    let (_second_tx, second_rx) = tokio::sync::mpsc::channel(1);
 
-                let mut first = cli
-                    .stream_microphone(tonic::Request::new(
-                        tokio_stream::wrappers::ReceiverStream::new(first_rx),
-                    ))
-                    .await
-                    .expect("first microphone stream")
-                    .into_inner();
+                    let mut first = cli
+                        .stream_microphone(tonic::Request::new(
+                            tokio_stream::wrappers::ReceiverStream::new(first_rx),
+                        ))
+                        .await
+                        .expect("first microphone stream")
+                        .into_inner();
 
-                let _second = cli
-                    .stream_microphone(tonic::Request::new(
-                        tokio_stream::wrappers::ReceiverStream::new(second_rx),
-                    ))
-                    .await
-                    .expect("second microphone stream supersedes first");
+                    let _second = cli
+                        .stream_microphone(tonic::Request::new(
+                            tokio_stream::wrappers::ReceiverStream::new(second_rx),
+                        ))
+                        .await
+                        .expect("second microphone stream supersedes first");
 
-                drop(first_tx);
-                let ack = tokio::time::timeout(std::time::Duration::from_secs(1), first.message())
-                    .await
-                    .expect("superseded microphone ack timeout")
-                    .expect("superseded microphone ack grpc")
-                    .expect("superseded microphone ack item");
-                assert_eq!(ack, Empty {});
+                    drop(first_tx);
+                    let ack =
+                        tokio::time::timeout(std::time::Duration::from_secs(1), first.message())
+                            .await
+                            .expect("superseded microphone ack timeout")
+                            .expect("superseded microphone ack grpc")
+                            .expect("superseded microphone ack item");
+                    assert_eq!(ack, Empty {});
 
-                server.abort();
+                    server.abort();
+                });
             });
         });
     }
@@ -198,37 +203,39 @@ mod server_upstream_media {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
             with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
-                rt.block_on(async {
-                    let (_dir, handler) = build_handler_for_tests();
-                    let (server, mut cli) = serve_handler(handler).await;
-                    let (tx, rx) = tokio::sync::mpsc::channel(4);
+                with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+                    rt.block_on(async {
+                        let (_dir, handler) = build_handler_for_tests();
+                        let (server, mut cli) = serve_handler(handler).await;
+                        let (tx, rx) = tokio::sync::mpsc::channel(4);
 
-                    tx.send(VideoPacket {
-                        id: 2,
-                        pts: 54_321,
-                        data: vec![0, 0, 0, 1, 0x65, 0x88],
-                        ..Default::default()
-                    })
-                    .await
-                    .expect("send synthetic upstream video");
-                    drop(tx);
-
-                    let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                    let mut response = cli
-                        .stream_camera(tonic::Request::new(outbound))
+                        tx.send(VideoPacket {
+                            id: 2,
+                            pts: 54_321,
+                            data: vec![0, 0, 0, 1, 0x65, 0x88],
+                            ..Default::default()
+                        })
                         .await
-                        .expect("camera stream should open");
-                    let ack = tokio::time::timeout(
-                        std::time::Duration::from_secs(1),
-                        response.get_mut().message(),
-                    )
-                    .await
-                    .expect("camera ack timeout")
-                    .expect("camera ack grpc")
-                    .expect("camera ack item");
-                    assert_eq!(ack, Empty {});
+                        .expect("send synthetic upstream video");
+                        drop(tx);
 
-                    server.abort();
+                        let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                        let mut response = cli
+                            .stream_camera(tonic::Request::new(outbound))
+                            .await
+                            .expect("camera stream should open");
+                        let ack = tokio::time::timeout(
+                            std::time::Duration::from_secs(1),
+                            response.get_mut().message(),
+                        )
+                        .await
+                        .expect("camera ack timeout")
+                        .expect("camera ack grpc")
+                        .expect("camera ack item");
+                        assert_eq!(ack, Empty {});
+
+                        server.abort();
+                    });
                 });
             });
         });
@@ -240,48 +247,52 @@ mod server_upstream_media {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
             with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
-                rt.block_on(async {
-                    let (_dir, handler) = build_handler_for_tests();
-                    let (server, mut cli) = serve_handler(handler).await;
-                    let (first_tx, first_rx) = tokio::sync::mpsc::channel(4);
-                    let (second_tx, second_rx) = tokio::sync::mpsc::channel(1);
+                with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+                    rt.block_on(async {
+                        let (_dir, handler) = build_handler_for_tests();
+                        let (server, mut cli) = serve_handler(handler).await;
+                        let (first_tx, first_rx) = tokio::sync::mpsc::channel(4);
+                        let (second_tx, second_rx) = tokio::sync::mpsc::channel(1);
 
-                    let mut first = cli
-                        .stream_camera(tonic::Request::new(
-                            tokio_stream::wrappers::ReceiverStream::new(first_rx),
-                        ))
-                        .await
-                        .expect("first camera stream")
-                        .into_inner();
-
-                    let _second = cli
-                        .stream_camera(tonic::Request::new(
-                            tokio_stream::wrappers::ReceiverStream::new(second_rx),
-                        ))
-                        .await
-                        .expect("second camera stream supersedes first");
-
-                    first_tx
-                        .send(VideoPacket {
-                            id: 2,
-                            pts: 99,
-                            data: vec![0, 0, 0, 1, 0x65],
-                            ..Default::default()
-                        })
-                        .await
-                        .expect("send packet to first stream");
-                    drop(first_tx);
-
-                    let ack =
-                        tokio::time::timeout(std::time::Duration::from_secs(1), first.message())
+                        let mut first = cli
+                            .stream_camera(tonic::Request::new(
+                                tokio_stream::wrappers::ReceiverStream::new(first_rx),
+                            ))
                             .await
-                            .expect("superseded camera ack timeout")
-                            .expect("superseded camera ack grpc")
-                            .expect("superseded camera ack item");
-                    assert_eq!(ack, Empty {});
-                    drop(second_tx);
+                            .expect("first camera stream")
+                            .into_inner();
 
-                    server.abort();
+                        let _second = cli
+                            .stream_camera(tonic::Request::new(
+                                tokio_stream::wrappers::ReceiverStream::new(second_rx),
+                            ))
+                            .await
+                            .expect("second camera stream supersedes first");
+
+                        first_tx
+                            .send(VideoPacket {
+                                id: 2,
+                                pts: 99,
+                                data: vec![0, 0, 0, 1, 0x65],
+                                ..Default::default()
+                            })
+                            .await
+                            .expect("send packet to first stream");
+                        drop(first_tx);
+
+                        let ack = tokio::time::timeout(
+                            std::time::Duration::from_secs(1),
+                            first.message(),
+                        )
+                        .await
+                        .expect("superseded camera ack timeout")
+                        .expect("superseded camera ack grpc")
+                        .expect("superseded camera ack item");
+                        assert_eq!(ack, Empty {});
+                        drop(second_tx);
+
+                        server.abort();
+                    });
                 });
             });
         });

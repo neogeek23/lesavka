@@ -18,6 +18,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_HDMI_HEIGHT=%s",
         "LESAVKA_HDMI_SINK=%s",
         "LESAVKA_HDMI_FBDEV=%s",
+        "LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS=%s",
+        "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=%s",
+        "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=%s",
     ] {
         assert!(
             SERVER_INSTALL.contains(expected),
@@ -30,6 +33,23 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_WIDTH:-1920}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_SINK:-fbdevsink}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS:-1000}"));
+}
+
+#[test]
+fn server_install_reports_installed_version_and_revision() {
+    assert!(
+        SERVER_INSTALL.contains("Installed:"),
+        "install script should print the installed build identity at the end"
+    );
+    assert!(
+        SERVER_INSTALL.contains("lesavka-server --version"),
+        "install script should query the installed binary version"
+    );
+    assert!(
+        SERVER_INSTALL.contains("git -C \"$SCRIPT_REPO_ROOT\" rev-parse --short HEAD"),
+        "install script should print the installed git revision for operator clarity"
+    );
 }
 
 #[test]

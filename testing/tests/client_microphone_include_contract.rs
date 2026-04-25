@@ -6,6 +6,11 @@
 //! Why: source selection regressions should be caught with deterministic tests.
 
 #[allow(warnings)]
+mod live_capture_clock {
+    include!("support/live_capture_clock_shim.rs");
+}
+
+#[allow(warnings)]
 mod microphone_include_contract {
     include!(env!("LESAVKA_CLIENT_MICROPHONE_SRC"));
 
@@ -302,6 +307,7 @@ JSON
             pipeline: gst::Pipeline::new(),
             sink,
             level_tap_running: Some(std::sync::Arc::clone(&running)),
+            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
         };
         assert!(
             cap.pull().is_none(),
@@ -424,6 +430,7 @@ JSON
             pipeline,
             sink,
             level_tap_running: None,
+            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
         };
         let first_pkt = cap.pull().expect("first audio packet");
         let second_pkt = cap.pull().expect("second audio packet");
