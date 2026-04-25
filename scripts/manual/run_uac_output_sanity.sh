@@ -92,6 +92,8 @@ build_candidates() {
 
 run_tone() {
   local candidate="$1"
+  local log
+  log=$(mktemp)
   echo "🎧 trying UAC playback device: $candidate" >&2
   set +e
   timeout --signal=INT "${DURATION_SECONDS}s" \
@@ -107,14 +109,24 @@ run_tone() {
           provide-clock=false \
           enable-last-sample=false \
           buffer-time="$BUFFER_TIME_US" \
-          latency-time="$LATENCY_TIME_US"
+          latency-time="$LATENCY_TIME_US" \
+    2>"$log"
   local rc=$?
   set -e
+  if grep -Eiq 'unknown pcm|playback open error|invalid argument|no such (device|file)|^error:|could not open|failed to change state|not-negotiated' "$log"; then
+    echo "⚠️  tone failed on $candidate (sink open error)" >&2
+    sed 's/^/   /' "$log" >&2 || true
+    rm -f "$log"
+    return 1
+  fi
   if [[ $rc -eq 0 || $rc -eq 124 ]]; then
     echo "✅ UAC tone completed on $candidate" >&2
+    rm -f "$log"
     return 0
   fi
   echo "⚠️  tone failed on $candidate (rc=$rc)" >&2
+  sed 's/^/   /' "$log" >&2 || true
+  rm -f "$log"
   return "$rc"
 }
 
