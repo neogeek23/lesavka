@@ -32,7 +32,22 @@ struct UpstreamClockState {
     microphone_base_remote_pts_us: Option<u64>,
     last_video_local_pts_us: Option<u64>,
     last_audio_local_pts_us: Option<u64>,
+    camera_packet_count: u64,
+    microphone_packet_count: u64,
     startup_anchor_logged: bool,
+}
+
+fn upstream_timing_trace_enabled() -> bool {
+    std::env::var("LESAVKA_UPSTREAM_TIMING_TRACE")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(false)
 }
 
 /// Coordinate upstream stream ownership and keep audio/video on one timeline.
@@ -118,6 +133,8 @@ impl UpstreamMediaRuntime {
             state.microphone_base_remote_pts_us = None;
             state.last_video_local_pts_us = None;
             state.last_audio_local_pts_us = None;
+            state.camera_packet_count = 0;
+            state.microphone_packet_count = 0;
             state.startup_anchor_logged = false;
         }
         match kind {
@@ -185,6 +202,8 @@ impl UpstreamMediaRuntime {
             state.microphone_base_remote_pts_us = None;
             state.last_video_local_pts_us = None;
             state.last_audio_local_pts_us = None;
+            state.camera_packet_count = 0;
+            state.microphone_packet_count = 0;
             state.startup_anchor_logged = false;
         }
     }
@@ -211,6 +230,16 @@ impl UpstreamMediaRuntime {
             .lock()
             .expect("upstream media state mutex poisoned");
         let session_id = state.session_id;
+        let packet_count = match kind {
+            UpstreamMediaKind::Camera => {
+                state.camera_packet_count = state.camera_packet_count.saturating_add(1);
+                state.camera_packet_count
+            }
+            UpstreamMediaKind::Microphone => {
+                state.microphone_packet_count = state.microphone_packet_count.saturating_add(1);
+                state.microphone_packet_count
+            }
+        };
         let base_slot = match kind {
             UpstreamMediaKind::Camera => &mut state.camera_base_remote_pts_us,
             UpstreamMediaKind::Microphone => &mut state.microphone_base_remote_pts_us,
@@ -245,6 +274,21 @@ impl UpstreamMediaRuntime {
             local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
         }
         *last_slot = Some(local_pts_us);
+        if upstream_timing_trace_enabled()
+            && (packet_count <= 10 || packet_count.is_multiple_of(300))
+        {
+            let remote_elapsed_us = remote_pts_us.saturating_sub(first_remote_for_kind);
+            info!(
+                session_id,
+                ?kind,
+                packet_count,
+                remote_pts_us,
+                first_remote_for_kind,
+                remote_elapsed_us,
+                local_pts_us,
+                "upstream media rebase sample"
+            );
+        }
         local_pts_us
     }
 }

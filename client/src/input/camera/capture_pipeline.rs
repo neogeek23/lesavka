@@ -1,21 +1,3 @@
-#[cfg(any(coverage, test))]
-fn shared_capture_pts_us() -> u64 {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-
-    static CAPTURE_ORIGIN: OnceLock<Instant> = OnceLock::new();
-    CAPTURE_ORIGIN
-        .get_or_init(Instant::now)
-        .elapsed()
-        .as_micros()
-        .min(u64::MAX as u128) as u64
-}
-
-#[cfg(not(any(coverage, test)))]
-fn shared_capture_pts_us() -> u64 {
-    crate::live_capture_clock::capture_pts_us()
-}
-
 impl CameraCapture {
     pub fn new(device_fragment: Option<&str>, cfg: Option<CameraConfig>) -> anyhow::Result<Self> {
         gst::init().ok();
@@ -245,6 +227,7 @@ impl CameraCapture {
             pipeline,
             sink,
             preview_tap_running,
+            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
         })
     }
 
@@ -252,13 +235,33 @@ impl CameraCapture {
         let sample = self.sink.pull_sample().ok()?;
         let buf = sample.buffer()?;
         let map = buf.map_readable().ok()?;
-        let pts = shared_capture_pts_us();
-        static FIRST_CAMERA_PACKET: AtomicBool = AtomicBool::new(false);
-        if !FIRST_CAMERA_PACKET.swap(true, Ordering::Relaxed) {
+        let source_pts_us = buf.pts().map(|ts| ts.nseconds() / 1_000);
+        let timing = self.pts_rebaser.rebase_or_now(source_pts_us, 1);
+        let pts = timing.packet_pts_us;
+        static CAMERA_PACKET_COUNT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        let packet_index = CAMERA_PACKET_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if packet_index == 0 {
             tracing::info!(
                 bytes = map.as_slice().len(),
                 pts_us = pts,
                 "📸 upstream webcam frames flowing"
+            );
+        }
+        if crate::live_capture_clock::upstream_timing_trace_enabled()
+            && (packet_index < 10 || packet_index.is_multiple_of(300))
+        {
+            tracing::info!(
+                packet_index,
+                source_pts_us = timing.source_pts_us.unwrap_or_default(),
+                source_base_us = timing.source_base_us.unwrap_or_default(),
+                capture_base_us = timing.capture_base_us.unwrap_or_default(),
+                capture_now_us = timing.capture_now_us,
+                packet_pts_us = timing.packet_pts_us,
+                pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
+                used_source_pts = timing.used_source_pts,
+                bytes = map.as_slice().len(),
+                "📸 upstream webcam timing sample"
             );
         }
         Some(VideoPacket {

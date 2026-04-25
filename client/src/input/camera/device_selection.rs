@@ -94,6 +94,7 @@ impl CameraCapture {
             pipeline,
             sink,
             preview_tap_running: None,
+            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
         }
     }
 

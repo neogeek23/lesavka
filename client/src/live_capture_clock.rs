@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 static CAPTURE_ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -32,9 +32,104 @@ pub fn packet_age(pts_us: u64) -> Duration {
     Duration::from_micros(capture_pts_us().saturating_sub(pts_us))
 }
 
+/// Decide whether extra upstream timing instrumentation should be emitted.
+///
+/// Inputs: none.
+/// Outputs: `true` when detailed capture/rebase timing logs are enabled.
+/// Why: A/V sync work needs bursts of deep timing visibility without leaving
+/// noisy logs on during normal live operation.
+#[must_use]
+pub fn upstream_timing_trace_enabled() -> bool {
+    std::env::var("LESAVKA_UPSTREAM_TIMING_TRACE")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Debug, Default)]
+struct SourcePtsRebaserState {
+    source_base_us: Option<u64>,
+    capture_base_us: Option<u64>,
+    last_packet_pts_us: Option<u64>,
+}
+
+/// Rebase source-buffer timestamps onto the shared client capture clock.
+///
+/// Inputs: optional source PTS values from one live capture pipeline.
+/// Outputs: packet timestamps that share the same client clock origin across
+/// camera and microphone while still advancing based on source timing rather
+/// than late appsink pull time.
+/// Why: camera and microphone encode paths can add different queue/encode
+/// delays before appsink pull, so stamping at pull time bakes skew into the
+/// packets before the server ever sees them.
+#[derive(Debug, Default)]
+pub struct SourcePtsRebaser {
+    state: Mutex<SourcePtsRebaserState>,
+}
+
+/// Snapshot of one client-side timestamp rebasing decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RebasedSourcePts {
+    pub packet_pts_us: u64,
+    pub capture_now_us: u64,
+    pub source_pts_us: Option<u64>,
+    pub source_base_us: Option<u64>,
+    pub capture_base_us: Option<u64>,
+    pub used_source_pts: bool,
+}
+
+impl SourcePtsRebaser {
+    /// Translate one source-buffer timestamp onto the shared capture clock.
+    ///
+    /// Inputs: the buffer PTS if available plus the minimum monotonic step.
+    /// Outputs: a rebased packet timestamp and the values used to derive it.
+    /// Why: source PTS should drive packet timing when available, but packets
+    /// must still remain monotonic even if buffers repeat or arrive oddly.
+    #[must_use]
+    pub fn rebase_or_now(&self, source_pts_us: Option<u64>, min_step_us: u64) -> RebasedSourcePts {
+        let capture_now_us = capture_pts_us();
+        let mut state = self
+            .state
+            .lock()
+            .expect("source pts rebaser mutex poisoned");
+        let mut packet_pts_us = capture_now_us;
+        let mut used_source_pts = false;
+
+        if let Some(source_pts_us) = source_pts_us {
+            let source_base_us = *state.source_base_us.get_or_insert(source_pts_us);
+            let capture_base_us = *state.capture_base_us.get_or_insert(capture_now_us);
+            packet_pts_us =
+                capture_base_us.saturating_add(source_pts_us.saturating_sub(source_base_us));
+            used_source_pts = true;
+        }
+
+        if let Some(last_packet_pts_us) = state.last_packet_pts_us
+            && packet_pts_us <= last_packet_pts_us
+        {
+            packet_pts_us = last_packet_pts_us.saturating_add(min_step_us.max(1));
+        }
+
+        state.last_packet_pts_us = Some(packet_pts_us);
+        RebasedSourcePts {
+            packet_pts_us,
+            capture_now_us,
+            source_pts_us,
+            source_base_us: state.source_base_us,
+            capture_base_us: state.capture_base_us,
+            used_source_pts,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{capture_pts_us, packet_age};
+    use super::{SourcePtsRebaser, capture_pts_us, packet_age, upstream_timing_trace_enabled};
     use std::time::Duration;
 
     #[test]
@@ -52,5 +147,57 @@ mod tests {
         let age = packet_age(pts);
         assert!(age >= Duration::from_millis(1));
         assert!(age < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn source_pts_rebaser_preserves_source_delta_on_shared_capture_clock() {
+        let rebased = SourcePtsRebaser::default();
+        let first = rebased.rebase_or_now(Some(1_000_000), 1);
+        let second = rebased.rebase_or_now(Some(1_033_333), 1);
+
+        assert!(first.used_source_pts);
+        assert_eq!(
+            second.packet_pts_us.saturating_sub(first.packet_pts_us),
+            33_333
+        );
+        assert_eq!(first.source_base_us, Some(1_000_000));
+        assert_eq!(second.source_base_us, Some(1_000_000));
+        assert_eq!(first.capture_base_us, second.capture_base_us);
+    }
+
+    #[test]
+    fn source_pts_rebaser_stays_monotonic_when_source_pts_repeat() {
+        let rebased = SourcePtsRebaser::default();
+        let first = rebased.rebase_or_now(Some(50_000), 1);
+        let second = rebased.rebase_or_now(Some(50_000), 1);
+
+        assert_eq!(second.packet_pts_us, first.packet_pts_us + 1);
+    }
+
+    #[test]
+    fn source_pts_rebaser_falls_back_to_capture_clock_without_source_pts() {
+        let rebased = SourcePtsRebaser::default();
+        let first = rebased.rebase_or_now(None, 1);
+        std::thread::sleep(Duration::from_millis(2));
+        let second = rebased.rebase_or_now(None, 1);
+
+        assert!(!first.used_source_pts);
+        assert!(!second.used_source_pts);
+        assert!(second.packet_pts_us > first.packet_pts_us);
+    }
+
+    #[test]
+    fn upstream_timing_trace_flag_defaults_off_and_accepts_true_values() {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_TIMING_TRACE", || {
+            assert!(!upstream_timing_trace_enabled());
+        });
+
+        temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("1"), || {
+            assert!(upstream_timing_trace_enabled());
+        });
+
+        temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("false"), || {
+            assert!(!upstream_timing_trace_enabled());
+        });
     }
 }

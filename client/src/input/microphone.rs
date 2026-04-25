@@ -20,24 +20,6 @@ use tracing::{debug, warn};
 #[cfg(not(coverage))]
 use tracing::{error, info, trace};
 
-#[cfg(any(coverage, test))]
-fn shared_capture_pts_us() -> u64 {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-
-    static CAPTURE_ORIGIN: OnceLock<Instant> = OnceLock::new();
-    CAPTURE_ORIGIN
-        .get_or_init(Instant::now)
-        .elapsed()
-        .as_micros()
-        .min(u64::MAX as u128) as u64
-}
-
-#[cfg(not(any(coverage, test)))]
-fn shared_capture_pts_us() -> u64 {
-    crate::live_capture_clock::capture_pts_us()
-}
-
 const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
 const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
@@ -47,6 +29,7 @@ pub struct MicrophoneCapture {
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
     level_tap_running: Option<Arc<AtomicBool>>,
+    pts_rebaser: crate::live_capture_clock::SourcePtsRebaser,
 }
 
 impl MicrophoneCapture {
@@ -131,6 +114,7 @@ impl MicrophoneCapture {
             pipeline,
             sink,
             level_tap_running,
+            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
         })
     }
 
@@ -140,11 +124,30 @@ impl MicrophoneCapture {
             Ok(sample) => {
                 let buf = sample.buffer().unwrap();
                 let map = buf.map_readable().unwrap();
-                let pts = shared_capture_pts_us();
+                let source_pts_us = buf.pts().map(|ts| ts.nseconds() / 1_000);
+                let timing = self.pts_rebaser.rebase_or_now(source_pts_us, 1);
+                let pts = timing.packet_pts_us;
                 #[cfg(not(coverage))]
                 {
                     static CNT: AtomicU64 = AtomicU64::new(0);
                     let n = CNT.fetch_add(1, Ordering::Relaxed);
+                    if crate::live_capture_clock::upstream_timing_trace_enabled()
+                        && (n < 10 || n.is_multiple_of(300))
+                    {
+                        info!(
+                            packet_index = n,
+                            source_pts_us = timing.source_pts_us.unwrap_or_default(),
+                            source_base_us = timing.source_base_us.unwrap_or_default(),
+                            capture_base_us = timing.capture_base_us.unwrap_or_default(),
+                            capture_now_us = timing.capture_now_us,
+                            packet_pts_us = timing.packet_pts_us,
+                            pull_path_delay_us =
+                                timing.capture_now_us as i128 - timing.packet_pts_us as i128,
+                            used_source_pts = timing.used_source_pts,
+                            bytes = map.len(),
+                            "🎤 upstream microphone timing sample"
+                        );
+                    }
                     if n < 10 || n.is_multiple_of(300) {
                         trace!("🎤⇧ cli  pkt#{n}  {} bytes", map.len());
                     }
