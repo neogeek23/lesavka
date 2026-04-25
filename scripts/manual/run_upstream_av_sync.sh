@@ -23,10 +23,16 @@ VIDEO_FPS=${VIDEO_FPS:-30}
 VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=5"}
+LOCAL_AUDIO_SANITY=${LOCAL_AUDIO_SANITY:-1}
 
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 LOCAL_CAPTURE="${LOCAL_OUTPUT_DIR}/lesavka-upstream-av-sync-${STAMP}.mkv"
+
+if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
+  echo "==> verifying local speaker-to-mic sanity before upstream sync run"
+  "${SCRIPT_DIR}/run_local_audio_sanity.sh"
+fi
 
 echo "==> starting Tethys capture on ${TETHYS_HOST}"
 ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
