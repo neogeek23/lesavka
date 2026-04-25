@@ -10,7 +10,7 @@ pub(super) const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
 // Real HDMI/capture paths can preserve pulse shape while compressing its absolute
 // luma swing into a narrower band, so keep this guard modest and let the
 // segment logic reject genuinely flat/noisy traces.
-const MIN_VIDEO_CONTRAST: u8 = 8;
+const MIN_VIDEO_CONTRAST: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PulseSegment {

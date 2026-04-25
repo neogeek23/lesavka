@@ -1,6 +1,6 @@
 use super::correlation::{
-    candidate_index_offsets, correlate_onsets, estimate_phase, index_onsets_by_spacing,
-    marker_index_offsets, marker_onsets, shortest_wrapped_difference,
+    candidate_index_offsets, collapse_segments_by_phase, correlate_onsets, estimate_phase,
+    index_onsets_by_spacing, marker_index_offsets, marker_onsets, shortest_wrapped_difference,
 };
 use super::{
     PulseSegment, correlate_segments, detect_audio_onsets, detect_audio_segments,
@@ -270,6 +270,137 @@ fn correlate_segments_uses_markers_to_break_period_aliasing() {
         correlate_segments(&video, &audio, 1.0, 0.12, 5, 0.2).expect("marker-correlated report");
     assert_eq!(report.paired_event_count, 3);
     assert!((report.mean_skew_ms - 50.0).abs() < 10.0);
+}
+
+#[test]
+fn collapse_segments_by_phase_keeps_one_best_segment_per_pulse_slot() {
+    let collapsed = collapse_segments_by_phase(
+        &[
+            PulseSegment {
+                start_s: 4.00,
+                end_s: 4.12,
+                duration_s: 0.12,
+            },
+            PulseSegment {
+                start_s: 4.08,
+                end_s: 4.10,
+                duration_s: 0.02,
+            },
+            PulseSegment {
+                start_s: 5.01,
+                end_s: 5.13,
+                duration_s: 0.12,
+            },
+            PulseSegment {
+                start_s: 5.09,
+                end_s: 5.11,
+                duration_s: 0.02,
+            },
+        ],
+        1.0,
+        0.32,
+    );
+    assert_eq!(collapsed.len(), 2);
+    assert!((collapsed[0].start_s - 4.0).abs() < 0.001);
+    assert!((collapsed[1].start_s - 5.01).abs() < 0.001);
+}
+
+#[test]
+fn collapse_segments_by_phase_prefers_the_longest_regular_cadence() {
+    let collapsed = collapse_segments_by_phase(
+        &[
+            PulseSegment {
+                start_s: 4.00,
+                end_s: 4.12,
+                duration_s: 0.12,
+            },
+            PulseSegment {
+                start_s: 5.02,
+                end_s: 5.14,
+                duration_s: 0.12,
+            },
+            PulseSegment {
+                start_s: 6.00,
+                end_s: 6.12,
+                duration_s: 0.12,
+            },
+            PulseSegment {
+                start_s: 7.01,
+                end_s: 7.13,
+                duration_s: 0.12,
+            },
+            PulseSegment {
+                start_s: 4.42,
+                end_s: 4.67,
+                duration_s: 0.25,
+            },
+            PulseSegment {
+                start_s: 6.42,
+                end_s: 6.67,
+                duration_s: 0.25,
+            },
+        ],
+        1.0,
+        0.32,
+    );
+
+    assert_eq!(collapsed.len(), 4);
+    assert!((collapsed[0].start_s - 4.0).abs() < 0.001);
+    assert!((collapsed[3].start_s - 7.01).abs() < 0.001);
+}
+
+#[test]
+fn correlate_segments_collapses_repeated_noise_within_each_pulse_slot() {
+    let video = vec![
+        PulseSegment {
+            start_s: 4.0,
+            end_s: 4.12,
+            duration_s: 0.12,
+        },
+        PulseSegment {
+            start_s: 4.03,
+            end_s: 4.05,
+            duration_s: 0.02,
+        },
+        PulseSegment {
+            start_s: 5.0,
+            end_s: 5.12,
+            duration_s: 0.12,
+        },
+        PulseSegment {
+            start_s: 5.03,
+            end_s: 5.05,
+            duration_s: 0.02,
+        },
+    ];
+    let audio = vec![
+        PulseSegment {
+            start_s: 4.02,
+            end_s: 4.14,
+            duration_s: 0.12,
+        },
+        PulseSegment {
+            start_s: 4.05,
+            end_s: 4.07,
+            duration_s: 0.02,
+        },
+        PulseSegment {
+            start_s: 5.02,
+            end_s: 5.14,
+            duration_s: 0.12,
+        },
+        PulseSegment {
+            start_s: 5.05,
+            end_s: 5.07,
+            duration_s: 0.02,
+        },
+    ];
+
+    let report = correlate_segments(&video, &audio, 1.0, 0.12, 5, 0.2).expect("collapsed");
+    assert_eq!(report.video_event_count, 2);
+    assert_eq!(report.audio_event_count, 2);
+    assert_eq!(report.paired_event_count, 2);
+    assert!(report.max_abs_skew_ms < 30.0);
 }
 
 #[test]

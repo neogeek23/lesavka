@@ -164,7 +164,7 @@ impl LesavkaClientApp {
 
                         let _ = el.run(move |_: Event<()>, elwt| {
                             elwt.set_control_flow(ControlFlow::WaitUntil(
-                                std::time::Instant::now() + std::time::Duration::from_millis(16),
+                                std::time::Instant::now() + std::time::Duration::from_millis(8),
                             ));
                             static CNT: std::sync::atomic::AtomicU64 =
                                 std::sync::atomic::AtomicU64::new(0);

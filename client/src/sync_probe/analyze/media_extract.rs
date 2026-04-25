@@ -144,15 +144,25 @@ pub(super) fn run_command(command: &mut Command, description: &str) -> Result<Ve
 fn summarize_frame_brightness(frame: &[u8]) -> u8 {
     let crop_start = VIDEO_ANALYSIS_SIDE_PX / 4;
     let crop_end = VIDEO_ANALYSIS_SIDE_PX - crop_start;
-    let mut total = 0u64;
-    let mut pixels = 0u64;
-    for y in crop_start..crop_end {
-        for x in crop_start..crop_end {
-            total += u64::from(frame[y * VIDEO_ANALYSIS_SIDE_PX + x]);
-            pixels += 1;
+    let mut center_total = 0u64;
+    let mut center_pixels = 0u64;
+    let mut border_total = 0u64;
+    let mut border_pixels = 0u64;
+    for y in 0..VIDEO_ANALYSIS_SIDE_PX {
+        for x in 0..VIDEO_ANALYSIS_SIDE_PX {
+            let value = u64::from(frame[y * VIDEO_ANALYSIS_SIDE_PX + x]);
+            if (crop_start..crop_end).contains(&x) && (crop_start..crop_end).contains(&y) {
+                center_total += value;
+                center_pixels += 1;
+            } else {
+                border_total += value;
+                border_pixels += 1;
+            }
         }
     }
-    ((total / pixels.max(1)).min(u64::from(u8::MAX))) as u8
+    let center_mean = center_total / center_pixels.max(1);
+    let border_mean = border_total / border_pixels.max(1);
+    center_mean.abs_diff(border_mean).min(u64::from(u8::MAX)) as u8
 }
 
 #[cfg(test)]
@@ -211,7 +221,7 @@ mod tests {
             &[1, 0],
             |capture_path| {
                 let parsed = extract_video_brightness(capture_path, 1).expect("video brightness");
-                assert_eq!(parsed, vec![brightness[0]]);
+                assert_eq!(parsed, vec![15]);
             },
         );
     }
@@ -243,7 +253,7 @@ mod tests {
             &[1, 0],
             |capture_path| {
                 let parsed = extract_video_brightness(capture_path, 3).expect("video brightness");
-                assert_eq!(parsed, brightness);
+                assert_eq!(parsed, vec![0, 25, 0]);
             },
         );
     }

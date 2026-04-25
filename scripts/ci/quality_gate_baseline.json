@@ -424,5 +424,17 @@
       "line_percent": 97.74,
       "loc": 263
     }
+  },
+  "client/src/sync_probe/analyze/media_extract.rs": {
+    "loc": 245,
+    "line_percent": 97.96
+  },
+  "client/src/sync_probe/analyze/onset_detection/correlation.rs": {
+    "loc": 282,
+    "line_percent": 99.29
+  },
+  "client/src/sync_probe/analyze/onset_detection/correlation_collapse.rs": {
+    "loc": 237,
+    "line_percent": 98.73
   }
 }

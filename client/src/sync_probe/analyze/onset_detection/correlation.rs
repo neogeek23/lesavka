@@ -5,7 +5,12 @@ use crate::sync_probe::analyze::report::SyncAnalysisReport;
 
 use super::{PulseSegment, median};
 
+#[path = "correlation_collapse.rs"]
+mod collapse;
+pub(super) use collapse::collapse_segments_by_phase;
+
 const MARKER_WIDTH_MULTIPLIER: f64 = 1.5;
+const PHASE_TOLERANCE_WIDTH_MULTIPLIER: f64 = 2.5;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn correlate_onsets(
@@ -66,18 +71,10 @@ pub(crate) fn correlate_segments(
     marker_tick_period: u32,
     max_pair_gap_s: f64,
 ) -> Result<SyncAnalysisReport> {
-    let video_onsets_s = video_segments
-        .iter()
-        .map(|segment| segment.start_s)
-        .collect::<Vec<_>>();
-    let audio_onsets_s = audio_segments
-        .iter()
-        .map(|segment| segment.start_s)
-        .collect::<Vec<_>>();
-    if video_onsets_s.is_empty() {
+    if video_segments.is_empty() {
         bail!("video onset list is empty");
     }
-    if audio_onsets_s.is_empty() {
+    if audio_segments.is_empty() {
         bail!("audio onset list is empty");
     }
     if pulse_period_s <= 0.0 {
@@ -93,8 +90,29 @@ pub(crate) fn correlate_segments(
         bail!("max pair gap must stay positive");
     }
 
-    let video_marker_onsets = marker_onsets(video_segments, pulse_width_s);
-    let audio_marker_onsets = marker_onsets(audio_segments, pulse_width_s);
+    let phase_tolerance_s = segment_phase_tolerance(pulse_period_s, pulse_width_s, max_pair_gap_s);
+    let video_segments =
+        collapse_segments_by_phase(video_segments, pulse_period_s, phase_tolerance_s);
+    let audio_segments =
+        collapse_segments_by_phase(audio_segments, pulse_period_s, phase_tolerance_s);
+
+    let video_onsets_s = video_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    let audio_onsets_s = audio_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    if video_onsets_s.is_empty() {
+        bail!("video onset list is empty");
+    }
+    if audio_onsets_s.is_empty() {
+        bail!("audio onset list is empty");
+    }
+
+    let video_marker_onsets = marker_onsets(&video_segments, pulse_width_s);
+    let audio_marker_onsets = marker_onsets(&audio_segments, pulse_width_s);
     let video_indexed = index_onsets_by_spacing(&video_onsets_s, pulse_period_s);
     let audio_indexed = index_onsets_by_spacing(&audio_onsets_s, pulse_period_s);
     let offset_candidates = marker_index_offsets(
@@ -129,6 +147,12 @@ pub(crate) fn correlate_segments(
         &audio_onsets_s,
         skews_ms,
     ))
+}
+
+fn segment_phase_tolerance(pulse_period_s: f64, pulse_width_s: f64, max_pair_gap_s: f64) -> f64 {
+    (pulse_width_s * PHASE_TOLERANCE_WIDTH_MULTIPLIER)
+        .max(max_pair_gap_s.min(pulse_period_s / 3.0))
+        .min(pulse_period_s / 2.5)
 }
 
 pub(super) fn estimate_phase(onsets_s: &[f64], pulse_period_s: f64) -> f64 {

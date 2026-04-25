@@ -10,6 +10,7 @@ impl LesavkaClientApp {
             let ep = ep.clone();
             let tx = tx.clone();
             tokio::spawn(async move {
+                let mut dropped_packets = 0_u64;
                 loop {
                     let mut cli = RelayClient::new(ep.clone());
                     let req = MonitorRequest {
@@ -30,9 +31,23 @@ impl LesavkaClientApp {
                                             "🎥📥 cli video{monitor_id}: got {} bytes",
                                             pkt.data.len()
                                         );
-                                        if tx.send(pkt).await.is_err() {
-                                            warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
-                                            break;
+                                        match tx.try_send(pkt) {
+                                            Ok(()) => {}
+                                            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                                                warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
+                                                break;
+                                            }
+                                            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                                                dropped_packets = dropped_packets.saturating_add(1);
+                                                if dropped_packets <= 8
+                                                    || dropped_packets.is_multiple_of(300)
+                                                {
+                                                    debug!(
+                                                        dropped_packets,
+                                                        "🎥🪂 cli video{monitor_id}: dropping stale packet because the renderer queue is full"
+                                                    );
+                                                }
+                                            }
                                         }
                                     }
                                     Err(e) => {

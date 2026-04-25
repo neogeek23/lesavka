@@ -76,11 +76,11 @@ impl UnifiedMonitorWindow {
         let desc = format!(
             "compositor name=mix background=black ! videoconvert ! {sink} \
              appsrc name=src0 is-live=true format=time do-timestamp=true block=false ! \
-             queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+             queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
              h264parse disable-passthrough=true ! {decoder_name} name=decoder0 ! videoconvert ! videoscale ! mix. \
              appsrc name=src1 is-live=true format=time do-timestamp=true block=false ! \
-             queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+             queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
              h264parse disable-passthrough=true ! {decoder_name} name=decoder1 ! videoconvert ! videoscale ! mix."
         );

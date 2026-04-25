@@ -32,9 +32,9 @@ pub fn camera_config_from_caps(caps: &PeerCaps) -> Option<CameraConfig> {
 }
 
 #[must_use]
-/// Clamp queue depth to a floor that keeps renderer bursts stable.
+/// Clamp queue depth so stale video cannot backlog behind live input.
 pub fn sanitize_video_queue(queue: Option<usize>) -> usize {
-    queue.unwrap_or(256).max(16)
+    queue.unwrap_or(8).max(4)
 }
 
 #[must_use]
@@ -118,9 +118,9 @@ mod tests {
 
     #[test]
     fn sanitize_video_queue_enforces_floor() {
-        assert_eq!(sanitize_video_queue(None), 256);
-        assert_eq!(sanitize_video_queue(Some(8)), 16);
-        assert_eq!(sanitize_video_queue(Some(512)), 512);
+        assert_eq!(sanitize_video_queue(None), 8);
+        assert_eq!(sanitize_video_queue(Some(1)), 4);
+        assert_eq!(sanitize_video_queue(Some(32)), 32);
     }
 
     #[test]
