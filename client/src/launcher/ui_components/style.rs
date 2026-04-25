@@ -203,3 +203,14 @@ pub fn install_window_icon(window: &impl IsA<gtk::Window>) {
     gtk::Window::set_default_icon_name(LESAVKA_ICON_NAME);
     window.as_ref().set_icon_name(Some(LESAVKA_ICON_NAME));
 }
+
+pub fn install_window_chrome(window: &gtk::ApplicationWindow, title: &str) {
+    window.set_decorated(true);
+
+    let header = gtk::HeaderBar::builder().show_title_buttons(true).build();
+    let title_label = gtk::Label::new(Some(title));
+    title_label.set_ellipsize(pango::EllipsizeMode::End);
+    header.set_title_widget(Some(&title_label));
+
+    window.set_titlebar(Some(&header));
+}

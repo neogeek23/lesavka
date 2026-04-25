@@ -8,6 +8,7 @@
         .build();
     install_css(&window);
     install_window_icon(&window);
+    install_window_chrome(&window, "Lesavka");
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     root.add_css_class("launcher-root");

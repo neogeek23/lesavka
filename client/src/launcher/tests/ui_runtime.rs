@@ -229,6 +229,97 @@ fn populated_launcher_runtime_widgets_stay_compact() {
 
 #[gtk::test]
 #[serial]
+fn launcher_shell_installs_native_window_chrome() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-window-chrome")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let view = build_launcher_view(
+        &app,
+        "http://127.0.0.1:50051",
+        &DeviceCatalog::default(),
+        &LauncherState::new(),
+    );
+    present_and_settle(&view.window);
+
+    let titlebar = view
+        .window
+        .titlebar()
+        .expect("launcher titlebar")
+        .downcast::<gtk::HeaderBar>()
+        .expect("launcher header bar");
+    assert!(view.window.is_decorated());
+    assert!(titlebar.shows_title_buttons());
+}
+
+#[gtk::test]
+#[serial]
+fn diagnostics_and_log_popouts_install_native_window_chrome() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-popout-chrome")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let diagnostics_handle = Rc::new(RefCell::new(None::<gtk::ApplicationWindow>));
+    let diagnostics_label = Rc::new(RefCell::new(None::<gtk::Label>));
+    let diagnostics_scroll = Rc::new(RefCell::new(None::<gtk::ScrolledWindow>));
+    let rendered_text = Rc::new(RefCell::new("diagnostics".to_string()));
+
+    open_diagnostics_popout(
+        &app,
+        &diagnostics_handle,
+        &diagnostics_label,
+        &diagnostics_scroll,
+        &rendered_text,
+    );
+
+    let diagnostics_window = diagnostics_handle
+        .borrow()
+        .as_ref()
+        .expect("diagnostics window")
+        .clone();
+    let diagnostics_titlebar = diagnostics_window
+        .titlebar()
+        .expect("diagnostics titlebar")
+        .downcast::<gtk::HeaderBar>()
+        .expect("diagnostics header bar");
+    assert!(diagnostics_window.is_decorated());
+    assert!(diagnostics_titlebar.shows_title_buttons());
+
+    let log_handle = Rc::new(RefCell::new(None::<gtk::ApplicationWindow>));
+    let log_scroll = Rc::new(RefCell::new(None::<gtk::ScrolledWindow>));
+    let log_buffer = gtk::TextBuffer::new(None);
+    log_buffer.set_text("session log");
+
+    open_session_log_popout(&app, &log_handle, &log_buffer);
+
+    let log_window = log_handle.borrow().as_ref().expect("log window").clone();
+    let log_titlebar = log_window
+        .titlebar()
+        .expect("log titlebar")
+        .downcast::<gtk::HeaderBar>()
+        .expect("log header bar");
+    assert!(log_window.is_decorated());
+    assert!(log_titlebar.shows_title_buttons());
+
+    diagnostics_window.close();
+    log_window.close();
+    diagnostics_label.borrow_mut().take();
+    diagnostics_scroll.borrow_mut().take();
+    log_scroll.borrow_mut().take();
+}
+
+#[gtk::test]
+#[serial]
 fn breakout_size_changes_resize_the_open_popout_window() {
     if gtk::gdk::Display::default().is_none() {
         return;

@@ -30,18 +30,16 @@ pub fn open_popout_window(
             state.breakout_display_size(),
         )
     };
+    let title = format!("Lesavka {}", widgets.display_panes[monitor_id].title);
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title(format!(
-            "Lesavka {}",
-            widgets.display_panes[monitor_id].title
-        ))
+        .title(&title)
         .default_width(breakout_size.width)
         .default_height(breakout_size.height)
         .build();
     super::ui_components::install_css(&window);
     super::ui_components::install_window_icon(&window);
-    window.set_decorated(false);
+    super::ui_components::install_window_chrome(&window, &title);
     window.set_resizable(false);
 
     let picture = gtk::Picture::new();

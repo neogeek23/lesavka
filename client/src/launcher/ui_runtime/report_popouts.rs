@@ -34,6 +34,7 @@ pub fn open_diagnostics_popout(
         .build();
     super::ui_components::install_css(&window);
     super::ui_components::install_window_icon(&window);
+    super::ui_components::install_window_chrome(&window, "Lesavka Diagnostics");
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
     root.set_margin_start(14);
@@ -117,6 +118,7 @@ fn open_text_buffer_popout(
         .build();
     super::ui_components::install_css(&window);
     super::ui_components::install_window_icon(&window);
+    super::ui_components::install_window_chrome(&window, title);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
     root.set_margin_start(14);
