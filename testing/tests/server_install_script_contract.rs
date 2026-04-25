@@ -43,3 +43,15 @@ fn server_install_keeps_uac_sanity_helper_available() {
         "install script should install the UAC sanity helper to a stable path"
     );
 }
+
+#[test]
+fn server_install_grants_operator_audio_group_access() {
+    assert!(
+        SERVER_INSTALL.contains("usermod -aG audio"),
+        "install script should grant the invoking operator access to ALSA devices"
+    );
+    assert!(
+        SERVER_INSTALL.contains("SUDO_USER"),
+        "install script should target the sudo-invoking operator instead of a hard-coded account"
+    );
+}

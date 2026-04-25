@@ -302,6 +302,11 @@ echo "==> 1c. GPIO permissions for relay"
 echo 'z /dev/gpiochip* 0660 root gpio -' | sudo tee /etc/tmpfiles.d/gpiochip.conf >/dev/null
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/gpiochip.conf || true
 
+echo "==> 1d. Audio permissions for diagnostics"
+if getent group audio >/dev/null 2>&1 && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+  sudo usermod -aG audio "${SUDO_USER}" || true
+fi
+
 echo "==> 2a. Kernel-driver tweaks"
 cat <<'EOF' | sudo tee /etc/modprobe.d/gc311-stream.conf >/dev/null
 options uvcvideo quirks=0x200 timeout=10000
