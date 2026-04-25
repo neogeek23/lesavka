@@ -218,7 +218,7 @@
     },
     "client/src/sync_probe/runner.rs": {
       "line_percent": 95.65,
-      "loc": 173
+      "loc": 208
     },
     "client/src/sync_probe/schedule.rs": {
       "line_percent": 98.74,
@@ -274,11 +274,11 @@
     },
     "server/src/audio/ear_capture.rs": {
       "line_percent": 100.0,
-      "loc": 456
+      "loc": 460
     },
     "server/src/audio/voice_input.rs": {
       "line_percent": 100.0,
-      "loc": 370
+      "loc": 426
     },
     "server/src/bin/lesavka_uvc/control_payloads.rs": {
       "line_percent": 100.0,

@@ -42,7 +42,7 @@ detach_gadget() {
     local state
     state="$(udc_state "$udc")"
     case "$state" in
-        configured|addressed|default|suspended)
+        ""|unknown|not\ attached)
             log "detach skipped (state=$state)"
             return 0
             ;;
@@ -401,6 +401,9 @@ if [[ -z $DISABLE_UAC ]]; then
   echo 0x3     >"$U/c_chmask"
   echo 48000   >"$U/c_srate"
   echo 2       >"$U/c_ssize"
+  # The dwc2-backed gadget path behaves more reliably with adaptive capture
+  # than with the default async+feedback mode for the host-facing mic stream.
+  echo adaptive >"$U/c_sync"    2>/dev/null || true
   # Optional: allocate a few extra request buffers
   echo 32      >"$U/req_number" 2>/dev/null || true
 else
