@@ -3,9 +3,18 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tracing::info;
+
+mod config;
+mod state;
+
+use config::{
+    apply_playout_offset, upstream_pairing_master_slack, upstream_playout_delay,
+    upstream_playout_offset_us, upstream_timing_trace_enabled,
+};
+use state::UpstreamClockState;
 
 /// Logical upstream media kinds that share one live-call session timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,60 +45,17 @@ pub struct PlannedUpstreamPacket {
     pub late_by: Duration,
 }
 
-#[derive(Debug, Default)]
-struct UpstreamClockState {
-    session_id: u64,
-    active_camera_generation: Option<u64>,
-    active_microphone_generation: Option<u64>,
-    camera_base_remote_pts_us: Option<u64>,
-    microphone_base_remote_pts_us: Option<u64>,
-    last_video_local_pts_us: Option<u64>,
-    last_audio_local_pts_us: Option<u64>,
-    camera_packet_count: u64,
-    microphone_packet_count: u64,
-    startup_anchor_logged: bool,
-    playout_epoch: Option<Instant>,
-}
-
-fn upstream_timing_trace_enabled() -> bool {
-    std::env::var("LESAVKA_UPSTREAM_TIMING_TRACE")
-        .ok()
-        .map(|value| {
-            let trimmed = value.trim();
-            !(trimmed.eq_ignore_ascii_case("0")
-                || trimmed.eq_ignore_ascii_case("false")
-                || trimmed.eq_ignore_ascii_case("no")
-                || trimmed.eq_ignore_ascii_case("off"))
-        })
-        .unwrap_or(false)
-}
-
-fn upstream_playout_delay() -> Duration {
-    let delay_ms = std::env::var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(1_000);
-    Duration::from_millis(delay_ms)
-}
-
-fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
-    let name = match kind {
-        UpstreamMediaKind::Camera => "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",
-        UpstreamMediaKind::Microphone => "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
-    };
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.trim().parse::<i64>().ok())
-        .unwrap_or(0)
-}
-
-fn apply_playout_offset(base: Instant, offset_us: i64) -> Instant {
-    if offset_us >= 0 {
-        base + Duration::from_micros(offset_us as u64)
-    } else {
-        base.checked_sub(Duration::from_micros(offset_us.unsigned_abs()))
-            .unwrap_or(base)
-    }
+/// Result of asking the shared upstream runtime how to handle one packet.
+#[derive(Clone, Copy, Debug)]
+pub enum UpstreamPlanDecision {
+    /// Hold the packet inside the local stream queue until the pairing window
+    /// has enough cross-stream context to assign a trustworthy playout time.
+    AwaitingPair,
+    /// Discard the packet because it belongs before the shared overlapping A/V
+    /// session base and would only reintroduce startup skew.
+    DropBeforeOverlap,
+    /// Present the packet at the planned wall-clock deadline.
+    Play(PlannedUpstreamPacket),
 }
 
 /// Coordinate upstream stream ownership and keep audio/video on one timeline.
@@ -105,6 +71,8 @@ pub struct UpstreamMediaRuntime {
     next_camera_generation: AtomicU64,
     next_microphone_generation: AtomicU64,
     microphone_sink_gate: Arc<Semaphore>,
+    pairing_state_notify: Arc<Notify>,
+    audio_progress_notify: Arc<Notify>,
     state: Mutex<UpstreamClockState>,
 }
 
@@ -117,6 +85,8 @@ impl UpstreamMediaRuntime {
             next_camera_generation: AtomicU64::new(0),
             next_microphone_generation: AtomicU64::new(0),
             microphone_sink_gate: Arc::new(Semaphore::new(1)),
+            pairing_state_notify: Arc::new(Notify::new()),
+            audio_progress_notify: Arc::new(Notify::new()),
             state: Mutex::new(UpstreamClockState::default()),
         }
     }
@@ -171,14 +141,16 @@ impl UpstreamMediaRuntime {
         if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
         {
             state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
-            state.camera_base_remote_pts_us = None;
-            state.microphone_base_remote_pts_us = None;
+            state.first_camera_remote_pts_us = None;
+            state.first_microphone_remote_pts_us = None;
+            state.session_base_remote_pts_us = None;
             state.last_video_local_pts_us = None;
             state.last_audio_local_pts_us = None;
             state.camera_packet_count = 0;
             state.microphone_packet_count = 0;
             state.startup_anchor_logged = false;
             state.playout_epoch = None;
+            state.pairing_anchor_deadline = None;
         }
         match kind {
             UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
@@ -241,33 +213,42 @@ impl UpstreamMediaRuntime {
         }
         if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
         {
-            state.camera_base_remote_pts_us = None;
-            state.microphone_base_remote_pts_us = None;
+            state.first_camera_remote_pts_us = None;
+            state.first_microphone_remote_pts_us = None;
+            state.session_base_remote_pts_us = None;
             state.last_video_local_pts_us = None;
             state.last_audio_local_pts_us = None;
             state.camera_packet_count = 0;
             state.microphone_packet_count = 0;
             state.startup_anchor_logged = false;
             state.playout_epoch = None;
+            state.pairing_anchor_deadline = None;
         }
+        self.pairing_state_notify.notify_waiters();
+        self.audio_progress_notify.notify_waiters();
     }
 
     /// Rebase one upstream video packet timestamp onto the shared session clock.
     #[must_use]
-    pub fn map_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> u64 {
-        self.plan_video_pts(remote_pts_us, frame_step_us.max(1))
-            .local_pts_us
+    pub fn map_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> Option<u64> {
+        match self.plan_video_pts(remote_pts_us, frame_step_us.max(1)) {
+            UpstreamPlanDecision::Play(plan) => Some(plan.local_pts_us),
+            _ => None,
+        }
     }
 
     /// Rebase one upstream audio packet timestamp onto the shared session clock.
     #[must_use]
-    pub fn map_audio_pts(&self, remote_pts_us: u64) -> u64 {
-        self.plan_audio_pts(remote_pts_us).local_pts_us
+    pub fn map_audio_pts(&self, remote_pts_us: u64) -> Option<u64> {
+        match self.plan_audio_pts(remote_pts_us) {
+            UpstreamPlanDecision::Play(plan) => Some(plan.local_pts_us),
+            _ => None,
+        }
     }
 
     /// Rebase and schedule one upstream video packet on the shared playout epoch.
     #[must_use]
-    pub fn plan_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> PlannedUpstreamPacket {
+    pub fn plan_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> UpstreamPlanDecision {
         self.plan_pts(
             UpstreamMediaKind::Camera,
             remote_pts_us,
@@ -277,8 +258,40 @@ impl UpstreamMediaRuntime {
 
     /// Rebase and schedule one upstream audio packet on the shared playout epoch.
     #[must_use]
-    pub fn plan_audio_pts(&self, remote_pts_us: u64) -> PlannedUpstreamPacket {
+    pub fn plan_audio_pts(&self, remote_pts_us: u64) -> UpstreamPlanDecision {
         self.plan_pts(UpstreamMediaKind::Microphone, remote_pts_us, 1)
+    }
+
+    /// Hold video until the audio master has at least reached the same capture
+    /// moment, or give up once the frame can no longer be shown fresh.
+    pub async fn wait_for_audio_master(&self, video_local_pts_us: u64, due_at: Instant) -> bool {
+        let slack_us = upstream_pairing_master_slack()
+            .as_micros()
+            .min(u64::MAX as u128) as u64;
+        loop {
+            let notified = self.audio_progress_notify.notified();
+            {
+                let state = self
+                    .state
+                    .lock()
+                    .expect("upstream media state mutex poisoned");
+                if state.active_microphone_generation.is_none() {
+                    return true;
+                }
+                if state.last_audio_local_pts_us.is_some_and(|audio_pts_us| {
+                    audio_pts_us.saturating_add(slack_us) >= video_local_pts_us
+                }) {
+                    return true;
+                }
+            }
+            if Instant::now() >= due_at {
+                return false;
+            }
+            tokio::select! {
+                _ = notified => {}
+                _ = tokio::time::sleep_until(due_at) => return false,
+            }
+        }
     }
 
     fn plan_pts(
@@ -286,7 +299,7 @@ impl UpstreamMediaRuntime {
         kind: UpstreamMediaKind,
         remote_pts_us: u64,
         min_step_us: u64,
-    ) -> PlannedUpstreamPacket {
+    ) -> UpstreamPlanDecision {
         let mut state = self
             .state
             .lock()
@@ -302,30 +315,95 @@ impl UpstreamMediaRuntime {
                 state.microphone_packet_count
             }
         };
-        let base_slot = match kind {
-            UpstreamMediaKind::Camera => &mut state.camera_base_remote_pts_us,
-            UpstreamMediaKind::Microphone => &mut state.microphone_base_remote_pts_us,
+        let first_slot = match kind {
+            UpstreamMediaKind::Camera => &mut state.first_camera_remote_pts_us,
+            UpstreamMediaKind::Microphone => &mut state.first_microphone_remote_pts_us,
         };
-        let first_remote_for_kind = *base_slot.get_or_insert(remote_pts_us);
-        if !state.startup_anchor_logged
-            && state.camera_base_remote_pts_us.is_some()
-            && state.microphone_base_remote_pts_us.is_some()
-        {
-            let camera_base_remote_pts_us = state.camera_base_remote_pts_us.unwrap_or_default();
-            let microphone_base_remote_pts_us =
-                state.microphone_base_remote_pts_us.unwrap_or_default();
-            let startup_delta_us =
-                camera_base_remote_pts_us as i128 - microphone_base_remote_pts_us as i128;
-            info!(
-                session_id,
-                camera_base_remote_pts_us,
-                microphone_base_remote_pts_us,
-                startup_delta_us,
-                "upstream media session anchors observed"
-            );
-            state.startup_anchor_logged = true;
+        let first_remote_for_kind = *first_slot.get_or_insert(remote_pts_us);
+        let now = Instant::now();
+        let pairing_deadline = *state
+            .pairing_anchor_deadline
+            .get_or_insert_with(|| now + upstream_playout_delay());
+
+        if state.session_base_remote_pts_us.is_none() {
+            if state.first_camera_remote_pts_us.is_some()
+                && state.first_microphone_remote_pts_us.is_some()
+            {
+                let first_camera_remote_pts_us =
+                    state.first_camera_remote_pts_us.unwrap_or_default();
+                let first_microphone_remote_pts_us =
+                    state.first_microphone_remote_pts_us.unwrap_or_default();
+                state.session_base_remote_pts_us =
+                    Some(first_camera_remote_pts_us.max(first_microphone_remote_pts_us));
+                state.playout_epoch = Some(pairing_deadline);
+                if !state.startup_anchor_logged {
+                    let startup_delta_us =
+                        first_camera_remote_pts_us as i128 - first_microphone_remote_pts_us as i128;
+                    info!(
+                        session_id,
+                        first_camera_remote_pts_us,
+                        first_microphone_remote_pts_us,
+                        overlap_base_remote_pts_us =
+                            state.session_base_remote_pts_us.unwrap_or_default(),
+                        startup_delta_us,
+                        "upstream media overlap anchors established"
+                    );
+                    state.startup_anchor_logged = true;
+                }
+                self.pairing_state_notify.notify_waiters();
+            } else if now < pairing_deadline {
+                if upstream_timing_trace_enabled()
+                    && (packet_count <= 10 || packet_count.is_multiple_of(300))
+                {
+                    info!(
+                        session_id,
+                        ?kind,
+                        packet_count,
+                        remote_pts_us,
+                        wait_ms = pairing_deadline.saturating_duration_since(now).as_millis(),
+                        "upstream media packet buffered while awaiting the counterpart stream"
+                    );
+                }
+                return UpstreamPlanDecision::AwaitingPair;
+            } else {
+                let single_stream_base_remote_pts_us = match kind {
+                    UpstreamMediaKind::Camera => {
+                        state.first_camera_remote_pts_us.unwrap_or(remote_pts_us)
+                    }
+                    UpstreamMediaKind::Microphone => state
+                        .first_microphone_remote_pts_us
+                        .unwrap_or(remote_pts_us),
+                };
+                state.session_base_remote_pts_us = Some(single_stream_base_remote_pts_us);
+                state.playout_epoch = Some(pairing_deadline);
+                info!(
+                    session_id,
+                    ?kind,
+                    single_stream_base_remote_pts_us,
+                    "upstream media pairing window expired; continuing with one-sided playout"
+                );
+                self.pairing_state_notify.notify_waiters();
+            }
         }
-        let mut local_pts_us = remote_pts_us.saturating_sub(first_remote_for_kind);
+
+        let session_base_remote_pts_us = state.session_base_remote_pts_us.unwrap_or(remote_pts_us);
+        if remote_pts_us < session_base_remote_pts_us {
+            if upstream_timing_trace_enabled()
+                && (packet_count <= 10 || packet_count.is_multiple_of(300))
+            {
+                info!(
+                    session_id,
+                    ?kind,
+                    packet_count,
+                    remote_pts_us,
+                    session_base_remote_pts_us,
+                    "upstream media packet dropped before the shared overlap base"
+                );
+            }
+            return UpstreamPlanDecision::DropBeforeOverlap;
+        }
+
+        let mut local_pts_us = remote_pts_us.saturating_sub(session_base_remote_pts_us);
         let last_slot = match kind {
             UpstreamMediaKind::Camera => &mut state.last_video_local_pts_us,
             UpstreamMediaKind::Microphone => &mut state.last_audio_local_pts_us,
@@ -336,10 +414,7 @@ impl UpstreamMediaRuntime {
             local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
         }
         *last_slot = Some(local_pts_us);
-        let now = Instant::now();
-        let epoch = *state
-            .playout_epoch
-            .get_or_insert_with(|| now + upstream_playout_delay());
+        let epoch = *state.playout_epoch.get_or_insert(pairing_deadline);
         let sink_offset_us = upstream_playout_offset_us(kind);
         let due_at =
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
@@ -347,7 +422,6 @@ impl UpstreamMediaRuntime {
         if upstream_timing_trace_enabled()
             && (packet_count <= 10 || packet_count.is_multiple_of(300))
         {
-            let remote_elapsed_us = remote_pts_us.saturating_sub(first_remote_for_kind);
             let playout_delay_us = epoch.saturating_duration_since(now).as_micros();
             let late_by_us = late_by.as_micros();
             info!(
@@ -355,8 +429,9 @@ impl UpstreamMediaRuntime {
                 ?kind,
                 packet_count,
                 remote_pts_us,
+                session_base_remote_pts_us,
                 first_remote_for_kind,
-                remote_elapsed_us,
+                remote_elapsed_us = remote_pts_us.saturating_sub(session_base_remote_pts_us),
                 local_pts_us,
                 playout_delay_us,
                 sink_offset_us,
@@ -364,11 +439,14 @@ impl UpstreamMediaRuntime {
                 "upstream media rebase sample"
             );
         }
-        PlannedUpstreamPacket {
+        if kind == UpstreamMediaKind::Microphone {
+            self.audio_progress_notify.notify_waiters();
+        }
+        UpstreamPlanDecision::Play(PlannedUpstreamPacket {
             local_pts_us,
             due_at,
             late_by,
-        }
+        })
     }
 }
 

@@ -31,10 +31,15 @@ LOCAL_AUDIO_SANITY=${LOCAL_AUDIO_SANITY:-1}
 PROBE_PREBUILD=${PROBE_PREBUILD:-1}
 PROBE_BIN=${PROBE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-probe"}
 ANALYZE_BIN=${ANALYZE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-analyze"}
+REMOTE_ANALYZE=${REMOTE_ANALYZE:-1}
+REMOTE_ANALYZE_BIN=${REMOTE_ANALYZE_BIN:-/tmp/lesavka-sync-analyze}
+REMOTE_ANALYZE_COPY=${REMOTE_ANALYZE_COPY:-1}
+FETCH_CAPTURE=${FETCH_CAPTURE:-0}
 
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 LOCAL_CAPTURE="${LOCAL_OUTPUT_DIR}/lesavka-upstream-av-sync-${STAMP}.mkv"
+LOCAL_ANALYSIS_JSON="${LOCAL_CAPTURE%.mkv}.json"
 
 if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
   echo "==> verifying local speaker-to-mic sanity before upstream sync run"
@@ -350,8 +355,22 @@ REMOTE_NORMALIZE_SCRIPT
       remote_fetch_capture="${REMOTE_CAPTURE}"
     fi
   fi
-  echo "==> fetching capture back to ${LOCAL_CAPTURE}"
-  scp ${SSH_OPTS} "${TETHYS_HOST}:${remote_fetch_capture}" "${LOCAL_CAPTURE}"
+
+  if [[ "${REMOTE_ANALYZE}" != "0" ]]; then
+    if [[ "${REMOTE_ANALYZE_COPY}" != "0" ]]; then
+      echo "==> copying sync analyzer to ${TETHYS_HOST}:${REMOTE_ANALYZE_BIN}"
+      scp ${SSH_OPTS} "${ANALYZE_BIN}" "${TETHYS_HOST}:${REMOTE_ANALYZE_BIN}"
+    fi
+    echo "==> analyzing capture on ${TETHYS_HOST}"
+    ssh ${SSH_OPTS} "${TETHYS_HOST}" \
+      "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json" \
+      > "${LOCAL_ANALYSIS_JSON}"
+  fi
+
+  if [[ "${FETCH_CAPTURE}" != "0" ]]; then
+    echo "==> fetching capture back to ${LOCAL_CAPTURE}"
+    scp ${SSH_OPTS} "${TETHYS_HOST}:${remote_fetch_capture}" "${LOCAL_CAPTURE}"
+  fi
 fi
 
 if [[ "${probe_status}" -ne 0 ]]; then
@@ -360,10 +379,10 @@ if [[ "${probe_status}" -ne 0 ]]; then
   exit "${probe_status}"
 fi
 if [[ "${capture_status}" -ne 0 ]]; then
-  if [[ "${capture_status}" -eq 141 && -f "${LOCAL_CAPTURE}" ]]; then
-    echo "Tethys capture ended with PipeWire SIGPIPE after ffmpeg closed; accepting preserved capture ${LOCAL_CAPTURE}" >&2
-  elif [[ "${capture_status}" -eq 124 && -f "${LOCAL_CAPTURE}" ]]; then
-    echo "Tethys capture timed out after preserving ${LOCAL_CAPTURE}; accepting partial capture for analysis" >&2
+  if [[ "${capture_status}" -eq 141 && ( -f "${LOCAL_CAPTURE}" || -f "${LOCAL_ANALYSIS_JSON}" ) ]]; then
+    echo "Tethys capture ended with PipeWire SIGPIPE after ffmpeg closed; accepting preserved analysis artifacts" >&2
+  elif [[ "${capture_status}" -eq 124 && ( -f "${LOCAL_CAPTURE}" || -f "${LOCAL_ANALYSIS_JSON}" ) ]]; then
+    echo "Tethys capture timed out after preserving analysis artifacts; accepting the run for analysis" >&2
   else
   echo "Tethys capture failed with status ${capture_status}" >&2
   [[ -f "${LOCAL_CAPTURE}" ]] && echo "partial capture preserved at ${LOCAL_CAPTURE}" >&2
@@ -371,11 +390,50 @@ if [[ "${capture_status}" -ne 0 ]]; then
   fi
 fi
 
-echo "==> analyzing capture"
-(
-  cd "${REPO_ROOT}"
-  "${ANALYZE_BIN}" "${LOCAL_CAPTURE}"
-)
+if [[ "${REMOTE_ANALYZE}" != "0" ]]; then
+  if [[ ! -f "${LOCAL_ANALYSIS_JSON}" ]]; then
+    echo "remote analysis did not produce ${LOCAL_ANALYSIS_JSON}" >&2
+    exit 92
+  fi
+  echo "==> remote analysis summary"
+  python - <<'PY' "${LOCAL_ANALYSIS_JSON}"
+import json
+import pathlib
+import sys
+
+report = json.loads(pathlib.Path(sys.argv[1]).read_text())
+print(f"A/V sync report for {sys.argv[1]}")
+print(f"- video onsets: {report['video_event_count']}")
+print(f"- audio onsets: {report['audio_event_count']}")
+print(f"- paired pulses: {report['paired_event_count']}")
+print(f"- first skew: {report['first_skew_ms']:+.1f} ms (audio after video is positive)")
+print(f"- last skew: {report['last_skew_ms']:+.1f} ms")
+print(f"- mean skew: {report['mean_skew_ms']:+.1f} ms")
+print(f"- median skew: {report['median_skew_ms']:+.1f} ms")
+print(f"- max abs skew: {report['max_abs_skew_ms']:.1f} ms")
+print(f"- drift: {report['drift_ms']:+.1f} ms")
+cal = report.get('calibration', {})
+print(f"- calibration ready: {cal.get('ready')}")
+print(f"- recommended audio offset adjust: {int(cal.get('recommended_audio_offset_adjust_us', 0)):+d} us")
+print(f"- alternative video offset adjust: {int(cal.get('recommended_video_offset_adjust_us', 0)):+d} us")
+print(f"- calibration note: {cal.get('note', '')}")
+PY
+else
+  if [[ ! -f "${LOCAL_CAPTURE}" ]]; then
+    echo "capture was not fetched and REMOTE_ANALYZE=0 left nothing local to analyze" >&2
+    exit 93
+  fi
+  echo "==> analyzing capture"
+  (
+    cd "${REPO_ROOT}"
+    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}"
+  )
+fi
 
 echo "==> done"
-echo "capture: ${LOCAL_CAPTURE}"
+if [[ -f "${LOCAL_CAPTURE}" ]]; then
+  echo "capture: ${LOCAL_CAPTURE}"
+fi
+if [[ -f "${LOCAL_ANALYSIS_JSON}" ]]; then
+  echo "analysis_json: ${LOCAL_ANALYSIS_JSON}"
+fi

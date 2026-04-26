@@ -1,4 +1,13 @@
 #[cfg(coverage)]
+fn upstream_stale_drop_budget() -> Duration {
+    let drop_ms = std::env::var("LESAVKA_UPSTREAM_STALE_DROP_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(80);
+    Duration::from_millis(drop_ms)
+}
+
+#[cfg(coverage)]
 #[tonic::async_trait]
 impl Relay for Handler {
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
@@ -78,19 +87,51 @@ impl Relay for Handler {
         tokio::spawn(async move {
             let _microphone_sink_permit = microphone_sink_permit;
             let mut inbound = req.into_inner();
+            let mut pending = std::collections::VecDeque::new();
+            let mut inbound_closed = false;
+            let stale_drop_budget = upstream_stale_drop_budget();
             loop {
                 if !upstream_media_rt.is_microphone_active(lease.generation) {
                     break;
                 }
-                let next_packet = tokio::select! {
-                    packet = inbound.next() => packet,
-                    _ = tokio::time::sleep(Duration::from_millis(25)) => continue,
+                if !inbound_closed {
+                    let next_packet = tokio::select! {
+                        packet = inbound.next() => Some(packet),
+                        _ = tokio::time::sleep(Duration::from_millis(25)) => None,
+                    };
+                    if let Some(next_packet) = next_packet {
+                        match next_packet.transpose()? {
+                            Some(pkt) => pending.push_back(pkt),
+                            None => inbound_closed = true,
+                        }
+                    }
+                }
+                let Some(mut pkt) = pending.pop_front() else {
+                    if inbound_closed {
+                        break;
+                    }
+                    continue;
                 };
-                let Some(mut pkt) = next_packet.transpose()? else {
-                    break;
+                let plan = match upstream_media_rt.plan_audio_pts(pkt.pts) {
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
+                        pending.push_front(pkt);
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
-                let plan = upstream_media_rt.plan_audio_pts(pkt.pts);
+                if plan.late_by > stale_drop_budget {
+                    continue;
+                }
                 tokio::time::sleep_until(plan.due_at).await;
+                let actual_late_by = tokio::time::Instant::now()
+                    .checked_duration_since(plan.due_at)
+                    .unwrap_or_default();
+                if actual_late_by > stale_drop_budget {
+                    continue;
+                }
                 pkt.pts = plan.local_pts_us;
                 sink.push(&pkt);
             }
@@ -117,21 +158,59 @@ impl Relay for Handler {
 
         tokio::spawn(async move {
             let mut s = req.into_inner();
+            let mut pending = std::collections::VecDeque::new();
+            let mut inbound_closed = false;
+            let stale_drop_budget = upstream_stale_drop_budget();
             loop {
                 if !camera_rt.is_active(session_id)
                     || !upstream_media_rt.is_camera_active(upstream_lease.generation)
                 {
                     break;
                 }
-                let next_packet = tokio::select! {
-                    packet = s.next() => packet,
-                    _ = tokio::time::sleep(Duration::from_millis(25)) => continue,
+                if !inbound_closed {
+                    let next_packet = tokio::select! {
+                        packet = s.next() => Some(packet),
+                        _ = tokio::time::sleep(Duration::from_millis(25)) => None,
+                    };
+                    if let Some(next_packet) = next_packet {
+                        match next_packet.transpose()? {
+                            Some(pkt) => pending.push_back(pkt),
+                            None => inbound_closed = true,
+                        }
+                    }
+                }
+                let Some(mut pkt) = pending.pop_front() else {
+                    if inbound_closed {
+                        break;
+                    }
+                    continue;
                 };
-                let Some(mut pkt) = next_packet.transpose()? else {
-                    break;
+                let plan = match upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us) {
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
+                        pending.push_front(pkt);
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
-                let plan = upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us);
+                if !upstream_media_rt
+                    .wait_for_audio_master(plan.local_pts_us, plan.due_at)
+                    .await
+                {
+                    continue;
+                }
+                if plan.late_by > stale_drop_budget {
+                    continue;
+                }
                 tokio::time::sleep_until(plan.due_at).await;
+                let actual_late_by = tokio::time::Instant::now()
+                    .checked_duration_since(plan.due_at)
+                    .unwrap_or_default();
+                if actual_late_by > stale_drop_budget {
+                    continue;
+                }
                 pkt.pts = plan.local_pts_us;
                 relay.feed(pkt);
             }

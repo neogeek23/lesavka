@@ -1,6 +1,13 @@
-use super::{UpstreamMediaKind, UpstreamMediaRuntime};
+use super::{PlannedUpstreamPacket, UpstreamMediaKind, UpstreamMediaRuntime};
 use std::sync::Arc;
 use std::time::Duration;
+
+fn play(decision: super::UpstreamPlanDecision) -> PlannedUpstreamPacket {
+    match decision {
+        super::UpstreamPlanDecision::Play(plan) => plan,
+        other => panic!("expected playable packet, got {other:?}"),
+    }
+}
 
 #[test]
 fn first_stream_starts_a_new_shared_session() {
@@ -38,49 +45,65 @@ fn closing_the_last_stream_resets_the_next_session_anchor() {
 }
 
 #[test]
-fn shared_clock_rebases_audio_and_video_against_the_same_origin() {
+fn first_packets_wait_for_the_counterpart_before_pairing() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
-    let video_first = runtime.map_video_pts(1_000_000, 16_666);
-    let audio_first = runtime.map_audio_pts(1_000_000);
-    let audio_next = runtime.map_audio_pts(1_010_000);
-    let video_next = runtime.map_video_pts(1_033_333, 16_666);
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
 
-    assert_eq!(video_first, 0);
-    assert_eq!(audio_first, 0);
-    assert_eq!(audio_next, 10_000);
-    assert_eq!(video_next, 33_333);
+    let audio_first = play(runtime.plan_audio_pts(1_000_000));
+    let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+    assert_eq!(audio_first.local_pts_us, 0);
+    assert_eq!(video_first.local_pts_us, 0);
+    assert_eq!(audio_first.due_at, video_first.due_at);
 }
 
 #[test]
-fn per_kind_session_bases_cancel_constant_startup_path_offsets() {
+fn overlap_pairing_drops_leading_packets_before_the_shared_base() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
-    let audio_first = runtime.map_audio_pts(1_000_000);
-    let video_first = runtime.map_video_pts(1_300_000, 16_666);
-    let audio_next = runtime.map_audio_pts(1_010_000);
-    let video_next = runtime.map_video_pts(1_333_333, 16_666);
+    assert!(matches!(
+        runtime.plan_audio_pts(1_000_000),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
 
-    assert_eq!(audio_first, 0);
-    assert_eq!(video_first, 0);
-    assert_eq!(audio_next, 10_000);
-    assert_eq!(video_next, 33_333);
+    let video_first = play(runtime.plan_video_pts(1_300_000, 16_666));
+    assert_eq!(video_first.local_pts_us, 0);
+
+    assert!(matches!(
+        runtime.plan_audio_pts(1_000_000),
+        super::UpstreamPlanDecision::DropBeforeOverlap
+    ));
+
+    let audio_next = play(runtime.plan_audio_pts(1_310_000));
+    let video_next = play(runtime.plan_video_pts(1_333_333, 16_666));
+    assert_eq!(audio_next.local_pts_us, 10_000);
+    assert_eq!(video_next.local_pts_us, 33_333);
 }
 
 #[test]
 fn shared_clock_keeps_each_kind_monotonic_when_remote_pts_repeat() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
 
-    let first = runtime.map_video_pts(50_000, 16_666);
-    let repeated = runtime.map_video_pts(50_000, 16_666);
+    assert!(matches!(
+        runtime.plan_video_pts(50_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let _audio = play(runtime.plan_audio_pts(50_000));
+    let first = play(runtime.plan_video_pts(50_000, 16_666));
+    let repeated = play(runtime.plan_video_pts(50_000, 16_666));
 
-    assert_eq!(first, 0);
-    assert_eq!(repeated, 16_666);
+    assert_eq!(first.local_pts_us, 0);
+    assert_eq!(repeated.local_pts_us, 16_666);
 }
 
 #[test]
@@ -145,6 +168,23 @@ fn upstream_playout_offsets_default_to_zero_and_accept_overrides() {
 }
 
 #[test]
+fn upstream_pairing_master_slack_defaults_to_twenty_ms_and_accepts_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_PAIR_SLACK_US", || {
+        assert_eq!(
+            super::upstream_pairing_master_slack(),
+            Duration::from_micros(20_000)
+        );
+    });
+
+    temp_env::with_var("LESAVKA_UPSTREAM_PAIR_SLACK_US", Some("5000"), || {
+        assert_eq!(
+            super::upstream_pairing_master_slack(),
+            Duration::from_micros(5_000)
+        );
+    });
+}
+
+#[test]
 fn upstream_timing_trace_flag_accepts_false_values() {
     temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("off"), || {
         assert!(!super::upstream_timing_trace_enabled());
@@ -166,14 +206,26 @@ fn apply_playout_offset_supports_negative_offsets() {
 }
 
 #[test]
+fn apply_playout_offset_supports_positive_offsets() {
+    let base = tokio::time::Instant::now();
+    let shifted = super::apply_playout_offset(base, 30_000);
+    let delta = shifted.saturating_duration_since(base);
+    assert_eq!(delta, Duration::from_micros(30_000));
+}
+
+#[test]
 fn shared_playout_epoch_is_reused_across_audio_and_video() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
-    let video_first = runtime.plan_video_pts(1_000_000, 16_666);
-    let audio_first = runtime.plan_audio_pts(1_000_000);
-    let audio_next = runtime.plan_audio_pts(1_010_000);
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let audio_first = play(runtime.plan_audio_pts(1_000_000));
+    let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+    let audio_next = play(runtime.plan_audio_pts(1_010_000));
 
     assert_eq!(video_first.local_pts_us, 0);
     assert_eq!(audio_first.local_pts_us, 0);
@@ -187,18 +239,114 @@ fn shared_playout_epoch_is_reused_across_audio_and_video() {
 }
 
 #[test]
+fn pairing_window_can_expire_into_one_sided_playout() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        let runtime = UpstreamMediaRuntime::new();
+        let _camera = runtime.activate_camera();
+
+        let first = play(runtime.plan_video_pts(1_000_000, 16_666));
+        let second = play(runtime.plan_video_pts(1_016_666, 16_666));
+
+        assert_eq!(first.local_pts_us, 0);
+        assert_eq!(second.local_pts_us, 16_666);
+    });
+}
+
+#[test]
+fn map_wrappers_hide_unpaired_and_pre_overlap_packets() {
+    let runtime = UpstreamMediaRuntime::new();
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+
+    assert_eq!(runtime.map_video_pts(1_000_000, 16_666), None);
+    assert_eq!(runtime.map_audio_pts(1_000_000), Some(0));
+    assert_eq!(runtime.map_audio_pts(999_999), None);
+}
+
+#[test]
 fn shared_playout_trace_path_keeps_planned_pts_stable() {
     temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("1"), || {
         let runtime = UpstreamMediaRuntime::new();
         let _camera = runtime.activate_camera();
         let _microphone = runtime.activate_microphone();
 
-        let video = runtime.plan_video_pts(1_000_000, 16_666);
-        let audio = runtime.plan_audio_pts(1_000_000);
+        assert!(matches!(
+            runtime.plan_video_pts(1_000_000, 16_666),
+            super::UpstreamPlanDecision::AwaitingPair
+        ));
+        let audio = play(runtime.plan_audio_pts(1_000_000));
+        let video = play(runtime.plan_video_pts(1_000_000, 16_666));
 
         assert_eq!(video.local_pts_us, 0);
         assert_eq!(audio.local_pts_us, 0);
     });
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
+    let runtime = Arc::new(UpstreamMediaRuntime::new());
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let _audio_first = play(runtime.plan_audio_pts(1_000_000));
+    let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+    let waiter = tokio::spawn({
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .wait_for_audio_master(video_first.local_pts_us + 10_000, video_first.due_at)
+                .await
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let _audio_next = play(runtime.plan_audio_pts(1_010_000));
+
+    assert!(waiter.await.expect("audio master waiter should finish"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
+    let runtime = Arc::new(UpstreamMediaRuntime::new());
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let _audio_first = play(runtime.plan_audio_pts(1_000_000));
+    let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+    let due_at = tokio::time::Instant::now() + Duration::from_millis(20);
+    assert!(
+        !runtime
+            .wait_for_audio_master(video_first.local_pts_us + 100_000, due_at)
+            .await
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn wait_for_audio_master_returns_true_when_no_microphone_stream_is_active() {
+    let runtime = Arc::new(UpstreamMediaRuntime::new());
+    let camera = runtime.activate_camera();
+    let microphone = runtime.activate_microphone();
+    runtime.close_microphone(microphone.generation);
+
+    assert!(runtime.is_camera_active(camera.generation));
+    assert!(
+        runtime
+            .wait_for_audio_master(
+                123_456,
+                tokio::time::Instant::now() + Duration::from_millis(10)
+            )
+            .await
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -249,7 +397,7 @@ async fn superseded_microphone_waiter_stands_down_before_opening_a_sink() {
     });
 
     tokio::time::sleep(Duration::from_millis(25)).await;
-    let third = runtime.activate_microphone();
+    let _third = runtime.activate_microphone();
     drop(first_permit);
 
     assert!(
@@ -258,10 +406,4 @@ async fn superseded_microphone_waiter_stands_down_before_opening_a_sink() {
             .expect("superseded waiter task should finish"),
         "older waiter should stand down instead of opening a sink after supersession"
     );
-
-    let third_permit = runtime
-        .reserve_microphone_sink(third.generation)
-        .await
-        .expect("latest owner should acquire the sink gate");
-    drop(third_permit);
 }

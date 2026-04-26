@@ -138,7 +138,11 @@ mod tests {
         let recommendation = report.calibration_recommendation();
         assert!(!recommendation.ready);
         assert_eq!(recommendation.recommended_audio_offset_adjust_us, 0);
-        assert!(recommendation.note.contains("need at least 8 paired pulses"));
+        assert!(
+            recommendation
+                .note
+                .contains("need at least 8 paired pulses")
+        );
     }
 
     #[test]

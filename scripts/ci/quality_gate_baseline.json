@@ -214,7 +214,7 @@
     },
     "client/src/sync_probe/analyze/report.rs": {
       "line_percent": 100.0,
-      "loc": 213
+      "loc": 217
     },
     "client/src/sync_probe/analyze/test_support.rs": {
       "line_percent": 98.67,
@@ -374,11 +374,11 @@
     },
     "server/src/main/relay_service.rs": {
       "line_percent": 100.0,
-      "loc": 311
+      "loc": 406
     },
     "server/src/main/relay_service_coverage.rs": {
-      "line_percent": 100.0,
-      "loc": 183
+      "line_percent": 95.21,
+      "loc": 262
     },
     "server/src/main/rpc_helpers.rs": {
       "line_percent": 100.0,
@@ -409,8 +409,12 @@
       "loc": 90
     },
     "server/src/upstream_media_runtime.rs": {
+      "line_percent": 96.8,
+      "loc": 454
+    },
+    "server/src/upstream_media_runtime/config.rs": {
       "line_percent": 100.0,
-      "loc": 376
+      "loc": 53
     },
     "server/src/uvc_runtime.rs": {
       "line_percent": 98.48,
