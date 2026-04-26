@@ -8,6 +8,15 @@ fn upstream_stale_drop_budget() -> Duration {
 }
 
 #[cfg(coverage)]
+fn upstream_camera_startup_grace() -> Duration {
+    let grace_ms = std::env::var("LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(250);
+    Duration::from_millis(grace_ms)
+}
+
+#[cfg(coverage)]
 fn retain_freshest_video_packet(
     pending: &mut std::collections::VecDeque<VideoPacket>,
 ) -> usize {
@@ -164,7 +173,7 @@ impl Relay for Handler {
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
         let cfg = camera::current_camera_config();
         let upstream_lease = self.upstream_media_rt.activate_camera();
-        let (session_id, relay) = self.camera_rt.activate(&cfg).await?;
+        let (session_id, relay, relay_reused) = self.camera_rt.activate(&cfg).await?;
         let camera_rt = self.camera_rt.clone();
         let upstream_media_rt = self.upstream_media_rt.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -175,6 +184,10 @@ impl Relay for Handler {
             let mut pending = std::collections::VecDeque::new();
             let mut inbound_closed = false;
             let stale_drop_budget = upstream_stale_drop_budget();
+            let startup_grace_us = upstream_camera_startup_grace()
+                .as_micros()
+                .min(u64::MAX as u128) as u64;
+            let mut cold_startup_grace_pending = !relay_reused && startup_grace_us > 0;
             loop {
                 if !camera_rt.is_active(session_id)
                     || !upstream_media_rt.is_camera_active(upstream_lease.generation)
@@ -202,6 +215,11 @@ impl Relay for Handler {
                     }
                     continue;
                 };
+                if cold_startup_grace_pending && pkt.pts < startup_grace_us {
+                    let _ = retain_freshest_video_packet(&mut pending);
+                    continue;
+                }
+                cold_startup_grace_pending = false;
                 let plan = match upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us) {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
                         pending.push_front(pkt);

@@ -51,7 +51,7 @@ impl CameraRuntime {
     pub async fn activate(
         &self,
         cfg: &camera::CameraConfig,
-    ) -> Result<(u64, Arc<video::CameraRelay>), Status> {
+    ) -> Result<(u64, Arc<video::CameraRelay>, bool), Status> {
         let session_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if matches!(cfg.output, camera::CameraOutput::Uvc)
             && std::env::var("LESAVKA_DISABLE_UVC").is_ok()
@@ -60,14 +60,14 @@ impl CameraRuntime {
                 "UVC output disabled (LESAVKA_DISABLE_UVC set)",
             ));
         }
-        Ok((session_id, Arc::new(video::CameraRelay::new_noop(0))))
+        Ok((session_id, Arc::new(video::CameraRelay::new_noop(0)), false))
     }
 
     #[cfg(not(coverage))]
     pub async fn activate(
         &self,
         cfg: &camera::CameraConfig,
-    ) -> Result<(u64, Arc<video::CameraRelay>), Status> {
+    ) -> Result<(u64, Arc<video::CameraRelay>, bool), Status> {
         let session_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let mut slot = self.slot.lock().await;
         let mut reused = false;
@@ -101,7 +101,7 @@ impl CameraRuntime {
             info!(session_id, "🎥 camera relay reused");
         }
 
-        Ok((session_id, relay))
+        Ok((session_id, relay, reused))
     }
 
     /// Check whether a previously issued session id is still current.
