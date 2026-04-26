@@ -125,7 +125,11 @@ impl MicrophoneCapture {
                 let buf = sample.buffer().unwrap();
                 let map = buf.map_readable().unwrap();
                 let source_pts_us = buf.pts().map(|ts| ts.nseconds() / 1_000);
-                let timing = self.pts_rebaser.rebase_or_now(source_pts_us, 1);
+                let timing = self.pts_rebaser.rebase_with_lag_cap(
+                    source_pts_us,
+                    1,
+                    Some(crate::live_capture_clock::upstream_source_lag_cap()),
+                );
                 let pts = timing.packet_pts_us;
                 #[cfg(not(coverage))]
                 {
@@ -144,6 +148,7 @@ impl MicrophoneCapture {
                             pull_path_delay_us =
                                 timing.capture_now_us as i128 - timing.packet_pts_us as i128,
                             used_source_pts = timing.used_source_pts,
+                            lag_clamped = timing.lag_clamped,
                             bytes = map.len(),
                             "🎤 upstream microphone timing sample"
                         );

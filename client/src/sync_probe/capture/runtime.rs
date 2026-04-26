@@ -258,6 +258,8 @@ fn spawn_audio_thread(
     queue: FreshPacketQueue<AudioPacket>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let pts_rebaser = crate::live_capture_clock::SourcePtsRebaser::default();
+        let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();
         let chunk_duration = Duration::from_millis(AUDIO_CHUNK_MS);
         let samples_per_chunk =
             (AUDIO_SAMPLE_RATE as usize * AUDIO_CHUNK_MS as usize / 1_000).max(1);
@@ -290,12 +292,26 @@ fn spawn_audio_thread(
                 break;
             }
 
-            drain_audio_samples(&sink, &queue, duration, gst::ClockTime::from_mseconds(25));
+            drain_audio_samples(
+                &sink,
+                &queue,
+                &pts_rebaser,
+                lag_cap,
+                duration,
+                gst::ClockTime::from_mseconds(25),
+            );
             chunk_index = chunk_index.saturating_add(1);
         }
 
         let _ = src.end_of_stream();
-        drain_audio_samples(&sink, &queue, duration, gst::ClockTime::from_mseconds(500));
+        drain_audio_samples(
+            &sink,
+            &queue,
+            &pts_rebaser,
+            lag_cap,
+            duration,
+            gst::ClockTime::from_mseconds(500),
+        );
         queue.close();
     })
 }
@@ -303,6 +319,8 @@ fn spawn_audio_thread(
 fn drain_audio_samples(
     sink: &gst_app::AppSink,
     queue: &FreshPacketQueue<AudioPacket>,
+    pts_rebaser: &crate::live_capture_clock::SourcePtsRebaser,
+    lag_cap: Duration,
     duration: Duration,
     timeout: gst::ClockTime,
 ) {
@@ -317,9 +335,10 @@ fn drain_audio_samples(
         let Ok(map) = buffer.map_readable() else {
             continue;
         };
+        let timing = pts_rebaser.rebase_with_lag_cap(Some(pts_usecs), 1, Some(lag_cap));
         let packet = AudioPacket {
             id: 0,
-            pts: pts_usecs,
+            pts: timing.packet_pts_us,
             data: map.as_slice().to_vec(),
         };
         let _ = queue.push(packet, Duration::ZERO);
