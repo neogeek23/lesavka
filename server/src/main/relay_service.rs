@@ -279,6 +279,7 @@ impl Relay for Handler {
             let mut pending = std::collections::VecDeque::new();
             let mut inbound_closed = false;
             let stale_drop_budget = upstream_stale_drop_budget();
+            let mut startup_video_settled = false;
             loop {
                 if !camera_rt.is_active(session_id)
                     || !upstream_media_rt.is_camera_active(upstream_lease.generation)
@@ -338,13 +339,26 @@ impl Relay for Handler {
                     continue;
                 }
                 if plan.late_by > stale_drop_budget {
-                    tracing::warn!(
-                        rpc_id,
-                        session_id,
-                        late_by_ms = plan.late_by.as_millis(),
-                        pts = plan.local_pts_us,
-                        "🎥 upstream video frame dropped after missing its freshness budget"
-                    );
+                    let coalesced = retain_freshest_video_packet(&mut pending);
+                    if startup_video_settled {
+                        tracing::warn!(
+                            rpc_id,
+                            session_id,
+                            late_by_ms = plan.late_by.as_millis(),
+                            pts = plan.local_pts_us,
+                            dropped_pending = coalesced,
+                            "🎥 upstream video frame dropped after missing its freshness budget"
+                        );
+                    } else {
+                        tracing::debug!(
+                            rpc_id,
+                            session_id,
+                            late_by_ms = plan.late_by.as_millis(),
+                            pts = plan.local_pts_us,
+                            dropped_pending = coalesced,
+                            "🎥 dropping startup-stale upstream video until the playout window settles"
+                        );
+                    }
                     continue;
                 }
                 tokio::time::sleep_until(plan.due_at).await;
@@ -352,16 +366,30 @@ impl Relay for Handler {
                     .checked_duration_since(plan.due_at)
                     .unwrap_or_default();
                 if actual_late_by > stale_drop_budget {
-                    tracing::warn!(
-                        rpc_id,
-                        session_id,
-                        late_by_ms = actual_late_by.as_millis(),
-                        pts = plan.local_pts_us,
-                        "🎥 upstream video frame dropped after waking too late for fresh playout"
-                    );
+                    let coalesced = retain_freshest_video_packet(&mut pending);
+                    if startup_video_settled {
+                        tracing::warn!(
+                            rpc_id,
+                            session_id,
+                            late_by_ms = actual_late_by.as_millis(),
+                            pts = plan.local_pts_us,
+                            dropped_pending = coalesced,
+                            "🎥 upstream video frame dropped after waking too late for fresh playout"
+                        );
+                    } else {
+                        tracing::debug!(
+                            rpc_id,
+                            session_id,
+                            late_by_ms = actual_late_by.as_millis(),
+                            pts = plan.local_pts_us,
+                            dropped_pending = coalesced,
+                            "🎥 dropping startup-stale upstream video after a late wake until the playout window settles"
+                        );
+                    }
                     continue;
                 }
                 pkt.pts = plan.local_pts_us;
+                startup_video_settled = true;
                 relay.feed(pkt); // ← all logging inside video.rs
             }
             upstream_media_rt.close_camera(upstream_lease.generation);

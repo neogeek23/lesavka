@@ -219,6 +219,7 @@ impl Relay for Handler {
                     continue;
                 }
                 if plan.late_by > stale_drop_budget {
+                    let _ = retain_freshest_video_packet(&mut pending);
                     continue;
                 }
                 tokio::time::sleep_until(plan.due_at).await;
@@ -226,6 +227,7 @@ impl Relay for Handler {
                     .checked_duration_since(plan.due_at)
                     .unwrap_or_default();
                 if actual_late_by > stale_drop_budget {
+                    let _ = retain_freshest_video_packet(&mut pending);
                     continue;
                 }
                 pkt.pts = plan.local_pts_us;
