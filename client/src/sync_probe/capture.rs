@@ -160,6 +160,7 @@ fn render_audio_chunk(
     pcm
 }
 
+#[cfg(test)]
 fn probe_pts_exceeds_duration(pts_usecs: u64, duration: std::time::Duration) -> bool {
     pts_usecs > duration.as_micros() as u64
 }

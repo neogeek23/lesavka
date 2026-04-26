@@ -1,5 +1,24 @@
 use super::*;
 
+pub(super) fn rebase_probe_packet_pts(
+    pts_rebaser: &crate::live_capture_clock::SourcePtsRebaser,
+    source_pts_us: u64,
+    lag_cap: Duration,
+) -> u64 {
+    pts_rebaser
+        .rebase_with_lag_cap(Some(source_pts_us), 1, Some(lag_cap))
+        .packet_pts_us
+}
+
+fn rebase_probe_audio_packet_pts(
+    pts_rebaser: &crate::live_capture_clock::DurationPacedSourcePtsRebaser,
+    source_pts_us: u64,
+    packet_duration_us: u64,
+    lag_cap: Duration,
+) -> crate::live_capture_clock::RebasedSourcePts {
+    pts_rebaser.rebase_with_packet_duration(Some(source_pts_us), packet_duration_us, lag_cap)
+}
+
 pub struct SyncProbeCapture {
     pipeline: gst::Pipeline,
     running: Arc<AtomicBool>,
@@ -24,16 +43,6 @@ impl SyncProbeCapture {
             .context("missing sync probe video appsink")?
             .downcast::<gst_app::AppSink>()
             .expect("video appsink");
-        let audio_src = pipeline
-            .by_name("sync_probe_audio_src")
-            .context("missing sync probe audio appsrc")?
-            .downcast::<gst_app::AppSrc>()
-            .expect("audio appsrc");
-        let audio_sink = pipeline
-            .by_name("sync_probe_audio_sink")
-            .context("missing sync probe audio appsink")?
-            .downcast::<gst_app::AppSink>()
-            .expect("audio appsink");
 
         pipeline
             .set_state(gst::State::Playing)
@@ -55,8 +64,6 @@ impl SyncProbeCapture {
             video_queue.clone(),
         );
         let audio_thread = spawn_audio_thread(
-            audio_src,
-            audio_sink,
             schedule,
             duration,
             probe_start,
@@ -124,23 +131,8 @@ fn build_pipeline(camera: CameraConfig, _schedule: &PulseSchedule) -> Result<gst
         ),
     };
 
-    let audio_branch = format!(
-        "appsrc name=sync_probe_audio_src is-live=true format=time do-timestamp=false \
-         caps=audio/x-raw,format=S16LE,layout=interleaved,channels={},rate={} ! \
-         queue max-size-buffers=8 leaky=downstream ! \
-         audioconvert ! audioresample ! audio/x-raw,channels=2,rate={} ! \
-         {} ! aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate={},channels=2 ! \
-         appsink name=sync_probe_audio_sink emit-signals=false sync=false max-buffers=256 drop=false",
-        AUDIO_CHANNELS,
-        AUDIO_SAMPLE_RATE,
-        AUDIO_SAMPLE_RATE,
-        pick_aac_encoder()?,
-        AUDIO_SAMPLE_RATE,
-    );
-
-    let desc = format!("{video_branch} {audio_branch}");
-    gst::parse::launch(&desc)
-        .with_context(|| format!("building sync probe pipeline: {desc}"))?
+    gst::parse::launch(&video_branch)
+        .with_context(|| format!("building sync probe pipeline: {video_branch}"))?
         .downcast::<gst::Pipeline>()
         .map_err(|_| anyhow::anyhow!("sync probe description did not build a pipeline"))
 }
@@ -161,20 +153,6 @@ fn pick_h264_encoder(fps: u32) -> Result<String> {
     bail!("no usable H.264 encoder found for sync probe")
 }
 
-fn pick_aac_encoder() -> Result<&'static str> {
-    [
-        "avenc_aac bitrate=128000",
-        "fdkaacenc bitrate=128000",
-        "faac bitrate=128000",
-    ]
-    .into_iter()
-    .find(|entry| {
-        let name = entry.split_ascii_whitespace().next().unwrap_or_default();
-        gst::ElementFactory::find(name).is_some()
-    })
-    .ok_or_else(|| anyhow::anyhow!("no usable AAC encoder found for sync probe"))
-}
-
 fn spawn_video_thread(
     src: gst_app::AppSrc,
     sink: gst_app::AppSink,
@@ -186,6 +164,8 @@ fn spawn_video_thread(
     queue: FreshPacketQueue<VideoPacket>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
+        let pts_rebaser = crate::live_capture_clock::SourcePtsRebaser::default();
+        let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();
         let dark_frame = build_dark_probe_frame(camera.width as usize, camera.height as usize);
         let regular_pulse_frame =
             build_regular_probe_frame(camera.width as usize, camera.height as usize);
@@ -231,9 +211,10 @@ fn spawn_video_thread(
                 && let Some(buffer) = sample.buffer()
                 && let Ok(map) = buffer.map_readable()
             {
+                let source_pts_us = buffer.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
                 let packet = VideoPacket {
                     id: 2,
-                    pts: buffer.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000,
+                    pts: rebase_probe_packet_pts(&pts_rebaser, source_pts_us, lag_cap),
                     data: map.as_slice().to_vec(),
                     ..Default::default()
                 };
@@ -249,8 +230,6 @@ fn spawn_video_thread(
 }
 
 fn spawn_audio_thread(
-    src: gst_app::AppSrc,
-    sink: gst_app::AppSink,
     schedule: PulseSchedule,
     duration: Duration,
     probe_start: Instant,
@@ -258,7 +237,7 @@ fn spawn_audio_thread(
     queue: FreshPacketQueue<AudioPacket>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
-        let pts_rebaser = crate::live_capture_clock::SourcePtsRebaser::default();
+        let pts_rebaser = crate::live_capture_clock::DurationPacedSourcePtsRebaser::default();
         let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();
         let chunk_duration = Duration::from_millis(AUDIO_CHUNK_MS);
         let samples_per_chunk =
@@ -279,71 +258,21 @@ fn spawn_audio_thread(
             }
 
             let chunk = render_audio_chunk(&schedule, pts, samples_per_chunk);
-            let mut buffer = gst::Buffer::from_slice(chunk);
-            if let Some(meta) = buffer.get_mut() {
-                let pts_time = gst::ClockTime::from_nseconds(pts.as_nanos() as u64);
-                meta.set_pts(Some(pts_time));
-                meta.set_dts(Some(pts_time));
-                meta.set_duration(Some(gst::ClockTime::from_nseconds(
-                    chunk_duration.as_nanos() as u64,
-                )));
-            }
-            if src.push_buffer(buffer).is_err() {
-                break;
-            }
-
-            drain_audio_samples(
-                &sink,
-                &queue,
+            let timing = rebase_probe_audio_packet_pts(
                 &pts_rebaser,
+                pts.as_micros().min(u64::MAX as u128) as u64,
+                chunk_duration.as_micros().min(u64::MAX as u128) as u64,
                 lag_cap,
-                duration,
-                gst::ClockTime::from_mseconds(25),
             );
+            let packet = AudioPacket {
+                id: 0,
+                pts: timing.packet_pts_us,
+                data: chunk,
+            };
+            let _ = queue.push(packet, Duration::ZERO);
             chunk_index = chunk_index.saturating_add(1);
         }
 
-        let _ = src.end_of_stream();
-        drain_audio_samples(
-            &sink,
-            &queue,
-            &pts_rebaser,
-            lag_cap,
-            duration,
-            gst::ClockTime::from_mseconds(500),
-        );
         queue.close();
     })
-}
-
-fn drain_audio_samples(
-    sink: &gst_app::AppSink,
-    queue: &FreshPacketQueue<AudioPacket>,
-    pts_rebaser: &crate::live_capture_clock::SourcePtsRebaser,
-    lag_cap: Duration,
-    duration: Duration,
-    timeout: gst::ClockTime,
-) {
-    while let Some(sample) = sink.try_pull_sample(timeout) {
-        let Some(buffer) = sample.buffer() else {
-            continue;
-        };
-        let pts_usecs = buffer.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
-        if probe_pts_exceeds_duration(pts_usecs, duration) {
-            break;
-        }
-        let Ok(map) = buffer.map_readable() else {
-            continue;
-        };
-        let timing = pts_rebaser.rebase_with_lag_cap(Some(pts_usecs), 1, Some(lag_cap));
-        let packet = AudioPacket {
-            id: 0,
-            pts: timing.packet_pts_us,
-            data: map.as_slice().to_vec(),
-        };
-        let _ = queue.push(packet, Duration::ZERO);
-        if timeout == gst::ClockTime::ZERO {
-            continue;
-        }
-    }
 }

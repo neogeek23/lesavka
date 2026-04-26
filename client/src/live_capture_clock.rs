@@ -104,6 +104,27 @@ pub struct RebasedSourcePts {
     pub lag_clamped: bool,
 }
 
+#[derive(Debug, Default)]
+struct DurationPacedSourcePtsState {
+    next_packet_pts_us: Option<u64>,
+}
+
+/// Rebase encoded packet timing by anchoring once, then pacing by duration.
+///
+/// Inputs: optional source PTS from one encoded packet stream plus the packet's
+/// declared duration and a freshness lag cap.
+/// Outputs: packet timestamps on the shared client capture clock that advance
+/// by actual media duration instead of trusting potentially stretched parser
+/// PTS on every packet.
+/// Why: encoded audio parsers can emit packet PTS values that do not track
+/// real packet duration faithfully, which can make the server pace audio far
+/// too slowly or quickly even when the underlying capture stream is healthy.
+#[derive(Debug, Default)]
+pub struct DurationPacedSourcePtsRebaser {
+    anchor_rebaser: SourcePtsRebaser,
+    state: Mutex<DurationPacedSourcePtsState>,
+}
+
 impl SourcePtsRebaser {
     /// Translate one source-buffer timestamp onto the shared capture clock.
     ///
@@ -149,12 +170,9 @@ impl SourcePtsRebaser {
             used_source_pts = true;
         }
 
-        if used_source_pts
-            && let Some(max_lag) = max_lag
-        {
-            let lag_floor_us = capture_now_us.saturating_sub(
-                max_lag.as_micros().min(u64::MAX as u128) as u64,
-            );
+        if used_source_pts && let Some(max_lag) = max_lag {
+            let lag_floor_us =
+                capture_now_us.saturating_sub(max_lag.as_micros().min(u64::MAX as u128) as u64);
             if packet_pts_us < lag_floor_us {
                 packet_pts_us = lag_floor_us;
                 lag_clamped = true;
@@ -180,11 +198,49 @@ impl SourcePtsRebaser {
     }
 }
 
+impl DurationPacedSourcePtsRebaser {
+    /// Rebase one encoded packet onto the shared capture clock.
+    ///
+    /// Inputs: optional packet PTS, the packet media duration in microseconds,
+    /// and a freshness lag cap behind the live capture clock.
+    /// Outputs: a rebased packet timestamp plus the values used to derive it.
+    /// Why: once the first encoded packet is anchored, the safest pacing signal
+    /// for compressed audio is its actual packet duration, with a live lag
+    /// clamp to keep delayed batches from resurrecting stale timing.
+    #[must_use]
+    pub fn rebase_with_packet_duration(
+        &self,
+        source_pts_us: Option<u64>,
+        packet_duration_us: u64,
+        max_lag: Duration,
+    ) -> RebasedSourcePts {
+        let step_us = packet_duration_us.max(1);
+        let mut rebased =
+            self.anchor_rebaser
+                .rebase_with_lag_cap(source_pts_us, step_us, Some(max_lag));
+        let lag_floor_us = rebased
+            .capture_now_us
+            .saturating_sub(max_lag.as_micros().min(u64::MAX as u128) as u64);
+        let mut state = self
+            .state
+            .lock()
+            .expect("duration paced source pts rebaser mutex poisoned");
+        let mut packet_pts_us = state.next_packet_pts_us.unwrap_or(rebased.packet_pts_us);
+        if packet_pts_us < lag_floor_us {
+            packet_pts_us = lag_floor_us;
+            rebased.lag_clamped = true;
+        }
+        state.next_packet_pts_us = Some(packet_pts_us.saturating_add(step_us));
+        rebased.packet_pts_us = packet_pts_us;
+        rebased
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        SourcePtsRebaser, capture_pts_us, packet_age, upstream_source_lag_cap,
-        upstream_timing_trace_enabled,
+        DurationPacedSourcePtsRebaser, SourcePtsRebaser, capture_pts_us, packet_age,
+        upstream_source_lag_cap, upstream_timing_trace_enabled,
     };
     use std::time::Duration;
 
@@ -249,11 +305,8 @@ mod tests {
         let rebased = SourcePtsRebaser::default();
         let _first = rebased.rebase_with_lag_cap(Some(1_000_000), 1, None);
         std::thread::sleep(Duration::from_millis(8));
-        let second = rebased.rebase_with_lag_cap(
-            Some(1_000_001),
-            1,
-            Some(Duration::from_millis(2)),
-        );
+        let second =
+            rebased.rebase_with_lag_cap(Some(1_000_001), 1, Some(Duration::from_millis(2)));
 
         assert!(second.used_source_pts);
         assert!(second.lag_clamped);
@@ -285,5 +338,33 @@ mod tests {
         temp_env::with_var("LESAVKA_UPSTREAM_SOURCE_LAG_CAP_MS", Some("90"), || {
             assert_eq!(upstream_source_lag_cap(), Duration::from_millis(90));
         });
+    }
+
+    #[test]
+    fn duration_paced_rebaser_advances_by_packet_duration_when_source_pts_stretch() {
+        let rebased = DurationPacedSourcePtsRebaser::default();
+        let first =
+            rebased.rebase_with_packet_duration(Some(0), 21_333, Duration::from_millis(250));
+        let second =
+            rebased.rebase_with_packet_duration(Some(52_666), 21_333, Duration::from_millis(250));
+
+        assert_eq!(
+            second.packet_pts_us.saturating_sub(first.packet_pts_us),
+            21_333
+        );
+    }
+
+    #[test]
+    fn duration_paced_rebaser_clamps_when_duration_pacing_falls_stale() {
+        let rebased = DurationPacedSourcePtsRebaser::default();
+        let _first = rebased.rebase_with_packet_duration(Some(0), 10_000, Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(8));
+        let second =
+            rebased.rebase_with_packet_duration(Some(10_000), 10_000, Duration::from_millis(2));
+
+        assert!(
+            second.packet_pts_us.saturating_add(2_500) >= second.capture_now_us,
+            "duration-paced packet pts should never trail live capture by more than the lag cap"
+        );
     }
 }

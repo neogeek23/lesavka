@@ -29,7 +29,7 @@ impl ClipTap {
             return;
         }
         let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let path = format!("/tmp/{}-{}.aac", self.tag, ts);
+        let path = format!("/tmp/{}-{}.s16le", self.tag, ts);
         let _ = std::fs::write(&path, &self.buf);
         self.buf.clear();
     }
@@ -39,6 +39,10 @@ impl Drop for ClipTap {
         self.flush()
     }
 }
+
+const VOICE_SAMPLE_RATE: u64 = 48_000;
+const VOICE_CHANNELS: usize = 2;
+const VOICE_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
 
 // ────────────────────── microphone sink  ────────────────────────────────
 pub struct Voice {
@@ -55,11 +59,11 @@ impl Drop for Voice {
 }
 
 fn voice_input_caps() -> gst::Caps {
-    gst::Caps::builder("audio/mpeg")
-        .field("mpegversion", 4i32)
-        .field("stream-format", "adts")
-        .field("rate", 48_000i32)
-        .field("channels", 2i32)
+    gst::Caps::builder("audio/x-raw")
+        .field("format", "S16LE")
+        .field("layout", "interleaved")
+        .field("rate", VOICE_SAMPLE_RATE as i32)
+        .field("channels", VOICE_CHANNELS as i32)
         .build()
 }
 
@@ -174,9 +178,6 @@ impl Voice {
         appsrc.set_format(gst::Format::Time);
         appsrc.set_is_live(true);
 
-        let decodebin = gst::ElementFactory::make("decodebin")
-            .build()
-            .context("make decodebin")?;
         let convert = gst::ElementFactory::make("audioconvert")
             .build()
             .context("make audioconvert")?;
@@ -185,8 +186,8 @@ impl Voice {
             .context("make audioresample")?;
         let caps = gst::Caps::builder("audio/x-raw")
             .field("format", "S16LE")
-            .field("channels", 2i32)
-            .field("rate", 48_000i32)
+            .field("channels", VOICE_CHANNELS as i32)
+            .field("rate", VOICE_SAMPLE_RATE as i32)
             .build();
         let capsfilter = gst::ElementFactory::make("capsfilter")
             .property("caps", &caps)
@@ -249,7 +250,6 @@ impl Voice {
         if delay_queue_enabled {
             pipeline.add_many([
                 appsrc.upcast_ref(),
-                &decodebin,
                 &convert,
                 &resample,
                 &capsfilter,
@@ -261,7 +261,6 @@ impl Voice {
         } else {
             pipeline.add_many([
                 appsrc.upcast_ref(),
-                &decodebin,
                 &convert,
                 &resample,
                 &capsfilter,
@@ -270,10 +269,9 @@ impl Voice {
                 &alsa_sink,
             ])?;
         }
-        appsrc.link(&decodebin)?;
+        appsrc.link(&convert)?;
         if delay_queue_enabled {
             gst::Element::link_many([
-                &convert,
                 &resample,
                 &capsfilter,
                 &level,
@@ -283,7 +281,6 @@ impl Voice {
             ])?;
         } else {
             gst::Element::link_many([
-                &convert,
                 &resample,
                 &capsfilter,
                 &level,
@@ -291,25 +288,6 @@ impl Voice {
                 &alsa_sink,
             ])?;
         }
-
-        /*------------ decodebin autolink ----------------*/
-        let convert_sink = convert
-            .static_pad("sink")
-            .context("audioconvert sink pad")?;
-        decodebin.connect_pad_added(move |_db, pad| {
-            if convert_sink.is_linked() {
-                return;
-            }
-            let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
-            let is_audio = caps
-                .structure(0)
-                .map(|s| s.name().starts_with("audio/"))
-                .unwrap_or(false);
-            if !is_audio {
-                return;
-            }
-            let _ = pad.link(&convert_sink);
-        });
 
         let bus = pipeline.bus().context("voice pipeline bus")?;
 
@@ -342,6 +320,9 @@ impl Voice {
             let ts = gst::ClockTime::from_useconds(pkt.pts);
             meta.set_pts(Some(ts));
             meta.set_dts(Some(ts));
+            meta.set_duration(Some(gst::ClockTime::from_useconds(
+                voice_packet_duration_us(pkt.data.len()),
+            )));
         }
 
         let _ = self.appsrc.push_buffer(buf);
@@ -350,6 +331,14 @@ impl Voice {
         self.tap.flush();
         let _ = self.appsrc.end_of_stream();
     }
+}
+
+fn voice_packet_duration_us(bytes: usize) -> u64 {
+    let bytes_per_frame = VOICE_CHANNELS * VOICE_SAMPLE_BYTES;
+    let frames = bytes / bytes_per_frame.max(1);
+    (((frames as u128 * 1_000_000u128) / VOICE_SAMPLE_RATE as u128).min(u64::MAX as u128)
+        as u64)
+        .max(1)
 }
 
 #[cfg(test)]

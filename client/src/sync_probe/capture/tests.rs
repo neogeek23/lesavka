@@ -5,10 +5,8 @@ use crate::input::camera::{CameraCodec, CameraConfig};
 use crate::sync_probe::analyze::detect_audio_onsets;
 use crate::sync_probe::schedule::PulseSchedule;
 use lesavka_common::lesavka::{AudioPacket, VideoPacket};
-use std::fs;
-use std::process::Command;
 use std::time::Duration;
-use tempfile::tempdir;
+use std::time::Instant;
 
 fn stub_camera() -> CameraConfig {
     CameraConfig {
@@ -19,42 +17,13 @@ fn stub_camera() -> CameraConfig {
     }
 }
 
-fn decode_adts_aac_to_mono_samples(aac_bytes: &[u8]) -> Vec<i16> {
-    let dir = tempdir().expect("tempdir");
-    let input = dir.path().join("runtime-probe.aac");
-    fs::write(&input, aac_bytes).expect("write runtime AAC");
-
-    let output = Command::new("ffmpeg")
-        .arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error")
-        .arg("-i")
-        .arg(&input)
-        .arg("-ac")
-        .arg("1")
-        .arg("-ar")
-        .arg(super::AUDIO_SAMPLE_RATE.to_string())
-        .arg("-f")
-        .arg("s16le")
-        .arg("-acodec")
-        .arg("pcm_s16le")
-        .arg("-")
-        .output()
-        .expect("decode runtime AAC with ffmpeg");
-    assert!(
-        output.status.success(),
-        "ffmpeg decode failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.stdout.len() >= 2,
-        "decoded runtime AAC did not yield enough PCM bytes"
-    );
-
-    output
-        .stdout
+fn decode_interleaved_pcm_to_mono_samples(pcm_bytes: &[u8]) -> Vec<i16> {
+    pcm_bytes
         .chunks_exact(2)
         .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect::<Vec<_>>()
+        .chunks_exact(super::AUDIO_CHANNELS)
+        .map(|frame| frame[0])
         .collect()
 }
 
@@ -172,9 +141,24 @@ fn probe_video_frames_render_distinct_idle_regular_and_marker_patterns() {
     assert_ne!(regular, marker);
 }
 
+#[test]
+fn probe_video_pts_are_lag_capped_like_audio() {
+    let rebaser = crate::live_capture_clock::SourcePtsRebaser::default();
+    let _first =
+        super::runtime::rebase_probe_packet_pts(&rebaser, 1_000_000, Duration::from_millis(2));
+    std::thread::sleep(Duration::from_millis(8));
+    let second =
+        super::runtime::rebase_probe_packet_pts(&rebaser, 1_000_001, Duration::from_millis(2));
+
+    assert!(
+        second >= 6_000,
+        "delayed probe video packets should be pulled forward instead of looking ancient"
+    );
+}
+
 #[cfg(not(coverage))]
 #[tokio::test]
-async fn runtime_audio_probe_emits_nontrivial_aac_packets() {
+async fn runtime_audio_probe_emits_nontrivial_pcm_packets() {
     let capture = SyncProbeCapture::new(
         stub_camera(),
         PulseSchedule::new(
@@ -203,16 +187,16 @@ async fn runtime_audio_probe_emits_nontrivial_aac_packets() {
     }
 
     assert!(
-        packet_count >= 16,
-        "expected the runtime probe to emit many AAC packets, got {packet_count}"
+        packet_count >= 120,
+        "expected the runtime probe to emit many PCM packets, got {packet_count}"
     );
     assert!(
-        total_bytes >= 8_000,
-        "expected the runtime probe to emit a meaningful AAC payload, got {total_bytes} bytes"
+        total_bytes >= 200_000,
+        "expected the runtime probe to emit a meaningful PCM payload, got {total_bytes} bytes"
     );
     assert!(
-        largest_packet >= 64,
-        "expected at least one non-trivial AAC packet, largest was {largest_packet} bytes"
+        largest_packet >= 1_000,
+        "expected at least one non-trivial PCM packet, largest was {largest_packet} bytes"
     );
 }
 
@@ -229,22 +213,22 @@ async fn runtime_audio_probe_decodes_detectable_click_onsets() {
         .expect("runtime capture");
 
     let audio_queue = capture.audio_queue();
-    let mut aac = Vec::new();
+    let mut pcm = Vec::new();
     loop {
         let next = audio_queue.pop_fresh().await;
         let Some(packet) = next.packet else {
             break;
         };
-        aac.extend_from_slice(&packet.data);
+        pcm.extend_from_slice(&packet.data);
     }
 
     assert!(
-        aac.len() >= 8_000,
-        "expected the runtime probe AAC stream to carry a meaningful payload, got {} bytes",
-        aac.len()
+        pcm.len() >= 200_000,
+        "expected the runtime probe PCM stream to carry a meaningful payload, got {} bytes",
+        pcm.len()
     );
 
-    let decoded = decode_adts_aac_to_mono_samples(&aac);
+    let decoded = decode_interleaved_pcm_to_mono_samples(&pcm);
     let onsets =
         detect_audio_onsets(&decoded, super::AUDIO_SAMPLE_RATE as u32, 5).expect("audio onsets");
     assert!(
@@ -274,16 +258,16 @@ async fn runtime_audio_probe_decodes_detectable_click_onsets_for_manual_harness_
         .expect("runtime capture");
 
     let audio_queue = capture.audio_queue();
-    let mut aac = Vec::new();
+    let mut pcm = Vec::new();
     loop {
         let next = audio_queue.pop_fresh().await;
         let Some(packet) = next.packet else {
             break;
         };
-        aac.extend_from_slice(&packet.data);
+        pcm.extend_from_slice(&packet.data);
     }
 
-    let decoded = decode_adts_aac_to_mono_samples(&aac);
+    let decoded = decode_interleaved_pcm_to_mono_samples(&pcm);
     let onsets =
         detect_audio_onsets(&decoded, super::AUDIO_SAMPLE_RATE as u32, 5).expect("audio onsets");
     assert!(
@@ -298,4 +282,95 @@ async fn runtime_audio_probe_decodes_detectable_click_onsets_for_manual_harness_
             "expected onset near {expected:.3}s, got {actual:.3}s"
         );
     }
+}
+
+#[cfg(not(coverage))]
+#[tokio::test]
+async fn runtime_probe_audio_and_video_pts_advance_near_real_time() {
+    let capture_duration = Duration::from_secs(3);
+    let capture = SyncProbeCapture::new(
+        stub_camera(),
+        PulseSchedule::new(
+            Duration::from_secs(1),
+            Duration::from_millis(500),
+            Duration::from_millis(120),
+            4,
+        ),
+        capture_duration,
+    )
+    .expect("runtime capture");
+
+    let video_queue = capture.video_queue();
+    let audio_queue = capture.audio_queue();
+    let started = Instant::now();
+
+    let video_task = tokio::spawn(async move {
+        let mut first_pts = None;
+        let mut last_pts = None;
+        let mut count = 0usize;
+        loop {
+            let next = video_queue.pop_fresh().await;
+            let Some(packet) = next.packet else {
+                break;
+            };
+            first_pts.get_or_insert(packet.pts);
+            last_pts = Some(packet.pts);
+            count = count.saturating_add(1);
+        }
+        (first_pts, last_pts, count)
+    });
+
+    let audio_task = tokio::spawn(async move {
+        let mut first_pts = None;
+        let mut last_pts = None;
+        let mut count = 0usize;
+        loop {
+            let next = audio_queue.pop_fresh().await;
+            let Some(packet) = next.packet else {
+                break;
+            };
+            first_pts.get_or_insert(packet.pts);
+            last_pts = Some(packet.pts);
+            count = count.saturating_add(1);
+        }
+        (first_pts, last_pts, count)
+    });
+
+    let (video_first, video_last, video_count) = video_task.await.expect("video drain");
+    let (audio_first, audio_last, audio_count) = audio_task.await.expect("audio drain");
+    let wall_elapsed = started.elapsed();
+
+    let video_span = video_last.expect("video last pts") - video_first.expect("video first pts");
+    let audio_span = audio_last.expect("audio last pts") - audio_first.expect("audio first pts");
+    eprintln!(
+        "runtime probe spans: video_count={video_count} video_span_us={video_span} audio_count={audio_count} audio_span_us={audio_span} wall_elapsed={wall_elapsed:?}"
+    );
+
+    assert!(
+        video_count >= 60,
+        "expected many runtime probe video packets, got {video_count}"
+    );
+    assert!(
+        audio_count >= 60,
+        "expected many runtime probe audio packets, got {audio_count}"
+    );
+    assert!(
+        wall_elapsed <= Duration::from_secs(5),
+        "runtime probe should not take excessively long locally, took {wall_elapsed:?}"
+    );
+    assert!(
+        video_span >= 2_400_000,
+        "video pts should span most of the 3s capture, got {} us",
+        video_span
+    );
+    assert!(
+        audio_span >= 2_400_000,
+        "audio pts should span most of the 3s capture, got {} us",
+        audio_span
+    );
+    assert!(
+        audio_span <= 3_400_000,
+        "audio pts should stay near the 3s capture duration, got {} us",
+        audio_span
+    );
 }

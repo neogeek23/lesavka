@@ -23,13 +23,16 @@ use tracing::{error, info, trace};
 const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
 const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
+const MIC_SAMPLE_RATE: u64 = 48_000;
+const MIC_CHANNELS: usize = 2;
+const MIC_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
 
 pub struct MicrophoneCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
     level_tap_running: Option<Arc<AtomicBool>>,
-    pts_rebaser: crate::live_capture_clock::SourcePtsRebaser,
+    pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser,
 }
 
 impl MicrophoneCapture {
@@ -48,15 +51,9 @@ impl MicrophoneCapture {
             _ => Self::default_source_desc(),
         };
         debug!("🎤 source: {source_desc}");
-        let aac = ["avenc_aac", "fdkaacenc", "faac", "opusenc"]
-            .into_iter()
-            .find(|e| gst::ElementFactory::find(e).is_some())
-            .unwrap_or("opusenc");
-        let parser = parser_for_encoder(aac);
         let gain = mic_gain_from_env();
         let level_tap_path = mic_level_tap_path();
-        let desc =
-            microphone_pipeline_desc(&source_desc, aac, parser, gain, level_tap_path.is_some());
+        let desc = microphone_pipeline_desc(&source_desc, gain, level_tap_path.is_some());
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?.downcast().expect("pipeline");
         let sink: gst_app::AppSink = pipeline.by_name("asink").unwrap().downcast().unwrap();
@@ -114,7 +111,7 @@ impl MicrophoneCapture {
             pipeline,
             sink,
             level_tap_running,
-            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
+            pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
         })
     }
 
@@ -125,10 +122,11 @@ impl MicrophoneCapture {
                 let buf = sample.buffer().unwrap();
                 let map = buf.map_readable().unwrap();
                 let source_pts_us = buf.pts().map(|ts| ts.nseconds() / 1_000);
-                let timing = self.pts_rebaser.rebase_with_lag_cap(
+                let packet_duration_us = buffer_duration_us(buf, map.len());
+                let timing = self.pts_rebaser.rebase_with_packet_duration(
                     source_pts_us,
-                    1,
-                    Some(crate::live_capture_clock::upstream_source_lag_cap()),
+                    packet_duration_us,
+                    crate::live_capture_clock::upstream_source_lag_cap(),
                 );
                 let pts = timing.packet_pts_us;
                 #[cfg(not(coverage))]
@@ -276,53 +274,44 @@ fn mic_level_tap_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn parser_for_encoder(aac: &str) -> &'static str {
-    if aac.contains("opus") {
-        "capsfilter caps=audio/x-opus,rate=48000,channels=2"
-    } else {
-        "aacparse ! capsfilter caps=audio/mpeg,stream-format=adts,rate=48000,channels=2"
-    }
-}
-
-fn microphone_pipeline_desc(
-    source_desc: &str,
-    encoder: &str,
-    parser: &str,
-    gain: f64,
-    level_tap_enabled: bool,
-) -> String {
+fn microphone_pipeline_desc(source_desc: &str, gain: f64, level_tap_enabled: bool) -> String {
     let gain = format_mic_gain_for_gst(gain);
     if level_tap_enabled {
         format!(
             "{source_desc} ! \
              audioconvert ! audioresample ! \
-             audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+             audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
              volume name=mic_input_gain volume={gain} ! \
              tee name=t \
-             t. ! queue max-size-buffers=100 leaky=downstream ! \
-                  audioconvert ! audioresample ! \
-                  audio/x-raw,channels=2,rate=48000 ! \
-                  {encoder} bitrate=128000 ! \
-                  {parser} ! \
+             t. ! queue max-size-buffers=64 leaky=downstream ! \
+                  audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
                   appsink name=asink emit-signals=true max-buffers=50 drop=true \
              t. ! queue max-size-buffers=8 leaky=downstream ! \
-                  audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
+                  audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
                   appsink name=level_sink emit-signals=false sync=false max-buffers=8 drop=true"
         )
     } else {
         format!(
             "{source_desc} ! \
              audioconvert ! audioresample ! \
-             audio/x-raw,channels=2,rate=48000 ! \
+             audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
              volume name=mic_input_gain volume={gain} ! \
-             audioconvert ! audioresample ! \
-             audio/x-raw,channels=2,rate=48000 ! \
-             {encoder} bitrate=128000 ! \
-             {parser} ! \
-             queue max-size-buffers=100 leaky=downstream ! \
+             queue max-size-buffers=64 leaky=downstream ! \
              appsink name=asink emit-signals=true max-buffers=50 drop=true"
         )
     }
+}
+
+fn buffer_duration_us(buf: &gst::BufferRef, bytes: usize) -> u64 {
+    buf.duration()
+        .map(|ts| ts.nseconds() / 1_000)
+        .unwrap_or_else(|| {
+            let bytes_per_frame = MIC_CHANNELS * MIC_SAMPLE_BYTES;
+            let frames = bytes / bytes_per_frame.max(1);
+            ((frames as u128 * 1_000_000u128) / MIC_SAMPLE_RATE as u128).min(u64::MAX as u128)
+                as u64
+        })
+        .max(1)
 }
 
 /// Detect launcher catalog names that should be opened through Pulse directly.
