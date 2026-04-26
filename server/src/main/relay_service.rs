@@ -9,6 +9,20 @@ fn upstream_stale_drop_budget() -> Duration {
 }
 
 #[cfg(not(coverage))]
+fn retain_freshest_video_packet(
+    pending: &mut std::collections::VecDeque<VideoPacket>,
+) -> usize {
+    if pending.len() <= 1 {
+        return 0;
+    }
+    let newest = pending.pop_back().expect("non-empty pending video queue");
+    let dropped = pending.len();
+    pending.clear();
+    pending.push_back(newest);
+    dropped
+}
+
+#[cfg(not(coverage))]
 #[tonic::async_trait]
 impl Relay for Handler {
     /* existing streams ─ unchanged, except: no more auto-reset */
@@ -279,7 +293,18 @@ impl Relay for Handler {
                     };
                     if let Some(next_packet) = next_packet {
                         match next_packet.transpose()? {
-                            Some(pkt) => pending.push_back(pkt),
+                            Some(pkt) => {
+                                pending.push_back(pkt);
+                                let coalesced = retain_freshest_video_packet(&mut pending);
+                                if coalesced > 0 {
+                                    tracing::debug!(
+                                        rpc_id,
+                                        session_id,
+                                        dropped = coalesced,
+                                        "🎥 coalesced stale upstream video backlog down to the freshest frame"
+                                    );
+                                }
+                            }
                             None => inbound_closed = true,
                         }
                     }
@@ -402,5 +427,35 @@ fn remote_audio_status(message: String) -> Status {
         Status::unavailable(message)
     } else {
         Status::internal(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retain_freshest_video_packet;
+    use lesavka_common::lesavka::VideoPacket;
+
+    #[test]
+    fn retain_freshest_video_packet_keeps_only_the_latest_frame() {
+        let mut pending = std::collections::VecDeque::from(vec![
+            VideoPacket {
+                pts: 100,
+                ..Default::default()
+            },
+            VideoPacket {
+                pts: 200,
+                ..Default::default()
+            },
+            VideoPacket {
+                pts: 300,
+                ..Default::default()
+            },
+        ]);
+
+        let dropped = retain_freshest_video_packet(&mut pending);
+
+        assert_eq!(dropped, 2);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending.front().map(|pkt| pkt.pts), Some(300));
     }
 }
