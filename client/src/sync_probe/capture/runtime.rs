@@ -1,15 +1,5 @@
 use super::*;
 
-pub(super) fn rebase_probe_packet_pts(
-    pts_rebaser: &crate::live_capture_clock::SourcePtsRebaser,
-    source_pts_us: u64,
-    lag_cap: Duration,
-) -> u64 {
-    pts_rebaser
-        .rebase_with_lag_cap(Some(source_pts_us), 1, Some(lag_cap))
-        .packet_pts_us
-}
-
 fn rebase_probe_audio_packet_pts(
     pts_rebaser: &crate::live_capture_clock::DurationPacedSourcePtsRebaser,
     source_pts_us: u64,
@@ -17,6 +7,17 @@ fn rebase_probe_audio_packet_pts(
     lag_cap: Duration,
 ) -> crate::live_capture_clock::RebasedSourcePts {
     pts_rebaser.rebase_with_packet_duration(Some(source_pts_us), packet_duration_us, lag_cap)
+}
+
+#[cfg(test)]
+pub(super) fn rebase_probe_packet_pts(
+    pts_rebaser: &crate::live_capture_clock::DurationPacedSourcePtsRebaser,
+    source_pts_us: u64,
+    lag_cap: Duration,
+) -> u64 {
+    pts_rebaser
+        .rebase_with_packet_duration(Some(source_pts_us), 1, lag_cap)
+        .packet_pts_us
 }
 
 pub struct SyncProbeCapture {
@@ -164,7 +165,7 @@ fn spawn_video_thread(
     queue: FreshPacketQueue<VideoPacket>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
-        let pts_rebaser = crate::live_capture_clock::SourcePtsRebaser::default();
+        let pts_rebaser = crate::live_capture_clock::DurationPacedSourcePtsRebaser::default();
         let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();
         let dark_frame = build_dark_probe_frame(camera.width as usize, camera.height as usize);
         let regular_pulse_frame =
@@ -207,14 +208,24 @@ fn spawn_video_thread(
                 break;
             }
 
-            if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(250))
+            if let Some(sample) = freshest_probe_video_sample(&sink)
                 && let Some(buffer) = sample.buffer()
                 && let Ok(map) = buffer.map_readable()
             {
                 let source_pts_us = buffer.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
+                let packet_duration_us = buffer
+                    .duration()
+                    .map(|ts| (ts.nseconds() / 1_000).max(1))
+                    .unwrap_or(frame_step.as_micros().min(u64::MAX as u128) as u64);
                 let packet = VideoPacket {
                     id: 2,
-                    pts: rebase_probe_packet_pts(&pts_rebaser, source_pts_us, lag_cap),
+                    pts: pts_rebaser
+                        .rebase_with_packet_duration(
+                            Some(source_pts_us),
+                            packet_duration_us,
+                            lag_cap,
+                        )
+                        .packet_pts_us,
                     data: map.as_slice().to_vec(),
                     ..Default::default()
                 };
@@ -227,6 +238,14 @@ fn spawn_video_thread(
         let _ = src.end_of_stream();
         queue.close();
     })
+}
+
+fn freshest_probe_video_sample(sink: &gst_app::AppSink) -> Option<gst::Sample> {
+    let mut newest = sink.try_pull_sample(gst::ClockTime::from_mseconds(250));
+    while let Some(sample) = sink.try_pull_sample(gst::ClockTime::ZERO) {
+        newest = Some(sample);
+    }
+    newest
 }
 
 fn spawn_audio_thread(

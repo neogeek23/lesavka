@@ -143,7 +143,7 @@ fn probe_video_frames_render_distinct_idle_regular_and_marker_patterns() {
 
 #[test]
 fn probe_video_pts_are_lag_capped_like_audio() {
-    let rebaser = crate::live_capture_clock::SourcePtsRebaser::default();
+    let rebaser = crate::live_capture_clock::DurationPacedSourcePtsRebaser::default();
     let _first =
         super::runtime::rebase_probe_packet_pts(&rebaser, 1_000_000, Duration::from_millis(2));
     std::thread::sleep(Duration::from_millis(8));
