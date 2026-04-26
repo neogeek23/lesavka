@@ -50,7 +50,8 @@ pub struct CameraCapture {
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
     preview_tap_running: Option<Arc<AtomicBool>>,
-    pts_rebaser: crate::live_capture_clock::SourcePtsRebaser,
+    pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser,
+    frame_duration_us: u64,
 }
 
 include!("camera/capture_pipeline.rs");

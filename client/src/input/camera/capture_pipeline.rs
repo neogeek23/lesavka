@@ -227,7 +227,8 @@ impl CameraCapture {
             pipeline,
             sink,
             preview_tap_running,
-            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
+            pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
+            frame_duration_us: (1_000_000u64 / u64::from(fps.max(1))).max(1),
         })
     }
 
@@ -236,7 +237,15 @@ impl CameraCapture {
         let buf = sample.buffer()?;
         let map = buf.map_readable().ok()?;
         let source_pts_us = buf.pts().map(|ts| ts.nseconds() / 1_000);
-        let timing = self.pts_rebaser.rebase_or_now(source_pts_us, 1);
+        let packet_duration_us = buf
+            .duration()
+            .map(|ts| (ts.nseconds() / 1_000).max(1))
+            .unwrap_or(self.frame_duration_us);
+        let timing = self.pts_rebaser.rebase_with_packet_duration(
+            source_pts_us,
+            packet_duration_us,
+            crate::live_capture_clock::upstream_source_lag_cap(),
+        );
         let pts = timing.packet_pts_us;
         static CAMERA_PACKET_COUNT: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
@@ -278,6 +287,7 @@ fn log_camera_timing_sample(
             packet_pts_us = timing.packet_pts_us,
             pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
             used_source_pts = timing.used_source_pts,
+            lag_clamped = timing.lag_clamped,
             bytes,
             "📸 upstream webcam timing sample"
         );
