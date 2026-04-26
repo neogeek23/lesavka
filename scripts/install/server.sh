@@ -622,3 +622,4 @@ if [[ -n $INSTALLED_VERSION || -n $INSTALLED_SHA ]]; then
 fi
 echo "➡️  Status: sudo systemctl status lesavka-server --no-pager"
 echo "➡️  Logs:   sudo journalctl -u lesavka-server -f --no-pager"
+echo "✅  Installed version: ${INSTALLED_VERSION:-lesavka-server}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"

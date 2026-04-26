@@ -185,6 +185,27 @@ fn upstream_pairing_master_slack_defaults_to_twenty_ms_and_accepts_overrides() {
 }
 
 #[test]
+fn upstream_reanchor_late_threshold_defaults_to_half_the_buffer_and_accepts_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", || {
+        assert_eq!(
+            super::upstream_reanchor_late_threshold(Duration::from_secs(1)),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            super::upstream_reanchor_late_threshold(Duration::from_millis(100)),
+            Duration::from_millis(250)
+        );
+    });
+
+    temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("42"), || {
+        assert_eq!(
+            super::upstream_reanchor_late_threshold(Duration::from_secs(1)),
+            Duration::from_millis(42)
+        );
+    });
+}
+
+#[test]
 fn upstream_timing_trace_flag_accepts_false_values() {
     temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("off"), || {
         assert!(!super::upstream_timing_trace_enabled());
@@ -279,6 +300,42 @@ fn shared_playout_trace_path_keeps_planned_pts_stable() {
 
         assert_eq!(video.local_pts_us, 0);
         assert_eq!(audio.local_pts_us, 0);
+    });
+}
+
+#[test]
+fn catastrophic_lateness_reanchors_the_shared_playout_epoch() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
+            let runtime = UpstreamMediaRuntime::new();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let _audio_first = play(runtime.plan_audio_pts(1_000_000));
+            let _video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+            std::thread::sleep(Duration::from_millis(30));
+
+            let recovered_audio = play(runtime.plan_audio_pts(1_000_000));
+            assert!(
+                recovered_audio.due_at > tokio::time::Instant::now(),
+                "recovered packet should be scheduled back into the future"
+            );
+            assert!(
+                recovered_audio.late_by <= Duration::from_millis(1),
+                "recovered packet should no longer be catastrophically late"
+            );
+
+            let recovered_video = play(runtime.plan_video_pts(1_016_666, 16_666));
+            assert!(
+                recovered_video.due_at > tokio::time::Instant::now(),
+                "shared epoch recovery should also move video back into the future"
+            );
+        });
     });
 }
 

@@ -43,6 +43,20 @@ pub(super) fn upstream_pairing_master_slack() -> Duration {
     Duration::from_micros(slack_us)
 }
 
+pub(super) fn upstream_reanchor_late_threshold(playout_delay: Duration) -> Duration {
+    if let Some(override_ms) = std::env::var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    {
+        return Duration::from_millis(override_ms);
+    }
+
+    let default_ms = (playout_delay.as_millis().min(u64::MAX as u128) as u64)
+        .saturating_div(2)
+        .max(250);
+    Duration::from_millis(default_ms)
+}
+
 pub(super) fn apply_playout_offset(base: Instant, offset_us: i64) -> Instant {
     if offset_us >= 0 {
         base + Duration::from_micros(offset_us as u64)

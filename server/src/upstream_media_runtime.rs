@@ -12,7 +12,7 @@ mod state;
 
 use config::{
     apply_playout_offset, upstream_pairing_master_slack, upstream_playout_delay,
-    upstream_playout_offset_us, upstream_timing_trace_enabled,
+    upstream_playout_offset_us, upstream_reanchor_late_threshold, upstream_timing_trace_enabled,
 };
 use state::UpstreamClockState;
 
@@ -416,13 +416,41 @@ impl UpstreamMediaRuntime {
         *last_slot = Some(local_pts_us);
         let epoch = *state.playout_epoch.get_or_insert(pairing_deadline);
         let sink_offset_us = upstream_playout_offset_us(kind);
-        let due_at =
+        let playout_delay = upstream_playout_delay();
+        let mut due_at =
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
-        let late_by = now.checked_duration_since(due_at).unwrap_or_default();
+        let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
+        let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
+        if late_by > reanchor_threshold {
+            let old_late_by = late_by;
+            let desired_due_at = now + playout_delay;
+            let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
+            let recovered_epoch = unoffset_due_at
+                .checked_sub(Duration::from_micros(local_pts_us))
+                .unwrap_or(unoffset_due_at);
+            state.playout_epoch = Some(recovered_epoch);
+            state.pairing_anchor_deadline = Some(desired_due_at);
+            due_at = apply_playout_offset(
+                recovered_epoch + Duration::from_micros(local_pts_us),
+                sink_offset_us,
+            );
+            late_by = now.checked_duration_since(due_at).unwrap_or_default();
+            info!(
+                session_id,
+                ?kind,
+                packet_count,
+                local_pts_us,
+                remote_pts_us,
+                old_late_by_ms = old_late_by.as_millis(),
+                recovery_buffer_ms = playout_delay.as_millis(),
+                reanchor_threshold_ms = reanchor_threshold.as_millis(),
+                "upstream media playout epoch reanchored after catastrophic lateness"
+            );
+        }
         if upstream_timing_trace_enabled()
             && (packet_count <= 10 || packet_count.is_multiple_of(300))
         {
-            let playout_delay_us = epoch.saturating_duration_since(now).as_micros();
+            let playout_delay_us = due_at.saturating_duration_since(now).as_micros();
             let late_by_us = late_by.as_micros();
             info!(
                 session_id,
