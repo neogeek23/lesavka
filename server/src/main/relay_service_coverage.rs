@@ -173,7 +173,7 @@ impl Relay for Handler {
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
         let cfg = camera::current_camera_config();
         let upstream_lease = self.upstream_media_rt.activate_camera();
-        let (session_id, relay, relay_reused) = self.camera_rt.activate(&cfg).await?;
+        let (session_id, relay, _relay_reused) = self.camera_rt.activate(&cfg).await?;
         let camera_rt = self.camera_rt.clone();
         let upstream_media_rt = self.upstream_media_rt.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -187,7 +187,7 @@ impl Relay for Handler {
             let startup_grace_us = upstream_camera_startup_grace()
                 .as_micros()
                 .min(u64::MAX as u128) as u64;
-            let mut cold_startup_grace_pending = !relay_reused && startup_grace_us > 0;
+            let mut cold_startup_grace_pending = startup_grace_us > 0;
             loop {
                 if !camera_rt.is_active(session_id)
                     || !upstream_media_rt.is_camera_active(upstream_lease.generation)
