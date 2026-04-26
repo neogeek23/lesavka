@@ -272,6 +272,7 @@ impl Voice {
         appsrc.link(&convert)?;
         if delay_queue_enabled {
             gst::Element::link_many([
+                &convert,
                 &resample,
                 &capsfilter,
                 &level,
@@ -281,6 +282,7 @@ impl Voice {
             ])?;
         } else {
             gst::Element::link_many([
+                &convert,
                 &resample,
                 &capsfilter,
                 &level,
