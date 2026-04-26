@@ -47,8 +47,12 @@ fn server_install_reports_installed_version_and_revision() {
         "install script should print the installed build identity at the end"
     );
     assert!(
-        SERVER_INSTALL.contains("lesavka-server --version"),
-        "install script should query the installed binary version"
+        SERVER_INSTALL.contains("manifest_package_version"),
+        "install script should read the package version from the synced source manifest"
+    );
+    assert!(
+        SERVER_INSTALL.contains("\"$SRC_DIR/server/Cargo.toml\""),
+        "install script should report the server package semver from the server manifest"
     );
     assert!(
         SERVER_INSTALL.contains("git -C \"$SCRIPT_REPO_ROOT\" rev-parse --short HEAD"),
