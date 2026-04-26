@@ -151,6 +151,7 @@ impl UpstreamMediaRuntime {
             state.startup_anchor_logged = false;
             state.playout_epoch = None;
             state.pairing_anchor_deadline = None;
+            state.catastrophic_reanchor_done = false;
         }
         match kind {
             UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
@@ -223,6 +224,7 @@ impl UpstreamMediaRuntime {
             state.startup_anchor_logged = false;
             state.playout_epoch = None;
             state.pairing_anchor_deadline = None;
+            state.catastrophic_reanchor_done = false;
         }
         self.pairing_state_notify.notify_waiters();
         self.audio_progress_notify.notify_waiters();
@@ -421,7 +423,7 @@ impl UpstreamMediaRuntime {
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
         let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
-        if late_by > reanchor_threshold {
+        if !state.catastrophic_reanchor_done && late_by > reanchor_threshold {
             let old_late_by = late_by;
             let desired_due_at = now + playout_delay;
             let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
@@ -430,6 +432,7 @@ impl UpstreamMediaRuntime {
                 .unwrap_or(unoffset_due_at);
             state.playout_epoch = Some(recovered_epoch);
             state.pairing_anchor_deadline = Some(desired_due_at);
+            state.catastrophic_reanchor_done = true;
             due_at = apply_playout_offset(
                 recovered_epoch + Duration::from_micros(local_pts_us),
                 sink_offset_us,

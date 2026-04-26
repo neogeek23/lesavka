@@ -15,4 +15,5 @@ pub(super) struct UpstreamClockState {
     pub startup_anchor_logged: bool,
     pub playout_epoch: Option<Instant>,
     pub pairing_anchor_deadline: Option<Instant>,
+    pub catastrophic_reanchor_done: bool,
 }

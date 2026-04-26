@@ -339,6 +339,35 @@ fn catastrophic_lateness_reanchors_the_shared_playout_epoch() {
     });
 }
 
+#[test]
+fn catastrophic_lateness_reanchors_only_once_per_session() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
+            let runtime = UpstreamMediaRuntime::new();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let _audio_first = play(runtime.plan_audio_pts(1_000_000));
+            let _video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+            std::thread::sleep(Duration::from_millis(30));
+            let first_recovered = play(runtime.plan_audio_pts(1_000_000));
+            assert!(first_recovered.due_at > tokio::time::Instant::now());
+
+            std::thread::sleep(Duration::from_millis(30));
+            let second_late = play(runtime.plan_audio_pts(1_000_001));
+            assert!(
+                second_late.late_by > Duration::from_millis(5),
+                "session should not keep extending itself with repeated reanchors"
+            );
+        });
+    });
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
