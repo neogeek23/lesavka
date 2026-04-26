@@ -340,6 +340,34 @@ fn catastrophic_lateness_reanchors_the_shared_playout_epoch() {
 }
 
 #[test]
+fn overlap_anchor_gets_a_fresh_playout_budget_when_pairing_finishes_late() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
+        let runtime = UpstreamMediaRuntime::new();
+        let _camera = runtime.activate_camera();
+        let _microphone = runtime.activate_microphone();
+
+        assert!(matches!(
+            runtime.plan_video_pts(1_000_000, 16_666),
+            super::UpstreamPlanDecision::AwaitingPair
+        ));
+
+        std::thread::sleep(Duration::from_millis(15));
+        let before_pair = tokio::time::Instant::now();
+        let audio_first = play(runtime.plan_audio_pts(1_000_000));
+        let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+        assert!(
+            audio_first.due_at.saturating_duration_since(before_pair) >= Duration::from_millis(15),
+            "audio should keep most of the configured playout budget after late pairing"
+        );
+        assert!(
+            video_first.due_at.saturating_duration_since(before_pair) >= Duration::from_millis(15),
+            "video should keep most of the configured playout budget after late pairing"
+        );
+    });
+}
+
+#[test]
 fn catastrophic_lateness_reanchors_only_once_per_session() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {

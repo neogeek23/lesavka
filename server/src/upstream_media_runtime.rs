@@ -326,6 +326,7 @@ impl UpstreamMediaRuntime {
         let pairing_deadline = *state
             .pairing_anchor_deadline
             .get_or_insert_with(|| now + upstream_playout_delay());
+        let playout_delay = upstream_playout_delay();
 
         if state.session_base_remote_pts_us.is_none() {
             if state.first_camera_remote_pts_us.is_some()
@@ -337,7 +338,9 @@ impl UpstreamMediaRuntime {
                     state.first_microphone_remote_pts_us.unwrap_or_default();
                 state.session_base_remote_pts_us =
                     Some(first_camera_remote_pts_us.max(first_microphone_remote_pts_us));
-                state.playout_epoch = Some(pairing_deadline);
+                let overlap_epoch = now + playout_delay;
+                state.playout_epoch = Some(overlap_epoch);
+                state.pairing_anchor_deadline = Some(overlap_epoch);
                 if !state.startup_anchor_logged {
                     let startup_delta_us =
                         first_camera_remote_pts_us as i128 - first_microphone_remote_pts_us as i128;
@@ -377,7 +380,9 @@ impl UpstreamMediaRuntime {
                         .unwrap_or(remote_pts_us),
                 };
                 state.session_base_remote_pts_us = Some(single_stream_base_remote_pts_us);
-                state.playout_epoch = Some(pairing_deadline);
+                let one_sided_epoch = now + playout_delay;
+                state.playout_epoch = Some(one_sided_epoch);
+                state.pairing_anchor_deadline = Some(one_sided_epoch);
                 info!(
                     session_id,
                     ?kind,
