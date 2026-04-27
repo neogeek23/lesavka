@@ -24,11 +24,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UPSTREAM_PAIR_SLACK_US=%s",
         "LESAVKA_UPSTREAM_STALE_DROP_MS=%s",
         "/etc/lesavka/uvc.env",
-        "LESAVKA_UVC_MAXPACKET=%s",
-        "LESAVKA_UVC_INTERVAL=%s",
-        "LESAVKA_UVC_WIDTH=%s",
-        "LESAVKA_UVC_HEIGHT=%s",
-        "LESAVKA_UVC_CODEC=%s",
+        "LESAVKA_UVC_MAXPACKET=",
+        "LESAVKA_UVC_INTERVAL=",
+        "LESAVKA_UVC_WIDTH=",
+        "LESAVKA_UVC_HEIGHT=",
+        "LESAVKA_UVC_CODEC=",
     ] {
         assert!(
             SERVER_INSTALL.contains(expected),
@@ -49,6 +49,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_WIDTH:-640}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEIGHT:-480}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_CODEC:-mjpeg}"));
+    assert!(
+        SERVER_INSTALL.contains("EnvironmentFile=-/etc/lesavka/uvc.env"),
+        "install script should feed live UVC runtime settings into services"
+    );
+    assert!(
+        !SERVER_INSTALL.contains("Environment=LESAVKA_UVC_CODEC=mjpeg"),
+        "install script should not pin UVC codec to mjpeg in the systemd units"
+    );
 }
 
 #[test]
