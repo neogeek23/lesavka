@@ -7,6 +7,12 @@ use crate::sync_probe::schedule::PulseSchedule;
 use lesavka_common::lesavka::{AudioPacket, VideoPacket};
 use std::time::Duration;
 use std::time::Instant;
+#[cfg(not(coverage))]
+use gstreamer as gst;
+#[cfg(not(coverage))]
+use gstreamer::prelude::*;
+#[cfg(not(coverage))]
+use gstreamer_app as gst_app;
 
 fn stub_camera() -> CameraConfig {
     CameraConfig {
@@ -139,6 +145,49 @@ fn probe_video_frames_render_distinct_idle_regular_and_marker_patterns() {
             != dark.iter().map(|byte| u64::from(*byte)).sum::<u64>()
     );
     assert_ne!(regular, marker);
+}
+
+#[cfg(not(coverage))]
+fn decode_mjpeg_packet_mean_luma(packet: &VideoPacket) -> u8 {
+    gst::init().expect("gst init");
+    let pipeline = gst::parse::launch(
+        "appsrc name=src is-live=false format=time do-timestamp=false \
+         caps=image/jpeg,parsed=true ! jpegdec ! videoconvert ! \
+         video/x-raw,format=GRAY8 ! \
+         appsink name=sink emit-signals=false sync=false max-buffers=1 drop=false",
+    )
+    .expect("decode pipeline")
+    .downcast::<gst::Pipeline>()
+    .expect("pipeline");
+    let src = pipeline
+        .by_name("src")
+        .expect("src")
+        .downcast::<gst_app::AppSrc>()
+        .expect("appsrc");
+    let sink = pipeline
+        .by_name("sink")
+        .expect("sink")
+        .downcast::<gst_app::AppSink>()
+        .expect("appsink");
+
+    pipeline
+        .set_state(gst::State::Playing)
+        .expect("pipeline playing");
+    let mut buffer = gst::Buffer::from_slice(packet.data.clone());
+    if let Some(meta) = buffer.get_mut() {
+        meta.set_pts(Some(gst::ClockTime::from_useconds(packet.pts)));
+    }
+    src.push_buffer(buffer).expect("push buffer");
+    src.end_of_stream().expect("end of stream");
+    let sample = sink.pull_sample().expect("decoded sample");
+    pipeline
+        .set_state(gst::State::Null)
+        .expect("pipeline null");
+    let buffer = sample.buffer().expect("sample buffer");
+    let map = buffer.map_readable().expect("buffer readable");
+    let bytes = map.as_slice();
+    let mean = bytes.iter().map(|value| u64::from(*value)).sum::<u64>() / bytes.len().max(1) as u64;
+    mean.min(u64::from(u8::MAX)) as u8
 }
 
 #[test]
@@ -415,4 +464,11 @@ async fn runtime_probe_video_packets_change_across_a_pulse_boundary() {
     assert_ne!(dark_packet.data, pulse_packet.data);
     assert!(!dark_packet.data.is_empty());
     assert!(!pulse_packet.data.is_empty());
+
+    let dark_mean = decode_mjpeg_packet_mean_luma(&dark_packet);
+    let pulse_mean = decode_mjpeg_packet_mean_luma(&pulse_packet);
+    assert!(
+        pulse_mean > dark_mean.saturating_add(100),
+        "expected decoded pulse frame to be much brighter than decoded dark frame, got dark={dark_mean} pulse={pulse_mean}"
+    );
 }

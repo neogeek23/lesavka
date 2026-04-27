@@ -499,6 +499,7 @@ fi
   printf 'LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US:-0}"
   printf 'LESAVKA_UPSTREAM_PAIR_SLACK_US=%s\n' "${LESAVKA_UPSTREAM_PAIR_SLACK_US:-20000}"
   printf 'LESAVKA_UPSTREAM_STALE_DROP_MS=%s\n' "${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"
+  printf 'LESAVKA_UVC_CODEC=%s\n' "${LESAVKA_UVC_CODEC:-mjpeg}"
 } | sudo tee /etc/lesavka/server.env >/dev/null
 
 echo "==> 6a. Systemd units - lesavka-core"
@@ -514,6 +515,7 @@ ExecStart=/usr/local/bin/lesavka-core.sh
 RemainAfterExit=yes
 Environment=LESAVKA_UVC_FALLBACK=0
 Environment=LESAVKA_UVC_CODEC=mjpeg
+EnvironmentFile=-/etc/lesavka/server.env
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_MODULE
 AmbientCapabilities=CAP_SYS_MODULE
 MountFlags=slave
@@ -572,7 +574,7 @@ if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || ! is_attached_state "$UDC_STATE";
     LESAVKA_DETACH_CLEAR_UDC=1 \
     LESAVKA_RELOAD_UVCVIDEO=1 \
     LESAVKA_UVC_FALLBACK=1 \
-    LESAVKA_UVC_CODEC=mjpeg \
+    LESAVKA_UVC_CODEC="${LESAVKA_UVC_CODEC:-mjpeg}" \
     /usr/local/bin/lesavka-core.sh
   sudo systemctl restart lesavka-core
   echo "✅  lesavka-core installed and restarted..."

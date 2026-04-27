@@ -34,6 +34,18 @@ fn camera_config_env_override_prefers_uvc_values() {
 
 #[test]
 #[serial]
+fn camera_config_env_override_honors_uvc_codec() {
+    with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
+        with_var("LESAVKA_UVC_CODEC", Some("h264"), || {
+            let cfg = update_camera_config();
+            assert_eq!(cfg.output, CameraOutput::Uvc);
+            assert_eq!(cfg.codec, CameraCodec::H264);
+        });
+    });
+}
+
+#[test]
+#[serial]
 fn hdmi_camera_profile_honors_installed_1080p_override() {
     with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
         with_var("LESAVKA_CAM_CODEC", Some("h264"), || {

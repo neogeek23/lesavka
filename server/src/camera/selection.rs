@@ -90,6 +90,17 @@ fn select_hdmi_codec(hw_decode: bool) -> CameraCodec {
         })
 }
 
+fn select_uvc_codec(uvc_env: Option<&HashMap<String, String>>) -> CameraCodec {
+    std::env::var("LESAVKA_UVC_CODEC")
+        .ok()
+        .or_else(|| std::env::var("LESAVKA_CAM_CODEC").ok())
+        .or_else(|| uvc_env.and_then(|env| env.get("LESAVKA_UVC_CODEC").cloned()))
+        .or_else(|| uvc_env.and_then(|env| env.get("LESAVKA_CAM_CODEC").cloned()))
+        .as_deref()
+        .and_then(parse_camera_codec)
+        .unwrap_or(CameraCodec::Mjpeg)
+}
+
 fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
     let hw_decode = has_hw_h264_decode();
     let (default_width, default_height) = if hw_decode { (1920, 1080) } else { (1280, 720) };
@@ -144,10 +155,11 @@ fn select_uvc_config() -> CameraConfig {
             })
         })
         .unwrap_or(25);
+    let codec = select_uvc_codec(None);
 
     CameraConfig {
         output: CameraOutput::Uvc,
-        codec: CameraCodec::Mjpeg,
+        codec,
         width,
         height,
         fps,
@@ -182,10 +194,11 @@ fn select_uvc_config() -> CameraConfig {
                 })
         })
         .unwrap_or(25);
+    let codec = select_uvc_codec(Some(&uvc_env));
 
     CameraConfig {
         output: CameraOutput::Uvc,
-        codec: CameraCodec::Mjpeg,
+        codec,
         width,
         height,
         fps,
