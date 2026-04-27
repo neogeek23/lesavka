@@ -24,7 +24,7 @@ VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
 REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
-ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-1}
+ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-0}
 ANALYSIS_SCALE_WIDTH=${ANALYSIS_SCALE_WIDTH:-1280}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 LOCAL_AUDIO_SANITY=${LOCAL_AUDIO_SANITY:-1}
@@ -296,7 +296,7 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
     -f pulse \
     -i "${pulse_source}" \
     -t "${capture_seconds}" \
-    -c:v ffv1 -level 3 -g 1 \
+    -c:v copy \
     -c:a pcm_s16le \
     "${remote_capture}"
 else
