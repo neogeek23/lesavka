@@ -22,6 +22,7 @@ VIDEO_SIZE=${VIDEO_SIZE:-auto}
 VIDEO_FPS=${VIDEO_FPS:-30}
 VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
 REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
+REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-copy}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
 ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-0}
@@ -72,6 +73,7 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${VIDEO_FPS}" \
   "${VIDEO_FORMAT}" \
   "${REMOTE_CAPTURE_STACK}" \
+  "${REMOTE_PULSE_VIDEO_MODE}" \
   "${REMOTE_AUDIO_SOURCE}" \
   "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" \
   > >(tee "${LOCAL_CAPTURE_LOG}") \
@@ -83,8 +85,9 @@ video_size=$3
 video_fps=$4
 video_format=$5
 remote_capture_stack=$6
-remote_audio_source=$7
-remote_audio_quiesce_user_audio=$8
+remote_pulse_video_mode=$7
+remote_audio_source=$8
+remote_audio_quiesce_user_audio=$9
 
 rm -f "${remote_capture}"
 
@@ -288,17 +291,39 @@ if [[ "${capture_mode}" == "pwpipe" ]]; then
       "${remote_capture}"
 elif [[ "${capture_mode}" == "pulse" ]]; then
   printf 'using Pulse source: %s\n' "${pulse_source}" >&2
-  ffmpeg -hide_banner -loglevel error -y \
-    -thread_queue_size 1024 \
-    "${video_args[@]}" \
-    -i /dev/video0 \
-    -thread_queue_size 1024 \
-    -f pulse \
-    -i "${pulse_source}" \
-    -t "${capture_seconds}" \
-    -c:v copy \
-    -c:a pcm_s16le \
-    "${remote_capture}"
+  case "${remote_pulse_video_mode}" in
+    copy)
+      ffmpeg -hide_banner -loglevel error -y \
+        -thread_queue_size 1024 \
+        "${video_args[@]}" \
+        -i /dev/video0 \
+        -thread_queue_size 1024 \
+        -f pulse \
+        -i "${pulse_source}" \
+        -t "${capture_seconds}" \
+        -c:v copy \
+        -c:a pcm_s16le \
+        "${remote_capture}"
+      ;;
+    cfr)
+      ffmpeg -hide_banner -loglevel error -y \
+        -thread_queue_size 1024 \
+        "${video_args[@]}" \
+        -i /dev/video0 \
+        -thread_queue_size 1024 \
+        -f pulse \
+        -i "${pulse_source}" \
+        -t "${capture_seconds}" \
+        -vf "fps=${video_fps}" \
+        -c:v libx264 -preset ultrafast -crf 12 -g 1 -pix_fmt yuv420p \
+        -c:a pcm_s16le \
+        "${remote_capture}"
+      ;;
+    *)
+      printf 'unsupported REMOTE_PULSE_VIDEO_MODE=%s\n' "${remote_pulse_video_mode}" >&2
+      exit 64
+      ;;
+  esac
 else
   ffmpeg -hide_banner -loglevel error -y \
     -thread_queue_size 1024 \

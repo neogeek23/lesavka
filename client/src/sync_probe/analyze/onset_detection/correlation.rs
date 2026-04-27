@@ -11,6 +11,7 @@ pub(super) use collapse::collapse_segments_by_phase;
 
 const MARKER_WIDTH_MULTIPLIER: f64 = 1.5;
 const PHASE_TOLERANCE_WIDTH_MULTIPLIER: f64 = 2.5;
+const STARTUP_PHASE_ANCHOR_TOLERANCE_FRACTION: f64 = 1.0 / 3.0;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn correlate_onsets(
@@ -34,6 +35,7 @@ pub(super) fn correlate_onsets(
 
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(video_onsets_s, audio_onsets_s, max_pair_gap_s);
+    let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
     let video_pulses = index_onsets_by_spacing(&video_onsets_s, pulse_period_s);
     let audio_pulses = index_onsets_by_spacing(&audio_onsets_s, pulse_period_s);
     let offset_candidates = candidate_index_offsets(&video_pulses, &audio_pulses);
@@ -42,6 +44,7 @@ pub(super) fn correlate_onsets(
         &audio_pulses,
         &offset_candidates,
         max_pair_gap_s,
+        expected_start_skew_ms,
     );
 
     if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
@@ -115,6 +118,7 @@ pub(crate) fn correlate_segments(
 
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
+    let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
     let video_marker_onsets = marker_onsets(&video_segments, pulse_width_s);
     let audio_marker_onsets = marker_onsets(&audio_segments, pulse_width_s);
     let video_marker_onsets = common_window.filter_onsets(&video_marker_onsets);
@@ -132,6 +136,7 @@ pub(crate) fn correlate_segments(
         &audio_indexed,
         &offset_candidates,
         max_pair_gap_s,
+        expected_start_skew_ms,
     );
 
     if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
@@ -318,9 +323,12 @@ fn best_skews_for_index_offsets(
     audio_indexed: &BTreeMap<i64, f64>,
     offset_candidates: &[i64],
     max_pair_gap_s: f64,
+    expected_start_skew_ms: f64,
 ) -> Vec<f64> {
     let max_pair_gap_ms = max_pair_gap_s * 1000.0;
-    let mut best: Option<(usize, f64, Vec<f64>)> = None;
+    let startup_phase_anchor_tolerance_ms =
+        max_pair_gap_ms * STARTUP_PHASE_ANCHOR_TOLERANCE_FRACTION;
+    let mut best: Option<(bool, usize, f64, f64, Vec<f64>)> = None;
 
     for offset in offset_candidates.iter().copied() {
         let skews_ms = video_indexed
@@ -336,17 +344,38 @@ fn best_skews_for_index_offsets(
             continue;
         }
 
-        let score =
+        let mean_abs_skew_ms =
             skews_ms.iter().map(|skew_ms| skew_ms.abs()).sum::<f64>() / skews_ms.len() as f64;
+        let startup_phase_anchor_error_ms = (skews_ms[0] - expected_start_skew_ms).abs();
+        let startup_phase_anchor_consistent =
+            startup_phase_anchor_error_ms <= startup_phase_anchor_tolerance_ms;
         match &best {
-            Some((best_count, best_score, _))
-                if skews_ms.len() < *best_count
-                    || (skews_ms.len() == *best_count && score >= *best_score) => {}
-            _ => best = Some((skews_ms.len(), score, skews_ms)),
+            Some((
+                best_anchor_consistent,
+                best_count,
+                best_anchor_error_ms,
+                best_mean_abs_skew_ms,
+                _,
+            )) if startup_phase_anchor_consistent < *best_anchor_consistent
+                || (startup_phase_anchor_consistent == *best_anchor_consistent
+                    && (skews_ms.len() < *best_count
+                        || (skews_ms.len() == *best_count
+                            && (startup_phase_anchor_error_ms > *best_anchor_error_ms
+                                || (startup_phase_anchor_error_ms == *best_anchor_error_ms
+                                    && mean_abs_skew_ms >= *best_mean_abs_skew_ms))))) => {}
+            _ => {
+                best = Some((
+                    startup_phase_anchor_consistent,
+                    skews_ms.len(),
+                    startup_phase_anchor_error_ms,
+                    mean_abs_skew_ms,
+                    skews_ms,
+                ))
+            }
         }
     }
 
-    best.map(|(_, _, skews)| skews).unwrap_or_default()
+    best.map(|(_, _, _, _, skews)| skews).unwrap_or_default()
 }
 
 pub(super) fn marker_onsets(segments: &[PulseSegment], pulse_width_s: f64) -> Vec<f64> {

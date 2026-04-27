@@ -128,6 +128,46 @@ fn correlate_onsets_ignores_leading_video_cadence_before_audio_becomes_active() 
 }
 
 #[test]
+fn correlate_onsets_prefers_the_phase_consistent_basin_over_a_larger_alias_cluster() {
+    let report = correlate_onsets(
+        &[
+            9.554, 10.5035, 11.487, 12.4365, 13.691, 14.505, 15.624, 16.438, 17.3535, 18.4385,
+            19.5575, 20.4395, 21.4905, 22.508, 23.4235, 24.5425, 25.5605, 26.4425, 27.4935,
+            28.5105,
+        ],
+        &[
+            10.011041666666667,
+            11.011041666666667,
+            12.011041666666667,
+            13.011041666666667,
+            14.011041666666667,
+            15.011041666666667,
+            16.011041666666667,
+            17.011041666666667,
+            18.011041666666667,
+            19.011041666666667,
+            20.011041666666667,
+            21.011041666666667,
+            22.011041666666667,
+            23.011041666666667,
+            24.011041666666667,
+            25.011041666666667,
+            26.011041666666667,
+            27.011041666666667,
+            28.011041666666667,
+            29.011041666666667,
+        ],
+        1.0,
+        0.5,
+    )
+    .expect("phase-consistent basin");
+
+    assert!(report.first_skew_ms > 400.0);
+    assert!(report.median_skew_ms > 350.0);
+    assert!(report.paired_event_count >= 6);
+}
+
+#[test]
 fn detect_video_onsets_rejects_empty_low_contrast_and_missing_edges() {
     assert!(detect_video_onsets(&[], &[]).is_err());
     assert!(detect_video_onsets(&[0.0, 0.1], &[10, 12]).is_err());
