@@ -48,7 +48,6 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
         config.pulse_width,
         config.marker_tick_period,
     );
-    let capture = SyncProbeCapture::new(camera, schedule, config.duration)?;
 
     tracing::info!(
         server = %config.server,
@@ -62,6 +61,7 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
 
     let video_channel = connect(config.server.as_str()).await?;
     let audio_channel = connect(config.server.as_str()).await?;
+    let capture = SyncProbeCapture::new(camera, schedule, config.duration)?;
     let video_queue = capture.video_queue();
     let audio_queue = capture.audio_queue();
 
