@@ -397,6 +397,19 @@ impl UpstreamMediaRuntime {
                     );
                 }
                 return UpstreamPlanDecision::AwaitingPair;
+            } else if state.first_camera_remote_pts_us.is_some() && !state.camera_startup_ready {
+                if upstream_timing_trace_enabled()
+                    && (packet_count <= 10 || packet_count.is_multiple_of(300))
+                {
+                    info!(
+                        session_id,
+                        ?kind,
+                        packet_count,
+                        remote_pts_us,
+                        "upstream media packet buffered while camera startup warm-up is still in progress"
+                    );
+                }
+                return UpstreamPlanDecision::AwaitingPair;
             } else {
                 let single_stream_base_remote_pts_us = match kind {
                     UpstreamMediaKind::Camera => {

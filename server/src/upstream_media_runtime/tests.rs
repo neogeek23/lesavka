@@ -92,6 +92,39 @@ fn overlap_waits_for_camera_startup_grace_before_establishing_the_shared_base() 
 }
 
 #[test]
+fn pairing_window_does_not_expire_into_one_sided_playout_while_camera_warms_up() {
+    temp_env::with_var("LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS", Some("250"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
+            let runtime = UpstreamMediaRuntime::new();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            assert!(matches!(
+                runtime.plan_audio_pts(1_000_000),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+
+            std::thread::sleep(Duration::from_millis(30));
+
+            assert!(matches!(
+                runtime.plan_audio_pts(1_010_000),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+
+            let video_ready = play(runtime.plan_video_pts(1_250_000, 16_666));
+            let audio_ready = play(runtime.plan_audio_pts(1_260_000));
+
+            assert_eq!(video_ready.local_pts_us, 0);
+            assert_eq!(audio_ready.local_pts_us, 10_000);
+        });
+    });
+}
+
+#[test]
 fn overlap_pairing_drops_leading_packets_before_the_shared_base() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
