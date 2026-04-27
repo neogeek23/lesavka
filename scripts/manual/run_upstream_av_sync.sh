@@ -122,6 +122,42 @@ resolve_pulse_source() {
     '
 }
 
+gst_video_source_caps() {
+  case "${video_format}" in
+    ""|mjpeg|MJPG)
+      printf 'image/jpeg,width=%s,height=%s,framerate=%s/1' \
+        "${resolved_video_size%x*}" \
+        "${resolved_video_size#*x}" \
+        "${video_fps}"
+      ;;
+    yuyv422|YUYV|yuyv)
+      printf 'video/x-raw,format=YUY2,width=%s,height=%s,framerate=%s/1' \
+        "${resolved_video_size%x*}" \
+        "${resolved_video_size#*x}" \
+        "${video_fps}"
+      ;;
+    *)
+      printf 'unsupported gst video_format=%s\n' "${video_format}" >&2
+      exit 64
+      ;;
+  esac
+}
+
+gst_video_decode_chain() {
+  case "${video_format}" in
+    ""|mjpeg|MJPG)
+      printf 'jpegdec ! '
+      ;;
+    yuyv422|YUYV|yuyv)
+      printf ''
+      ;;
+    *)
+      printf 'unsupported gst video_format=%s\n' "${video_format}" >&2
+      exit 64
+      ;;
+  esac
+}
+
 resolve_video_size() {
   local requested=$1
   if [[ "${requested}" != "auto" ]]; then
@@ -247,6 +283,8 @@ video_args=(-f video4linux2 -framerate "${video_fps}" -video_size "${resolved_vi
 if [[ -n "${video_format}" ]]; then
   video_args+=(-input_format "${video_format}")
 fi
+gst_source_caps="$(gst_video_source_caps)"
+gst_decode_chain="$(gst_video_decode_chain)"
 
 quiesce_for_alsa=0
 case "${remote_audio_quiesce_user_audio}" in
@@ -333,11 +371,15 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
     gst)
       case "${remote_pulse_video_mode}" in
         copy)
+          if [[ "${video_format}" != "mjpeg" && "${video_format}" != "MJPG" && -n "${video_format}" ]]; then
+            printf 'gst copy mode only supports mjpeg input, got %s\n' "${video_format}" >&2
+            exit 64
+          fi
           timeout --signal=INT "$((capture_seconds + 3))" \
             gst-launch-1.0 -q -e \
               matroskamux name=mux ! filesink location="${remote_capture}" \
               v4l2src device=/dev/video0 do-timestamp=true ! \
-                image/jpeg,width="${resolved_video_size%x*}",height="${resolved_video_size#*x}",framerate="${video_fps}"/1 ! \
+                ${gst_source_caps} ! \
                 queue ! mux. \
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
@@ -348,9 +390,11 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             gst-launch-1.0 -q -e \
               matroskamux name=mux ! filesink location="${remote_capture}" \
               v4l2src device=/dev/video0 do-timestamp=true ! \
-                image/jpeg,width="${resolved_video_size%x*}",height="${resolved_video_size#*x}",framerate="${video_fps}"/1 ! \
-                jpegdec ! videoconvert ! videorate ! video/x-raw,framerate="${video_fps}"/1 ! \
-                jpegenc quality=90 ! image/jpeg,framerate="${video_fps}"/1 ! \
+                ${gst_source_caps} ! \
+                ${gst_decode_chain} \
+                videoconvert ! videorate ! video/x-raw,framerate="${video_fps}"/1 ! \
+                x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
+                h264parse ! \
                 queue ! mux. \
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \

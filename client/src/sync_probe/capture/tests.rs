@@ -374,3 +374,45 @@ async fn runtime_probe_audio_and_video_pts_advance_near_real_time() {
         audio_span
     );
 }
+
+#[cfg(not(coverage))]
+#[tokio::test]
+async fn runtime_probe_video_packets_change_across_a_pulse_boundary() {
+    let capture = SyncProbeCapture::new(
+        stub_camera(),
+        PulseSchedule::new(
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_millis(120),
+            4,
+        ),
+        Duration::from_secs(2),
+    )
+    .expect("runtime capture");
+
+    let video_queue = capture.video_queue();
+    let mut dark_packet = None;
+    let mut pulse_packet = None;
+
+    loop {
+        let next = video_queue.pop_fresh().await;
+        let Some(packet) = next.packet else {
+            break;
+        };
+        if dark_packet.is_none() && (200_000..800_000).contains(&packet.pts) {
+            dark_packet = Some(packet.clone());
+        }
+        if pulse_packet.is_none() && (1_000_000..1_120_000).contains(&packet.pts) {
+            pulse_packet = Some(packet.clone());
+        }
+        if dark_packet.is_some() && pulse_packet.is_some() {
+            break;
+        }
+    }
+
+    let dark_packet = dark_packet.expect("dark packet");
+    let pulse_packet = pulse_packet.expect("pulse packet");
+    assert_ne!(dark_packet.data, pulse_packet.data);
+    assert!(!dark_packet.data.is_empty());
+    assert!(!pulse_packet.data.is_empty());
+}

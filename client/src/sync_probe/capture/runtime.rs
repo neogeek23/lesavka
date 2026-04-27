@@ -108,7 +108,7 @@ impl Drop for SyncProbeCapture {
 
 fn build_pipeline(camera: CameraConfig, _schedule: &PulseSchedule) -> Result<gst::Pipeline> {
     let video_caps = format!(
-        "video/x-raw,format=RGB,width={},height={},framerate={}/1",
+        "video/x-raw,format=GRAY8,width={},height={},framerate={}/1",
         camera.width,
         camera.height,
         camera.fps.max(1)

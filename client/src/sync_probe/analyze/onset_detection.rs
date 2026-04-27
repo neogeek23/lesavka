@@ -11,6 +11,8 @@ pub(super) const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
 // luma swing into a narrower band, so keep this guard modest and let the
 // segment logic reject genuinely flat/noisy traces.
 const MIN_VIDEO_CONTRAST: u8 = 4;
+const MAX_VIDEO_ACTIVE_FRAME_FRACTION: f64 = 0.35;
+const MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER: f64 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PulseSegment {
@@ -43,6 +45,11 @@ pub(crate) fn detect_video_segments(
     }
     let threshold = ((u16::from(min) + u16::from(max)) / 2) as u8;
     let frame_step_s = median_frame_step_seconds(&timestamps_s[..frame_count]).max(1.0 / 120.0);
+    let active_frames = slice
+        .iter()
+        .copied()
+        .filter(|level| *level >= threshold)
+        .count();
     let mut segments = Vec::new();
     let mut previous_active = false;
     let mut segment_start = 0.0_f64;
@@ -81,6 +88,15 @@ pub(crate) fn detect_video_segments(
             end_s,
             duration_s: end_s - segment_start,
         });
+    }
+
+    let active_fraction = active_frames as f64 / frame_count as f64;
+    let median_segment_duration_s = median(segments.iter().map(|segment| segment.duration_s).collect());
+    if active_fraction > MAX_VIDEO_ACTIVE_FRAME_FRACTION
+        && median_segment_duration_s
+            <= frame_step_s * MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER
+    {
+        bail!("video flash trace looks like frame-to-frame flicker, not sync pulses");
     }
 
     Ok(segments)

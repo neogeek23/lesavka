@@ -175,6 +175,21 @@ fn detect_video_onsets_rejects_empty_low_contrast_and_missing_edges() {
 }
 
 #[test]
+fn detect_video_onsets_rejects_frame_to_frame_flicker() {
+    let timestamps = (0..120).map(|index| index as f64 / 30.0).collect::<Vec<_>>();
+    let brightness = (0..120)
+        .map(|index| if index % 2 == 0 { 0 } else { 6 })
+        .collect::<Vec<_>>();
+
+    let err = detect_video_onsets(&timestamps, &brightness).expect_err("flicker should be rejected");
+    assert!(
+        err.to_string()
+            .contains("frame-to-frame flicker"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
 fn detect_audio_onsets_rejects_empty_invalid_and_too_quiet_inputs() {
     assert!(detect_audio_onsets(&[], 48_000, 5).is_err());
     assert!(detect_audio_onsets(&[1, 2, 3], 0, 5).is_err());

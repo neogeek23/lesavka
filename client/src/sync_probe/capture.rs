@@ -66,28 +66,17 @@ const AUDIO_PULSE_AMPLITUDE: f64 = 24_000.0;
 
 #[cfg(any(not(coverage), test))]
 fn build_dark_probe_frame(width: usize, height: usize) -> Vec<u8> {
-    vec![16u8; width.saturating_mul(height).saturating_mul(3)]
+    vec![16u8; width.saturating_mul(height)]
 }
 
 #[cfg(any(not(coverage), test))]
 fn build_regular_probe_frame(width: usize, height: usize) -> Vec<u8> {
-    let mut frame = build_dark_probe_frame(width, height);
-    let x0 = width / 4;
-    let x1 = width.saturating_sub(x0);
-    let y0 = height / 4;
-    let y1 = height.saturating_sub(y0);
-    fill_rect(&mut frame, width, x0, y0, x1, y1, 255);
-    frame
+    vec![240u8; width.saturating_mul(height)]
 }
 
 #[cfg(any(not(coverage), test))]
 fn build_marker_probe_frame(width: usize, height: usize) -> Vec<u8> {
-    let mut frame = build_dark_probe_frame(width, height);
-    let x0 = width / 5;
-    let x1 = width.saturating_sub(x0);
-    let y0 = height / 5;
-    let y1 = height.saturating_sub(y0);
-    fill_rect(&mut frame, width, x0, y0, x1, y1, 255);
+    let mut frame = build_regular_probe_frame(width, height);
 
     let cross_half_w = (width / 48).max(6);
     let cross_half_h = (height / 48).max(6);
@@ -97,19 +86,19 @@ fn build_marker_probe_frame(width: usize, height: usize) -> Vec<u8> {
         &mut frame,
         width,
         cx.saturating_sub(cross_half_w),
-        y0,
+        0,
         (cx + cross_half_w).min(width),
-        y1,
-        255,
+        height,
+        16,
     );
     fill_rect(
         &mut frame,
         width,
-        x0,
+        0,
         cy.saturating_sub(cross_half_h),
-        x1,
+        width,
         (cy + cross_half_h).min(height),
-        255,
+        16,
     );
     frame
 }
@@ -124,15 +113,13 @@ fn fill_rect(
     y1: usize,
     value: u8,
 ) {
-    let height = frame.len() / width.saturating_mul(3);
+    let height = frame.len() / width.max(1);
     let x1 = x1.min(width);
     let y1 = y1.min(height);
     for y in y0.min(height)..y1 {
         for x in x0.min(width)..x1 {
-            let offset = (y * width + x) * 3;
+            let offset = y * width + x;
             frame[offset] = value;
-            frame[offset + 1] = value;
-            frame[offset + 2] = value;
         }
     }
 }
