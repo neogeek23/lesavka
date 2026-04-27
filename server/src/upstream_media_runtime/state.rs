@@ -7,6 +7,7 @@ pub(super) struct UpstreamClockState {
     pub active_microphone_generation: Option<u64>,
     pub first_camera_remote_pts_us: Option<u64>,
     pub first_microphone_remote_pts_us: Option<u64>,
+    pub camera_startup_ready: bool,
     pub session_base_remote_pts_us: Option<u64>,
     pub last_video_local_pts_us: Option<u64>,
     pub last_audio_local_pts_us: Option<u64>,

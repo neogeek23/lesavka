@@ -16,6 +16,14 @@ use config::{
 };
 use state::UpstreamClockState;
 
+fn upstream_camera_startup_grace_us() -> u64 {
+    std::env::var("LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(if cfg!(test) { 0 } else { 250 })
+        .saturating_mul(1_000)
+}
+
 /// Logical upstream media kinds that share one live-call session timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpstreamMediaKind {
@@ -143,6 +151,7 @@ impl UpstreamMediaRuntime {
             state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
             state.first_camera_remote_pts_us = None;
             state.first_microphone_remote_pts_us = None;
+            state.camera_startup_ready = false;
             state.session_base_remote_pts_us = None;
             state.last_video_local_pts_us = None;
             state.last_audio_local_pts_us = None;
@@ -216,6 +225,7 @@ impl UpstreamMediaRuntime {
         {
             state.first_camera_remote_pts_us = None;
             state.first_microphone_remote_pts_us = None;
+            state.camera_startup_ready = false;
             state.session_base_remote_pts_us = None;
             state.last_video_local_pts_us = None;
             state.last_audio_local_pts_us = None;
@@ -317,11 +327,27 @@ impl UpstreamMediaRuntime {
                 state.microphone_packet_count
             }
         };
-        let first_slot = match kind {
-            UpstreamMediaKind::Camera => &mut state.first_camera_remote_pts_us,
-            UpstreamMediaKind::Microphone => &mut state.first_microphone_remote_pts_us,
+        let mut first_remote_for_kind = match kind {
+            UpstreamMediaKind::Camera => {
+                let first_slot = &mut state.first_camera_remote_pts_us;
+                *first_slot.get_or_insert(remote_pts_us)
+            }
+            UpstreamMediaKind::Microphone => {
+                let first_slot = &mut state.first_microphone_remote_pts_us;
+                *first_slot.get_or_insert(remote_pts_us)
+            }
         };
-        let first_remote_for_kind = *first_slot.get_or_insert(remote_pts_us);
+        if kind == UpstreamMediaKind::Camera {
+            let startup_grace_us = upstream_camera_startup_grace_us();
+            if !state.camera_startup_ready
+                && (startup_grace_us == 0
+                    || remote_pts_us.saturating_sub(first_remote_for_kind) >= startup_grace_us)
+            {
+                state.camera_startup_ready = true;
+                state.first_camera_remote_pts_us = Some(remote_pts_us);
+                first_remote_for_kind = remote_pts_us;
+            }
+        }
         let now = Instant::now();
         let pairing_deadline = *state
             .pairing_anchor_deadline
@@ -331,6 +357,7 @@ impl UpstreamMediaRuntime {
         if state.session_base_remote_pts_us.is_none() {
             if state.first_camera_remote_pts_us.is_some()
                 && state.first_microphone_remote_pts_us.is_some()
+                && state.camera_startup_ready
             {
                 let first_camera_remote_pts_us =
                     state.first_camera_remote_pts_us.unwrap_or_default();
