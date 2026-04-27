@@ -21,7 +21,7 @@ LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-"${REPO_ROOT}/tmp"}
 VIDEO_SIZE=${VIDEO_SIZE:-auto}
 VIDEO_FPS=${VIDEO_FPS:-30}
 VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
-REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-auto}
+REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
 ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-1}
@@ -40,6 +40,7 @@ mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 LOCAL_CAPTURE="${LOCAL_OUTPUT_DIR}/lesavka-upstream-av-sync-${STAMP}.mkv"
 LOCAL_ANALYSIS_JSON="${LOCAL_CAPTURE%.mkv}.json"
+LOCAL_CAPTURE_LOG="${LOCAL_CAPTURE%.mkv}.capture.log"
 
 if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
   echo "==> verifying local speaker-to-mic sanity before upstream sync run"
@@ -72,7 +73,9 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${VIDEO_FORMAT}" \
   "${REMOTE_CAPTURE_STACK}" \
   "${REMOTE_AUDIO_SOURCE}" \
-  "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" <<'REMOTE_CAPTURE_SCRIPT' &
+  "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" \
+  > >(tee "${LOCAL_CAPTURE_LOG}") \
+  2> >(tee -a "${LOCAL_CAPTURE_LOG}" >&2) <<'REMOTE_CAPTURE_SCRIPT' &
 set -euo pipefail
 remote_capture=$1
 capture_seconds=$2
@@ -174,13 +177,13 @@ pw_audio_target=""
 
 case "${remote_capture_stack}" in
   auto)
-    if command -v pw-record >/dev/null 2>&1 \
-      && command -v pw-v4l2 >/dev/null 2>&1 \
-      && pw_audio_target="$(resolve_pw_audio_target)"; then
-      capture_mode="pwpipe"
-    elif [[ "${remote_audio_source}" == "auto" ]]; then
+    if [[ "${remote_audio_source}" == "auto" ]]; then
       if pulse_source="$(resolve_pulse_source)"; then
         capture_mode="pulse"
+      elif command -v pw-record >/dev/null 2>&1 \
+        && command -v pw-v4l2 >/dev/null 2>&1 \
+        && pw_audio_target="$(resolve_pw_audio_target)"; then
+        capture_mode="pwpipe"
       else
         printf 'PipeWire Lesavka source not found; falling back to hw:3,0\n' >&2
       fi
@@ -326,6 +329,11 @@ probe_status=0
 
 capture_status=0
 wait "${capture_pid}" || capture_status=$?
+capture_v4l2_fault=0
+if [[ -f "${LOCAL_CAPTURE_LOG}" ]] \
+  && grep -q 'VIDIOC_QBUF): Bad file descriptor' "${LOCAL_CAPTURE_LOG}"; then
+  capture_v4l2_fault=1
+fi
 
 if ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_CAPTURE}'"; then
   remote_fetch_capture="${REMOTE_CAPTURE}"
@@ -430,10 +438,17 @@ else
   )
 fi
 
+if [[ "${capture_v4l2_fault}" -eq 1 ]]; then
+  echo "warning: Tethys video capture reported VIDIOC_QBUF / Bad file descriptor; treat unstable skew or analyzer failures as host-capture suspect" >&2
+fi
+
 echo "==> done"
 if [[ -f "${LOCAL_CAPTURE}" ]]; then
   echo "capture: ${LOCAL_CAPTURE}"
 fi
 if [[ -f "${LOCAL_ANALYSIS_JSON}" ]]; then
   echo "analysis_json: ${LOCAL_ANALYSIS_JSON}"
+fi
+if [[ -f "${LOCAL_CAPTURE_LOG}" ]]; then
+  echo "capture_log: ${LOCAL_CAPTURE_LOG}"
 fi

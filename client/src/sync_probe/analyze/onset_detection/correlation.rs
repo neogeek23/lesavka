@@ -1,9 +1,9 @@
-use anyhow::{Result, bail};
+use anyhow::{bail, Result};
 use std::collections::BTreeMap;
 
 use crate::sync_probe::analyze::report::SyncAnalysisReport;
 
-use super::{PulseSegment, median};
+use super::{median, PulseSegment};
 
 #[path = "correlation_collapse.rs"]
 mod collapse;
@@ -32,8 +32,10 @@ pub(super) fn correlate_onsets(
         bail!("pulse period must stay positive");
     }
 
-    let video_pulses = index_onsets_by_spacing(video_onsets_s, pulse_period_s);
-    let audio_pulses = index_onsets_by_spacing(audio_onsets_s, pulse_period_s);
+    let (video_onsets_s, audio_onsets_s, common_window) =
+        trim_onsets_to_common_activity_window(video_onsets_s, audio_onsets_s, max_pair_gap_s);
+    let video_pulses = index_onsets_by_spacing(&video_onsets_s, pulse_period_s);
+    let audio_pulses = index_onsets_by_spacing(&audio_onsets_s, pulse_period_s);
     let offset_candidates = candidate_index_offsets(&video_pulses, &audio_pulses);
     let mut skews_ms = best_skews_for_index_offsets(
         &video_pulses,
@@ -43,8 +45,8 @@ pub(super) fn correlate_onsets(
     );
 
     if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
-        let video_phase_s = estimate_phase(video_onsets_s, pulse_period_s);
-        let audio_phase_s = estimate_phase(audio_onsets_s, pulse_period_s);
+        let video_phase_s = estimate_phase(&video_onsets_s, pulse_period_s);
+        let audio_phase_s = estimate_phase(&audio_onsets_s, pulse_period_s);
         let phase_skew_ms =
             shortest_wrapped_difference(audio_phase_s - video_phase_s, pulse_period_s) * 1000.0;
         if phase_skew_ms.abs() <= max_pair_gap_s * 1000.0 {
@@ -57,8 +59,8 @@ pub(super) fn correlate_onsets(
     }
 
     Ok(sync_report_from_skews(
-        video_onsets_s,
-        audio_onsets_s,
+        common_window.filter_onsets(&video_onsets_s),
+        common_window.filter_onsets(&audio_onsets_s),
         skews_ms,
     ))
 }
@@ -111,8 +113,12 @@ pub(crate) fn correlate_segments(
         bail!("audio onset list is empty");
     }
 
+    let (video_onsets_s, audio_onsets_s, common_window) =
+        trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let video_marker_onsets = marker_onsets(&video_segments, pulse_width_s);
     let audio_marker_onsets = marker_onsets(&audio_segments, pulse_width_s);
+    let video_marker_onsets = common_window.filter_onsets(&video_marker_onsets);
+    let audio_marker_onsets = common_window.filter_onsets(&audio_marker_onsets);
     let video_indexed = index_onsets_by_spacing(&video_onsets_s, pulse_period_s);
     let audio_indexed = index_onsets_by_spacing(&audio_onsets_s, pulse_period_s);
     let offset_candidates = marker_index_offsets(
@@ -143,10 +149,67 @@ pub(crate) fn correlate_segments(
     }
 
     Ok(sync_report_from_skews(
-        &video_onsets_s,
-        &audio_onsets_s,
+        video_onsets_s,
+        audio_onsets_s,
         skews_ms,
     ))
+}
+
+#[derive(Clone, Copy)]
+struct CommonActivityWindow {
+    start_s: f64,
+    end_s: f64,
+}
+
+impl CommonActivityWindow {
+    fn filter_onsets(self, onsets_s: &[f64]) -> &[f64] {
+        let start = onsets_s.partition_point(|onset_s| *onset_s < self.start_s);
+        let end = onsets_s.partition_point(|onset_s| *onset_s <= self.end_s);
+        &onsets_s[start..end]
+    }
+}
+
+fn trim_onsets_to_common_activity_window<'a>(
+    video_onsets_s: &'a [f64],
+    audio_onsets_s: &'a [f64],
+    max_pair_gap_s: f64,
+) -> (&'a [f64], &'a [f64], CommonActivityWindow) {
+    let common_window = CommonActivityWindow {
+        start_s: (video_onsets_s
+            .first()
+            .copied()
+            .expect("validated video onset list is not empty")
+            .max(
+                audio_onsets_s
+                    .first()
+                    .copied()
+                    .expect("validated audio onset list is not empty"),
+            )
+            - max_pair_gap_s)
+            .max(0.0),
+        end_s: video_onsets_s
+            .last()
+            .copied()
+            .expect("validated video onset list is not empty")
+            .min(
+                audio_onsets_s
+                    .last()
+                    .copied()
+                    .expect("validated audio onset list is not empty"),
+            )
+            + max_pair_gap_s,
+    };
+    let trimmed_video_onsets_s = common_window.filter_onsets(video_onsets_s);
+    let trimmed_audio_onsets_s = common_window.filter_onsets(audio_onsets_s);
+    if trimmed_video_onsets_s.is_empty() || trimmed_audio_onsets_s.is_empty() {
+        return (video_onsets_s, audio_onsets_s, common_window);
+    }
+
+    (
+        trimmed_video_onsets_s,
+        trimmed_audio_onsets_s,
+        common_window,
+    )
 }
 
 fn segment_phase_tolerance(pulse_period_s: f64, pulse_width_s: f64, max_pair_gap_s: f64) -> f64 {

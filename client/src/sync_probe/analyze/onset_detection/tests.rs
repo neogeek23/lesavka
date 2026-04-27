@@ -3,8 +3,8 @@ use super::correlation::{
     index_onsets_by_spacing, marker_index_offsets, marker_onsets, shortest_wrapped_difference,
 };
 use super::{
-    PulseSegment, correlate_segments, detect_audio_onsets, detect_audio_segments,
-    detect_video_onsets, detect_video_segments, median,
+    correlate_segments, detect_audio_onsets, detect_audio_segments, detect_video_onsets,
+    detect_video_segments, median, PulseSegment,
 };
 use crate::sync_probe::analyze::report::SyncAnalysisReport;
 use std::collections::BTreeMap;
@@ -108,6 +108,23 @@ fn correlate_onsets_single_pulse_uses_phase_fallback() {
     let report = correlate_onsets(&[0.95], &[0.05], 1.0, 0.2).expect("single-pulse fallback");
     assert_eq!(report.paired_event_count, 1);
     assert!((report.first_skew_ms - 100.0).abs() < 0.001);
+}
+
+#[test]
+fn correlate_onsets_ignores_leading_video_cadence_before_audio_becomes_active() {
+    let report = correlate_onsets(
+        &[0.15, 1.15, 2.15, 3.15, 10.15, 11.15, 12.15],
+        &[10.20, 11.20, 12.20],
+        1.0,
+        0.2,
+    )
+    .expect("correlated report");
+
+    assert_eq!(report.video_event_count, 3);
+    assert_eq!(report.audio_event_count, 3);
+    assert_eq!(report.paired_event_count, 3);
+    assert!((report.median_skew_ms - 50.0).abs() < 0.001);
+    assert!(report.max_abs_skew_ms < 60.0);
 }
 
 #[test]
