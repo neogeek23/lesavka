@@ -102,6 +102,14 @@ fn server_install_reports_installed_version_and_revision() {
         SERVER_INSTALL.contains("git -C \"$SCRIPT_REPO_ROOT\" rev-parse --short HEAD"),
         "install script should print the installed git revision for operator clarity"
     );
+    assert!(
+        SERVER_INSTALL.contains("Camera output:"),
+        "install script should print the persisted camera output in the footer"
+    );
+    assert!(
+        SERVER_INSTALL.contains("UVC codec:"),
+        "install script should print the persisted UVC codec in the footer"
+    );
 }
 
 #[test]

@@ -714,9 +714,17 @@ validate_uvc_gadget_ready
 sudo systemctl restart lesavka-server
 INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
 INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
+PERSISTED_CAM_OUTPUT=$(grep '^LESAVKA_CAM_OUTPUT=' /etc/lesavka/server.env 2>/dev/null | tail -n1 | cut -d= -f2- || true)
+PERSISTED_UVC_CODEC=$(grep '^LESAVKA_UVC_CODEC=' /etc/lesavka/uvc.env 2>/dev/null | tail -n1 | cut -d= -f2- || true)
 echo "✅  lesavka-server installed and restarted..."
 if [[ -n $INSTALLED_VERSION || -n $INSTALLED_SHA ]]; then
   echo "➡️  Installed: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+fi
+if [[ -n $PERSISTED_CAM_OUTPUT ]]; then
+  echo "➡️  Camera output: ${PERSISTED_CAM_OUTPUT}"
+fi
+if [[ -n $PERSISTED_UVC_CODEC ]]; then
+  echo "➡️  UVC codec: ${PERSISTED_UVC_CODEC}"
 fi
 echo "➡️  Status: sudo systemctl status lesavka-server --no-pager"
 echo "➡️  Logs:   sudo journalctl -u lesavka-server -f --no-pager"
