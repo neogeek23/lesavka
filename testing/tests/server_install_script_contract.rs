@@ -38,6 +38,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_WIDTH:-1920}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_FPS:-30}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_OUTPUT:-uvc}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_WIDTH:-1920}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_SINK:-fbdevsink}"));
