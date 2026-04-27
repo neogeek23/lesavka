@@ -69,6 +69,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         SERVER_INSTALL.contains("video-output node did not appear after rebuild"),
         "install script should explain why it refuses a half-applied UVC install"
     );
+    assert!(
+        !SERVER_INSTALL.contains("RefuseManualStop=yes"),
+        "install script should not generate a UVC unit that blocks legitimate refreshes"
+    );
+    assert!(
+        SERVER_INSTALL.contains("lesavka-uvc already active; runtime settings unchanged."),
+        "install script should avoid unnecessary UVC restarts when nothing changed"
+    );
 }
 
 #[test]

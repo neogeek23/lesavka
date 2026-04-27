@@ -669,7 +669,6 @@ cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-uvc.service >/dev/null
 Description=lesavka UVC control helper
 After=lesavka-core.service
 Requires=lesavka-core.service
-RefuseManualStop=yes
 
 [Service]
 ExecStart=/usr/local/bin/lesavka-uvc.sh
@@ -700,9 +699,11 @@ sudo rm -f /etc/systemd/system/lesavka-watchdog.timer \
 
 sudo systemctl daemon-reload
 
-if systemctl is-active --quiet lesavka-uvc; then
+if [[ "$UVC_ENV_CHANGED" == "1" ]] && systemctl is-active --quiet lesavka-uvc; then
   sudo systemctl restart lesavka-uvc
   echo "✅  lesavka-uvc restarted with the refreshed UVC runtime settings."
+elif systemctl is-active --quiet lesavka-uvc; then
+  echo "✅  lesavka-uvc already active; runtime settings unchanged."
 else
   echo "⚠️  lesavka-uvc is not active; start via lesavka-core dependency path."
 fi
