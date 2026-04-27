@@ -57,6 +57,18 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         !SERVER_INSTALL.contains("Environment=LESAVKA_UVC_CODEC=mjpeg"),
         "install script should not pin UVC codec to mjpeg in the systemd units"
     );
+    assert!(
+        SERVER_INSTALL.contains("LESAVKA_UVC_FALLBACK=0"),
+        "forced gadget rebuilds should fail loud instead of silently dropping UVC"
+    );
+    assert!(
+        SERVER_INSTALL.contains("validate_uvc_gadget_ready"),
+        "install script should verify that the UVC gadget comes back before declaring success"
+    );
+    assert!(
+        SERVER_INSTALL.contains("video-output node did not appear after rebuild"),
+        "install script should explain why it refuses a half-applied UVC install"
+    );
 }
 
 #[test]

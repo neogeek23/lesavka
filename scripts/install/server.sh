@@ -38,6 +38,57 @@ LESAVKA_UVC_MAXBURST=${LESAVKA_UVC_MAXBURST:-0}
 EOF
 }
 
+find_uvc_output_node() {
+  local by_path_root=/dev/v4l/by-path
+  local ctrl=""
+  ctrl=$(ls /sys/class/udc 2>/dev/null | head -n1 || true)
+  if [[ -n $ctrl && -e "$by_path_root/platform-$ctrl-video-index0" ]]; then
+    printf '%s\n' "$by_path_root/platform-$ctrl-video-index0"
+    return 0
+  fi
+
+  local candidate
+  shopt -s nullglob
+  for candidate in "$by_path_root"/platform-*-video-index0; do
+    printf '%s\n' "$candidate"
+    shopt -u nullglob
+    return 0
+  done
+  shopt -u nullglob
+  return 1
+}
+
+wait_for_uvc_output_node() {
+  local node=""
+  for _ in {1..50}; do
+    if node=$(find_uvc_output_node); then
+      printf '%s\n' "$node"
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+validate_uvc_gadget_ready() {
+  if [[ -n ${LESAVKA_DISABLE_UVC:-} ]]; then
+    return 0
+  fi
+
+  if [[ ! -d /sys/kernel/config/usb_gadget/lesavka/functions/uvc.usb0 ]]; then
+    echo "❌ UVC gadget function is missing after rebuild; refusing to continue with a half-applied install." >&2
+    return 1
+  fi
+
+  local node=""
+  if ! node=$(wait_for_uvc_output_node); then
+    echo "❌ UVC gadget video-output node did not appear after rebuild; refusing to continue." >&2
+    return 1
+  fi
+
+  echo "✅  UVC gadget output ready at ${node}"
+}
+
 udc_state() {
   local udc=""
   udc=$(ls /sys/class/udc 2>/dev/null | head -n1 || true)
@@ -603,7 +654,7 @@ if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ "$FORCE_GADGET_REBUILD" == "1"
     LESAVKA_ATTACH_WRITE_UDC=1 \
     LESAVKA_DETACH_CLEAR_UDC=1 \
     LESAVKA_RELOAD_UVCVIDEO=1 \
-    LESAVKA_UVC_FALLBACK=1 \
+    LESAVKA_UVC_FALLBACK=0 \
     LESAVKA_UVC_CODEC="${LESAVKA_UVC_CODEC:-mjpeg}" \
     /usr/local/bin/lesavka-core.sh
   sudo systemctl restart lesavka-core
@@ -655,6 +706,8 @@ if systemctl is-active --quiet lesavka-uvc; then
 else
   echo "⚠️  lesavka-uvc is not active; start via lesavka-core dependency path."
 fi
+
+validate_uvc_gadget_ready
 
 sudo systemctl restart lesavka-server
 INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
