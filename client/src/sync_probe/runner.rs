@@ -70,6 +70,13 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
         let outbound = async_stream::stream! {
             loop {
                 let next = video_queue.pop_fresh().await;
+                if next.dropped_stale > 0 {
+                    tracing::warn!(
+                        dropped_stale = next.dropped_stale,
+                        queue_depth = next.queue_depth,
+                        "🧪 sync probe video queue dropped stale packets"
+                    );
+                }
                 if let Some(packet) = next.packet {
                     yield packet;
                     continue;
@@ -93,6 +100,13 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
         let outbound = async_stream::stream! {
             loop {
                 let next = audio_queue.pop_fresh().await;
+                if next.dropped_stale > 0 {
+                    tracing::warn!(
+                        dropped_stale = next.dropped_stale,
+                        queue_depth = next.queue_depth,
+                        "🧪 sync probe audio queue dropped stale packets"
+                    );
+                }
                 if let Some(packet) = next.packet {
                     sent_packets = sent_packets.saturating_add(1);
                     if sent_packets <= 5 || sent_packets.is_multiple_of(500) {

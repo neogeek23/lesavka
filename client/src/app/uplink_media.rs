@@ -21,6 +21,11 @@ impl LesavkaClientApp {
                     let next = queue_stream.pop_fresh().await;
                     if next.dropped_stale > 0 {
                         telemetry_stream.record_stale_drop(next.dropped_stale);
+                        warn!(
+                            dropped_stale = next.dropped_stale,
+                            queue_depth = next.queue_depth,
+                            "🎤 upstream microphone queue dropped stale packets"
+                        );
                     }
                     if let Some(packet) = next.packet {
                         telemetry_stream.record_streamed(
@@ -48,6 +53,12 @@ impl LesavkaClientApp {
                                 let stats = queue_thread.push(pkt, enqueue_age);
                                 if stats.dropped_queue_full > 0 {
                                     telemetry_thread.record_queue_full_drop(stats.dropped_queue_full);
+                                    warn!(
+                                        dropped_queue_full = stats.dropped_queue_full,
+                                        queue_depth = stats.queue_depth,
+                                        enqueue_age_ms = duration_ms(enqueue_age),
+                                        "🎤 upstream microphone queue dropped the oldest packet because it was full"
+                                    );
                                 }
                                 telemetry_thread.record_enqueue(
                                     queue_depth_u32(stats.queue_depth),
@@ -103,6 +114,11 @@ impl LesavkaClientApp {
                     let next = queue_stream.pop_fresh().await;
                     if next.dropped_stale > 0 {
                         telemetry_stream.record_stale_drop(next.dropped_stale);
+                        warn!(
+                            dropped_stale = next.dropped_stale,
+                            queue_depth = next.queue_depth,
+                            "📸 upstream camera queue dropped stale packets"
+                        );
                     }
                     if let Some(packet) = next.packet {
                         telemetry_stream.record_streamed(
@@ -142,6 +158,12 @@ impl LesavkaClientApp {
                             let stats = queue.push(pkt, enqueue_age);
                             if stats.dropped_queue_full > 0 {
                                 telemetry.record_queue_full_drop(stats.dropped_queue_full);
+                                warn!(
+                                    dropped_queue_full = stats.dropped_queue_full,
+                                    queue_depth = stats.queue_depth,
+                                    enqueue_age_ms = duration_ms(enqueue_age),
+                                    "📸 upstream camera queue dropped the oldest frame because it was full"
+                                );
                             }
                             telemetry.record_enqueue(
                                 queue_depth_u32(stats.queue_depth),
