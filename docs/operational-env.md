@@ -185,7 +185,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_UAC_BUFFER_TIME_US` | server audio sink latency override |
 | `LESAVKA_UAC_COMPENSATION_US` | server audio sink latency override |
 | `LESAVKA_UAC_DEV` | server hardware/device override |
-| `LESAVKA_UAC_HDMI_COMPENSATION_US` | server HDMI audio sink latency override |
+| `LESAVKA_UAC_HDMI_COMPENSATION_US` | server HDMI audio sink latency override; defaults to `205000` to hold gadget audio back toward the host-observed HDMI video path |
 | `LESAVKA_UAC_LATENCY_TIME_US` | server audio sink latency override |
 | `LESAVKA_UAC_SESSION_CLOCK_ALIGN` | server audio sink clock-alignment override; defaults to `0` |
 | `LESAVKA_TEST_CAM_U32` | test/build contract variable; not runtime operator config |

@@ -86,9 +86,10 @@ fn voice_sink_compensation_us() -> i64 {
 fn default_voice_sink_compensation_us() -> i64 {
     let cfg = crate::camera::current_camera_config();
     if cfg.output == crate::camera::CameraOutput::Hdmi {
-        // HDMI now prefers MJPEG on hosts without hardware H.264 decode, which
-        // removed the old video-side lag that justified the large audio pad.
-        non_negative_voice_sink_timing_env("LESAVKA_UAC_HDMI_COMPENSATION_US", 0)
+        // Bench captures on the real HDMI/UAC host path still show gadget audio
+        // arriving about 205 ms ahead of the HDMI camera feed once the shared
+        // upstream playout is stable, so keep a modest default audio holdback.
+        non_negative_voice_sink_timing_env("LESAVKA_UAC_HDMI_COMPENSATION_US", 205_000)
     } else {
         0
     }
@@ -413,8 +414,8 @@ mod voice_sink_timing_tests {
             temp_env::with_var_unset("LESAVKA_UAC_HDMI_COMPENSATION_US", || {
                 temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("hdmi"), || {
                     update_camera_config();
-                    assert_eq!(default_voice_sink_compensation_us(), 0);
-                    assert_eq!(voice_sink_compensation_us(), 0);
+                    assert_eq!(default_voice_sink_compensation_us(), 205_000);
+                    assert_eq!(voice_sink_compensation_us(), 205_000);
                 });
             });
         });
