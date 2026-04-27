@@ -457,6 +457,36 @@ fn catastrophic_lateness_reanchors_only_once_per_session() {
     });
 }
 
+#[test]
+fn catastrophic_lateness_does_not_reanchor_once_the_session_is_well_past_startup() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
+            let runtime = UpstreamMediaRuntime::new();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let _audio_first = play(runtime.plan_audio_pts(1_000_000));
+            let _video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+            std::thread::sleep(Duration::from_millis(130));
+
+            let late_audio = play(runtime.plan_audio_pts(1_100_000));
+            assert_eq!(late_audio.local_pts_us, 100_000);
+            assert!(
+                late_audio.late_by > Duration::from_millis(5),
+                "late packet should remain late instead of reanchoring the shared epoch mid-session"
+            );
+            assert!(
+                late_audio.due_at <= tokio::time::Instant::now(),
+                "mid-session lateness should no longer push due_at back into the future"
+            );
+        });
+    });
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());

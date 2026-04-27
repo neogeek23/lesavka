@@ -24,6 +24,10 @@ fn upstream_camera_startup_grace_us() -> u64 {
         .saturating_mul(1_000)
 }
 
+fn upstream_reanchor_window_us(playout_delay: Duration) -> u64 {
+    playout_delay.as_micros().min(u64::MAX as u128) as u64
+}
+
 /// Logical upstream media kinds that share one live-call session timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpstreamMediaKind {
@@ -468,7 +472,11 @@ impl UpstreamMediaRuntime {
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
         let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
-        if !state.catastrophic_reanchor_done && late_by > reanchor_threshold {
+        let reanchor_window_us = upstream_reanchor_window_us(playout_delay);
+        if !state.catastrophic_reanchor_done
+            && local_pts_us <= reanchor_window_us
+            && late_by > reanchor_threshold
+        {
             let old_late_by = late_by;
             let desired_due_at = now + playout_delay;
             let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
