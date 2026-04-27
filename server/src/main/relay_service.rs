@@ -329,19 +329,6 @@ impl Relay for Handler {
                     }
                     continue;
                 };
-                if cold_startup_grace_pending && pkt.pts < startup_grace_us {
-                    let coalesced = retain_freshest_video_packet(&mut pending);
-                    tracing::debug!(
-                        rpc_id,
-                        session_id,
-                        pts = pkt.pts,
-                        startup_grace_us,
-                        dropped_pending = coalesced,
-                        "🎥 dropping cold-start upstream video until the relay warm-up grace is spent"
-                    );
-                    continue;
-                }
-                cold_startup_grace_pending = false;
                 let plan = match upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us) {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
                         pending.push_front(pkt);
@@ -352,6 +339,20 @@ impl Relay for Handler {
                     }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
+                if cold_startup_grace_pending && plan.local_pts_us < startup_grace_us {
+                    let coalesced = retain_freshest_video_packet(&mut pending);
+                    tracing::debug!(
+                        rpc_id,
+                        session_id,
+                        remote_pts_us = pkt.pts,
+                        local_pts_us = plan.local_pts_us,
+                        startup_grace_us,
+                        dropped_pending = coalesced,
+                        "🎥 dropping startup video until the shared-session warm-up grace is spent"
+                    );
+                    continue;
+                }
+                cold_startup_grace_pending = false;
                 if !upstream_media_rt
                     .wait_for_audio_master(plan.local_pts_us, plan.due_at)
                     .await
