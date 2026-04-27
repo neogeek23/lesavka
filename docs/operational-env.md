@@ -221,6 +221,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US` | server upstream playout override; shifts webcam-video presentation relative to the shared playout epoch |
 | `LESAVKA_UPLINK_CAMERA_PREVIEW` | client media capture/playback override |
 | `LESAVKA_UPLINK_MIC_LEVEL` | client media capture/playback override |
+| `LESAVKA_INSTALL_UVC_CODEC` | installer override; sets the persisted default UVC webcam codec in `/etc/lesavka/server.env` and `/etc/lesavka/uvc.env` |
 | `LESAVKA_USB_RECOVERY_` | USB recovery timing override |
 | `LESAVKA_USB_RECOVERY_CYCLE_WAIT_MS` | USB recovery timing override |
 | `LESAVKA_USB_RECOVERY_FINAL_WAIT_MS` | USB recovery timing override |
