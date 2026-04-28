@@ -173,6 +173,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_RGBA` | document near use before promoting to operator config |
 | `LESAVKA_SERVER_ADDR` | runtime/install/session override |
 | `LESAVKA_SERVER_BIND_ADDR` | server bind address override; defaults to `0.0.0.0:50051` |
+| `LESAVKA_INSTALL_SERVER_BIND_ADDR` | installer override; sets the persisted default server bind address in `/etc/lesavka/server.env` |
 | `LESAVKA_SERVER_GADGET_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_SERVER_HOST` | manual probe override |
 | `LESAVKA_SERVER_MAIN_SRC` | test/build contract variable; not runtime operator config |

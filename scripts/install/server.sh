@@ -11,6 +11,7 @@ REF=${LESAVKA_REF:-master}        # fallback
 REPO_URL=${LESAVKA_REPO_URL:-}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}
+INSTALL_SERVER_BIND_ADDR=${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}
 
 manifest_package_version() {
   local manifest=$1
@@ -114,7 +115,7 @@ is_attached_state() {
 }
 
 server_bind_addr() {
-  printf '%s\n' "${LESAVKA_SERVER_BIND_ADDR:-0.0.0.0:50051}"
+  printf '%s\n' "${INSTALL_SERVER_BIND_ADDR}"
 }
 
 server_bind_port() {
@@ -790,6 +791,7 @@ fi
   printf 'LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US:-0}"
   printf 'LESAVKA_UPSTREAM_PAIR_SLACK_US=%s\n' "${LESAVKA_UPSTREAM_PAIR_SLACK_US:-20000}"
   printf 'LESAVKA_UPSTREAM_STALE_DROP_MS=%s\n' "${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"
+  printf 'LESAVKA_SERVER_BIND_ADDR=%s\n' "${INSTALL_SERVER_BIND_ADDR}"
   printf 'LESAVKA_UVC_CODEC=%s\n' "${INSTALL_UVC_CODEC}"
 } | sudo tee /etc/lesavka/server.env >/dev/null
 
@@ -946,10 +948,14 @@ validate_server_ready
 INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
 INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
 PERSISTED_CAM_OUTPUT=$(grep '^LESAVKA_CAM_OUTPUT=' /etc/lesavka/server.env 2>/dev/null | tail -n1 | cut -d= -f2- || true)
+PERSISTED_SERVER_BIND_ADDR=$(grep '^LESAVKA_SERVER_BIND_ADDR=' /etc/lesavka/server.env 2>/dev/null | tail -n1 | cut -d= -f2- || true)
 PERSISTED_UVC_CODEC=$(grep '^LESAVKA_UVC_CODEC=' /etc/lesavka/uvc.env 2>/dev/null | tail -n1 | cut -d= -f2- || true)
 echo "✅  lesavka-server installed and restarted..."
 if [[ -n $INSTALLED_VERSION || -n $INSTALLED_SHA ]]; then
   echo "➡️  Installed: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+fi
+if [[ -n $PERSISTED_SERVER_BIND_ADDR ]]; then
+  echo "➡️  Server bind: ${PERSISTED_SERVER_BIND_ADDR}"
 fi
 if [[ -n $PERSISTED_CAM_OUTPUT ]]; then
   echo "➡️  Camera output: ${PERSISTED_CAM_OUTPUT}"

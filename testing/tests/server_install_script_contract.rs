@@ -23,6 +23,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=%s",
         "LESAVKA_UPSTREAM_PAIR_SLACK_US=%s",
         "LESAVKA_UPSTREAM_STALE_DROP_MS=%s",
+        "LESAVKA_SERVER_BIND_ADDR=%s",
         "/etc/lesavka/uvc.env",
         "LESAVKA_UVC_MAXPACKET=",
         "LESAVKA_UVC_INTERVAL=",
@@ -46,6 +47,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS:-1000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_PAIR_SLACK_US:-20000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_MAXPACKET:-1024}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_INTERVAL:-500000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_WIDTH:-640}"));
@@ -53,6 +55,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         !SERVER_INSTALL.contains("LESAVKA_UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}"),
         "install script should not let ambient LESAVKA_UVC_CODEC leak into persisted defaults"
+    );
+    assert!(
+        !SERVER_INSTALL.contains("LESAVKA_SERVER_BIND_ADDR=${LESAVKA_SERVER_BIND_ADDR:-0.0.0.0:50051}"),
+        "install script should not let ambient LESAVKA_SERVER_BIND_ADDR leak into persisted defaults"
     );
     assert!(
         SERVER_INSTALL.contains("EnvironmentFile=-/etc/lesavka/uvc.env"),
@@ -181,6 +187,10 @@ fn server_install_reports_installed_version_and_revision() {
     assert!(
         SERVER_INSTALL.contains("Camera output:"),
         "install script should print the persisted camera output in the footer"
+    );
+    assert!(
+        SERVER_INSTALL.contains("Server bind:"),
+        "install script should print the persisted server bind address in the footer"
     );
     assert!(
         SERVER_INSTALL.contains("UVC codec:"),
