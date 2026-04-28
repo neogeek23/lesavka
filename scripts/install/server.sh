@@ -774,8 +774,8 @@ if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ "$FORCE_GADGET_REBUILD" == "1"
     LESAVKA_UVC_FALLBACK=0 \
     LESAVKA_UVC_CODEC="${INSTALL_UVC_CODEC}" \
     /usr/local/bin/lesavka-core.sh
-  sudo systemctl restart lesavka-core
-  echo "✅  lesavka-core installed and restarted..."
+  sudo systemctl reset-failed lesavka-core >/dev/null 2>&1 || true
+  echo "✅  lesavka-core gadget rebuilt directly."
 else
   echo "⚠️  UDC state is '$UDC_STATE' - skipping lesavka-core restart."
   echo "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."

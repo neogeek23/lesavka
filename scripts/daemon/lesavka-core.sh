@@ -324,6 +324,7 @@ fi
 log "✅ UDC detected: $UDC"
 
 # If a gadget is already configured, avoid tearing it down unless forced.
+GADGET_NEEDS_REBUILD=0
 if [[ -d $G && -z $ALLOW_RESET ]]; then
     if [[ -s $G/UDC || -d $G/configs/c.1 ]]; then
         if gadget_has_expected_functions; then
@@ -333,6 +334,7 @@ if [[ -d $G && -z $ALLOW_RESET ]]; then
             exit 0
         fi
         log "⚠️  gadget is configured but missing expected functions; continuing toward rebuild."
+        GADGET_NEEDS_REBUILD=1
     fi
 fi
 
@@ -341,7 +343,7 @@ BOUND_UDC=""
 if [[ -r $G/UDC ]]; then
     BOUND_UDC=$(cat "$G/UDC" 2>/dev/null || true)
 fi
-if [[ -n $BOUND_UDC && -z $ALLOW_RESET ]]; then
+if [[ -n $BOUND_UDC && -z $ALLOW_RESET && "$GADGET_NEEDS_REBUILD" != "1" ]]; then
     log "🔒 gadget already bound to '$BOUND_UDC' - refusing reset."
     log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
     exit 0
@@ -349,10 +351,13 @@ fi
 
 # Guard against lockups: don't reset gadget while host is attached unless forced.
 UDC_STATE="$(udc_state "$UDC")"
-if [[ -z $ALLOW_RESET ]] && is_attached_state "$UDC_STATE"; then
+if [[ -z $ALLOW_RESET ]] && is_attached_state "$UDC_STATE" && [[ "$GADGET_NEEDS_REBUILD" != "1" ]]; then
     log "🔒 UDC state is '$UDC_STATE' - refusing gadget reset while host attached."
     log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
     exit 0
+fi
+if [[ "$GADGET_NEEDS_REBUILD" == "1" ]]; then
+    log "♻️  incomplete gadget detected; rebuilding even though the old gadget is still bound."
 fi
 
 #──────────────────────────────────────────────────

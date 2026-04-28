@@ -79,6 +79,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should force a rebuild when the live gadget is attached but missing UVC"
     );
     assert!(
+        SERVER_INSTALL.contains("lesavka-core gadget rebuilt directly."),
+        "install script should trust the direct forced rebuild instead of immediately rerunning the oneshot core unit"
+    );
+    assert!(
+        !SERVER_INSTALL.contains("sudo systemctl restart lesavka-core"),
+        "install script should not immediately rerun lesavka-core after a successful direct forced rebuild"
+    );
+    assert!(
         SERVER_INSTALL.contains("video-output node did not appear after rebuild"),
         "install script should explain why it refuses a half-applied UVC install"
     );
