@@ -472,3 +472,52 @@ async fn runtime_probe_video_packets_change_across_a_pulse_boundary() {
         "expected decoded pulse frame to be much brighter than decoded dark frame, got dark={dark_mean} pulse={pulse_mean}"
     );
 }
+
+#[cfg(not(coverage))]
+#[tokio::test]
+async fn runtime_probe_dark_video_packets_do_not_alternate_frame_to_frame() {
+    let capture = SyncProbeCapture::new(
+        CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 640,
+            height: 480,
+            fps: 20,
+        },
+        PulseSchedule::new(
+            Duration::from_secs(4),
+            Duration::from_secs(1),
+            Duration::from_millis(120),
+            5,
+        ),
+        Duration::from_secs(3),
+    )
+    .expect("runtime capture");
+
+    let video_queue = capture.video_queue();
+    let mut dark_means = Vec::new();
+
+    loop {
+        let next = video_queue.pop_fresh().await;
+        let Some(packet) = next.packet else {
+            break;
+        };
+        if packet.pts >= 1_000_000 {
+            break;
+        }
+        dark_means.push(decode_mjpeg_packet_mean_luma(&packet));
+        if dark_means.len() >= 8 {
+            break;
+        }
+    }
+
+    assert!(
+        dark_means.len() >= 4,
+        "expected several dark packets before the first pulse, got {dark_means:?}"
+    );
+    let min = *dark_means.iter().min().expect("dark min");
+    let max = *dark_means.iter().max().expect("dark max");
+    assert!(
+        max.saturating_sub(min) <= 2,
+        "expected consecutive dark MJPEG packets to stay visually stable, got {dark_means:?}"
+    );
+}

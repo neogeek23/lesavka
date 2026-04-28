@@ -90,6 +90,10 @@ validate_uvc_gadget_ready() {
   echo "✅  UVC gadget output ready at ${node}"
 }
 
+uvc_gadget_present() {
+  [[ -d /sys/kernel/config/usb_gadget/lesavka/functions/uvc.usb0 ]]
+}
+
 udc_state() {
   local udc=""
   udc=$(ls /sys/class/udc 2>/dev/null | head -n1 || true)
@@ -644,6 +648,10 @@ sudo systemctl enable lesavka-core lesavka-server
 
 UDC_STATE=$(udc_state)
 FORCE_GADGET_REBUILD=0
+if [[ -z ${LESAVKA_DISABLE_UVC:-} ]] && ! uvc_gadget_present; then
+  FORCE_GADGET_REBUILD=1
+  echo "⚠️  UVC function is missing from the live gadget; forcing a rebuild before server start."
+fi
 if [[ "$UVC_ENV_CHANGED" == "1" ]] && is_attached_state "$UDC_STATE"; then
   FORCE_GADGET_REBUILD=1
   echo "⚠️  UVC runtime settings changed while the host is attached; forcing a gadget rebuild so the new descriptors take effect."
@@ -676,7 +684,7 @@ ExecStart=/usr/local/bin/lesavka-uvc.sh
 Restart=always
 RestartSec=2
 KillSignal=SIGTERM
-KillMode=process
+KillMode=control-group
 TimeoutStopSec=10
 StandardError=append:/tmp/lesavka-uvc.stderr
 User=root

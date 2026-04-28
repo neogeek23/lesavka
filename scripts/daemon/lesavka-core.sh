@@ -81,6 +81,18 @@ attach_gadget() {
     return 0
 }
 
+gadget_has_expected_functions() {
+    [[ -d $G/functions/hid.usb0 ]] || return 1
+    [[ -d $G/functions/hid.usb1 ]] || return 1
+    if [[ -z ${DISABLE_UAC:-} ]]; then
+        [[ -d $G/functions/uac2.usb0 ]] || return 1
+    fi
+    if [[ -z ${DISABLE_UVC:-} ]]; then
+        [[ -d $G/functions/uvc.usb0 ]] || return 1
+    fi
+    return 0
+}
+
 case "${1:-}" in
     --detach)
         detach_gadget
@@ -314,10 +326,13 @@ log "✅ UDC detected: $UDC"
 # If a gadget is already configured, avoid tearing it down unless forced.
 if [[ -d $G && -z $ALLOW_RESET ]]; then
     if [[ -s $G/UDC || -d $G/configs/c.1 ]]; then
-        log "🔒 gadget already configured; skipping reset."
-        log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force rebuild."
-        attach_gadget || true
-        exit 0
+        if gadget_has_expected_functions; then
+            log "🔒 gadget already configured; skipping reset."
+            log "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force rebuild."
+            attach_gadget || true
+            exit 0
+        fi
+        log "⚠️  gadget is configured but missing expected functions; continuing toward rebuild."
     fi
 fi
 

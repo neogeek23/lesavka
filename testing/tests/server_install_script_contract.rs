@@ -71,12 +71,24 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should verify that the UVC gadget comes back before declaring success"
     );
     assert!(
+        SERVER_INSTALL.contains("uvc_gadget_present"),
+        "install script should detect when the live gadget is missing the expected UVC function"
+    );
+    assert!(
+        SERVER_INSTALL.contains("UVC function is missing from the live gadget; forcing a rebuild before server start."),
+        "install script should force a rebuild when the live gadget is attached but missing UVC"
+    );
+    assert!(
         SERVER_INSTALL.contains("video-output node did not appear after rebuild"),
         "install script should explain why it refuses a half-applied UVC install"
     );
     assert!(
         !SERVER_INSTALL.contains("RefuseManualStop=yes"),
         "install script should not generate a UVC unit that blocks legitimate refreshes"
+    );
+    assert!(
+        SERVER_INSTALL.contains("KillMode=control-group"),
+        "install script should stop the whole UVC helper cgroup instead of leaving child processes behind"
     );
     assert!(
         SERVER_INSTALL.contains("lesavka-uvc already active; runtime settings unchanged."),
