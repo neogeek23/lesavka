@@ -85,6 +85,10 @@ impl UsbGadget {
         env::var("LESAVKA_CORE_HELPER").unwrap_or_else(|_| "/usr/local/bin/lesavka-core.sh".into())
     }
 
+    fn uvc_fallback_mode() -> String {
+        env::var("LESAVKA_UVC_FALLBACK").unwrap_or_else(|_| "0".to_string())
+    }
+
     fn run_forced_core_rebuild(&self) -> Result<String> {
         let helper = Self::core_helper_path();
         let output = Command::new(&helper)
@@ -92,7 +96,7 @@ impl UsbGadget {
             .env("LESAVKA_ATTACH_WRITE_UDC", "1")
             .env("LESAVKA_DETACH_CLEAR_UDC", "1")
             .env("LESAVKA_RELOAD_UVCVIDEO", "1")
-            .env("LESAVKA_UVC_FALLBACK", "1")
+            .env("LESAVKA_UVC_FALLBACK", Self::uvc_fallback_mode())
             .env(
                 "LESAVKA_UVC_CODEC",
                 env::var("LESAVKA_UVC_CODEC").unwrap_or_else(|_| "mjpeg".to_string()),
