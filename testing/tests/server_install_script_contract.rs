@@ -91,6 +91,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should stop the whole UVC helper cgroup instead of leaving child processes behind"
     );
     assert!(
+        !SERVER_INSTALL.contains("KillMode=process"),
+        "install script should not leave the server or helper units in process-only kill mode"
+    );
+    assert!(
         SERVER_INSTALL.contains("lesavka-uvc already active; runtime settings unchanged."),
         "install script should avoid unnecessary UVC restarts when nothing changed"
     );
