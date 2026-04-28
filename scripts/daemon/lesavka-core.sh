@@ -505,7 +505,19 @@ EOF
   fi
   popd >/dev/null
 
-  for s in fs hs ss; do
+  streaming_class_speeds=(fs)
+  control_class_speeds=(fs)
+  case "$MAX_SPEED" in
+    super-speed|super-speed-plus)
+      streaming_class_speeds+=(hs ss)
+      control_class_speeds+=(ss)
+      ;;
+    high-speed)
+      streaming_class_speeds+=(hs)
+      ;;
+  esac
+
+  for s in "${streaming_class_speeds[@]}"; do
       mkdir -p "$F/streaming/class/$s"
       pushd "$F/streaming/class/$s" >/dev/null
       ln -s ../../header/h h
@@ -514,11 +526,12 @@ EOF
 
 # ── 4.  Video‑Control interface ─────────────────────────────────────
   mkdir -p "$F/control/header/h"
-  # The kernel UVC gadget docs require direct symlinks at control/class/fs and
-  # control/class/ss. High-speed control descriptors are not exposed here.
+  # The kernel UVC gadget docs make the control-speed links optional; only
+  # advertise the descriptor sets that match the configured gadget speed.
   pushd "$F/control" >/dev/null
-  ln -s header/h class/fs 2>/dev/null || true
-  ln -s header/h class/ss 2>/dev/null || true
+  for s in "${control_class_speeds[@]}"; do
+    ln -s header/h "class/$s" 2>/dev/null || true
+  done
   popd >/dev/null
 
   if [[ -n $UVC_DISABLE_IRQ ]]; then

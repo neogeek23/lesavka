@@ -43,8 +43,9 @@ fn core_script_skips_soft_connect_for_dwc2() {
 fn core_script_uses_kernel_doc_control_header_links() {
     for expected in [
         "pushd \"$F/control\" >/dev/null",
-        "ln -s header/h class/fs",
-        "ln -s header/h class/ss",
+        "ln -s header/h \"class/$s\"",
+        "control_class_speeds=(fs)",
+        "for s in \"${control_class_speeds[@]}\"; do",
     ] {
         assert!(
             CORE_SCRIPT.contains(expected),
@@ -55,4 +56,24 @@ fn core_script_uses_kernel_doc_control_header_links() {
         !CORE_SCRIPT.contains("mkdir -p \"$F/control/class/$s\""),
         "lesavka-core should not build the UVC control class as nested directories"
     );
+}
+
+#[test]
+fn core_script_matches_uvc_descriptor_speeds_to_max_speed() {
+    for expected in [
+        "streaming_class_speeds=(fs)",
+        "control_class_speeds=(fs)",
+        "case \"$MAX_SPEED\" in",
+        "super-speed|super-speed-plus)",
+        "streaming_class_speeds+=(hs ss)",
+        "control_class_speeds+=(ss)",
+        "high-speed)",
+        "streaming_class_speeds+=(hs)",
+        "for s in \"${streaming_class_speeds[@]}\"; do",
+    ] {
+        assert!(
+            CORE_SCRIPT.contains(expected),
+            "lesavka-core speed guard missing: {expected}"
+        );
+    }
 }
