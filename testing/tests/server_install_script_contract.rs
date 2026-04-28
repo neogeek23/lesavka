@@ -98,6 +98,26 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         SERVER_INSTALL.contains("lesavka-uvc already active; runtime settings unchanged."),
         "install script should avoid unnecessary UVC restarts when nothing changed"
     );
+    assert!(
+        SERVER_INSTALL.contains("clear_stale_server_listener"),
+        "install script should clear stale server listeners before restart"
+    );
+    assert!(
+        SERVER_INSTALL.contains("lsof -tiTCP:"),
+        "install script should inspect the bind port before starting a fresh server"
+    );
+    assert!(
+        SERVER_INSTALL.contains("unexpected process"),
+        "install script should fail loud instead of killing an unrelated process on the server port"
+    );
+    assert!(
+        SERVER_INSTALL.contains("validate_server_ready"),
+        "install script should verify that lesavka-server reaches a running state"
+    );
+    assert!(
+        SERVER_INSTALL.contains("failed to reach active/running state"),
+        "install script should explain server startup failures instead of claiming success"
+    );
 }
 
 #[test]
