@@ -27,6 +27,25 @@ udc_state() {
     cat "/sys/class/udc/$udc/state" 2>/dev/null || echo "unknown"
 }
 
+udc_driver() {
+    local udc="$1"
+    local driver=""
+    driver="$(readlink -f "/sys/bus/platform/devices/$udc/driver" 2>/dev/null || true)"
+    [[ -n $driver ]] || return 0
+    basename "$driver"
+}
+
+udc_supports_soft_connect() {
+    local udc="$1"
+    [[ -n $udc ]] || return 1
+    [[ -w /sys/class/udc/$udc/soft_connect ]] || return 1
+    [[ ${LESAVKA_FORCE_SOFT_CONNECT:-0} == 1 ]] && return 0
+    local driver=""
+    driver="$(udc_driver "$udc")"
+    [[ $driver == "dwc2" ]] && return 1
+    return 0
+}
+
 is_attached_state() {
     case "$1" in
         configured|addressed|default|suspended)
@@ -47,7 +66,7 @@ detach_gadget() {
             return 0
             ;;
     esac
-    if [[ -n $udc && -w /sys/class/udc/$udc/soft_connect ]]; then
+    if udc_supports_soft_connect "$udc"; then
         echo 0 >"/sys/class/udc/$udc/soft_connect" 2>/dev/null || true
     fi
     if [[ -n ${LESAVKA_DETACH_CLEAR_UDC:-} && -e $G/UDC ]]; then
@@ -71,7 +90,7 @@ attach_gadget() {
         log "UDC not found; need full setup"
         return 1
     fi
-    if [[ -n $udc && -w /sys/class/udc/$udc/soft_connect ]]; then
+    if udc_supports_soft_connect "$udc"; then
         echo 1 >"/sys/class/udc/$udc/soft_connect" 2>/dev/null || true
     fi
     if [[ -n ${LESAVKA_ATTACH_WRITE_UDC:-} && -e $G/UDC ]]; then

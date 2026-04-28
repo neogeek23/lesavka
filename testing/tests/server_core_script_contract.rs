@@ -23,3 +23,18 @@ fn core_script_rebuilds_incomplete_bound_gadgets() {
         );
     }
 }
+
+#[test]
+fn core_script_skips_soft_connect_for_dwc2() {
+    for expected in [
+        "udc_driver()",
+        "udc_supports_soft_connect()",
+        "[[ $driver == \"dwc2\" ]] && return 1",
+        "if udc_supports_soft_connect \"$udc\"; then",
+    ] {
+        assert!(
+            CORE_SCRIPT.contains(expected),
+            "lesavka-core soft_connect guard missing: {expected}"
+        );
+    }
+}

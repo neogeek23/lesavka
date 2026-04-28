@@ -91,8 +91,10 @@ impl UsbGadget {
         /* 1 - detach gadget */
         info!("🔌 detaching gadget from {ctrl}");
         // a) drop pull-ups (if the controller offers the switch)
-        let sc = format!("{}/class/udc/{ctrl}/soft_connect", Self::sysfs_root());
-        let _ = Self::write_attr(&sc, "0"); // ignore errors - not all HW has it
+        let sc = Self::soft_connect_path(&ctrl);
+        if let Some(sc) = sc.as_deref() {
+            let _ = Self::write_attr(sc, "0"); // ignore errors - not all HW has it
+        }
 
         // b) clear the UDC attribute; the kernel may transiently answer EBUSY
         for attempt in 1..=10 {
@@ -124,9 +126,9 @@ impl UsbGadget {
         /* 4 - re-attach + pull-up */
         info!("🔌 re-attaching gadget to {ctrl}");
         Self::write_attr(self.udc_file, &ctrl)?;
-        if Path::new(&sc).exists() {
+        if let Some(sc) = sc.as_deref() {
             // try to set the pull-up; ignore if the kernel rejects it
-            match Self::write_attr(&sc, "1") {
+            match Self::write_attr(sc, "1") {
                 Err(err) => {
                     // only swallow specific errno values
                     if let Some(io) = err.downcast_ref::<std::io::Error>() {

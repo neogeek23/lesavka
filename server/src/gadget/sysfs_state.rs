@@ -124,4 +124,27 @@ impl UsbGadget {
         Ok(None)
     }
 
+    fn platform_driver(ctrl: &str) -> Option<String> {
+        fs::read_link(format!(
+            "{}/bus/platform/devices/{ctrl}/driver",
+            Self::sysfs_root()
+        ))
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+    }
+
+    fn soft_connect_path(ctrl: &str) -> Option<String> {
+        let path = format!("{}/class/udc/{ctrl}/soft_connect", Self::sysfs_root());
+        if !Path::new(&path).exists() {
+            return None;
+        }
+        if env::var("LESAVKA_FORCE_SOFT_CONNECT").ok().as_deref() == Some("1") {
+            return Some(path);
+        }
+        if Self::platform_driver(ctrl).as_deref() == Some("dwc2") {
+            return None;
+        }
+        Some(path)
+    }
+
 }

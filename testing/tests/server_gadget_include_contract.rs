@@ -11,7 +11,7 @@ mod gadget_include_contract {
     include!(env!("LESAVKA_SERVER_GADGET_SRC"));
 
     use serial_test::serial;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use temp_env::with_var;
     use tempfile::{NamedTempFile, tempdir};
 
@@ -47,6 +47,12 @@ mod gadget_include_contract {
             &base.join("sys/bus/platform/drivers/dwc2/bind"),
             "placeholder\n",
         );
+        let driver_target = base.join("sys/bus/platform/drivers/dwc2");
+        let driver_link = base.join(format!("sys/bus/platform/devices/{ctrl}/driver"));
+        if let Some(parent) = driver_link.parent() {
+            std::fs::create_dir_all(parent).expect("create driver link parent");
+        }
+        symlink(&driver_target, &driver_link).expect("link controller driver");
         write_file(
             &base.join(format!("cfg/{gadget_name}/UDC")),
             &format!("{ctrl}\n"),
@@ -179,6 +185,33 @@ mod gadget_include_contract {
     #[test]
     fn probe_platform_udc_is_non_panicking() {
         let _ = UsbGadget::probe_platform_udc();
+    }
+
+    #[test]
+    #[serial]
+    fn soft_connect_path_skips_dwc2_platform_driver() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "not attached");
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            assert!(UsbGadget::soft_connect_path(ctrl).is_none());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn soft_connect_path_can_be_forced_for_dwc2() {
+        let dir = tempdir().expect("tempdir");
+        let ctrl = "fake-ctrl.usb";
+        build_fake_tree(dir.path(), ctrl, "lesavka-test", "not attached");
+
+        with_fake_roots(&dir.path().join("sys"), &dir.path().join("cfg"), || {
+            with_var("LESAVKA_FORCE_SOFT_CONNECT", Some("1"), || {
+                let path = UsbGadget::soft_connect_path(ctrl).expect("forced soft_connect path");
+                assert!(path.ends_with("/soft_connect"));
+            });
+        });
     }
 
     #[test]
