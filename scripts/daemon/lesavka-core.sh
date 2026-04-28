@@ -514,14 +514,12 @@ EOF
 
 # ── 4.  Video‑Control interface ─────────────────────────────────────
   mkdir -p "$F/control/header/h"
-  set +e
-  for s in fs hs ss; do
-      mkdir -p "$F/control/class/$s" 2>/dev/null || continue
-      pushd "$F/control/class/$s" >/dev/null
-      ln -s ../../header/h h 2>/dev/null || true
-      popd >/dev/null
-  done
-  set -e
+  # The kernel UVC gadget docs require direct symlinks at control/class/fs and
+  # control/class/ss. High-speed control descriptors are not exposed here.
+  pushd "$F/control" >/dev/null
+  ln -s header/h class/fs 2>/dev/null || true
+  ln -s header/h class/ss 2>/dev/null || true
+  popd >/dev/null
 
   if [[ -n $UVC_DISABLE_IRQ ]]; then
     echo 0 >"$F/control/enable_interrupt_ep" 2>/dev/null || true

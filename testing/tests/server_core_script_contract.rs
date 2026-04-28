@@ -38,3 +38,21 @@ fn core_script_skips_soft_connect_for_dwc2() {
         );
     }
 }
+
+#[test]
+fn core_script_uses_kernel_doc_control_header_links() {
+    for expected in [
+        "pushd \"$F/control\" >/dev/null",
+        "ln -s header/h class/fs",
+        "ln -s header/h class/ss",
+    ] {
+        assert!(
+            CORE_SCRIPT.contains(expected),
+            "lesavka-core control-header guard missing: {expected}"
+        );
+    }
+    assert!(
+        !CORE_SCRIPT.contains("mkdir -p \"$F/control/class/$s\""),
+        "lesavka-core should not build the UVC control class as nested directories"
+    );
+}
