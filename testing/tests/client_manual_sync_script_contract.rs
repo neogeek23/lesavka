@@ -18,8 +18,15 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "127.0.0.1:${local_port}:127.0.0.1:${remote_port}",
         "RESOLVED_LESAVKA_SERVER_ADDR=\"http://127.0.0.1:${SERVER_TUNNEL_LOCAL_PORT}\"",
         "tunneled to ${LESAVKA_SERVER_HOST}:127.0.0.1:${SERVER_TUNNEL_REMOTE_PORT}",
+        "CAPTURE_READY_MARKER=\"__LESAVKA_CAPTURE_READY__\"",
         "Tethys capture failed before the sync probe could start",
-        "kill -0 \"${capture_pid}\"",
+        "wait_for_capture_ready",
+        "Timed out waiting for Tethys capture to become ready",
+        "grep -q \"${CAPTURE_READY_MARKER}\"",
+        "Lesavka UVC video device not found on Tethys; refusing to fall back to an unrelated webcam/capture card.",
+        "resolve_alsa_audio_device",
+        "PipeWire Lesavka source not found; falling back to ALSA device",
+        "Lesavka audio source not found in PipeWire or ALSA; capture host does not currently expose the gadget microphone.",
     ] {
         assert!(
             SYNC_SCRIPT.contains(expected),
