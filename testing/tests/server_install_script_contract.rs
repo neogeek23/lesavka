@@ -123,8 +123,28 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should map listening socket inodes back to owning PIDs"
     );
     assert!(
+        SERVER_INSTALL.contains("ss -K state connected"),
+        "install script should clear hidden connected socket state before retrying the server port"
+    );
+    assert!(
+        SERVER_INSTALL.contains("ss -K state listening"),
+        "install script should ask the kernel to drop a hidden listening socket when no PID is visible"
+    );
+    assert!(
+        SERVER_INSTALL.contains("list_server_bound_inactive_lines"),
+        "install script should check for sockets that remain bound after listener teardown"
+    );
+    assert!(
+        SERVER_INSTALL.contains("bound-inactive tcp sockets"),
+        "install script should explain when a hidden socket stops listening but still blocks the port"
+    );
+    assert!(
         SERVER_INSTALL.contains("unexpected process"),
         "install script should fail loud instead of killing an unrelated process on the server port"
+    );
+    assert!(
+        SERVER_INSTALL.contains("kernel dropped the hidden TCP"),
+        "install script should report when kernel-level stale-socket cleanup succeeds"
     );
     assert!(
         SERVER_INSTALL.contains("no owning PID could be identified"),

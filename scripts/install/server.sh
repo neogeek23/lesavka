@@ -134,6 +134,11 @@ list_server_listener_pids() {
   } | sed '/^$/d' | sort -u
 }
 
+list_server_bound_inactive_lines() {
+  local port=$1
+  sudo ss -H -B -tn "sport = :$port" 2>/dev/null | sed '/^$/d' || true
+}
+
 list_server_listener_inodes_proc() {
   local port=$1 hex_port
   hex_port=$(printf '%04X' "$port")
@@ -183,6 +188,39 @@ server_listener_presence_detail() {
   printf 'listener inodes on :%s => %s' "$port" "${inodes[*]}"
 }
 
+server_bound_inactive_detail() {
+  local port=$1
+  local detail
+  detail=$(list_server_bound_inactive_lines "$port" | paste -sd ';' -)
+  if [[ -z $detail ]]; then
+    printf 'no bound-inactive tcp sockets for :%s' "$port"
+    return 0
+  fi
+  printf 'bound-inactive tcp sockets on :%s => %s' "$port" "$detail"
+}
+
+destroy_hidden_server_listener() {
+  local port=$1
+  echo "⚠️  TCP :$port is listening without a visible owning PID; asking the kernel to drop the stale socket state."
+  sudo ss -K state connected "sport = :$port or dport = :$port" >/dev/null 2>&1 || true
+  sudo ss -K state listening "sport = :$port" >/dev/null 2>&1 || true
+
+  for _ in {1..30}; do
+    if ! list_server_listener_inodes_proc "$port" | grep -q .; then
+      if list_server_bound_inactive_lines "$port" | grep -q .; then
+        echo "❌ TCP :$port stopped listening but remains bound after kernel cleanup; $(server_bound_inactive_detail "$port")." >&2
+        return 1
+      fi
+      echo "✅  kernel dropped the hidden TCP :$port socket state."
+      return 0
+    fi
+    sleep 0.1
+  done
+
+  echo "❌ TCP :$port still appears to be listening after kernel socket cleanup; $(server_listener_presence_detail "$port")." >&2
+  return 1
+}
+
 clear_stale_server_listener() {
   local port pid cmdline found=0 unexpected=0
   port=$(server_bind_port) || {
@@ -208,7 +246,14 @@ clear_stale_server_listener() {
   fi
   if [[ "$found" == "0" ]]; then
     if list_server_listener_inodes_proc "$port" | grep -q .; then
+      if destroy_hidden_server_listener "$port"; then
+        return 0
+      fi
       echo "❌ TCP :$port is listening but no owning PID could be identified; $(server_listener_presence_detail "$port")." >&2
+      return 1
+    fi
+    if list_server_bound_inactive_lines "$port" | grep -q .; then
+      echo "❌ TCP :$port is not listening but remains bound; $(server_bound_inactive_detail "$port")." >&2
       return 1
     fi
     return 0
@@ -244,6 +289,10 @@ clear_stale_server_listener() {
 
   if list_server_listener_inodes_proc "$port" | grep -q .; then
     echo "❌ TCP :$port still appears to be listening after cleanup; $(server_listener_presence_detail "$port")." >&2
+    return 1
+  fi
+  if list_server_bound_inactive_lines "$port" | grep -q .; then
+    echo "❌ TCP :$port stopped listening but remains bound after cleanup; $(server_bound_inactive_detail "$port")." >&2
     return 1
   fi
 
