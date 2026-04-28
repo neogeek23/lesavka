@@ -155,15 +155,29 @@ pub fn hid_endpoint_open_is_temporarily_unavailable(code: Option<i32>) -> bool {
     )
 }
 
+/// Check whether the standalone UVC helper owns the gadget device.
+///
+/// Inputs: process environment.
+/// Outputs: `true` when UVC is enabled and supervised by systemd instead of
+/// the server process.
+/// Why: automatic whole-gadget resets can wedge configfs if they race the UVC
+/// helper's open video-output node.
+#[must_use]
+pub fn external_uvc_helper_owns_gadget() -> bool {
+    std::env::var("LESAVKA_UVC_EXTERNAL").is_ok() && std::env::var("LESAVKA_DISABLE_UVC").is_err()
+}
+
 /// Check whether gadget auto-recovery is enabled.
 ///
 /// Inputs: none.
 /// Outputs: `true` only when the explicit recovery opt-in env var is present.
-/// Why: cycling the whole USB gadget can be disruptive, so operators must
-/// choose that behavior deliberately on each deployment.
+/// Why: cycling the whole USB gadget can be disruptive, and it is especially
+/// unsafe while the external UVC helper owns the gadget video node.
 #[must_use]
 pub fn allow_gadget_cycle() -> bool {
     std::env::var("LESAVKA_ALLOW_GADGET_CYCLE").is_ok()
+        && (!external_uvc_helper_owns_gadget()
+            || std::env::var("LESAVKA_ALLOW_EXTERNAL_UVC_GADGET_CYCLE").is_ok())
 }
 
 /// Return whether a HID write error should trigger recovery.

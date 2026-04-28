@@ -1,8 +1,9 @@
 use super::{
-    allow_gadget_cycle, detect_uac_card_candidates, init_tracing, next_stream_id,
-    open_ear_with_retry, open_hid_if_ready, open_with_retry, parse_uac_named_card_candidates,
-    parse_uac_numeric_card_ids, parse_uac_pcm_candidates, preferred_uac_device_candidates,
-    push_audio_candidate, push_audio_candidate_family, should_recover_hid_error, write_hid_report,
+    allow_gadget_cycle, detect_uac_card_candidates, external_uvc_helper_owns_gadget, init_tracing,
+    next_stream_id, open_ear_with_retry, open_hid_if_ready, open_with_retry,
+    parse_uac_named_card_candidates, parse_uac_numeric_card_ids, parse_uac_pcm_candidates,
+    preferred_uac_device_candidates, push_audio_candidate, push_audio_candidate_family,
+    should_recover_hid_error, write_hid_report,
 };
 use serial_test::serial;
 use std::collections::BTreeSet;
@@ -21,6 +22,40 @@ fn allow_gadget_cycle_tracks_env_presence() {
     });
     with_var("LESAVKA_ALLOW_GADGET_CYCLE", Some("1"), || {
         assert!(allow_gadget_cycle());
+    });
+}
+
+#[test]
+#[serial]
+fn allow_gadget_cycle_defers_to_external_uvc_owner() {
+    with_var("LESAVKA_ALLOW_GADGET_CYCLE", Some("1"), || {
+        with_var("LESAVKA_UVC_EXTERNAL", Some("1"), || {
+            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
+                with_var(
+                    "LESAVKA_ALLOW_EXTERNAL_UVC_GADGET_CYCLE",
+                    None::<&str>,
+                    || {
+                        assert!(external_uvc_helper_owns_gadget());
+                        assert!(
+                            !allow_gadget_cycle(),
+                            "server must not reset the gadget while external UVC owns it"
+                        );
+                    },
+                );
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn allow_gadget_cycle_can_be_forced_with_external_uvc_owner() {
+    with_var("LESAVKA_ALLOW_GADGET_CYCLE", Some("1"), || {
+        with_var("LESAVKA_UVC_EXTERNAL", Some("1"), || {
+            with_var("LESAVKA_ALLOW_EXTERNAL_UVC_GADGET_CYCLE", Some("1"), || {
+                assert!(allow_gadget_cycle());
+            });
+        });
     });
 }
 

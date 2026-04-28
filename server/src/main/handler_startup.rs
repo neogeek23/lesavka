@@ -22,9 +22,15 @@ impl Handler {
         #[cfg(not(coverage))]
         {
             if !runtime_support::allow_gadget_cycle() {
-                info!(
-                    "🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)"
-                );
+                if runtime_support::external_uvc_helper_owns_gadget() {
+                    info!(
+                        "🔒 gadget cycle disabled at startup because external UVC helper owns the gadget"
+                    );
+                } else {
+                    info!(
+                        "🔒 gadget cycle disabled at startup (set LESAVKA_ALLOW_GADGET_CYCLE=1 to enable)"
+                    );
+                }
             }
             info!("🛠️  opening HID endpoints …");
         }
@@ -127,5 +133,4 @@ impl Handler {
             .max(self.active_eye_source_count().await);
         state
     }
-
 }

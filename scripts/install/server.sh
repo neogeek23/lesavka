@@ -315,11 +315,23 @@ wait_for_unit_running() {
 }
 
 validate_server_ready() {
-  local bind_addr
+  local bind_addr port
   bind_addr=$(server_bind_addr)
+  port=$(server_bind_port) || {
+    echo "❌ could not parse LESAVKA_SERVER_BIND_ADDR='${bind_addr}' while validating server readiness." >&2
+    return 1
+  }
   if wait_for_unit_running lesavka-server; then
-    echo "✅  lesavka-server is active and running on ${bind_addr}."
-    return 0
+    for _ in {1..50}; do
+      if list_server_listener_inodes_proc "$port" | grep -q .; then
+        echo "✅  lesavka-server is active and listening on ${bind_addr}."
+        return 0
+      fi
+      sleep 0.2
+    done
+    echo "❌ lesavka-server reached active/running state but did not open TCP :${port}." >&2
+    sudo journalctl -b -u lesavka-server -n 80 --no-pager >&2 || true
+    return 1
   fi
 
   echo "❌ lesavka-server failed to reach active/running state on ${bind_addr}." >&2
@@ -850,7 +862,6 @@ Environment=LESAVKA_EYE_MIN_FPS=12
 Environment=LESAVKA_EYE_FPS=20
 Environment=LESAVKA_MIC_INIT_ATTEMPTS=5
 Environment=LESAVKA_MIC_INIT_DELAY_MS=250
-Environment=LESAVKA_ALLOW_GADGET_CYCLE=1
 Environment=LESAVKA_SERVER_LOG_PATH=/var/log/lesavka/server.log
 EnvironmentFile=-/etc/lesavka/uvc.env
 EnvironmentFile=-/etc/lesavka/server.env

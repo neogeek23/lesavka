@@ -132,6 +132,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "server unit should pull in the external UVC helper on UVC installs"
     );
     assert!(
+        !SERVER_INSTALL.contains("Environment=LESAVKA_ALLOW_GADGET_CYCLE=1"),
+        "server unit should not auto-cycle the gadget while the external UVC helper owns it"
+    );
+    assert!(
         SERVER_INSTALL.contains("/var/log/lesavka/server.log"),
         "install script should keep server logs out of sticky /tmp"
     );
@@ -186,6 +190,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("validate_server_ready"),
         "install script should verify that lesavka-server reaches a running state"
+    );
+    assert!(
+        SERVER_INSTALL.contains("active and listening"),
+        "install script should require the TCP listener before declaring server readiness"
+    );
+    assert!(
+        SERVER_INSTALL.contains("did not open TCP"),
+        "install script should explain active-but-not-listening server failures"
     );
     assert!(
         SERVER_INSTALL.contains("failed to reach active/running state"),
