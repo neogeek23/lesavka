@@ -2,11 +2,24 @@
 # scripts/daemon/lesavka-uvc.sh - launch UVC control helper as a standalone service
 set -euo pipefail
 
-# Optional env file for runtime overrides (debug, width/fps, etc.)
-if [[ -r /etc/lesavka/uvc.env ]]; then
-    # shellcheck disable=SC1091
-    source /etc/lesavka/uvc.env
-fi
+# Optional env file for runtime defaults (debug, width/fps, etc.). Explicit
+# environment from a recovery shell wins so bench overrides are not masked.
+load_uvc_env_defaults() {
+    local env_file=/etc/lesavka/uvc.env
+    [[ -r $env_file ]] || return 0
+    local line key value
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[[:space:]]*# || -z $line ]] && continue
+        [[ $line == *=* ]] || continue
+        key=${line%%=*}
+        value=${line#*=}
+        [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        [[ -z ${!key+x} ]] || continue
+        export "$key=$value"
+    done <"$env_file"
+}
+
+load_uvc_env_defaults
 
 resolve_default_uvc_dev() {
     local ctrl=""

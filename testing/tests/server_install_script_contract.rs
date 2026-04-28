@@ -57,7 +57,8 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should not let ambient LESAVKA_UVC_CODEC leak into persisted defaults"
     );
     assert!(
-        !SERVER_INSTALL.contains("LESAVKA_SERVER_BIND_ADDR=${LESAVKA_SERVER_BIND_ADDR:-0.0.0.0:50051}"),
+        !SERVER_INSTALL
+            .contains("LESAVKA_SERVER_BIND_ADDR=${LESAVKA_SERVER_BIND_ADDR:-0.0.0.0:50051}"),
         "install script should not let ambient LESAVKA_SERVER_BIND_ADDR leak into persisted defaults"
     );
     assert!(
@@ -81,12 +82,18 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should detect when the live gadget is missing the expected UVC function"
     );
     assert!(
-        SERVER_INSTALL.contains("UVC function is missing from the live gadget; forcing a rebuild before server start."),
+        SERVER_INSTALL.contains(
+            "UVC function is missing from the live gadget; forcing a rebuild before server start."
+        ),
         "install script should force a rebuild when the live gadget is attached but missing UVC"
     );
     assert!(
         SERVER_INSTALL.contains("lesavka-core gadget rebuilt directly."),
         "install script should trust the direct forced rebuild instead of immediately rerunning the oneshot core unit"
+    );
+    assert!(
+        SERVER_INSTALL.contains("sudo systemctl stop lesavka-uvc"),
+        "install script should stop the UVC helper before directly rebuilding the gadget underneath it"
     );
     assert!(
         !SERVER_INSTALL.contains("sudo systemctl restart lesavka-core"),
@@ -111,6 +118,26 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("lesavka-uvc already active; runtime settings unchanged."),
         "install script should avoid unnecessary UVC restarts when nothing changed"
+    );
+    assert!(
+        SERVER_INSTALL.contains("sudo systemctl start lesavka-uvc"),
+        "install script should start the UVC helper so the host enumerates the UVC function"
+    );
+    assert!(
+        SERVER_INSTALL.contains("lesavka-uvc started to attach the UVC gadget to the host."),
+        "install script should report when it starts the UVC helper for enumeration"
+    );
+    assert!(
+        SERVER_INSTALL.contains("Wants=lesavka-uvc.service"),
+        "server unit should pull in the external UVC helper on UVC installs"
+    );
+    assert!(
+        SERVER_INSTALL.contains("/var/log/lesavka/server.log"),
+        "install script should keep server logs out of sticky /tmp"
+    );
+    assert!(
+        SERVER_INSTALL.contains("LESAVKA_SERVER_LOG_PATH=/var/log/lesavka/server.log"),
+        "server unit should point tracing at the non-sticky log path"
     );
     assert!(
         SERVER_INSTALL.contains("clear_stale_server_listener"),

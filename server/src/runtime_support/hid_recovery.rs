@@ -29,30 +29,64 @@ pub fn init_tracing() -> anyhow::Result<WorkerGuard> {
 
 #[cfg(not(coverage))]
 pub fn init_tracing() -> anyhow::Result<WorkerGuard> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open("/tmp/lesavka-server.log")?;
-    let (file_writer, guard) = tracing_appender::non_blocking(file);
-
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("lesavka_server=info,lesavka_server::video=warn"));
     let filter_str = env_filter.to_string();
+    let file = open_server_log_file();
+    let log_open_error = file.as_ref().err().map(ToString::to_string);
+    let (file_writer, guard) = match file {
+        Ok(file) => {
+            let (writer, guard) = tracing_appender::non_blocking(file);
+            (Some(writer), guard)
+        }
+        Err(_) => {
+            let (_writer, guard) = tracing_appender::non_blocking(std::io::sink());
+            (None, guard)
+        }
+    };
 
-    tracing_subscriber::registry()
+    let registry = tracing_subscriber::registry()
         .with(env_filter)
-        .with(fmt::layer().with_target(true).with_thread_ids(true))
-        .with(
-            fmt::layer()
-                .with_writer(file_writer)
-                .with_ansi(false)
-                .with_target(true)
-                .with_level(true),
-        )
-        .init();
+        .with(fmt::layer().with_target(true).with_thread_ids(true));
+    if let Some(file_writer) = file_writer {
+        registry
+            .with(
+                fmt::layer()
+                    .with_writer(file_writer)
+                    .with_ansi(false)
+                    .with_target(true)
+                    .with_level(true),
+            )
+            .init();
+    } else {
+        registry.init();
+    }
     tracing::info!("📜 effective RUST_LOG = \"{}\"", filter_str);
+    if let Some(error) = log_open_error {
+        tracing::warn!("file logging disabled: {error}");
+    }
     Ok(guard)
+}
+
+#[cfg(not(coverage))]
+fn open_server_log_file() -> std::io::Result<std::fs::File> {
+    let preferred = std::env::var("LESAVKA_SERVER_LOG_PATH")
+        .unwrap_or_else(|_| "/var/log/lesavka/server.log".to_string());
+    for path in [preferred.as_str(), "/tmp/lesavka-server.log"] {
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(path)
+        {
+            Ok(file) => return Ok(file),
+            Err(error) if path != "/tmp/lesavka-server.log" => {
+                eprintln!("lesavka-server: failed to open {path}: {error}; trying /tmp fallback");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("static log path list is non-empty")
 }
 
 /// Open a HID gadget endpoint with bounded retry logic.

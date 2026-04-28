@@ -19,6 +19,9 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "RESOLVED_LESAVKA_SERVER_ADDR=\"http://127.0.0.1:${SERVER_TUNNEL_LOCAL_PORT}\"",
         "tunneled to ${LESAVKA_SERVER_HOST}:127.0.0.1:${SERVER_TUNNEL_REMOTE_PORT}",
         "CAPTURE_READY_MARKER=\"__LESAVKA_CAPTURE_READY__\"",
+        "LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}",
+        "VIDIOC_STREAMON.*Connection timed out",
+        "the UVC host opened before MJPEG frames reached the gadget",
         "Tethys capture failed before the sync probe could start",
         "wait_for_capture_ready",
         "Timed out waiting for Tethys capture to become ready",
@@ -34,7 +37,9 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         );
     }
     assert!(
-        !SYNC_SCRIPT.contains("RESOLVED_LESAVKA_SERVER_ADDR=\"http://${LESAVKA_SERVER_CONNECT_HOST}:${port}\""),
+        !SYNC_SCRIPT.contains(
+            "RESOLVED_LESAVKA_SERVER_ADDR=\"http://${LESAVKA_SERVER_CONNECT_HOST}:${port}\""
+        ),
         "auto server resolution should not guess a public gRPC host when SSH is already required"
     );
 }

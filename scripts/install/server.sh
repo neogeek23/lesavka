@@ -829,7 +829,8 @@ echo "==> 6b. Systemd units - lesavka-server"
 cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-server.service >/dev/null
 [Unit]
 Description=lesavka gRPC relay
-After=network.target lesavka-core.service
+After=network.target lesavka-core.service lesavka-uvc.service
+Wants=lesavka-uvc.service
 StartLimitIntervalSec=30
 StartLimitBurst=10
 
@@ -850,11 +851,12 @@ Environment=LESAVKA_EYE_FPS=20
 Environment=LESAVKA_MIC_INIT_ATTEMPTS=5
 Environment=LESAVKA_MIC_INIT_DELAY_MS=250
 Environment=LESAVKA_ALLOW_GADGET_CYCLE=1
+Environment=LESAVKA_SERVER_LOG_PATH=/var/log/lesavka/server.log
 EnvironmentFile=-/etc/lesavka/uvc.env
 EnvironmentFile=-/etc/lesavka/server.env
 Restart=always
 RestartSec=5
-StandardError=append:/tmp/lesavka-server.stderr
+StandardError=append:/var/log/lesavka/server.stderr
 User=root
 
 [Install]
@@ -862,7 +864,9 @@ WantedBy=multi-user.target
 UNIT
 
 echo "==> 6c. Systemd units - initialization"
-sudo truncate -s 0 /tmp/lesavka-server.log
+sudo install -d -m 0755 /var/log/lesavka
+sudo rm -f /tmp/lesavka-server.log
+sudo truncate -s 0 /var/log/lesavka/server.log
 sudo systemctl daemon-reload
 sudo systemctl enable lesavka-core lesavka-server
 
@@ -878,6 +882,8 @@ if [[ "$UVC_ENV_CHANGED" == "1" ]] && is_attached_state "$UDC_STATE"; then
 fi
 if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ "$FORCE_GADGET_REBUILD" == "1" ]] || ! is_attached_state "$UDC_STATE"; then
   echo "⚠️  UDC state is '$UDC_STATE' - forcing a Lesavka gadget rebuild before server start."
+  sudo systemctl stop lesavka-uvc >/dev/null 2>&1 || true
+  sudo systemctl reset-failed lesavka-uvc >/dev/null 2>&1 || true
   sudo env \
     LESAVKA_ALLOW_GADGET_RESET=1 \
     LESAVKA_ATTACH_WRITE_UDC=1 \
@@ -906,7 +912,7 @@ RestartSec=2
 KillSignal=SIGTERM
 KillMode=control-group
 TimeoutStopSec=10
-StandardError=append:/tmp/lesavka-uvc.stderr
+StandardError=append:/var/log/lesavka/uvc.stderr
 User=root
 EnvironmentFile=-/etc/lesavka/uvc.env
 
@@ -934,12 +940,14 @@ if [[ "$UVC_ENV_CHANGED" == "1" ]] && systemctl is-active --quiet lesavka-uvc; t
 elif systemctl is-active --quiet lesavka-uvc; then
   echo "✅  lesavka-uvc already active; runtime settings unchanged."
 else
-  echo "⚠️  lesavka-uvc is not active; start via lesavka-core dependency path."
+  sudo truncate -s 0 /var/log/lesavka/uvc.stderr
+  sudo systemctl start lesavka-uvc
+  echo "✅  lesavka-uvc started to attach the UVC gadget to the host."
 fi
 
 validate_uvc_gadget_ready
 
-sudo truncate -s 0 /tmp/lesavka-server.stderr
+sudo truncate -s 0 /var/log/lesavka/server.stderr
 sudo systemctl stop lesavka-server >/dev/null 2>&1 || true
 clear_stale_server_listener
 sudo systemctl reset-failed lesavka-server >/dev/null 2>&1 || true

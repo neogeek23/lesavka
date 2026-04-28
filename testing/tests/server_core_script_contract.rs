@@ -43,9 +43,8 @@ fn core_script_skips_soft_connect_for_dwc2() {
 fn core_script_uses_kernel_doc_control_header_links() {
     for expected in [
         "pushd \"$F/control\" >/dev/null",
-        "ln -s header/h \"class/$s\"",
-        "control_class_speeds=(fs)",
-        "for s in \"${control_class_speeds[@]}\"; do",
+        "ln -s header/h class/fs",
+        "ln -s header/h class/ss",
     ] {
         assert!(
             CORE_SCRIPT.contains(expected),
@@ -59,21 +58,31 @@ fn core_script_uses_kernel_doc_control_header_links() {
 }
 
 #[test]
-fn core_script_matches_uvc_descriptor_speeds_to_max_speed() {
+fn core_script_keeps_known_good_uvc_descriptor_links() {
+    for expected in ["for s in fs hs ss; do", "ln -s ../../header/h h"] {
+        assert!(
+            CORE_SCRIPT.contains(expected),
+            "lesavka-core descriptor guard missing: {expected}"
+        );
+    }
+    for unexpected in ["streaming_class_speeds", "control_class_speeds"] {
+        assert!(
+            !CORE_SCRIPT.contains(unexpected),
+            "lesavka-core should not trim UVC descriptor links by gadget speed: {unexpected}"
+        );
+    }
+}
+
+#[test]
+fn core_script_treats_uvc_env_as_defaults_not_overrides() {
     for expected in [
-        "streaming_class_speeds=(fs)",
-        "control_class_speeds=(fs)",
-        "case \"$MAX_SPEED\" in",
-        "super-speed|super-speed-plus)",
-        "streaming_class_speeds+=(hs ss)",
-        "control_class_speeds+=(ss)",
-        "high-speed)",
-        "streaming_class_speeds+=(hs)",
-        "for s in \"${streaming_class_speeds[@]}\"; do",
+        "load_uvc_env_defaults()",
+        "[[ -z ${!key+x} ]] || continue",
+        "export \"$key=$value\"",
     ] {
         assert!(
             CORE_SCRIPT.contains(expected),
-            "lesavka-core speed guard missing: {expected}"
+            "lesavka-core env-default guard missing: {expected}"
         );
     }
 }
