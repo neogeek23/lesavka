@@ -115,8 +115,20 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should inspect the bind port before starting a fresh server"
     );
     assert!(
+        SERVER_INSTALL.contains("/proc/net/tcp"),
+        "install script should fall back to procfs listener detection when lsof misses the owner"
+    );
+    assert!(
+        SERVER_INSTALL.contains("socket:["),
+        "install script should map listening socket inodes back to owning PIDs"
+    );
+    assert!(
         SERVER_INSTALL.contains("unexpected process"),
         "install script should fail loud instead of killing an unrelated process on the server port"
+    );
+    assert!(
+        SERVER_INSTALL.contains("no owning PID could be identified"),
+        "install script should fail loud when a port is listening but procfs cannot identify the owner"
     );
     assert!(
         SERVER_INSTALL.contains("validate_server_ready"),

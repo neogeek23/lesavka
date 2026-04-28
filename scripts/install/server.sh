@@ -128,7 +128,59 @@ server_bind_port() {
 list_server_listener_pids() {
   local port
   port=$(server_bind_port) || return 1
-  sudo lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u
+  {
+    sudo lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true
+    list_server_listener_pids_proc "$port"
+  } | sed '/^$/d' | sort -u
+}
+
+list_server_listener_inodes_proc() {
+  local port=$1 hex_port
+  hex_port=$(printf '%04X' "$port")
+  sudo awk -v target="$hex_port" '
+    FNR == 1 { next }
+    $4 == "0A" {
+      split($2, local, ":")
+      if (toupper(local[2]) == target) print $10
+    }
+  ' /proc/net/tcp /proc/net/tcp6 2>/dev/null | sed '/^$/d' | sort -u
+}
+
+list_server_listener_pids_proc() {
+  local port=$1
+  local -a inodes=()
+  mapfile -t inodes < <(list_server_listener_inodes_proc "$port")
+  if (( ${#inodes[@]} == 0 )); then
+    return 0
+  fi
+
+  sudo bash -s -- "${inodes[@]}" <<'EOF'
+set -euo pipefail
+inodes=("$@")
+shopt -s nullglob
+for fd in /proc/[0-9]*/fd/*; do
+  target=$(readlink "$fd" 2>/dev/null || true)
+  for inode in "${inodes[@]}"; do
+    if [[ "$target" == "socket:[$inode]" ]]; then
+      pid=${fd#/proc/}
+      pid=${pid%%/*}
+      printf '%s\n' "$pid"
+      break
+    fi
+  done
+done | sort -u
+EOF
+}
+
+server_listener_presence_detail() {
+  local port=$1
+  local -a inodes=()
+  mapfile -t inodes < <(list_server_listener_inodes_proc "$port")
+  if (( ${#inodes[@]} == 0 )); then
+    printf 'no /proc listener entries for :%s' "$port"
+    return 0
+  fi
+  printf 'listener inodes on :%s => %s' "$port" "${inodes[*]}"
 }
 
 clear_stale_server_listener() {
@@ -155,6 +207,10 @@ clear_stale_server_listener() {
     return 1
   fi
   if [[ "$found" == "0" ]]; then
+    if list_server_listener_inodes_proc "$port" | grep -q .; then
+      echo "❌ TCP :$port is listening but no owning PID could be identified; $(server_listener_presence_detail "$port")." >&2
+      return 1
+    fi
     return 0
   fi
 
@@ -185,6 +241,11 @@ clear_stale_server_listener() {
     fi
     sleep 0.1
   done
+
+  if list_server_listener_inodes_proc "$port" | grep -q .; then
+    echo "❌ TCP :$port still appears to be listening after cleanup; $(server_listener_presence_detail "$port")." >&2
+    return 1
+  fi
 
   echo "❌ lesavka-server listener on :$port survived cleanup; refusing to start a duplicate server." >&2
   return 1
