@@ -13,6 +13,20 @@ fn uvc_by_path_root() -> String {
     std::env::var("LESAVKA_UVC_BY_PATH_ROOT").unwrap_or_else(|_| "/dev/v4l/by-path".to_string())
 }
 
+fn any_platform_uvc_by_path() -> Option<String> {
+    let root = uvc_by_path_root();
+    let root = Path::new(&root);
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("platform-") && name.ends_with("-video-index0") {
+            return Some(entry.path().to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
 /// Pick the UVC gadget video node.
 ///
 /// Inputs: none; the function inspects environment overrides and udev state.
@@ -51,7 +65,10 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
         }
     }
 
-    let mut fallback: Option<String> = None;
+    if let Some(by_path) = any_platform_uvc_by_path() {
+        return Ok(by_path);
+    }
+
     if std::env::var("LESAVKA_UVC_SKIP_UDEV").is_err()
         && let Ok(mut enumerator) = udev::Enumerator::new()
     {
@@ -82,19 +99,12 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
                 {
                     return Ok(node);
                 }
-                if fallback.is_none() {
-                    fallback = Some(node);
-                }
             }
         }
     }
 
-    if let Some(node) = fallback {
-        return Ok(node);
-    }
-
     Err(anyhow::anyhow!(
-        "no video_output v4l2 node found; set LESAVKA_UVC_DEV"
+        "no Lesavka video_output v4l2 node found; wait for /dev/v4l/by-path/platform-<udc>-video-index0 or set LESAVKA_UVC_DEV"
     ))
 }
 
