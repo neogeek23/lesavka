@@ -894,6 +894,7 @@ if [[ "$UVC_ENV_CHANGED" == "1" ]] && is_attached_state "$UDC_STATE"; then
 fi
 if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ "$FORCE_GADGET_REBUILD" == "1" ]] || ! is_attached_state "$UDC_STATE"; then
   echo "⚠️  UDC state is '$UDC_STATE' - forcing a Lesavka gadget rebuild before server start."
+  sudo systemctl stop lesavka-server >/dev/null 2>&1 || true
   sudo systemctl stop lesavka-uvc >/dev/null 2>&1 || true
   sudo systemctl reset-failed lesavka-uvc >/dev/null 2>&1 || true
   sudo env \

@@ -117,6 +117,9 @@ union V4l2FormatUnion {
 #[repr(C)]
 struct V4l2Format {
     type_: u32,
+    // v4l2_format's union is 8-byte aligned on aarch64; this pad keeps
+    // our ioctl request size at the kernel's expected 208 bytes.
+    _padding: u32,
     fmt: V4l2FormatUnion,
 }
 
@@ -315,6 +318,7 @@ impl UvcVideoStream {
     fn set_format(&self, cfg: UvcConfig) -> Result<()> {
         let mut fmt = V4l2Format {
             type_: V4L2_BUF_TYPE_VIDEO_OUTPUT,
+            _padding: 0,
             fmt: V4l2FormatUnion {
                 pix: V4l2PixFormat {
                     width: cfg.width,
