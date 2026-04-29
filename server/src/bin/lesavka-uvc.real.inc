@@ -5,7 +5,6 @@ use std::env;
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::{AsRawFd, RawFd};
-use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -235,7 +234,7 @@ struct MmapBuffer {
 struct UvcVideoStream {
     fd: RawFd,
     buffers: Vec<MmapBuffer>,
-    frame_path: PathBuf,
+    frame_path: std::path::PathBuf,
     latest_frame: Vec<u8>,
     streaming: bool,
 }
@@ -465,10 +464,10 @@ fn empty_v4l2_buffer() -> V4l2Buffer {
     }
 }
 
-fn frame_spool_path() -> PathBuf {
+fn frame_spool_path() -> std::path::PathBuf {
     env::var("LESAVKA_UVC_FRAME_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
 }
 
 fn main() -> Result<()> {
