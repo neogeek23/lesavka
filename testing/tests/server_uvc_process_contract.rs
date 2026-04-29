@@ -73,9 +73,11 @@ fn uvc_binary_applies_env_config_and_fails_fast_on_non_v4l2_node() {
     };
 
     let fake_device = NamedTempFile::new().expect("temp device");
+    let lock = NamedTempFile::new().expect("temp lock");
     let child = Command::new(Path::new(&bin))
         .arg("--device")
         .arg(fake_device.path())
+        .env("LESAVKA_UVC_LOCK_PATH", lock.path())
         .env("LESAVKA_UVC_MAXPAYLOAD_LIMIT", "256")
         .env("LESAVKA_UVC_MAXPACKET", "4096")
         .env("LESAVKA_UVC_BULK", "1")
@@ -98,8 +100,10 @@ fn uvc_binary_accepts_positional_device_argument() {
     };
 
     let fake_device = NamedTempFile::new().expect("temp device");
+    let lock = NamedTempFile::new().expect("temp lock");
     let child = Command::new(Path::new(&bin))
         .arg(fake_device.path())
+        .env("LESAVKA_UVC_LOCK_PATH", lock.path())
         .env_remove("LESAVKA_UVC_BULK")
         .env("LESAVKA_UVC_MAXPAYLOAD_LIMIT", "2048")
         .env("LESAVKA_UVC_MAXPACKET", "1024")

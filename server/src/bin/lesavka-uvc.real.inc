@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use std::env;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::thread;
@@ -135,6 +135,7 @@ struct ConfigfsSnapshot {
 
 fn main() -> Result<()> {
     let (dev, cfg) = parse_args()?;
+    let _singleton = acquire_singleton_lock()?;
     let interfaces = load_interfaces();
     eprintln!("[lesavka-uvc] starting (dev={dev})");
     eprintln!(
@@ -425,15 +426,20 @@ fn read_interface(path: &str) -> Option<u8> {
 
 fn open_with_retry(path: &str) -> Result<std::fs::File> {
     let nonblock = env::var("LESAVKA_UVC_BLOCKING").is_err();
+    let read_only = uvc_control_read_only();
     for attempt in 1..=200 {
         let mut opts = OpenOptions::new();
-        opts.read(true).write(true);
+        opts.read(true);
+        if !read_only {
+            opts.write(true);
+        }
         if nonblock {
             opts.custom_flags(libc::O_NONBLOCK);
         }
         match opts.open(path) {
             Ok(f) => {
-                eprintln!("[lesavka-uvc] opened {path} (attempt {attempt})");
+                let mode = if read_only { "ro" } else { "rw" };
+                eprintln!("[lesavka-uvc] opened {path} mode={mode} (attempt {attempt})");
                 return Ok(f);
             }
             Err(err) if err.raw_os_error() == Some(libc::ENOENT) => {
@@ -443,6 +449,42 @@ fn open_with_retry(path: &str) -> Result<std::fs::File> {
         }
     }
     Err(anyhow::anyhow!("timeout opening {path}"))
+}
+
+fn uvc_control_read_only() -> bool {
+    env::var("LESAVKA_UVC_CONTROL_READ_ONLY")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
+fn acquire_singleton_lock() -> Result<File> {
+    let path =
+        env::var("LESAVKA_UVC_LOCK_PATH").unwrap_or_else(|_| "/run/lesavka-uvc.lock".to_string());
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(&path)
+        .with_context(|| format!("open singleton lock {path}"))?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc < 0 {
+        let err = std::io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN => {
+                eprintln!("[lesavka-uvc] another helper already owns {path}; exiting");
+                std::process::exit(0);
+            }
+            _ => return Err(err).with_context(|| format!("lock singleton {path}")),
+        }
+    }
+    Ok(file)
 }
 
 fn subscribe_event(fd: i32, req: libc::c_ulong, event: u32) -> Result<()> {
@@ -951,14 +993,15 @@ fn compute_payload_cap(bulk: bool) -> Option<PayloadCap> {
     let mut non_periodic =
         read_fifo_min("/sys/module/dwc2/parameters/g_np_tx_fifo_size").map(|v| (v, "dwc2.params"));
     if (periodic.is_none() || non_periodic.is_none())
-        && let Some((p, np)) = read_debugfs_fifos() {
-            if periodic.is_none() {
-                periodic = p.map(|v| (v, "debugfs.params"));
-            }
-            if non_periodic.is_none() {
-                non_periodic = np.map(|v| (v, "debugfs.params"));
-            }
+        && let Some((p, np)) = read_debugfs_fifos()
+    {
+        if periodic.is_none() {
+            periodic = p.map(|v| (v, "debugfs.params"));
         }
+        if non_periodic.is_none() {
+            non_periodic = np.map(|v| (v, "debugfs.params"));
+        }
+    }
     let periodic_dw = periodic.map(|(v, _)| v);
     let non_periodic_dw = non_periodic.map(|(v, _)| v);
 

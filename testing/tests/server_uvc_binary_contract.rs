@@ -312,6 +312,22 @@ mod uvc_binary {
     }
 
     #[test]
+    #[serial]
+    fn uvc_control_open_mode_defaults_read_only_with_escape_hatch() {
+        with_var("LESAVKA_UVC_CONTROL_READ_ONLY", None::<&str>, || {
+            assert!(uvc_control_read_only());
+        });
+        for disabled in ["0", "false", "no", "off"] {
+            with_var("LESAVKA_UVC_CONTROL_READ_ONLY", Some(disabled), || {
+                assert!(!uvc_control_read_only());
+            });
+        }
+        with_var("LESAVKA_UVC_CONTROL_READ_ONLY", Some("1"), || {
+            assert!(uvc_control_read_only());
+        });
+    }
+
+    #[test]
     fn interface_helpers_and_configfs_snapshot_are_stable_without_sysfs() {
         let tmp = NamedTempFile::new().expect("tmp");
         fs::write(tmp.path(), "7\n").expect("write");
