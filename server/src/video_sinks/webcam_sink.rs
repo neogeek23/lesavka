@@ -5,6 +5,7 @@ use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
 use std::fs;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use tracing::warn;
 
@@ -23,6 +24,7 @@ pub struct WebcamSink {
     clock_aligned: AtomicBool,
     next_pts_us: AtomicU64,
     frame_step_us: u64,
+    mjpeg_spool_path: Option<PathBuf>,
 }
 
 fn uvc_sink_session_clock_align_enabled() -> bool {
@@ -39,18 +41,37 @@ fn uvc_sink_session_clock_align_enabled() -> bool {
 }
 
 fn uvc_mjpeg_v4l2sink_io_mode() -> String {
-    let value = std::env::var("LESAVKA_UVC_MJPEG_IO_MODE").unwrap_or_else(|_| "rw".to_string());
+    let value = std::env::var("LESAVKA_UVC_MJPEG_IO_MODE").unwrap_or_else(|_| "mmap".to_string());
     let trimmed = value.trim().to_ascii_lowercase();
     match trimmed.as_str() {
         "auto" | "rw" | "mmap" | "userptr" | "dmabuf" | "dmabuf-import" => trimmed,
         _ => {
             warn!(
                 value,
-                "invalid LESAVKA_UVC_MJPEG_IO_MODE; falling back to rw"
+                "invalid LESAVKA_UVC_MJPEG_IO_MODE; falling back to mmap"
             );
-            "rw".to_string()
+            "mmap".to_string()
         }
     }
+}
+
+fn mjpeg_spool_enabled() -> bool {
+    std::env::var("LESAVKA_UVC_MJPEG_SPOOL")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
+fn mjpeg_spool_path() -> PathBuf {
+    std::env::var("LESAVKA_UVC_FRAME_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
 }
 
 impl WebcamSink {
@@ -92,6 +113,7 @@ impl WebcamSink {
             clock_aligned: AtomicBool::new(!clock_align_enabled),
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
+            mjpeg_spool_path: None,
         })
     }
 
@@ -123,7 +145,31 @@ impl WebcamSink {
             crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
         }
 
-        if use_mjpeg {
+        let mut mjpeg_spool_file = None;
+
+        if use_mjpeg && mjpeg_spool_enabled() {
+            let caps_mjpeg = gst::Caps::builder("image/jpeg")
+                .field("parsed", true)
+                .field("width", width)
+                .field("height", height)
+                .field("framerate", gst::Fraction::new(fps, 1))
+                .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+                .field("colorimetry", "2:4:7:1")
+                .build();
+            src.set_caps(Some(&caps_mjpeg));
+
+            let sink = gst::ElementFactory::make("fakesink")
+                .build()
+                .context("building fakesink for MJPEG UVC spool")?;
+            if clock_align_enabled {
+                crate::media_timing::enable_sink_clock_sync(&sink);
+            } else if sink.has_property("sync", None) {
+                sink.set_property("sync", false);
+            }
+            pipeline.add_many([src.upcast_ref(), &sink])?;
+            gst::Element::link_many([src.upcast_ref(), &sink])?;
+            mjpeg_spool_file = Some(mjpeg_spool_path());
+        } else if use_mjpeg {
             let caps_mjpeg = gst::Caps::builder("image/jpeg")
                 .field("parsed", true)
                 .field("width", width)
@@ -141,8 +187,8 @@ impl WebcamSink {
             let sink = gst::ElementFactory::make("v4l2sink")
                 .property("device", uvc_dev)
                 .build()?;
-            // The control helper keeps the gadget node open for UVC requests.
-            // RW mode avoids the MMAP/REQBUFS path that conflicts with that fd.
+            // Kept as an emergency fallback; normal MJPEG output is brokered
+            // through the UVC helper so only one process owns the gadget node.
             sink.set_property_from_str("io-mode", &uvc_mjpeg_v4l2sink_io_mode());
             if clock_align_enabled {
                 crate::media_timing::enable_sink_clock_sync(&sink);
@@ -212,6 +258,7 @@ impl WebcamSink {
             clock_aligned: AtomicBool::new(!clock_align_enabled),
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
+            mjpeg_spool_path: mjpeg_spool_file,
         })
     }
 
@@ -229,6 +276,13 @@ impl WebcamSink {
 
     #[cfg(not(coverage))]
     pub fn push(&self, pkt: VideoPacket) {
+        if let Some(path) = &self.mjpeg_spool_path {
+            if let Err(err) = spool_mjpeg_frame(path, &pkt.data) {
+                warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
+            }
+            return;
+        }
+
         let mut buf = gst::Buffer::from_slice(pkt.data);
         if let Some(meta) = buf.get_mut() {
             let pts_us = reserve_local_pts(&self.next_pts_us, pkt.pts, self.frame_step_us);
@@ -247,6 +301,17 @@ impl WebcamSink {
             tracing::warn!(target:"lesavka_server::video", %err, "📸⚠️  appsrc push failed");
         }
     }
+}
+
+#[cfg(not(coverage))]
+fn spool_mjpeg_frame(path: &Path, data: &[u8]) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("mjpg.{}.tmp", std::process::id()));
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 impl Drop for WebcamSink {
@@ -275,9 +340,9 @@ mod tests {
     }
 
     #[test]
-    fn mjpeg_uvc_sink_defaults_to_rw_io_mode_with_safe_override() {
+    fn mjpeg_uvc_sink_defaults_to_mmap_io_mode_with_safe_override() {
         temp_env::with_var_unset("LESAVKA_UVC_MJPEG_IO_MODE", || {
-            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "rw");
+            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "mmap");
         });
 
         temp_env::with_var("LESAVKA_UVC_MJPEG_IO_MODE", Some("mmap"), || {
@@ -285,7 +350,25 @@ mod tests {
         });
 
         temp_env::with_var("LESAVKA_UVC_MJPEG_IO_MODE", Some("not-real"), || {
-            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "rw");
+            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "mmap");
+        });
+    }
+
+    #[test]
+    fn mjpeg_spool_defaults_on_with_path_override() {
+        temp_env::with_var_unset("LESAVKA_UVC_MJPEG_SPOOL", || {
+            assert!(super::mjpeg_spool_enabled());
+        });
+
+        temp_env::with_var("LESAVKA_UVC_MJPEG_SPOOL", Some("0"), || {
+            assert!(!super::mjpeg_spool_enabled());
+        });
+
+        temp_env::with_var("LESAVKA_UVC_FRAME_PATH", Some("/tmp/frame.mjpg"), || {
+            assert_eq!(
+                super::mjpeg_spool_path(),
+                std::path::PathBuf::from("/tmp/frame.mjpg")
+            );
         });
     }
 }

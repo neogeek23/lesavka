@@ -4,7 +4,8 @@ use anyhow::{Context, Result};
 use std::env;
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
+use std::os::unix::io::{AsRawFd, RawFd};
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -40,6 +41,13 @@ const UVC_GET_DEF: u8 = 0x87;
 const UVC_VS_PROBE_CONTROL: u8 = 0x01;
 const UVC_VS_COMMIT_CONTROL: u8 = 0x02;
 const UVC_VC_REQUEST_ERROR_CODE_CONTROL: u8 = 0x02;
+
+const V4L2_BUF_TYPE_VIDEO_OUTPUT: u32 = 2;
+const V4L2_MEMORY_MMAP: u32 = 1;
+const V4L2_FIELD_NONE: u32 = 1;
+const V4L2_PIX_FMT_MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
+const MAX_MJPEG_FRAME_BYTES: usize = 1024 * 1024;
+const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
 
 #[repr(C)]
 struct V4l2EventSubscription {
@@ -81,6 +89,89 @@ struct UsbCtrlRequest {
 struct UvcRequestData {
     length: i32,
     data: [u8; UVC_DATA_SIZE],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct V4l2PixFormat {
+    width: u32,
+    height: u32,
+    pixelformat: u32,
+    field: u32,
+    bytesperline: u32,
+    sizeimage: u32,
+    colorspace: u32,
+    priv_: u32,
+    flags: u32,
+    ycbcr_enc: u32,
+    quantization: u32,
+    xfer_func: u32,
+}
+
+#[repr(C)]
+union V4l2FormatUnion {
+    pix: V4l2PixFormat,
+    raw_data: [u8; 200],
+}
+
+#[repr(C)]
+struct V4l2Format {
+    type_: u32,
+    fmt: V4l2FormatUnion,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct V4l2RequestBuffers {
+    count: u32,
+    type_: u32,
+    memory: u32,
+    capabilities: u32,
+    flags: u8,
+    reserved: [u8; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct V4l2Timecode {
+    type_: u32,
+    flags: u32,
+    frames: u8,
+    seconds: u8,
+    minutes: u8,
+    hours: u8,
+    userbits: [u8; 4],
+}
+
+#[repr(C)]
+union V4l2BufferM {
+    offset: u32,
+    userptr: libc::c_ulong,
+    planes: *mut libc::c_void,
+    fd: i32,
+}
+
+#[repr(C)]
+union V4l2BufferRequest {
+    request_fd: i32,
+    reserved: u32,
+}
+
+#[repr(C)]
+struct V4l2Buffer {
+    index: u32,
+    type_: u32,
+    bytesused: u32,
+    flags: u32,
+    field: u32,
+    timestamp: libc::timeval,
+    timecode: V4l2Timecode,
+    sequence: u32,
+    memory: u32,
+    m: V4l2BufferM,
+    length: u32,
+    reserved2: u32,
+    request: V4l2BufferRequest,
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +224,249 @@ struct ConfigfsSnapshot {
     maxburst: u32,
 }
 
+struct MmapBuffer {
+    ptr: *mut u8,
+    len: usize,
+}
+
+struct UvcVideoStream {
+    fd: RawFd,
+    buffers: Vec<MmapBuffer>,
+    frame_path: PathBuf,
+    latest_frame: Vec<u8>,
+    streaming: bool,
+}
+
+impl UvcVideoStream {
+    fn new(fd: RawFd) -> Self {
+        Self {
+            fd,
+            buffers: Vec::new(),
+            frame_path: frame_spool_path(),
+            latest_frame: EMPTY_MJPEG_FRAME.to_vec(),
+            streaming: false,
+        }
+    }
+
+    fn start(&mut self, cfg: UvcConfig) -> Result<()> {
+        self.stop();
+        self.set_format(cfg)?;
+        self.request_buffers(4)?;
+        for index in 0..self.buffers.len() {
+            self.queue_buffer(index as u32)?;
+        }
+        let req = ioctl_write::<libc::c_int>(b'V', 18);
+        let mut type_ = V4L2_BUF_TYPE_VIDEO_OUTPUT as libc::c_int;
+        let rc = unsafe { libc::ioctl(self.fd, req, &mut type_) };
+        if rc < 0 {
+            return Err(std::io::Error::last_os_error()).context("VIDIOC_STREAMON");
+        }
+        self.streaming = true;
+        eprintln!(
+            "[lesavka-uvc] video stream started with {} buffers; frame_path={}",
+            self.buffers.len(),
+            self.frame_path.display()
+        );
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        if self.streaming {
+            let req = ioctl_write::<libc::c_int>(b'V', 19);
+            let mut type_ = V4L2_BUF_TYPE_VIDEO_OUTPUT as libc::c_int;
+            let rc = unsafe { libc::ioctl(self.fd, req, &mut type_) };
+            if rc < 0 {
+                eprintln!(
+                    "[lesavka-uvc] VIDIOC_STREAMOFF failed: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+            self.streaming = false;
+        }
+        if !self.buffers.is_empty() {
+            for buffer in self.buffers.drain(..) {
+                unsafe {
+                    libc::munmap(buffer.ptr.cast(), buffer.len);
+                }
+            }
+            let _ = self.request_buffers(0);
+        }
+    }
+
+    fn pump(&mut self) -> Result<()> {
+        if !self.streaming {
+            return Ok(());
+        }
+        loop {
+            let mut buf = empty_v4l2_buffer();
+            let req = ioctl_readwrite::<V4l2Buffer>(b'V', 17);
+            let rc = unsafe { libc::ioctl(self.fd, req, &mut buf) };
+            if rc < 0 {
+                let err = std::io::Error::last_os_error();
+                match err.raw_os_error() {
+                    Some(libc::EAGAIN) | Some(libc::EINTR) => return Ok(()),
+                    _ => return Err(err).context("VIDIOC_DQBUF"),
+                }
+            }
+            self.queue_buffer(buf.index)?;
+        }
+    }
+
+    fn set_format(&self, cfg: UvcConfig) -> Result<()> {
+        let mut fmt = V4l2Format {
+            type_: V4L2_BUF_TYPE_VIDEO_OUTPUT,
+            fmt: V4l2FormatUnion {
+                pix: V4l2PixFormat {
+                    width: cfg.width,
+                    height: cfg.height,
+                    pixelformat: V4L2_PIX_FMT_MJPEG,
+                    field: V4L2_FIELD_NONE,
+                    bytesperline: 0,
+                    sizeimage: cfg.frame_size.max(cfg.width * cfg.height),
+                    colorspace: 8,
+                    priv_: 0,
+                    flags: 0,
+                    ycbcr_enc: 0,
+                    quantization: 0,
+                    xfer_func: 0,
+                },
+            },
+        };
+        let req = ioctl_readwrite::<V4l2Format>(b'V', 5);
+        let rc = unsafe { libc::ioctl(self.fd, req, &mut fmt) };
+        if rc < 0 {
+            return Err(std::io::Error::last_os_error()).context("VIDIOC_S_FMT");
+        }
+        Ok(())
+    }
+
+    fn request_buffers(&mut self, count: u32) -> Result<()> {
+        let mut rb = V4l2RequestBuffers {
+            count,
+            type_: V4L2_BUF_TYPE_VIDEO_OUTPUT,
+            memory: V4L2_MEMORY_MMAP,
+            capabilities: 0,
+            flags: 0,
+            reserved: [0; 3],
+        };
+        let req = ioctl_readwrite::<V4l2RequestBuffers>(b'V', 8);
+        let rc = unsafe { libc::ioctl(self.fd, req, &mut rb) };
+        if rc < 0 {
+            return Err(std::io::Error::last_os_error()).context("VIDIOC_REQBUFS");
+        }
+        if count == 0 {
+            return Ok(());
+        }
+
+        self.buffers.clear();
+        for index in 0..rb.count {
+            let mut buf = empty_v4l2_buffer();
+            buf.index = index;
+            let req = ioctl_readwrite::<V4l2Buffer>(b'V', 9);
+            let rc = unsafe { libc::ioctl(self.fd, req, &mut buf) };
+            if rc < 0 {
+                return Err(std::io::Error::last_os_error()).context("VIDIOC_QUERYBUF");
+            }
+            let offset = unsafe { buf.m.offset };
+            let ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    buf.length as usize,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_SHARED,
+                    self.fd,
+                    offset as libc::off_t,
+                )
+            };
+            if ptr == libc::MAP_FAILED {
+                return Err(std::io::Error::last_os_error()).context("mmap UVC buffer");
+            }
+            self.buffers.push(MmapBuffer {
+                ptr: ptr.cast(),
+                len: buf.length as usize,
+            });
+        }
+        Ok(())
+    }
+
+    fn queue_buffer(&mut self, index: u32) -> Result<()> {
+        self.refresh_latest_frame();
+        let Some(buffer) = self.buffers.get(index as usize) else {
+            return Ok(());
+        };
+        let bytes = self.latest_frame.len().min(buffer.len);
+        if bytes > 0 {
+            unsafe {
+                std::ptr::copy_nonoverlapping(self.latest_frame.as_ptr(), buffer.ptr, bytes);
+            }
+        } else {
+            unsafe {
+                std::ptr::write_bytes(buffer.ptr, 0, buffer.len);
+            }
+        }
+
+        let mut buf = empty_v4l2_buffer();
+        buf.index = index;
+        buf.bytesused = bytes as u32;
+        buf.length = buffer.len as u32;
+        let req = ioctl_readwrite::<V4l2Buffer>(b'V', 15);
+        let rc = unsafe { libc::ioctl(self.fd, req, &mut buf) };
+        if rc < 0 {
+            return Err(std::io::Error::last_os_error()).context("VIDIOC_QBUF");
+        }
+        Ok(())
+    }
+
+    fn refresh_latest_frame(&mut self) {
+        if let Ok(frame) = std::fs::read(&self.frame_path) {
+            if !frame.is_empty() && frame.len() <= MAX_MJPEG_FRAME_BYTES {
+                self.latest_frame = frame;
+            }
+        }
+    }
+}
+
+impl Drop for UvcVideoStream {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn empty_v4l2_buffer() -> V4l2Buffer {
+    V4l2Buffer {
+        index: 0,
+        type_: V4L2_BUF_TYPE_VIDEO_OUTPUT,
+        bytesused: 0,
+        flags: 0,
+        field: V4L2_FIELD_NONE,
+        timestamp: libc::timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        },
+        timecode: V4l2Timecode {
+            type_: 0,
+            flags: 0,
+            frames: 0,
+            seconds: 0,
+            minutes: 0,
+            hours: 0,
+            userbits: [0; 4],
+        },
+        sequence: 0,
+        memory: V4L2_MEMORY_MMAP,
+        m: V4l2BufferM { offset: 0 },
+        length: 0,
+        reserved2: 0,
+        request: V4l2BufferRequest { reserved: 0 },
+    }
+}
+
+fn frame_spool_path() -> PathBuf {
+    env::var("LESAVKA_UVC_FRAME_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
+}
+
 fn main() -> Result<()> {
     let (dev, cfg) = parse_args()?;
     let _singleton = acquire_singleton_lock()?;
@@ -144,8 +478,7 @@ fn main() -> Result<()> {
     );
 
     let debug = env::var("LESAVKA_UVC_DEBUG").is_ok();
-    let nonblock = env::var("LESAVKA_UVC_BLOCKING").is_err();
-    eprintln!("[lesavka-uvc] nonblock={}", if nonblock { 1 } else { 0 });
+    eprintln!("[lesavka-uvc] nonblock=1");
     let mut setup_seen: u64 = 0;
     let mut data_seen: u64 = 0;
     let mut dq_err_seen: u64 = 0;
@@ -190,8 +523,13 @@ fn main() -> Result<()> {
 
         let mut state = UvcState::new(cfg);
         let mut pending: Option<PendingRequest> = None;
+        let mut video = UvcVideoStream::new(fd);
 
         loop {
+            if let Err(err) = video.pump() {
+                eprintln!("[lesavka-uvc] video pump failed: {err:#}");
+            }
+
             let mut ev = unsafe { std::mem::zeroed::<V4l2Event>() };
             let rc = unsafe { libc::ioctl(fd, vidioc_dqevent, &mut ev) };
             if rc < 0 {
@@ -211,6 +549,7 @@ fn main() -> Result<()> {
                     }
                     Some(libc::ENODEV) | Some(libc::EBADF) | Some(libc::EIO) => {
                         eprintln!("[lesavka-uvc] device reset ({err}); reopening");
+                        video.stop();
                         break;
                     }
                     _ => {
@@ -226,9 +565,20 @@ fn main() -> Result<()> {
                     let speed = u32::from_le_bytes(event_bytes(&ev)[0..4].try_into().unwrap());
                     eprintln!("[lesavka-uvc] UVC connect (speed={speed})");
                 }
-                UVC_EVENT_DISCONNECT => eprintln!("[lesavka-uvc] UVC disconnect"),
-                UVC_EVENT_STREAMON => eprintln!("[lesavka-uvc] stream on"),
-                UVC_EVENT_STREAMOFF => eprintln!("[lesavka-uvc] stream off"),
+                UVC_EVENT_DISCONNECT => {
+                    eprintln!("[lesavka-uvc] UVC disconnect");
+                    video.stop();
+                }
+                UVC_EVENT_STREAMON => {
+                    eprintln!("[lesavka-uvc] stream on");
+                    if let Err(err) = video.start(state.cfg) {
+                        eprintln!("[lesavka-uvc] stream start failed: {err:#}");
+                    }
+                }
+                UVC_EVENT_STREAMOFF => {
+                    eprintln!("[lesavka-uvc] stream off");
+                    video.stop();
+                }
                 UVC_EVENT_SETUP => {
                     let req = parse_ctrl_request(event_bytes(&ev));
                     setup_seen += 1;
@@ -425,7 +775,6 @@ fn read_interface(path: &str) -> Option<u8> {
 }
 
 fn open_with_retry(path: &str) -> Result<std::fs::File> {
-    let nonblock = env::var("LESAVKA_UVC_BLOCKING").is_err();
     let read_only = uvc_control_read_only();
     for attempt in 1..=200 {
         let mut opts = OpenOptions::new();
@@ -433,9 +782,7 @@ fn open_with_retry(path: &str) -> Result<std::fs::File> {
         if !read_only {
             opts.write(true);
         }
-        if nonblock {
-            opts.custom_flags(libc::O_NONBLOCK);
-        }
+        opts.custom_flags(libc::O_NONBLOCK);
         match opts.open(path) {
             Ok(f) => {
                 let mode = if read_only { "ro" } else { "rw" };
@@ -461,7 +808,7 @@ fn uvc_control_read_only() -> bool {
                 || trimmed.eq_ignore_ascii_case("no")
                 || trimmed.eq_ignore_ascii_case("off"))
         })
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 fn acquire_singleton_lock() -> Result<File> {
@@ -1102,6 +1449,15 @@ fn ioctl_read<T>(type_: u8, nr: u8) -> libc::c_ulong {
 
 fn ioctl_write<T>(type_: u8, nr: u8) -> libc::c_ulong {
     ioc(IOC_WRITE, type_, nr, std::mem::size_of::<T>() as u16)
+}
+
+fn ioctl_readwrite<T>(type_: u8, nr: u8) -> libc::c_ulong {
+    ioc(
+        IOC_READ | IOC_WRITE,
+        type_,
+        nr,
+        std::mem::size_of::<T>() as u16,
+    )
 }
 
 fn ioc(dir: u8, type_: u8, nr: u8, size: u16) -> libc::c_ulong {
