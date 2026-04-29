@@ -38,6 +38,21 @@ fn uvc_sink_session_clock_align_enabled() -> bool {
         .unwrap_or(true)
 }
 
+fn uvc_mjpeg_v4l2sink_io_mode() -> String {
+    let value = std::env::var("LESAVKA_UVC_MJPEG_IO_MODE").unwrap_or_else(|_| "rw".to_string());
+    let trimmed = value.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "auto" | "rw" | "mmap" | "userptr" | "dmabuf" | "dmabuf-import" => trimmed,
+        _ => {
+            warn!(
+                value,
+                "invalid LESAVKA_UVC_MJPEG_IO_MODE; falling back to rw"
+            );
+            "rw".to_string()
+        }
+    }
+}
+
 impl WebcamSink {
     /// Build a new webcam sink pipeline.
     ///
@@ -126,6 +141,9 @@ impl WebcamSink {
             let sink = gst::ElementFactory::make("v4l2sink")
                 .property("device", uvc_dev)
                 .build()?;
+            // The control helper keeps the gadget node open for UVC requests.
+            // RW mode avoids the MMAP/REQBUFS path that conflicts with that fd.
+            sink.set_property_from_str("io-mode", &uvc_mjpeg_v4l2sink_io_mode());
             if clock_align_enabled {
                 crate::media_timing::enable_sink_clock_sync(&sink);
             } else if sink.has_property("sync", None) {
@@ -253,6 +271,21 @@ mod tests {
 
         temp_env::with_var("LESAVKA_UVC_SESSION_CLOCK_ALIGN", Some("1"), || {
             assert!(super::uvc_sink_session_clock_align_enabled());
+        });
+    }
+
+    #[test]
+    fn mjpeg_uvc_sink_defaults_to_rw_io_mode_with_safe_override() {
+        temp_env::with_var_unset("LESAVKA_UVC_MJPEG_IO_MODE", || {
+            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "rw");
+        });
+
+        temp_env::with_var("LESAVKA_UVC_MJPEG_IO_MODE", Some("mmap"), || {
+            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "mmap");
+        });
+
+        temp_env::with_var("LESAVKA_UVC_MJPEG_IO_MODE", Some("not-real"), || {
+            assert_eq!(super::uvc_mjpeg_v4l2sink_io_mode(), "rw");
         });
     }
 }
