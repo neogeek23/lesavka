@@ -73,6 +73,16 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .shortcut_value
         .set_text(&toggle_key_label(&state.swap_key));
 
+    let (usb_state, usb_value) = recovery_usb_health(state);
+    set_status_light(&widgets.summary.usb_light, usb_state);
+    widgets.summary.usb_value.set_text(&usb_value);
+    let (uac_state, uac_value) = recovery_uac_health(state);
+    set_status_light(&widgets.summary.uac_light, uac_state);
+    widgets.summary.uac_value.set_text(&uac_value);
+    let (uvc_state, uvc_value) = recovery_uvc_health(state);
+    set_status_light(&widgets.summary.uvc_light, uvc_state);
+    widgets.summary.uvc_value.set_text(&uvc_value);
+
     widgets
         .power_detail
         .set_text(&capture_power_detail(&state.capture_power));
@@ -122,9 +132,14 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         "Start relay and previews."
     }));
     widgets.clipboard_button.set_sensitive(relay_live);
-    widgets.probe_button.set_sensitive(true);
     widgets
         .usb_recover_button
+        .set_sensitive(state.server_available);
+    widgets
+        .uac_recover_button
+        .set_sensitive(state.server_available);
+    widgets
+        .uvc_recover_button
         .set_sensitive(state.server_available);
     widgets.device_refresh_button.set_sensitive(!relay_live);
     widgets

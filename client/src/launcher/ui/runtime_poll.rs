@@ -268,6 +268,16 @@
                                         state.set_server_available(false);
                                     }
                                     state.set_server_version(caps.server_version.clone());
+                                    if probe_result.reachable {
+                                        state.set_server_media_caps(
+                                            Some(caps.camera),
+                                            Some(caps.microphone),
+                                            caps.camera_output.clone(),
+                                            caps.camera_codec.clone(),
+                                        );
+                                    } else {
+                                        state.set_server_media_caps(None, None, None, None);
+                                    }
                                 }
                                 if let (Some(width), Some(height)) =
                                     (caps.eye_width, caps.eye_height)

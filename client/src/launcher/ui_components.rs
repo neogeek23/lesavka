@@ -41,6 +41,12 @@ pub fn build_launcher_view(
         routing_value,
         gpio_light,
         gpio_value,
+        usb_light,
+        usb_value,
+        uac_light,
+        uac_value,
+        uvc_light,
+        uvc_value,
         shortcut_value,
     } = include!("ui_components/build_shell.rs");
 
@@ -79,8 +85,9 @@ pub fn build_launcher_view(
         server_entry,
         start_button,
         clipboard_button,
-        probe_button,
         usb_recover_button,
+        uac_recover_button,
+        uvc_recover_button,
         power_auto_button,
         power_on_button,
         power_off_button,

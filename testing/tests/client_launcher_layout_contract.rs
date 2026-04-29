@@ -89,13 +89,27 @@ fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width()
     assert!(!UI_LAYOUT_SRC.contains("root.append(&stream_status);"));
     assert!(UI_LAYOUT_SRC.contains("stream_status.add_css_class(\"eye-inline-status\");"));
     assert!(
-        source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
-            < source_index("controls_grid.attach(&stream_status, 1, 1, 1, 1);")
+        source_index("header.append(&title_label);")
+            < source_index("header.append(&stream_status);")
     );
     assert!(
-        source_index("controls_grid.attach(&stream_status, 1, 1, 1, 1);")
+        source_index("header.append(&stream_status);")
+            < source_index("header.append(&capture_label);")
+    );
+    assert!(
+        source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
+            < source_index("controls_grid.attach(&capture_actions, 1, 1, 1, 1);")
+    );
+    assert!(
+        source_index("controls_grid.attach(&capture_actions, 1, 1, 1, 1);")
             < source_index("controls_grid.attach(&action_button, 2, 1, 1, 1);")
     );
+    assert!(UI_LAYOUT_SRC.contains("let clip_button = gtk::Button::with_label(\"Clip\");"));
+    assert!(UI_LAYOUT_SRC.contains("let record_button = gtk::Button::with_label(\"Record\");"));
+    assert!(UI_LAYOUT_SRC.contains("let save_button = gtk::Button::with_label(\"Save\");"));
+    assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&clip_button);"));
+    assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&record_button);"));
+    assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&save_button);"));
 }
 
 #[test]
@@ -197,13 +211,20 @@ fn device_testing_keeps_webcam_and_mic_playback_compact() {
 #[test]
 fn operations_column_fills_height_and_splits_extra_space_between_logs() {
     assert_eq!(const_i32("SIDE_LOG_MIN_HEIGHT"), 124);
+    assert_eq!(const_i32("SIDE_LOG_RECOVERY_BUDGET_SPLIT"), 63);
     assert!(UI_LAYOUT_SRC.contains("operations.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("operations.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("diagnostics_panel.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("console_panel.set_vexpand(true);"));
+    assert!(
+        UI_LAYOUT_SRC.contains(
+            "const SIDE_LOG_RECOVERY_MIN_HEIGHT: i32 = SIDE_LOG_MIN_HEIGHT - SIDE_LOG_RECOVERY_BUDGET_SPLIT;"
+        ),
+        "relay-control growth should reduce Diagnostics and Log minima through a shared split budget"
+    );
     assert_eq!(
         UI_LAYOUT_SRC
-            .matches(".min_content_height(SIDE_LOG_MIN_HEIGHT)")
+            .matches(".min_content_height(SIDE_LOG_RECOVERY_MIN_HEIGHT)")
             .count(),
         2
     );
@@ -260,12 +281,25 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("let start_button = rail_button(\"Connect\""));
     assert!(UI_LAYOUT_SRC.contains("pub(crate) fn set_rail_button_label("));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&start_button, 2, 0, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("let recovery_heading = gtk::Label::new(Some(\"Recovery\"));"));
+    assert!(UI_LAYOUT_SRC.contains("let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
+    assert!(UI_LAYOUT_SRC.contains("let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
+    assert!(UI_LAYOUT_SRC.contains("recovery_buttons.set_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("recovery_heading.set_width_chars(10);"));
+    assert!(UI_LAYOUT_SRC.contains("let tools_heading = gtk::Label::new(Some(\"Tools\"));"));
+    assert!(UI_LAYOUT_SRC.contains("let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
+    assert!(UI_LAYOUT_SRC.contains("let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
+    assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(10);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
-    assert!(UI_LAYOUT_SRC.contains("let probe_button = rail_button(\"Gate Probe\""));
     assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"Recover USB\""));
-    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&clipboard_button, 0, 1, 1, 1);"));
-    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&probe_button, 1, 1, 1, 1);"));
-    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&usb_recover_button, 2, 1, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button(\"Recover UAC\""));
+    assert!(UI_LAYOUT_SRC.contains("let uvc_recover_button = rail_button(\"Recover UVC\""));
+    assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&usb_recover_button);"));
+    assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uac_recover_button);"));
+    assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uvc_recover_button);"));
+    assert!(UI_LAYOUT_SRC.contains("tools_buttons.append(&clipboard_button);"));
+    assert!(!UI_LAYOUT_SRC.contains("Gate Probe"));
     assert!(UI_LAYOUT_SRC.contains("text.set_ellipsize(pango::EllipsizeMode::End);"));
     assert!(
         source_index("relay_grid.attach(&server_entry, 0, 0, 2, 1);")

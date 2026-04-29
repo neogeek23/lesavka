@@ -17,13 +17,41 @@
     start_button.add_css_class("suggested-action");
     relay_grid.attach(&start_button, 2, 0, 1, 1);
 
-    let clipboard_button = rail_button("Clipboard", "Type clipboard remotely.");
-    let probe_button = rail_button("Gate Probe", "Copy quality probe.");
-    let usb_recover_button = rail_button("Recover USB", "Re-enumerate remote USB.");
-    relay_grid.attach(&clipboard_button, 0, 1, 1, 1);
-    relay_grid.attach(&probe_button, 1, 1, 1, 1);
-    relay_grid.attach(&usb_recover_button, 2, 1, 1, 1);
     connection_body.append(&relay_grid);
+
+    let recovery_heading = gtk::Label::new(Some("Recovery"));
+    recovery_heading.add_css_class("subgroup-title");
+    recovery_heading.set_halign(gtk::Align::Start);
+    let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    recovery_row.set_hexpand(true);
+    recovery_heading.set_width_chars(10);
+    recovery_row.append(&recovery_heading);
+    let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    recovery_buttons.set_hexpand(true);
+    recovery_buttons.set_homogeneous(true);
+    let usb_recover_button = rail_button("Recover USB", "Re-enumerate remote USB gadget.");
+    let uac_recover_button = rail_button("Recover UAC", "Rebuild remote USB audio function.");
+    let uvc_recover_button = rail_button("Recover UVC", "Rebuild remote USB webcam function.");
+    recovery_buttons.append(&usb_recover_button);
+    recovery_buttons.append(&uac_recover_button);
+    recovery_buttons.append(&uvc_recover_button);
+    recovery_row.append(&recovery_buttons);
+    connection_body.append(&recovery_row);
+
+    let tools_heading = gtk::Label::new(Some("Tools"));
+    tools_heading.add_css_class("subgroup-title");
+    tools_heading.set_halign(gtk::Align::Start);
+    let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    tools_row.set_hexpand(true);
+    tools_heading.set_width_chars(10);
+    tools_row.append(&tools_heading);
+    let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    tools_buttons.set_hexpand(true);
+    tools_buttons.set_homogeneous(true);
+    let clipboard_button = rail_button("Clipboard", "Type clipboard remotely.");
+    tools_buttons.append(&clipboard_button);
+    tools_row.append(&tools_buttons);
+    connection_body.append(&tools_row);
 
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let power_heading = gtk::Label::new(Some("GPIO Power"));
@@ -117,7 +145,7 @@
     let diagnostics_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
-        .min_content_height(SIDE_LOG_MIN_HEIGHT)
+        .min_content_height(SIDE_LOG_RECOVERY_MIN_HEIGHT)
         .child(&diagnostics_shell)
         .build();
     diagnostics_scroll.set_propagate_natural_width(false);
@@ -125,7 +153,7 @@
     diagnostics_body.append(&diagnostics_scroll);
     operations.append(&diagnostics_panel);
 
-    let (console_panel, console_body) = build_panel("Session Console");
+    let (console_panel, console_body) = build_panel("Log");
     console_panel.set_vexpand(true);
     console_panel.set_valign(gtk::Align::Fill);
     console_body.set_vexpand(true);
@@ -173,7 +201,7 @@
     let log_scroll = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
-        .min_content_height(SIDE_LOG_MIN_HEIGHT)
+        .min_content_height(SIDE_LOG_RECOVERY_MIN_HEIGHT)
         .child(&session_log_view)
         .build();
     log_scroll.set_propagate_natural_width(false);
@@ -203,8 +231,9 @@
         server_entry,
         start_button,
         clipboard_button,
-        probe_button,
         usb_recover_button,
+        uac_recover_button,
+        uvc_recover_button,
         power_auto_button,
         power_on_button,
         power_off_button,

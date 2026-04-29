@@ -15,6 +15,25 @@ impl SnapshotReport {
         let right_stream_caps = latest
             .map(|sample| sample.right_stream_caps_label.clone())
             .unwrap_or_default();
+        let upstream_camera = latest
+            .map(|sample| sample.upstream_camera.clone())
+            .unwrap_or_default();
+        let upstream_microphone = latest
+            .map(|sample| sample.upstream_microphone.clone())
+            .unwrap_or_default();
+        let av_delivery_skew_ms =
+            (upstream_camera.latest_delivery_age_ms - upstream_microphone.latest_delivery_age_ms)
+                .abs();
+        let av_enqueue_skew_ms =
+            (upstream_camera.latest_enqueue_age_ms - upstream_microphone.latest_enqueue_age_ms)
+                .abs();
+        let av_sync_health = av_sync_health_label(
+            &upstream_camera,
+            &upstream_microphone,
+            av_delivery_skew_ms,
+            av_enqueue_skew_ms,
+        )
+        .to_string();
         Self {
             client_version: crate::VERSION.to_string(),
             server_version: state.server_version.clone(),
@@ -214,12 +233,11 @@ impl SnapshotReport {
             },
             audio_gain_label: state.audio_gain_label(),
             mic_gain_label: state.mic_gain_label(),
-            upstream_camera: latest
-                .map(|sample| sample.upstream_camera.clone())
-                .unwrap_or_default(),
-            upstream_microphone: latest
-                .map(|sample| sample.upstream_microphone.clone())
-                .unwrap_or_default(),
+            upstream_camera,
+            upstream_microphone,
+            av_delivery_skew_ms,
+            av_enqueue_skew_ms,
+            av_sync_health,
             selected_keyboard: state.devices.keyboard.clone(),
             selected_mouse: state.devices.mouse.clone(),
             status: state.status_line(),
@@ -350,6 +368,28 @@ impl SnapshotReport {
             "  uplink microphone: {}",
             uplink_summary(&self.upstream_microphone)
         );
+        let _ = writeln!(text, "av sync guardrails");
+        let _ = writeln!(
+            text,
+            "  health: {} (target <= {:.0}ms skew, preferred <= {:.0}ms)",
+            self.av_sync_health, AV_SYNC_WATCH_MS, AV_SYNC_GOOD_MS
+        );
+        let _ = writeln!(
+            text,
+            "  delivery skew: {:.1}ms | enqueue skew: {:.1}ms",
+            self.av_delivery_skew_ms, self.av_enqueue_skew_ms
+        );
+        let _ = writeln!(
+            text,
+            "  camera ages: enqueue={:.1}ms delivery={:.1}ms",
+            self.upstream_camera.latest_enqueue_age_ms, self.upstream_camera.latest_delivery_age_ms
+        );
+        let _ = writeln!(
+            text,
+            "  microphone ages: enqueue={:.1}ms delivery={:.1}ms",
+            self.upstream_microphone.latest_enqueue_age_ms,
+            self.upstream_microphone.latest_delivery_age_ms
+        );
         let _ = writeln!(
             text,
             "  keyboard: {}",
@@ -428,6 +468,31 @@ impl SnapshotReport {
         let _ = writeln!(text, "quality probe");
         let _ = writeln!(text, "  {}", self.probe_command);
         text
+    }
+}
+
+const AV_SYNC_GOOD_MS: f32 = 35.0;
+const AV_SYNC_WATCH_MS: f32 = 80.0;
+
+fn av_sync_health_label(
+    camera: &crate::uplink_telemetry::UpstreamStreamTelemetry,
+    microphone: &crate::uplink_telemetry::UpstreamStreamTelemetry,
+    delivery_skew_ms: f32,
+    enqueue_skew_ms: f32,
+) -> &'static str {
+    if !camera.enabled || !microphone.enabled {
+        return "incomplete (camera/mic stream disabled)";
+    }
+    if !camera.connected || !microphone.connected {
+        return "incomplete (uplink not fully connected)";
+    }
+    let skew = delivery_skew_ms.max(enqueue_skew_ms);
+    if skew <= AV_SYNC_GOOD_MS {
+        "stable"
+    } else if skew <= AV_SYNC_WATCH_MS {
+        "watch"
+    } else {
+        "drift risk"
     }
 }
 

@@ -6,6 +6,12 @@ pub struct SummaryWidgets {
     pub routing_value: gtk::Label,
     pub gpio_light: gtk::Box,
     pub gpio_value: gtk::Label,
+    pub usb_light: gtk::Box,
+    pub usb_value: gtk::Label,
+    pub uac_light: gtk::Box,
+    pub uac_value: gtk::Label,
+    pub uvc_light: gtk::Box,
+    pub uvc_value: gtk::Label,
     pub shortcut_value: gtk::Label,
 }
 
@@ -20,6 +26,9 @@ pub struct DisplayPaneWidgets {
     pub feed_source_combo: gtk::ComboBoxText,
     pub capture_resolution_combo: gtk::ComboBoxText,
     pub breakout_combo: gtk::ComboBoxText,
+    pub clip_button: gtk::Button,
+    pub record_button: gtk::Button,
+    pub save_button: gtk::Button,
     pub action_button: gtk::Button,
     pub preview_binding: Rc<RefCell<Option<PreviewBinding>>>,
     pub title: String,
@@ -140,8 +149,9 @@ pub struct LauncherWidgets {
     pub mic_gain_value: gtk::Label,
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
-    pub probe_button: gtk::Button,
     pub usb_recover_button: gtk::Button,
+    pub uac_recover_button: gtk::Button,
+    pub uvc_recover_button: gtk::Button,
     pub device_refresh_button: gtk::Button,
     pub swap_key_button: gtk::Button,
     pub camera_test_button: gtk::Button,
@@ -199,3 +209,5 @@ const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 400;
 const EYE_PREVIEW_MIN_HEIGHT: i32 = 315;
 const EYE_PREVIEW_MIN_WIDTH: i32 = 560;
 const SIDE_LOG_MIN_HEIGHT: i32 = 124;
+const SIDE_LOG_RECOVERY_BUDGET_SPLIT: i32 = 63;
+const SIDE_LOG_RECOVERY_MIN_HEIGHT: i32 = SIDE_LOG_MIN_HEIGHT - SIDE_LOG_RECOVERY_BUDGET_SPLIT;

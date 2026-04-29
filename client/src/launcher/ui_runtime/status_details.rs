@@ -117,6 +117,63 @@ fn server_version_label(state: &LauncherState) -> String {
     }
 }
 
+fn recovery_usb_health(state: &LauncherState) -> (StatusLightState, String) {
+    if !state.server_available {
+        return (StatusLightState::Idle, "Offline".to_string());
+    }
+    if matches!(state.server_camera_output.as_deref(), Some("uvc")) {
+        return (StatusLightState::Live, "Enumerated".to_string());
+    }
+    if let Some(output) = state.server_camera_output.as_deref() {
+        return (StatusLightState::Warning, output.to_ascii_uppercase());
+    }
+    if state.server_camera.is_none() && state.server_microphone.is_none() {
+        return (StatusLightState::Caution, "Unknown".to_string());
+    }
+    if state.server_camera == Some(false) && state.server_microphone == Some(false) {
+        return (StatusLightState::Warning, "Missing".to_string());
+    }
+    (StatusLightState::Caution, "Partial".to_string())
+}
+
+fn recovery_uac_health(state: &LauncherState) -> (StatusLightState, String) {
+    if !state.server_available {
+        return (StatusLightState::Idle, "Offline".to_string());
+    }
+    match state.server_microphone {
+        Some(true) => (StatusLightState::Live, "Ready".to_string()),
+        Some(false) => (StatusLightState::Warning, "Missing".to_string()),
+        None => (StatusLightState::Caution, "Unknown".to_string()),
+    }
+}
+
+fn recovery_uvc_health(state: &LauncherState) -> (StatusLightState, String) {
+    if !state.server_available {
+        return (StatusLightState::Idle, "Offline".to_string());
+    }
+    let codec = state
+        .server_camera_codec
+        .as_deref()
+        .map(|value| value.to_ascii_uppercase())
+        .unwrap_or_else(|| "READY".to_string());
+    match state.server_camera {
+        Some(true) => {
+            if matches!(state.server_camera_output.as_deref(), Some("uvc")) {
+                (StatusLightState::Live, codec)
+            } else {
+                let value = state
+                    .server_camera_output
+                    .as_deref()
+                    .map(|output| format!("{}/{}", output.to_ascii_uppercase(), codec))
+                    .unwrap_or(codec);
+                (StatusLightState::Caution, value)
+            }
+        }
+        Some(false) => (StatusLightState::Warning, "Missing".to_string()),
+        None => (StatusLightState::Caution, "Unknown".to_string()),
+    }
+}
+
 fn gpio_light_state(power: &CapturePowerStatus) -> StatusLightState {
     if !power.available || !power.enabled {
         return StatusLightState::Idle;

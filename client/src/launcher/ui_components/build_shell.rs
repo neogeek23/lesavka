@@ -43,19 +43,34 @@
     brand_box.append(&brand_row);
     hero.append(&brand_box);
 
-    let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let chips = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     chips.set_halign(gtk::Align::End);
     chips.set_hexpand(true);
     let (relay_chip, relay_light, relay_value) = build_status_chip_with_light("Server", "");
     let (routing_chip, routing_light, routing_value) =
         build_status_chip_with_light("Inputs", "Local");
     let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Unknown");
+    let (usb_chip, usb_light, usb_value) = build_status_chip_with_light("USB", "Unknown");
+    let (uac_chip, uac_light, uac_value) = build_status_chip_with_light("UAC", "Unknown");
+    let (uvc_chip, uvc_light, uvc_value) = build_status_chip_with_light("UVC", "Unknown");
     let (shortcut_chip, shortcut_value) = build_status_chip("Swap Key", "Pause");
     chips.append(&relay_chip);
     chips.append(&routing_chip);
     chips.append(&gpio_chip);
+    chips.append(&usb_chip);
+    chips.append(&uac_chip);
+    chips.append(&uvc_chip);
     chips.append(&shortcut_chip);
-    hero.append(&chips);
+    let chips_shell = gtk::ScrolledWindow::builder()
+        .hexpand(true)
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .child(&chips)
+        .build();
+    chips_shell.set_has_frame(false);
+    chips_shell.set_propagate_natural_width(false);
+    chips_shell.set_min_content_width(0);
+    hero.append(&chips_shell);
     root.append(&hero);
 
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 5);
@@ -106,6 +121,12 @@
         routing_value,
         gpio_light,
         gpio_value,
+        usb_light,
+        usb_value,
+        uac_light,
+        uac_value,
+        uvc_light,
+        uvc_value,
         shortcut_value,
     }
 }

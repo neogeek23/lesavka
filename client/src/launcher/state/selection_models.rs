@@ -324,6 +324,10 @@ impl Default for ChannelSelection {
 pub struct LauncherState {
     pub server_available: bool,
     pub server_version: Option<String>,
+    pub server_camera: Option<bool>,
+    pub server_microphone: Option<bool>,
+    pub server_camera_output: Option<String>,
+    pub server_camera_codec: Option<String>,
     pub routing: InputRouting,
     pub view_mode: ViewMode,
     pub displays: [DisplaySurface; 2],
@@ -353,6 +357,10 @@ impl Default for LauncherState {
         Self {
             server_available: false,
             server_version: None,
+            server_camera: None,
+            server_microphone: None,
+            server_camera_output: None,
+            server_camera_codec: None,
             routing: InputRouting::Remote,
             view_mode: ViewMode::Unified,
             displays: [DisplaySurface::Preview, DisplaySurface::Preview],

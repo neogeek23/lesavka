@@ -41,11 +41,11 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(91, 179, 162, 0.12);
             border: 1px solid rgba(91, 179, 162, 0.25);
             border-radius: 999px;
-            padding: 6px 9px;
+            padding: 4px 6px;
         }
         box.status-light {
-            min-width: 10px;
-            min-height: 10px;
+            min-width: 9px;
+            min-height: 9px;
             border-radius: 999px;
             background: rgba(214, 81, 81, 0.92);
         }
@@ -65,11 +65,11 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(227, 201, 73, 0.95);
         }
         label.status-chip-label {
-            font-size: 0.78rem;
+            font-size: 0.74rem;
             opacity: 0.72;
         }
         label.status-chip-value {
-            font-size: 0.93rem;
+            font-size: 0.88rem;
             font-weight: 700;
         }
         box.display-card {

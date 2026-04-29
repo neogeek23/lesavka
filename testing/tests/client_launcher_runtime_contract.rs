@@ -166,9 +166,15 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("widgets.clipboard_button.connect_clicked"));
     assert!(UI_SRC.contains("send_clipboard_text_to_remote(&server_addr, &text)"));
     assert!(UI_SRC.contains("Start the relay before sending clipboard text."));
-    assert!(UI_SRC.contains("widgets.probe_button.connect_clicked"));
-    assert!(UI_SRC.contains("clipboard.set_text(quality_probe_command())"));
-    assert!(UI_SRC.contains("Quality probe command copied to the local clipboard."));
+    assert!(!UI_SRC.contains("widgets.probe_button.connect_clicked"));
+    assert!(!UI_SRC.contains("Quality probe command copied to the local clipboard."));
+    assert!(UI_SRC.contains("pane.save_button.connect_clicked"));
+    assert!(UI_SRC.contains("Choose Eye Capture Folder"));
+    assert!(UI_SRC.contains("pane.clip_button.connect_clicked"));
+    assert!(UI_SRC.contains("clip saved to"));
+    assert!(UI_SRC.contains("record_button.connect_clicked"));
+    assert!(UI_SRC.contains("recording saved to"));
+    assert!(UI_SRC.contains("Recording {}... press Stop to finish."));
     assert!(UI_SRC.contains("widgets.usb_recover_button.connect_clicked"));
     assert!(UI_SRC.contains("reset_usb_gadget(&server_addr)"));
     assert!(UI_SRC.contains("USB gadget recovery requested."));

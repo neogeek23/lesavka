@@ -11,6 +11,12 @@ struct LauncherShellContext {
     routing_value: gtk::Label,
     gpio_light: gtk::Box,
     gpio_value: gtk::Label,
+    usb_light: gtk::Box,
+    usb_value: gtk::Label,
+    uac_light: gtk::Box,
+    uac_value: gtk::Label,
+    uvc_light: gtk::Box,
+    uvc_value: gtk::Label,
     shortcut_value: gtk::Label,
 }
 
@@ -49,8 +55,9 @@ struct OperationsRailContext {
     server_entry: gtk::Entry,
     start_button: gtk::Button,
     clipboard_button: gtk::Button,
-    probe_button: gtk::Button,
     usb_recover_button: gtk::Button,
+    uac_recover_button: gtk::Button,
+    uvc_recover_button: gtk::Button,
     power_auto_button: gtk::Button,
     power_on_button: gtk::Button,
     power_off_button: gtk::Button,

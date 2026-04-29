@@ -248,8 +248,11 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
     if let Some(binding) = pane.preview_binding.borrow().as_ref() {
         binding.set_enabled(matches!(surface, DisplaySurface::Preview));
     }
-    pane.action_button
-        .set_sensitive(pane.preview_binding.borrow().is_some());
+    let preview_ready = pane.preview_binding.borrow().is_some();
+    pane.action_button.set_sensitive(preview_ready);
+    pane.clip_button.set_sensitive(preview_ready);
+    pane.record_button.set_sensitive(preview_ready);
+    pane.save_button.set_sensitive(true);
     match surface {
         DisplaySurface::Preview => {
             pane.stack.set_visible_child_name("preview");
@@ -262,7 +265,7 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
         }
         DisplaySurface::Window => {
             pane.stack.set_visible_child_name("placeholder");
-            pane.action_button.set_label("Return To Preview");
+            pane.action_button.set_label("Return");
             pane.stream_status.set_text("Streaming in its own window");
             pane.preview_placeholder.set_visible(false);
         }

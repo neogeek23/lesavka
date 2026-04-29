@@ -5,7 +5,7 @@ use {
     super::clipboard::send_clipboard_text_to_remote,
     super::device_test::{DeviceTestController, DeviceTestKind},
     super::devices::{CameraMode, DeviceCatalog},
-    super::diagnostics::{PerformanceSample, quality_probe_command},
+    super::diagnostics::PerformanceSample,
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
     super::power::{fetch_capture_power, reset_usb_gadget, set_capture_power_mode},
@@ -40,9 +40,10 @@ use {
     serde_json::json,
     std::cell::{Cell, RefCell},
     std::collections::VecDeque,
+    std::path::PathBuf,
     std::process::Command,
     std::rc::Rc,
-    std::time::{Duration, Instant},
+    std::time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 include!("ui/message_and_network_state.rs");

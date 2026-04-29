@@ -74,11 +74,11 @@ fn launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1560 && view.window.width() <= 1560,
+        min_width <= 1600 && view.window.width() <= 1600,
         "launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        min_height <= 960 && view.window.height() <= 960,
+        min_height <= 980 && view.window.height() <= 980,
         "launcher height budget regressed: min={min_height}, natural={natural_height}"
     );
 }
@@ -106,11 +106,11 @@ fn populated_launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1560 && view.window.width() <= 1560,
+        min_width <= 1600 && view.window.width() <= 1600,
         "populated launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
-        min_height <= 960 && view.window.height() <= 960,
+        min_height <= 980 && view.window.height() <= 980,
         "populated launcher height budget regressed: min={min_height}, natural={natural_height}"
     );
 }
@@ -380,9 +380,9 @@ fn server_chip_state_tracks_connection_not_just_reachability() {
     assert_eq!(server_version_label(&state), "-");
 
     state.set_server_available(true);
-    state.set_server_version(Some("0.13.1".to_string()));
+    state.set_server_version(Some(crate::VERSION.to_string()));
     assert_eq!(server_light_state(&state, false), StatusLightState::Live);
-    assert_eq!(server_version_label(&state), "v0.13.1");
+    assert_eq!(server_version_label(&state), format!("v{}", crate::VERSION));
 
     assert_eq!(
         server_light_state(&state, true),

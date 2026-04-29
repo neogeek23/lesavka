@@ -22,6 +22,33 @@ impl LauncherState {
         });
     }
 
+    pub fn set_server_media_caps(
+        &mut self,
+        camera: Option<bool>,
+        microphone: Option<bool>,
+        camera_output: Option<String>,
+        camera_codec: Option<String>,
+    ) {
+        self.server_camera = camera;
+        self.server_microphone = microphone;
+        self.server_camera_output = camera_output.and_then(|value| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
+        self.server_camera_codec = camera_codec.and_then(|value| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
+    }
+
     pub fn set_view_mode(&mut self, view_mode: ViewMode) {
         self.view_mode = view_mode;
         self.displays = match view_mode {
@@ -424,7 +451,7 @@ impl LauncherState {
 
     pub fn status_line(&self) -> String {
         format!(
-            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} camera_quality={} mic={} speaker={} channels=cam:{}/mic:{}/audio:{} audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
+            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} camera_quality={} mic={} speaker={} channels=cam:{}/mic:{}/audio:{} remote_caps=cam:{:?}/mic:{:?}/output:{:?}/codec:{:?} audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
             self.server_available,
             match self.routing {
                 InputRouting::Local => "local",
@@ -455,6 +482,10 @@ impl LauncherState {
             self.channels.camera,
             self.channels.microphone,
             self.channels.audio,
+            self.server_camera,
+            self.server_microphone,
+            self.server_camera_output,
+            self.server_camera_codec,
             self.audio_gain_label(),
             self.mic_gain_label(),
             self.devices.keyboard.as_deref().unwrap_or("all"),
