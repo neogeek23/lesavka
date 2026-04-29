@@ -13,10 +13,10 @@ use std::time::Duration;
 
 fn open_virtual_node(vdev: &mut evdev::uinput::VirtualDevice) -> Option<PathBuf> {
     for _ in 0..40 {
-        if let Ok(mut nodes) = vdev.enumerate_dev_nodes_blocking() {
-            if let Some(Ok(path)) = nodes.next() {
-                return Some(path);
-            }
+        if let Ok(mut nodes) = vdev.enumerate_dev_nodes_blocking()
+            && let Some(Ok(path)) = nodes.next()
+        {
+            return Some(path);
         }
         thread::sleep(Duration::from_millis(10));
     }

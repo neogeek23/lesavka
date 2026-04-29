@@ -25,6 +25,7 @@ PATCH_DIR=${LESAVKA_KERNEL_PATCH_DIR:-$SCRIPT_DIR}
 PATCH_DWC2_FIFO=${LESAVKA_KERNEL_PATCH_DWC2_FIFO:-}
 PATCH_UVC_BULK=${LESAVKA_KERNEL_PATCH_UVC_BULK:-}
 PATCH_UVC_DEBUG=${LESAVKA_KERNEL_PATCH_UVC_DEBUG:-}
+SKIP_CPUINFO_PATCH=${LESAVKA_KERNEL_SKIP_CPUINFO_PATCH:-}
 
 if [[ -z $KERNEL_COMMIT ]]; then
   KERNEL_COMMIT=$(git ls-remote "$KERNEL_REPO" "refs/heads/$KERNEL_BRANCH" | awk '{print $1}')
@@ -65,6 +66,24 @@ chown "$BUILD_USER":"$BUILD_USER" "$BUILD_ROOT"
 sudo -u "$BUILD_USER" git clone --depth 1 "$PKGBUILD_REPO" "$BUILD_ROOT/PKGBUILDs"
 cp -a "$BUILD_ROOT/PKGBUILDs/core/linux-rpi" "$BUILD_ROOT/linux-rpi"
 chown -R "$BUILD_USER":"$BUILD_USER" "$BUILD_ROOT/linux-rpi"
+
+if [[ -n $SKIP_CPUINFO_PATCH ]]; then
+  BUILD_ROOT="$BUILD_ROOT" python - <<'PY'
+from pathlib import Path
+import os
+
+pkgbuild = Path(os.environ["BUILD_ROOT"]) / "linux-rpi" / "PKGBUILD"
+text = pkgbuild.read_text()
+needle = "  patch -p1 -i ../0001-Make-proc-cpuinfo-consistent-on-arm64-and-arm.patch\n"
+if needle in text:
+    text = text.replace(
+        needle,
+        "  echo \"Skipping proc-cpuinfo compatibility patch\"\n",
+        1,
+    )
+pkgbuild.write_text(text)
+PY
+fi
 
 sudo -u "$BUILD_USER" bash -c "
   set -euo pipefail

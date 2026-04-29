@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/run_upstream_browser_av_sync.sh
+# Manual: browser consumer A/V sync hardware probe; not part of CI.
 #
 # Drive a real browser consumer on Tethys, record the combined MediaStream,
 # pull the capture back, and analyze it with the Lesavka sync analyzer.

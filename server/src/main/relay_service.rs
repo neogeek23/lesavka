@@ -318,6 +318,15 @@ impl Relay for Handler {
                 };
                 let plan = match upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us) {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
+                        if inbound_closed {
+                            tracing::debug!(
+                                rpc_id,
+                                session_id,
+                                pts = pkt.pts,
+                                "🎥 dropping trailing upstream video frame because no paired audio arrived before stream close"
+                            );
+                            continue;
+                        }
                         pending.push_front(pkt);
                         continue;
                     }
@@ -459,6 +468,7 @@ fn remote_audio_status(message: String) -> Status {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::retain_freshest_video_packet;
     use lesavka_common::lesavka::VideoPacket;

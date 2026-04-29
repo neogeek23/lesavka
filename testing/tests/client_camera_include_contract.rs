@@ -439,6 +439,7 @@ mod camera_include_contract {
                     source_base_us: Some(5_000),
                     capture_base_us: Some(7_345),
                     used_source_pts: true,
+                    lag_clamped: false,
                 },
                 256,
             );

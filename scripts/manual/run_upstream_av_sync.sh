@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/run_upstream_av_sync.sh
+# Manual: upstream A/V sync hardware probe; not part of CI.
 #
 # Manual: capture the real Tethys webcam/mic endpoints while the shared-clock
 # sync probe streams upstream media through Lesavka, then analyze the skew.

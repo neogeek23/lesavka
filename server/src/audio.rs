@@ -9,12 +9,12 @@ mod voice_caps_tests {
     use super::voice_input_caps;
 
     #[test]
-    fn voice_input_caps_describe_aac_adts_stereo_48k() {
+    fn voice_input_caps_describe_s16le_stereo_48k() {
         let _ = super::gst::init();
         let caps = voice_input_caps().to_string();
-        assert!(caps.contains("audio/mpeg"));
-        assert!(caps.contains("mpegversion=(int)4"));
-        assert!(caps.contains("stream-format=(string)adts"));
+        assert!(caps.contains("audio/x-raw"));
+        assert!(caps.contains("format=(string)S16LE"));
+        assert!(caps.contains("layout=(string)interleaved"));
         assert!(caps.contains("rate=(int)48000"));
         assert!(caps.contains("channels=(int)2"));
     }

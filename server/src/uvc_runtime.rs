@@ -46,8 +46,12 @@ pub fn pick_uvc_device() -> anyhow::Result<String> {
         ));
     }
 
+    if let Some(by_path) = any_platform_uvc_by_path() {
+        return Ok(by_path);
+    }
+
     Err(anyhow::anyhow!(
-        "no video_output v4l2 node found; set LESAVKA_UVC_DEV"
+        "no Lesavka video_output v4l2 node found; wait for /dev/v4l/by-path/platform-<udc>-video-index0 or set LESAVKA_UVC_DEV"
     ))
 }
 

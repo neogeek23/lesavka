@@ -1,9 +1,9 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 
 use crate::sync_probe::analyze::report::SyncAnalysisReport;
 
-use super::{median, PulseSegment};
+use super::{PulseSegment, median};
 
 #[path = "correlation_collapse.rs"]
 mod collapse;
@@ -36,8 +36,8 @@ pub(super) fn correlate_onsets(
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(video_onsets_s, audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
-    let video_pulses = index_onsets_by_spacing(&video_onsets_s, pulse_period_s);
-    let audio_pulses = index_onsets_by_spacing(&audio_onsets_s, pulse_period_s);
+    let video_pulses = index_onsets_by_spacing(video_onsets_s, pulse_period_s);
+    let audio_pulses = index_onsets_by_spacing(audio_onsets_s, pulse_period_s);
     let offset_candidates = candidate_index_offsets(&video_pulses, &audio_pulses);
     let mut skews_ms = best_skews_for_index_offsets(
         &video_pulses,
@@ -48,8 +48,8 @@ pub(super) fn correlate_onsets(
     );
 
     if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
-        let video_phase_s = estimate_phase(&video_onsets_s, pulse_period_s);
-        let audio_phase_s = estimate_phase(&audio_onsets_s, pulse_period_s);
+        let video_phase_s = estimate_phase(video_onsets_s, pulse_period_s);
+        let audio_phase_s = estimate_phase(audio_onsets_s, pulse_period_s);
         let phase_skew_ms =
             shortest_wrapped_difference(audio_phase_s - video_phase_s, pulse_period_s) * 1000.0;
         if phase_skew_ms.abs() <= max_pair_gap_s * 1000.0 {
@@ -62,8 +62,8 @@ pub(super) fn correlate_onsets(
     }
 
     Ok(sync_report_from_skews(
-        common_window.filter_onsets(&video_onsets_s),
-        common_window.filter_onsets(&audio_onsets_s),
+        common_window.filter_onsets(video_onsets_s),
+        common_window.filter_onsets(audio_onsets_s),
         skews_ms,
     ))
 }
@@ -123,13 +123,13 @@ pub(crate) fn correlate_segments(
     let audio_marker_onsets = marker_onsets(&audio_segments, pulse_width_s);
     let video_marker_onsets = common_window.filter_onsets(&video_marker_onsets);
     let audio_marker_onsets = common_window.filter_onsets(&audio_marker_onsets);
-    let video_indexed = index_onsets_by_spacing(&video_onsets_s, pulse_period_s);
-    let audio_indexed = index_onsets_by_spacing(&audio_onsets_s, pulse_period_s);
+    let video_indexed = index_onsets_by_spacing(video_onsets_s, pulse_period_s);
+    let audio_indexed = index_onsets_by_spacing(audio_onsets_s, pulse_period_s);
     let offset_candidates = marker_index_offsets(
         &video_indexed,
         &audio_indexed,
-        &video_marker_onsets,
-        &audio_marker_onsets,
+        video_marker_onsets,
+        audio_marker_onsets,
     );
     let mut skews_ms = best_skews_for_index_offsets(
         &video_indexed,
@@ -140,8 +140,8 @@ pub(crate) fn correlate_segments(
     );
 
     if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
-        let video_phase_s = estimate_phase(&video_onsets_s, pulse_period_s);
-        let audio_phase_s = estimate_phase(&audio_onsets_s, pulse_period_s);
+        let video_phase_s = estimate_phase(video_onsets_s, pulse_period_s);
+        let audio_phase_s = estimate_phase(audio_onsets_s, pulse_period_s);
         let phase_skew_ms =
             shortest_wrapped_difference(audio_phase_s - video_phase_s, pulse_period_s) * 1000.0;
         if phase_skew_ms.abs() <= max_pair_gap_s * 1000.0 {
@@ -356,7 +356,7 @@ fn best_skews_for_index_offsets(
                 best_anchor_error_ms,
                 best_mean_abs_skew_ms,
                 _,
-            )) if startup_phase_anchor_consistent < *best_anchor_consistent
+            )) if (!startup_phase_anchor_consistent && *best_anchor_consistent)
                 || (startup_phase_anchor_consistent == *best_anchor_consistent
                     && (skews_ms.len() < *best_count
                         || (skews_ms.len() == *best_count

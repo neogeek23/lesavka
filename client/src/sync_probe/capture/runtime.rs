@@ -54,16 +54,16 @@ impl SyncProbeCapture {
         let video_queue = FreshPacketQueue::new(PROBE_VIDEO_QUEUE);
         let audio_queue = FreshPacketQueue::new(PROBE_AUDIO_QUEUE);
 
-        let video_thread = spawn_video_thread(
-            video_src,
-            video_sink,
+        let video_thread = spawn_video_thread(VideoThreadConfig {
+            src: video_src,
+            sink: video_sink,
             camera,
-            schedule.clone(),
+            schedule: schedule.clone(),
             duration,
             probe_start,
-            running.clone(),
-            video_queue.clone(),
-        );
+            running: running.clone(),
+            queue: video_queue.clone(),
+        });
         let audio_thread = spawn_audio_thread(
             schedule,
             duration,
@@ -154,7 +154,7 @@ fn pick_h264_encoder(fps: u32) -> Result<String> {
     bail!("no usable H.264 encoder found for sync probe")
 }
 
-fn spawn_video_thread(
+struct VideoThreadConfig {
     src: gst_app::AppSrc,
     sink: gst_app::AppSink,
     camera: CameraConfig,
@@ -163,7 +163,19 @@ fn spawn_video_thread(
     probe_start: Instant,
     running: Arc<AtomicBool>,
     queue: FreshPacketQueue<VideoPacket>,
-) -> JoinHandle<()> {
+}
+
+fn spawn_video_thread(config: VideoThreadConfig) -> JoinHandle<()> {
+    let VideoThreadConfig {
+        src,
+        sink,
+        camera,
+        schedule,
+        duration,
+        probe_start,
+        running,
+        queue,
+    } = config;
     thread::spawn(move || {
         let pts_rebaser = crate::live_capture_clock::DurationPacedSourcePtsRebaser::default();
         let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();

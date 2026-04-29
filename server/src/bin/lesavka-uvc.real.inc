@@ -421,10 +421,11 @@ impl UvcVideoStream {
     }
 
     fn refresh_latest_frame(&mut self) {
-        if let Ok(frame) = std::fs::read(&self.frame_path) {
-            if !frame.is_empty() && frame.len() <= MAX_MJPEG_FRAME_BYTES {
-                self.latest_frame = frame;
-            }
+        if let Ok(frame) = std::fs::read(&self.frame_path)
+            && !frame.is_empty()
+            && frame.len() <= MAX_MJPEG_FRAME_BYTES
+        {
+            self.latest_frame = frame;
         }
     }
 }
@@ -811,7 +812,7 @@ fn uvc_control_read_only() -> bool {
                 || trimmed.eq_ignore_ascii_case("no")
                 || trimmed.eq_ignore_ascii_case("off"))
         })
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 fn acquire_singleton_lock() -> Result<File> {
@@ -821,6 +822,7 @@ fn acquire_singleton_lock() -> Result<File> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(&path)
         .with_context(|| format!("open singleton lock {path}"))?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };

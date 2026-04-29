@@ -101,10 +101,28 @@ fn read_interface(path: &str) -> Option<u8> {
 
 #[cfg(coverage)]
 fn open_with_retry(path: &str) -> Result<std::fs::File> {
+    let read_only = uvc_control_read_only();
     let mut opts = OpenOptions::new();
-    opts.read(true).write(true);
+    opts.read(true);
+    if !read_only {
+        opts.write(true);
+    }
     if env::var("LESAVKA_UVC_BLOCKING").is_err() {
         opts.custom_flags(libc::O_NONBLOCK);
     }
     opts.open(path).with_context(|| format!("open {path}"))
+}
+
+#[cfg(coverage)]
+fn uvc_control_read_only() -> bool {
+    env::var("LESAVKA_UVC_CONTROL_READ_ONLY")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
 }

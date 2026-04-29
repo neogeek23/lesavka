@@ -24,6 +24,19 @@ mod handshake {
     }
 }
 
+#[allow(warnings)]
+mod live_capture_clock {
+    include!("support/live_capture_clock_shim.rs");
+}
+
+#[path = "../../client/src/uplink_fresh_queue.rs"]
+#[allow(warnings)]
+mod uplink_fresh_queue;
+
+#[path = "../../client/src/uplink_telemetry.rs"]
+#[allow(warnings)]
+mod uplink_telemetry;
+
 mod app_support {
     use super::handshake::PeerCaps;
     use std::time::Duration;

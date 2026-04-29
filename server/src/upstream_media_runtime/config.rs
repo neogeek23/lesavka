@@ -57,6 +57,18 @@ pub(super) fn upstream_reanchor_late_threshold(playout_delay: Duration) -> Durat
     Duration::from_millis(default_ms)
 }
 
+pub(super) fn upstream_camera_startup_grace_us() -> u64 {
+    std::env::var("LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(if cfg!(test) { 0 } else { 250 })
+        .saturating_mul(1_000)
+}
+
+pub(super) fn upstream_reanchor_window_us(playout_delay: Duration) -> u64 {
+    playout_delay.as_micros().min(u64::MAX as u128) as u64
+}
+
 pub(super) fn apply_playout_offset(base: Instant, offset_us: i64) -> Instant {
     if offset_us >= 0 {
         base + Duration::from_micros(offset_us as u64)

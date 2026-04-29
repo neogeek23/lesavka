@@ -10,12 +10,12 @@ The point is simple: sit down at the desk, confirm the equipment side is awake, 
 
 ## What It Does
 
-- Shows the left and right eye feeds in the launcher, with breakout windows when you want more room.
-- Lets you stage input and output choices before a session starts.
-- Moves keyboard and pointer ownership between the operator station and the equipment side on purpose, not by accident.
-- Keeps capture power and GPIO state visible to tell whether the capture devices are actually awake.
-- Keeps diagnostics and logs close by so a weird media/device state is something we can prove, not hand-wave.
-- Installs through repeatable client and server scripts so a reboot or reinstall does not leave mystery settings floating around.
+- Shows the left and right eye feeds in the launcher, with breakout windows.
+- Stage input and output choices before a session starts.
+- Moves input between client and server with a single button.
+- Keeps capture power and GPIO state visible.
+- Keeps diagnostics and logs upfront for debugging.
+- Installs through idempotent client and server scripts.
 
 ## Install / Update
 
@@ -40,8 +40,8 @@ The install scripts are the trusted path. They make the expected directories, in
 1. Launch `Lesavka` from the desktop menu or run `lesavka`.
 2. Refresh devices if hardware changed.
 3. Pick the camera, camera quality, speaker, microphone, keyboard, and mouse you want for the next run.
-4. Confirm the server chip is green before trusting the session. Yellow means the server is visible but no live relay is connected yet. Red means treat it as missing.
-5. Connect the relay, watch both eyes come online, then move inputs when you are ready.
+4. Confirm the server chip is blue before trusting the session.
+5. Connect the relay, watch both eyes come online, then move inputs.
 6. Use diagnostics and the session console when the bench feels wrong. The log should say what happened.
 
 ## Media Notes
@@ -61,7 +61,7 @@ The gate order is:
 style/docs -> LOC/naming -> coverage -> tests -> media reliability -> gate glue -> SonarQube -> supply chain/artifact security
 ```
 
-TLDR: formatting and hygiene first, source files under the line limit, every tracked source file at 95%+ coverage, normal tests green, media tests proving frames keep moving, then the reporting/security checks.
+So formatting and hygiene first, source files under the line limit, every tracked source file at 95%+ coverage, normal tests green, media tests proving frames keep moving, then the reporting/security checks.
 
 Useful entry points:
 

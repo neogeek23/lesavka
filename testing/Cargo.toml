@@ -11,6 +11,7 @@ path = "src/lib.rs"
 
 [dev-dependencies]
 anyhow = "1.0"
+async-stream = "0.3"
 chrono = "0.4"
 evdev = "0.13"
 futures-util = "0.3"
@@ -25,6 +26,7 @@ gstreamer-video = { version = "0.23", features = ["v1_22"] }
 gtk = { version = "0.8", package = "gtk4", features = ["v4_6"] }
 winit = "0.30"
 serial_test = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 shell-escape = "0.1"
 temp-env = { workspace = true }

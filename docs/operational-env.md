@@ -256,3 +256,29 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_VIDEO_MAX_KBIT` | eye preview/video transport override |
 | `LESAVKA_VIDEO_QUEUE` | eye preview/video transport override |
 | `LESAVKA_VIEW_MODE` | launcher UI/runtime override |
+| `LESAVKA_ALLOW_EXTERNAL_UVC_GADGET_CYCLE` | server hardware/device override |
+| `LESAVKA_CAPTURE_READY__` | manual probe marker; not runtime operator config |
+| `LESAVKA_FORCE_SOFT_CONNECT` | server hardware/device override |
+| `LESAVKA_HDMI_QUEUE_BUFFERS` | server HDMI video latency override |
+| `LESAVKA_INSTALL_CAM_OUTPUT` | install-time server camera output selection |
+| `LESAVKA_KERNEL_SKIP_CPUINFO_PATCH` | kernel build/install override |
+| `LESAVKA_LAUNCHER_MEASURE_EXIT` | launcher UI/runtime override |
+| `LESAVKA_LAUNCHER_MEASURE_PATH` | launcher UI/runtime override |
+| `LESAVKA_SERVER_CONNECT_HOST` | manual probe override |
+| `LESAVKA_SERVER_ENV` | server/install environment file override |
+| `LESAVKA_SERVER_LOG_PATH` | server logging path override |
+| `LESAVKA_SYNC_PROBE_AUDIO_DUMP` | manual probe override |
+| `LESAVKA_UAC_SANITY_DEV` | manual UAC sanity probe override |
+| `LESAVKA_UAC_SANITY_FREQ` | manual UAC sanity probe override |
+| `LESAVKA_UAC_SANITY_SECONDS` | manual UAC sanity probe override |
+| `LESAVKA_UAC_SANITY_VOLUME` | manual UAC sanity probe override |
+| `LESAVKA_UPLINK_TELEMETRY` | launcher/uplink telemetry path override |
+| `LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS` | upstream A/V timing override |
+| `LESAVKA_UPSTREAM_REANCHOR_LATE_MS` | upstream A/V timing override |
+| `LESAVKA_UPSTREAM_SOURCE_LAG_CAP_MS` | upstream A/V timing override |
+| `LESAVKA_UVC_CONTROL_READ_ONLY` | UVC helper runtime override |
+| `LESAVKA_UVC_FRAME_PATH` | UVC helper MJPEG frame spool path |
+| `LESAVKA_UVC_LOCK_PATH` | UVC helper singleton lock path |
+| `LESAVKA_UVC_MJPEG_IO_MODE` | UVC helper MJPEG streaming mode override |
+| `LESAVKA_UVC_MJPEG_SPOOL` | UVC helper MJPEG spool toggle |
+| `LESAVKA_UVC_SESSION_CLOCK_ALIGN` | UVC helper timing override |

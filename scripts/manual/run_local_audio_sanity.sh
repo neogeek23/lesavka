@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/run_local_audio_sanity.sh
+# Manual: local speaker-to-mic sanity probe; not part of CI.
 #
 # Play a real Lesavka-style speaker tone, record the real local microphone
 # path, and fail if the recorded signal does not show strong energy at the

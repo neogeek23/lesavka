@@ -156,6 +156,57 @@ mod server_main_media_extra {
 
     #[test]
     #[serial]
+    fn stream_camera_drops_frames_when_audio_master_never_advances() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+            rt.block_on(async {
+                let (_dir, handler) = build_handler_for_tests();
+                let _stalled_microphone = handler.upstream_media_rt.activate_microphone();
+
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+                let addr = listener.local_addr().expect("addr");
+                drop(listener);
+
+                let server = tokio::spawn(async move {
+                    let _ = tonic::transport::Server::builder()
+                        .add_service(RelayServer::new(handler))
+                        .serve(addr)
+                        .await;
+                });
+
+                let channel = connect_with_retry(addr).await;
+                let mut cli = RelayClient::new(channel);
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                tx.send(VideoPacket {
+                    id: 2,
+                    pts: 1,
+                    data: vec![0, 1, 2, 3],
+                    ..Default::default()
+                })
+                .await
+                .expect("send camera packet");
+                drop(tx);
+
+                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                let mut resp = cli
+                    .stream_camera(tonic::Request::new(outbound))
+                    .await
+                    .expect("stream camera should terminate cleanly");
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    resp.get_mut().message(),
+                )
+                .await
+                .expect("camera stream should not block forever")
+                .expect("grpc message read");
+
+                server.abort();
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
     fn shared_eye_hub_covers_conflict_idle_and_error_shutdown_paths() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_capture_power_disabled(|| {

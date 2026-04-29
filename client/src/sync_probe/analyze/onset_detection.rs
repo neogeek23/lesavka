@@ -91,10 +91,10 @@ pub(crate) fn detect_video_segments(
     }
 
     let active_fraction = active_frames as f64 / frame_count as f64;
-    let median_segment_duration_s = median(segments.iter().map(|segment| segment.duration_s).collect());
+    let median_segment_duration_s =
+        median(segments.iter().map(|segment| segment.duration_s).collect());
     if active_fraction > MAX_VIDEO_ACTIVE_FRAME_FRACTION
-        && median_segment_duration_s
-            <= frame_step_s * MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER
+        && median_segment_duration_s <= frame_step_s * MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER
     {
         bail!("video flash trace looks like frame-to-frame flicker, not sync pulses");
     }
@@ -240,7 +240,7 @@ pub(super) fn median(mut values: Vec<f64>) -> f64 {
     }
     values.sort_by(|left, right| left.total_cmp(right));
     let mid = values.len() / 2;
-    if values.len() % 2 == 0 {
+    if values.len().is_multiple_of(2) {
         (values[mid - 1] + values[mid]) / 2.0
     } else {
         values[mid]

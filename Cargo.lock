@@ -1642,7 +1642,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "lesavka_client"
-version = "0.14.48"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -1676,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "lesavka_common"
-version = "0.14.48"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "lesavka_server"
-version = "0.14.48"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1720,6 +1720,7 @@ name = "lesavka_testing"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-stream",
  "chacha20poly1305",
  "chrono",
  "evdev",
@@ -1732,6 +1733,7 @@ dependencies = [
  "lesavka_common",
  "lesavka_server",
  "libc",
+ "serde",
  "serde_json",
  "serial_test",
  "shell-escape",

@@ -320,6 +320,7 @@ impl MouseAggregator {
         }
     }
 
+    #[allow(dead_code)]
     fn flush(&mut self) {
         self.runtime().flush();
     }

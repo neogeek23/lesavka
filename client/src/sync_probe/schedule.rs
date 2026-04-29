@@ -102,7 +102,7 @@ impl PulseSchedule {
         }
         let period_ns = self.pulse_period.as_nanos().max(1) as u64;
         let warmup_ns = self.warmup.as_nanos() as u64;
-        let rounded = ((warmup_ns + period_ns - 1) / period_ns) * period_ns;
+        let rounded = warmup_ns.div_ceil(period_ns) * period_ns;
         Duration::from_nanos(rounded)
     }
 

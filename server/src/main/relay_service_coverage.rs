@@ -128,6 +128,9 @@ impl Relay for Handler {
                 };
                 let plan = match upstream_media_rt.plan_audio_pts(pkt.pts) {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
+                        if inbound_closed {
+                            continue;
+                        }
                         pending.push_front(pkt);
                         continue;
                     }
@@ -204,6 +207,9 @@ impl Relay for Handler {
                 };
                 let plan = match upstream_media_rt.plan_video_pts(pkt.pts, frame_step_us) {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
+                        if inbound_closed {
+                            continue;
+                        }
                         pending.push_front(pkt);
                         continue;
                     }

@@ -176,16 +176,7 @@ JSON
 
     #[test]
     fn microphone_pipeline_desc_adds_level_tap_only_when_requested() {
-        assert!(parser_for_encoder("opusenc").contains("audio/x-opus"));
-        assert!(parser_for_encoder("avenc_aac").contains("audio/mpeg"));
-
-        let with_tap = microphone_pipeline_desc(
-            "audiotestsrc is-live=true",
-            "opusenc",
-            parser_for_encoder("opusenc"),
-            2.5,
-            true,
-        );
+        let with_tap = microphone_pipeline_desc("audiotestsrc is-live=true", 2.5, true);
         assert!(
             with_tap
                 .contains("audiotestsrc is-live=true ! audioconvert ! audioresample ! audio/x-raw")
@@ -195,15 +186,9 @@ JSON
         assert!(with_tap.contains("appsink name=level_sink"));
         assert!(with_tap.contains("volume name=mic_input_gain volume=2.500"));
 
-        let without_tap = microphone_pipeline_desc(
-            "audiotestsrc is-live=true",
-            "avenc_aac",
-            parser_for_encoder("avenc_aac"),
-            1.0,
-            false,
-        );
+        let without_tap = microphone_pipeline_desc("audiotestsrc is-live=true", 1.0, false);
         assert!(!without_tap.contains("level_sink"));
-        assert!(without_tap.contains("queue max-size-buffers=100 leaky=downstream"));
+        assert!(without_tap.contains("queue max-size-buffers=64 leaky=downstream"));
     }
 
     #[test]
@@ -307,7 +292,7 @@ JSON
             pipeline: gst::Pipeline::new(),
             sink,
             level_tap_running: Some(std::sync::Arc::clone(&running)),
-            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
+            pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
         };
         assert!(
             cap.pull().is_none(),
@@ -430,7 +415,7 @@ JSON
             pipeline,
             sink,
             level_tap_running: None,
-            pts_rebaser: crate::live_capture_clock::SourcePtsRebaser::default(),
+            pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
         };
         let first_pkt = cap.pull().expect("first audio packet");
         let second_pkt = cap.pull().expect("second audio packet");

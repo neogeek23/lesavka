@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/run_uac_output_sanity.sh - play a short tone into the Theia UAC sink
+# Manual: Theia UAC output sanity probe; not part of CI.
 set -euo pipefail
 
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then

@@ -137,6 +137,7 @@ impl SourcePtsRebaser {
     /// Outputs: a rebased packet timestamp and the values used to derive it.
     /// Why: source PTS should drive packet timing when available, but packets
     /// must still remain monotonic even if buffers repeat or arrive oddly.
+    #[allow(dead_code)]
     #[must_use]
     pub fn rebase_or_now(&self, source_pts_us: Option<u64>, min_step_us: u64) -> RebasedSourcePts {
         self.rebase_with_lag_cap(source_pts_us, min_step_us, None)
@@ -355,7 +356,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         let first_camera = camera.rebase_or_now(Some(435_000), 1);
 
-        assert_eq!(first_microphone.capture_base_us, first_camera.capture_base_us);
+        assert_eq!(
+            first_microphone.capture_base_us,
+            first_camera.capture_base_us
+        );
         assert_eq!(first_microphone.packet_pts_us, first_camera.packet_pts_us);
         assert_eq!(first_microphone.source_base_us, Some(80_000));
         assert_eq!(first_camera.source_base_us, Some(435_000));

@@ -81,12 +81,10 @@ fn select_hdmi_codec(hw_decode: bool) -> CameraCodec {
         .ok()
         .as_deref()
         .and_then(parse_camera_codec)
-        .unwrap_or_else(|| {
-            if hw_decode {
-                CameraCodec::H264
-            } else {
-                CameraCodec::Mjpeg
-            }
+        .unwrap_or(if hw_decode {
+            CameraCodec::H264
+        } else {
+            CameraCodec::Mjpeg
         })
 }
 

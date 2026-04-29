@@ -9,66 +9,17 @@ use tracing::info;
 
 mod config;
 mod state;
+mod types;
 
 use config::{
-    apply_playout_offset, upstream_pairing_master_slack, upstream_playout_delay,
-    upstream_playout_offset_us, upstream_reanchor_late_threshold, upstream_timing_trace_enabled,
+    apply_playout_offset, upstream_camera_startup_grace_us, upstream_pairing_master_slack,
+    upstream_playout_delay, upstream_playout_offset_us, upstream_reanchor_late_threshold,
+    upstream_reanchor_window_us, upstream_timing_trace_enabled,
 };
 use state::UpstreamClockState;
-
-fn upstream_camera_startup_grace_us() -> u64 {
-    std::env::var("LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(if cfg!(test) { 0 } else { 250 })
-        .saturating_mul(1_000)
-}
-
-fn upstream_reanchor_window_us(playout_delay: Duration) -> u64 {
-    playout_delay.as_micros().min(u64::MAX as u128) as u64
-}
-
-/// Logical upstream media kinds that share one live-call session timeline.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UpstreamMediaKind {
-    /// Webcam uplink frames destined for the UVC/HDMI sink path.
-    Camera,
-    /// Microphone uplink packets destined for the UAC sink path.
-    Microphone,
-}
-
-/// Lease returned when one upstream media stream becomes the active owner.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UpstreamStreamLease {
-    /// Shared session id for the current upstream live-call window.
-    pub session_id: u64,
-    /// Per-kind generation used to supersede older streams of the same kind.
-    pub generation: u64,
-}
-
-/// One rebased upstream packet plus its planned server playout time.
-#[derive(Clone, Copy, Debug)]
-pub struct PlannedUpstreamPacket {
-    /// Session-local packet timestamp after rebase onto the shared server clock.
-    pub local_pts_us: u64,
-    /// Wall-clock deadline when the server should present this packet.
-    pub due_at: Instant,
-    /// How late the packet already is when planned, if any.
-    pub late_by: Duration,
-}
-
-/// Result of asking the shared upstream runtime how to handle one packet.
-#[derive(Clone, Copy, Debug)]
-pub enum UpstreamPlanDecision {
-    /// Hold the packet inside the local stream queue until the pairing window
-    /// has enough cross-stream context to assign a trustworthy playout time.
-    AwaitingPair,
-    /// Discard the packet because it belongs before the shared overlapping A/V
-    /// session base and would only reintroduce startup skew.
-    DropBeforeOverlap,
-    /// Present the packet at the planned wall-clock deadline.
-    Play(PlannedUpstreamPacket),
-}
+pub use types::{
+    PlannedUpstreamPacket, UpstreamMediaKind, UpstreamPlanDecision, UpstreamStreamLease,
+};
 
 /// Coordinate upstream stream ownership and keep audio/video on one timeline.
 ///
@@ -531,6 +482,12 @@ impl UpstreamMediaRuntime {
             due_at,
             late_by,
         })
+    }
+}
+
+impl Default for UpstreamMediaRuntime {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
