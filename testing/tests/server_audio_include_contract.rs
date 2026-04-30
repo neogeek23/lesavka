@@ -52,6 +52,14 @@ mod tests {
     }
 
     #[test]
+    fn speaker_capture_watchdog_does_not_hard_fail_idle_audio_by_default() {
+        assert!(AUDIO_SRC.contains("LESAVKA_AUDIO_FAIL_ON_IDLE"));
+        assert!(AUDIO_SRC.contains("let fail_on_idle = env_bool(\"LESAVKA_AUDIO_FAIL_ON_IDLE\")"));
+        assert!(AUDIO_SRC.contains("env_u64(\"LESAVKA_AUDIO_MIN_PACKETS_PER_SEC\", 0)"));
+        assert!(AUDIO_SRC.contains("remote speaker capture cadence is too low"));
+    }
+
+    #[test]
     #[serial]
     fn start_pipeline_or_reset_starts_empty_pipeline() {
         let _ = gst::init();

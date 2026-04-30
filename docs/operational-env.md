@@ -21,12 +21,13 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_AUDIO_DISABLE` | client media capture/playback override |
 | `LESAVKA_AUDIO_GAIN` | client media capture/playback override |
 | `LESAVKA_AUDIO_GAIN_CONTROL` | client media capture/playback override |
+| `LESAVKA_AUDIO_FAIL_ON_IDLE` | server remote-speaker capture debug guardrail; default keeps idle UAC streams open |
 | `LESAVKA_AUDIO_INIT_ATTEMPTS` | client media capture/playback override |
 | `LESAVKA_AUDIO_INIT_DELAY_MS` | client media capture/playback override |
-| `LESAVKA_AUDIO_MIN_PACKETS_PER_SEC` | client media capture/playback override |
+| `LESAVKA_AUDIO_MIN_PACKETS_PER_SEC` | server remote-speaker capture debug guardrail; unset disables packet-rate hard failures |
 | `LESAVKA_AUDIO_SINK` | client media capture/playback override |
-| `LESAVKA_AUDIO_SOURCE_GRACE_MS` | client media capture/playback override |
-| `LESAVKA_AUDIO_SOURCE_IDLE_MS` | client media capture/playback override |
+| `LESAVKA_AUDIO_SOURCE_GRACE_MS` | server remote-speaker capture startup grace before optional watchdog checks |
+| `LESAVKA_AUDIO_SOURCE_IDLE_MS` | server remote-speaker capture idle window used only when idle hard-fail is enabled |
 | `LESAVKA_BOOL_TEST` | test/build contract variable; not runtime operator config |
 | `LESAVKA_BREAKOUT_PREVIEW_HEIGHT` | eye preview/video transport override |
 | `LESAVKA_BREAKOUT_PREVIEW_MAX_KBIT` | eye preview/video transport override |

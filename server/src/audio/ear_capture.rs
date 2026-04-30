@@ -368,25 +368,6 @@ impl AudioSourceHealth {
 }
 
 #[cfg(not(coverage))]
-#[derive(Clone, Copy)]
-struct AudioWatchdogPolicy {
-    startup_grace: Duration,
-    idle_timeout: Duration,
-    min_packets_per_second: u64,
-}
-
-#[cfg(not(coverage))]
-impl AudioWatchdogPolicy {
-    fn from_env() -> Self {
-        Self {
-            startup_grace: env_duration_ms("LESAVKA_AUDIO_SOURCE_GRACE_MS", 3_000),
-            idle_timeout: env_duration_ms("LESAVKA_AUDIO_SOURCE_IDLE_MS", 1_500),
-            min_packets_per_second: env_u64("LESAVKA_AUDIO_MIN_PACKETS_PER_SEC", 20),
-        }
-    }
-}
-
-#[cfg(not(coverage))]
 fn env_duration_ms(name: &str, default_ms: u64) -> Duration {
     Duration::from_millis(env_u64(name, default_ms))
 }
@@ -400,8 +381,14 @@ fn env_u64(name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// Watch the remote speaker capture source and fail fast when the USB audio
-/// gadget is open but not producing real-time packets.
+#[cfg(not(coverage))]
+fn env_bool(name: &str) -> bool {
+    matches!(std::env::var(name).as_deref(), Ok("1" | "true" | "yes" | "on"))
+}
+
+/// Watch the remote speaker capture source without turning normal UAC silence
+/// into a reconnect loop. Hard-fail idle/cadence checks only when an operator
+/// explicitly enables those lab guardrails through the documented env knobs.
 #[cfg(not(coverage))]
 fn spawn_audio_source_watchdog(
     pipeline: gst::Pipeline,
@@ -409,7 +396,10 @@ fn spawn_audio_source_watchdog(
     tx: tokio::sync::mpsc::Sender<Result<AudioPacket, Status>>,
     alsa_dev: String,
 ) {
-    let policy = AudioWatchdogPolicy::from_env();
+    let startup_grace = env_duration_ms("LESAVKA_AUDIO_SOURCE_GRACE_MS", 3_000);
+    let idle_timeout = env_duration_ms("LESAVKA_AUDIO_SOURCE_IDLE_MS", 1_500);
+    let fail_on_idle = env_bool("LESAVKA_AUDIO_FAIL_ON_IDLE");
+    let min_packets_per_second = env_u64("LESAVKA_AUDIO_MIN_PACKETS_PER_SEC", 0);
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(250));
@@ -418,7 +408,7 @@ fn spawn_audio_source_watchdog(
             }
 
             let elapsed = health.elapsed();
-            if elapsed < policy.startup_grace {
+            if elapsed < startup_grace {
                 continue;
             }
 
@@ -426,20 +416,22 @@ fn spawn_audio_source_watchdog(
             let idle_for = health.idle_for();
             let rate = packets as f64 / elapsed.as_secs_f64().max(0.001);
 
-            let failure = if packets == 0 {
+            let failure = if fail_on_idle && packets == 0 {
                 Some(format!(
                     "remote speaker capture produced no audio samples after {} ms on {alsa_dev}",
                     elapsed.as_millis()
                 ))
-            } else if idle_for >= policy.idle_timeout {
+            } else if fail_on_idle && idle_for >= idle_timeout {
                 Some(format!(
                     "remote speaker capture stalled for {} ms on {alsa_dev}",
                     idle_for.as_millis()
                 ))
-            } else if (packets / elapsed.as_secs().max(1)) < policy.min_packets_per_second {
+            } else if min_packets_per_second > 0
+                && packets / elapsed.as_secs().max(1) < min_packets_per_second
+            {
                 Some(format!(
                     "remote speaker capture cadence is too low on {alsa_dev}: {rate:.1} packets/s, expected at least {} packets/s",
-                    policy.min_packets_per_second
+                    min_packets_per_second
                 ))
             } else {
                 None
