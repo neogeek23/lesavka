@@ -29,10 +29,18 @@ pub(super) fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
         UpstreamMediaKind::Camera => "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",
         UpstreamMediaKind::Microphone => "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
     };
+    let default_offset_us = match kind {
+        UpstreamMediaKind::Camera => 0,
+        // Hardware sync probes on the MJPEG UVC path show the UAC leg arriving
+        // about 80ms after video when using the older +35ms default. Bias the
+        // server playout earlier so the shipped default lands in the preferred
+        // lip-sync band instead of hovering at the guardrail.
+        UpstreamMediaKind::Microphone => -45_000,
+    };
     std::env::var(name)
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
-        .unwrap_or(0)
+        .unwrap_or(default_offset_us)
 }
 
 pub(super) fn upstream_pairing_master_slack() -> Duration {

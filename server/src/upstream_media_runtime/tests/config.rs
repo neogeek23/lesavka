@@ -13,12 +13,12 @@ fn upstream_playout_delay_defaults_to_one_second_and_accepts_overrides() {
 }
 
 #[test]
-fn upstream_playout_offsets_default_to_zero_and_accept_overrides() {
+fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", || {
         temp_env::with_var_unset("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", || {
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Microphone),
-                0
+                -45_000
             );
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Camera),
