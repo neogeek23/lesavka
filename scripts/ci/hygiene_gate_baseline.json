@@ -58,7 +58,7 @@
     "client/src/input/camera.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 111
+      "loc": 146
     },
     "client/src/input/camera/bus_and_encoder.rs": {
       "clippy_warnings": 0,
@@ -68,7 +68,7 @@
     "client/src/input/camera/capture_pipeline.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 320
+      "loc": 334
     },
     "client/src/input/camera/device_selection.rs": {
       "clippy_warnings": 0,
@@ -88,7 +88,7 @@
     "client/src/input/camera/source_description.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 76
+      "loc": 84
     },
     "client/src/input/inputs.rs": {
       "clippy_warnings": 0,
@@ -338,7 +338,7 @@
     "client/src/launcher/ui/media_device_bindings.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 182
+      "loc": 192
     },
     "client/src/launcher/ui/message_and_network_state.rs": {
       "clippy_warnings": 0,
@@ -373,7 +373,7 @@
     "client/src/launcher/ui/stage_device_bindings.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 176
+      "loc": 184
     },
     "client/src/launcher/ui/startup_window_guard.rs": {
       "clippy_warnings": 0,

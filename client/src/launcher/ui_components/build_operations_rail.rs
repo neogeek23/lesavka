@@ -235,8 +235,8 @@
     console_level_combo.set_tooltip_text(Some("Show relay logs at this level or higher."));
     let console_copy_button = gtk::Button::with_label("Copy");
     console_copy_button.set_tooltip_text(Some("Copy visible log."));
-    let console_popout_button = gtk::Button::with_label("Pop Out");
-    console_popout_button.set_tooltip_text(Some("Open log window."));
+    let console_popout_button = gtk::Button::with_label("Break Out");
+    console_popout_button.set_tooltip_text(Some("Break out the log window."));
     let console_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     console_buttons.set_hexpand(true);
     console_buttons.set_homogeneous(true);

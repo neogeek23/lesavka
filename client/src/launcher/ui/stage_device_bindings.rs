@@ -30,6 +30,10 @@
                         widgets
                             .status_label
                             .set_text(&format!("Camera quality update failed: {err}"));
+                    } else if child_proc.borrow().is_some() {
+                        widgets.status_label.set_text(
+                            "Camera selection staged for the next relay launch. Use the Camera toggle to soft-pause or resume the current live feed.",
+                        );
                     } else if preview_was_running {
                         widgets.status_label.set_text(&format!(
                             "Local camera preview switched to {}{}.",
@@ -68,6 +72,10 @@
                         widgets
                             .status_label
                             .set_text(&format!("Camera quality update failed: {err}"));
+                    } else if child_proc.borrow().is_some() {
+                        widgets.status_label.set_text(
+                            "Camera quality staged for the next relay launch. The live feed keeps its current capture pipeline.",
+                        );
                     } else if preview_was_running {
                         widgets.status_label.set_text(&format!(
                             "Local camera preview switched to {}.",

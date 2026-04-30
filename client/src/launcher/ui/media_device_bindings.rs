@@ -10,12 +10,17 @@
                     state
                         .borrow_mut()
                         .select_microphone(selected_combo_value(&microphone_combo_read));
-                    if tests.borrow_mut().is_running(DeviceTestKind::Microphone) {
+                    let relay_live = child_proc.borrow().is_some();
+                    if relay_live {
+                        widgets.status_label.set_text(
+                            "Microphone selection staged for the next relay launch. Use the Mic toggle to soft-pause or resume the current live feed.",
+                        );
+                    } else if tests.borrow_mut().is_running(DeviceTestKind::Microphone) {
                         widgets.status_label.set_text(
                             "Microphone selection changed. Restart Monitor Mic to audition the new input.",
                         );
                     }
-                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    refresh_launcher_ui(&widgets, &state.borrow(), relay_live);
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }
@@ -34,12 +39,17 @@
                     let speaker_running = tests.borrow_mut().is_running(DeviceTestKind::Speaker);
                     let microphone_running =
                         tests.borrow_mut().is_running(DeviceTestKind::Microphone);
-                    if speaker_running || microphone_running {
+                    let relay_live = child_proc.borrow().is_some();
+                    if relay_live {
+                        widgets.status_label.set_text(
+                            "Speaker selection staged for the next relay launch. Speaker gain still applies live.",
+                        );
+                    } else if speaker_running || microphone_running {
                         widgets.status_label.set_text(
                             "Speaker selection changed. Restart the local audio tests to hear the new output.",
                         );
                     }
-                    refresh_launcher_ui(&widgets, &state.borrow(), child_proc.borrow().is_some());
+                    refresh_launcher_ui(&widgets, &state.borrow(), relay_live);
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                 });
             }

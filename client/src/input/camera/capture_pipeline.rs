@@ -40,10 +40,14 @@ impl CameraCapture {
             |cfg| matches!(cfg.codec, CameraCodec::Mjpeg),
         );
         let jpeg_quality = env_u32("LESAVKA_CAM_JPEG_QUALITY", 85).clamp(1, 100);
-        let (width, height, fps) = resolved_capture_profile(cfg);
+        let capture_profile = resolved_capture_profile(cfg);
+        let (capture_width, capture_height, capture_fps) = capture_profile;
+        let (width, height, fps) = resolved_output_profile(cfg, capture_profile);
         let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps);
         let source_profile = camera_source_profile(allow_mjpg_source);
         let use_mjpg_source = source_profile == CameraSourceProfile::Mjpeg;
+        let passthrough_mjpg_source =
+            use_mjpg_source && capture_profile == (width, height, fps);
         let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
             ("x264enc", Some("key-int-max"))
         } else {
@@ -66,29 +70,29 @@ impl CameraCapture {
         }
         #[cfg(not(coverage))]
         let have_nvvidconv = gst::ElementFactory::find("nvvidconv").is_some();
-        let (src_caps, preenc) = match enc {
+        let preenc = match enc {
             // ───────────────────────────────────────────────────────────────────
             // Jetson (has nvvidconv)      Desktop (falls back to videoconvert)
             // ───────────────────────────────────────────────────────────────────
             #[cfg(not(coverage))]
             "nvh264enc" if have_nvvidconv =>
-                (format!(
-                    "video/x-raw(memory:NVMM),format=NV12,width={width},height={height},framerate={fps}/1"
-                ), "nvvidconv !"),
+                format!(
+                    "nvvidconv ! video/x-raw(memory:NVMM),format=NV12,width={width},height={height},framerate={fps}/1 !"
+                ),
             #[cfg(not(coverage))]
             "nvh264enc" /* else */ =>
-                (format!(
-                    "video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
-                ), "videoconvert !"),
+                format!(
+                    "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 !"
+                ),
             #[cfg(not(coverage))]
             "vaapih264enc" =>
-                (format!(
-                    "video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1"
-                ), "videoconvert !"),
+                format!(
+                    "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 !"
+                ),
             _ =>
-                (format!(
-                    "video/x-raw,width={width},height={height},framerate={fps}/1"
-                ), "videoconvert !"),
+                format!(
+                    "videoconvert ! video/x-raw,width={width},height={height},framerate={fps}/1 !"
+                ),
         };
 
         // let desc = format!(
@@ -104,11 +108,24 @@ impl CameraCapture {
         //  * x264enc needs the usual raw caps.
         let preview_tap_path = camera_preview_tap_path();
         let preview_tap_branch = camera_preview_tap_branch(width, height, fps);
-        let raw_source_chain =
-            camera_raw_source_chain(&src_desc, &src_caps, width, height, fps, source_profile);
+        let source_raw_caps = format!(
+            "video/x-raw,width={capture_width},height={capture_height},framerate={capture_fps}/1"
+        );
+        let raw_source_chain = camera_raw_source_chain(
+            &src_desc,
+            &source_raw_caps,
+            capture_width,
+            capture_height,
+            capture_fps,
+            source_profile,
+        );
+        let normalized_raw_chain = format!(
+            "{raw_source_chain} ! {}",
+            camera_output_raw_chain(width, height, fps)
+        );
         let desc = if preview_tap_path.is_some() {
             if output_mjpeg {
-                if use_mjpg_source {
+                if passthrough_mjpg_source {
                     format!(
                         "{src_desc} ! \
                          image/jpeg,width={width},height={height},framerate={fps}/1 ! \
@@ -120,7 +137,7 @@ impl CameraCapture {
                     )
                 } else {
                     format!(
-                        "{raw_source_chain} ! \
+                        "{normalized_raw_chain} ! \
                          tee name=t \
                          t. ! queue max-size-buffers=30 leaky=downstream ! \
                               videoconvert ! jpegenc quality={jpeg_quality} ! \
@@ -129,22 +146,9 @@ impl CameraCapture {
                               {preview_tap_branch}"
                     )
                 }
-            } else if use_mjpg_source {
-                format!(
-                    "{src_desc} ! \
-                     image/jpeg,width={width},height={height} ! \
-                     jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
-                     tee name=t \
-                     t. ! queue max-size-buffers=30 leaky=downstream ! \
-                          videoconvert ! {enc_opts} ! \
-                          h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
-                          appsink name=asink emit-signals=true max-buffers=60 drop=true \
-                     t. ! queue max-size-buffers=2 leaky=downstream ! \
-                          {preview_tap_branch}"
-                )
             } else {
                 format!(
-                    "{raw_source_chain} ! \
+                    "{normalized_raw_chain} ! \
                      tee name=t \
                      t. ! queue max-size-buffers=30 leaky=downstream ! \
                           {preenc} {enc_opts} ! \
@@ -155,7 +159,7 @@ impl CameraCapture {
                 )
             }
         } else if output_mjpeg {
-            if use_mjpg_source {
+            if passthrough_mjpg_source {
                 format!(
                     "{src_desc} ! \
                      image/jpeg,width={width},height={height},framerate={fps}/1 ! \
@@ -164,32 +168,32 @@ impl CameraCapture {
                 )
             } else {
                 format!(
-                    "{raw_source_chain} ! \
+                    "{normalized_raw_chain} ! \
                      videoconvert ! jpegenc quality={jpeg_quality} ! \
                      queue max-size-buffers=30 leaky=downstream ! \
                      appsink name=asink emit-signals=true max-buffers=60 drop=true"
                 )
             }
-        } else if use_mjpg_source {
-            format!(
-                "{src_desc} ! \
-                 image/jpeg,width={width},height={height} ! \
-                 jpegdec ! videorate ! video/x-raw,framerate={fps}/1 ! \
-                 videoconvert ! {enc_opts} ! \
-                 h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
-                 queue max-size-buffers=30 leaky=downstream ! \
-                 appsink name=asink emit-signals=true max-buffers=60 drop=true"
-            )
         } else {
             format!(
-                "{raw_source_chain} ! \
+                "{normalized_raw_chain} ! \
                  {preenc} {enc_opts} ! \
                  h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
                  queue max-size-buffers=30 leaky=downstream ! \
                  appsink name=asink emit-signals=true max-buffers=60 drop=true"
             )
         };
-        tracing::info!(%enc, width, height, fps, ?desc, "📸 using encoder element");
+        tracing::info!(
+            %enc,
+            capture_width,
+            capture_height,
+            capture_fps,
+            output_width = width,
+            output_height = height,
+            output_fps = fps,
+            ?desc,
+            "📸 using encoder element"
+        );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)
             .context("gst parse_launch(cam)")?
@@ -259,20 +263,30 @@ impl CameraCapture {
     }
 }
 
-/// Resolve the exact profile the client sends, preferring the server UVC contract.
+/// Resolve the profile requested from the local webcam.
+///
+/// The server UVC contract is applied after capture. Keeping these separate
+/// prevents a browser-facing 640x480/20 gadget mode from forcing a local webcam
+/// to expose that exact mode when the selected camera quality is 720p/30.
 fn resolved_capture_profile(cfg: Option<CameraConfig>) -> (u32, u32, u32) {
-    match cfg {
-        Some(cfg) if !env_flag_enabled("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE") => {
-            return (cfg.width, cfg.height, cfg.fps.max(1));
-        }
-        _ => {}
-    }
-
     (
         env_u32("LESAVKA_CAM_WIDTH", cfg.map_or(1280, |cfg| cfg.width)),
         env_u32("LESAVKA_CAM_HEIGHT", cfg.map_or(720, |cfg| cfg.height)),
         env_u32("LESAVKA_CAM_FPS", cfg.map_or(25, |cfg| cfg.fps)).max(1),
     )
+}
+
+/// Resolve the profile emitted toward the remote UVC gadget.
+fn resolved_output_profile(
+    cfg: Option<CameraConfig>,
+    capture_profile: (u32, u32, u32),
+) -> (u32, u32, u32) {
+    match cfg {
+        Some(cfg) if !env_flag_enabled("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE") => {
+            (cfg.width, cfg.height, cfg.fps.max(1))
+        }
+        _ => capture_profile,
+    }
 }
 
 fn env_flag_enabled(name: &str) -> bool {

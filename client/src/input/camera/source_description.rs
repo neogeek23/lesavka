@@ -56,6 +56,14 @@ fn camera_auto_decode_caps(width: u32, height: u32, fps: u32) -> String {
     )
 }
 
+/// Convert local webcam frames into the exact outbound UVC profile.
+fn camera_output_raw_chain(width: u32, height: u32, fps: u32) -> String {
+    format!(
+        "videoconvert ! videoscale ! videorate ! \
+         video/x-raw,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1"
+    )
+}
+
 fn camera_preview_tap_path() -> Option<PathBuf> {
     std::env::var(CAMERA_PREVIEW_TAP_ENV)
         .ok()

@@ -64,13 +64,13 @@ include!("camera/bus_and_encoder.rs");
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraCodec, CameraConfig, resolved_capture_profile};
+    use super::{CameraCodec, CameraConfig, resolved_capture_profile, resolved_output_profile};
     use serial_test::serial;
 
     #[test]
     #[serial]
-    /// Guards the browser-facing UVC contract against launcher preview overrides.
-    fn negotiated_capture_profile_overrides_launcher_quality_env_by_default() {
+    /// Keeps the selected local webcam mode independent from the UVC gadget mode.
+    fn local_capture_profile_keeps_launcher_quality_env_by_default() {
         let cfg = CameraConfig {
             codec: CameraCodec::Mjpeg,
             width: 640,
@@ -84,7 +84,35 @@ mod tests {
                 ("LESAVKA_CAM_FPS", Some("30")),
                 ("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE", None),
             ],
-            || assert_eq!(resolved_capture_profile(Some(cfg)), (640, 480, 20)),
+            || assert_eq!(resolved_capture_profile(Some(cfg)), (1280, 720, 30)),
+        );
+    }
+
+    #[test]
+    #[serial]
+    /// Guards the browser-facing UVC contract against launcher quality selection.
+    fn negotiated_output_profile_uses_server_uvc_contract_by_default() {
+        let cfg = CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 640,
+            height: 480,
+            fps: 20,
+        };
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_WIDTH", Some("1280")),
+                ("LESAVKA_CAM_HEIGHT", Some("720")),
+                ("LESAVKA_CAM_FPS", Some("30")),
+                ("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE", None),
+            ],
+            || {
+                let capture_profile = resolved_capture_profile(Some(cfg));
+                assert_eq!(capture_profile, (1280, 720, 30));
+                assert_eq!(
+                    resolved_output_profile(Some(cfg), capture_profile),
+                    (640, 480, 20)
+                );
+            },
         );
     }
 
@@ -105,7 +133,14 @@ mod tests {
                 ("LESAVKA_CAM_FPS", Some("30")),
                 ("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE", Some("1")),
             ],
-            || assert_eq!(resolved_capture_profile(Some(cfg)), (1280, 720, 30)),
+            || {
+                let capture_profile = resolved_capture_profile(Some(cfg));
+                assert_eq!(capture_profile, (1280, 720, 30));
+                assert_eq!(
+                    resolved_output_profile(Some(cfg), capture_profile),
+                    (1280, 720, 30)
+                );
+            },
         );
     }
 }

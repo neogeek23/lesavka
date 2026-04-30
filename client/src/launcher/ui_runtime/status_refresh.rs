@@ -171,25 +171,24 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .uvc_recover_button
         .set_sensitive(state.server_available);
-    widgets.device_refresh_button.set_sensitive(!relay_live);
+    widgets.device_refresh_button.set_sensitive(true);
     widgets
         .camera_combo
-        .set_sensitive(!relay_live && state.channels.camera);
+        .set_sensitive(state.channels.camera);
     widgets.camera_quality_combo.set_sensitive(
-        !relay_live
-            && state.channels.camera
+        state.channels.camera
             && state.devices.camera.is_some()
             && state.camera_quality.is_some(),
     );
     widgets
         .microphone_combo
-        .set_sensitive(!relay_live && state.channels.microphone);
+        .set_sensitive(state.channels.microphone);
     widgets
         .speaker_combo
-        .set_sensitive(!relay_live && state.channels.audio);
+        .set_sensitive(state.channels.audio);
     widgets
         .audio_gain_scale
-        .set_sensitive(!relay_live && state.channels.audio);
+        .set_sensitive(state.channels.audio);
     widgets.keyboard_combo.set_sensitive(!relay_live);
     widgets.mouse_combo.set_sensitive(!relay_live);
     widgets
@@ -223,7 +222,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .set_sensitive(!relay_live && state.channels.microphone);
     widgets
         .mic_gain_scale
-        .set_sensitive(!relay_live && state.channels.microphone);
+        .set_sensitive(state.channels.microphone);
     widgets
         .speaker_test_button
         .set_sensitive(!relay_live && state.channels.audio);

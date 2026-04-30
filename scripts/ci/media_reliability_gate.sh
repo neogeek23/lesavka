@@ -47,7 +47,18 @@ MEDIA_TESTS=(
 start_seconds=$(date +%s)
 status=0
 set +e
-cargo test -p lesavka_testing "${MEDIA_TESTS[@]}" --color never 2>&1 | tee "${TEST_LOG}"
+{
+  echo '==> client camera profile/unit guards'
+  cargo test -p lesavka_client --color never input::camera::tests -- --nocapture
+  camera_status=${PIPESTATUS[0]}
+  echo
+  echo '==> media reliability contract tests'
+  cargo test -p lesavka_testing --color never "${MEDIA_TESTS[@]}"
+  contract_status=${PIPESTATUS[0]}
+  if [[ "${camera_status}" -ne 0 || "${contract_status}" -ne 0 ]]; then
+    exit 1
+  fi
+} 2>&1 | tee "${TEST_LOG}"
 status=${PIPESTATUS[0]}
 set -e
 end_seconds=$(date +%s)

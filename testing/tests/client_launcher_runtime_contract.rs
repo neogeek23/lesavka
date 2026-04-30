@@ -19,6 +19,7 @@ const UI_SRC: &str = concat!(
     include_str!("../../client/src/launcher/ui/activation_setup.rs"),
     include_str!("../../client/src/launcher/ui/device_refresh_binding.rs"),
     include_str!("../../client/src/launcher/ui/local_test_bindings.rs"),
+    include_str!("../../client/src/launcher/ui/media_device_bindings.rs"),
     include_str!("../../client/src/launcher/ui/relay_input_bindings.rs"),
     include_str!("../../client/src/launcher/ui/runtime_poll.rs"),
     include_str!("../../client/src/launcher/ui/stage_device_bindings.rs"),
@@ -68,29 +69,26 @@ fn relay_child_starts_safe_parent_watchdog_on_boot() {
 }
 
 #[test]
-fn relay_address_entry_is_locked_while_relay_is_live() {
+fn relay_address_locks_but_media_staging_stays_available_while_relay_is_live() {
     assert!(UI_RUNTIME_SRC.contains("widgets.server_entry.set_sensitive(!relay_live);"));
     assert!(
-        UI_RUNTIME_SRC.contains(
-            ".camera_combo\n        .set_sensitive(!relay_live && state.channels.camera);"
-        )
+        UI_RUNTIME_SRC.contains(".camera_combo\n        .set_sensitive(state.channels.camera);")
     );
     assert!(UI_RUNTIME_SRC.contains(".camera_quality_combo"));
     assert!(UI_RUNTIME_SRC.contains("widgets.camera_quality_combo.set_sensitive("));
     assert!(UI_RUNTIME_SRC.contains("state.devices.camera.is_some()"));
     assert!(UI_RUNTIME_SRC.contains("state.camera_quality.is_some()"));
-    assert!(UI_RUNTIME_SRC.contains(
-        ".microphone_combo\n        .set_sensitive(!relay_live && state.channels.microphone);"
-    ));
     assert!(
-        UI_RUNTIME_SRC.contains(
-            ".speaker_combo\n        .set_sensitive(!relay_live && state.channels.audio);"
-        )
+        UI_RUNTIME_SRC
+            .contains(".microphone_combo\n        .set_sensitive(state.channels.microphone);")
+    );
+    assert!(
+        UI_RUNTIME_SRC.contains(".speaker_combo\n        .set_sensitive(state.channels.audio);")
     );
     assert!(UI_RUNTIME_SRC.contains(".audio_gain_scale"));
-    assert!(UI_RUNTIME_SRC.contains(".set_sensitive(!relay_live && state.channels.audio);"));
+    assert!(UI_RUNTIME_SRC.contains(".set_sensitive(state.channels.audio);"));
     assert!(UI_RUNTIME_SRC.contains(".mic_gain_scale"));
-    assert!(UI_RUNTIME_SRC.contains(".set_sensitive(!relay_live && state.channels.microphone);"));
+    assert!(UI_RUNTIME_SRC.contains(".set_sensitive(state.channels.microphone);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.keyboard_combo.set_sensitive(!relay_live);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.mouse_combo.set_sensitive(!relay_live);"));
     assert!(
@@ -108,6 +106,10 @@ fn relay_address_entry_is_locked_while_relay_is_live() {
         )
     );
     assert!(UI_RUNTIME_SRC.contains("Soft-pause or resume this feed in the running relay"));
+    assert!(UI_SRC.contains("Camera selection staged for the next relay launch"));
+    assert!(UI_SRC.contains("Camera quality staged for the next relay launch"));
+    assert!(UI_SRC.contains("Microphone selection staged for the next relay launch"));
+    assert!(UI_SRC.contains("Speaker selection staged for the next relay launch"));
     assert!(UI_RUNTIME_SRC.contains("\"Connect\""));
     assert!(UI_RUNTIME_SRC.contains("\"Disconnect\""));
 }
