@@ -44,14 +44,16 @@ pub type RelayChild = Child;
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
+    let server_label = server_version_label(state);
     set_status_light(
         &widgets.summary.relay_light,
         server_light_state(state, relay_live),
     );
+    widgets.summary.relay_value.set_text(&server_label);
     widgets
         .summary
         .relay_value
-        .set_text(&server_version_label(state));
+        .set_tooltip_text(Some(&server_label));
     set_status_light(
         &widgets.summary.routing_light,
         StatusLightState::from_active(matches!(state.routing, InputRouting::Remote)),
@@ -60,14 +62,21 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .summary
         .routing_value
         .set_text(&capitalize(routing_name(state.routing)));
+    let gpio_label = if state.server_available {
+        gpio_power_label(&state.capture_power)
+    } else {
+        "Offline".to_string()
+    };
     set_status_light(
         &widgets.summary.gpio_light,
-        gpio_light_state(&state.capture_power),
+        if state.server_available {
+            gpio_light_state(&state.capture_power)
+        } else {
+            StatusLightState::Idle
+        },
     );
-    widgets
-        .summary
-        .gpio_value
-        .set_text(&gpio_power_label(&state.capture_power));
+    widgets.summary.gpio_value.set_text(&gpio_label);
+    widgets.summary.gpio_value.set_tooltip_text(Some(&gpio_label));
     widgets
         .summary
         .shortcut_value
@@ -76,16 +85,22 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     let (usb_state, usb_value) = recovery_usb_health(state);
     set_status_light(&widgets.summary.usb_light, usb_state);
     widgets.summary.usb_value.set_text(&usb_value);
+    widgets.summary.usb_value.set_tooltip_text(Some(&usb_value));
     let (uac_state, uac_value) = recovery_uac_health(state);
     set_status_light(&widgets.summary.uac_light, uac_state);
     widgets.summary.uac_value.set_text(&uac_value);
+    widgets.summary.uac_value.set_tooltip_text(Some(&uac_value));
     let (uvc_state, uvc_value) = recovery_uvc_health(state);
     set_status_light(&widgets.summary.uvc_light, uvc_state);
     widgets.summary.uvc_value.set_text(&uvc_value);
+    widgets.summary.uvc_value.set_tooltip_text(Some(&uvc_value));
 
-    widgets
-        .power_detail
-        .set_text(&capture_power_detail(&state.capture_power));
+    let power_detail = if state.server_available {
+        capture_power_detail(&state.capture_power)
+    } else {
+        "relay host is offline; GPIO power state is unavailable".to_string()
+    };
+    widgets.power_detail.set_text(&power_detail);
     if (widgets.audio_gain_scale.value() - state.audio_gain_percent as f64).abs() > f64::EPSILON {
         widgets
             .audio_gain_scale
@@ -177,6 +192,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .speaker_test_button
         .set_sensitive(!relay_live && state.channels.audio);
+    widgets.webcam_transport_combo.set_sensitive(false);
     widgets.input_toggle_button.set_label(match state.routing {
         InputRouting::Remote => "Route Local",
         InputRouting::Local => "Route Remote",

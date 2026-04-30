@@ -103,7 +103,7 @@ fn normalize_version(version: &str) -> &str {
 
 fn server_version_label(state: &LauncherState) -> String {
     if !state.server_available {
-        return "-".to_string();
+        return "???".to_string();
     }
     let version = state
         .server_version
@@ -113,7 +113,7 @@ fn server_version_label(state: &LauncherState) -> String {
     match version {
         Some(version) if version.starts_with('v') => version.to_string(),
         Some(version) => format!("v{version}"),
-        None => "-".to_string(),
+        None => "???".to_string(),
     }
 }
 

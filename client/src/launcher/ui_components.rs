@@ -72,6 +72,7 @@ pub fn build_launcher_view(
         camera_preview_stack,
         camera_preview_frame,
         camera_preview,
+        webcam_transport_combo,
         camera_mirror_button,
         camera_mirror_revealer,
         camera_status,

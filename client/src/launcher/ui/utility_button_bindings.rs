@@ -1,6 +1,5 @@
 {
-    const EYE_RECORD_FPS: u32 = 20;
-    const EYE_RECORD_FRAME_INTERVAL_MS: u64 = 1000 / EYE_RECORD_FPS as u64;
+    const DEFAULT_EYE_RECORD_FPS: u32 = 30;
 
     #[derive(Default)]
     struct EyeRecordState {
@@ -10,6 +9,8 @@
         output_path: Option<PathBuf>,
         next_frame_index: u32,
         captured_frames: u32,
+        encode_fps: u32,
+        encode_bitrate_kbit: u32,
     }
 
     fn eye_slug(title: &str) -> &'static str {
@@ -97,6 +98,35 @@
             .map_err(|err| format!("could not write {}: {err}", output_path.display()))
     }
 
+    fn recording_interval_ms(record_fps: u32) -> u64 {
+        let fps = record_fps.max(1);
+        (1000_u64 / fps as u64).max(1)
+    }
+
+    fn best_effort_recording_profile(
+        state: &LauncherState,
+        preview: Option<&LauncherPreview>,
+        monitor_id: usize,
+    ) -> (u32, u32) {
+        let choice = state
+            .display_capture_size_choice(monitor_id)
+            .unwrap_or_else(|| state.capture_size_choice(monitor_id));
+        let mut fps = if choice.fps == 0 {
+            DEFAULT_EYE_RECORD_FPS
+        } else {
+            choice.fps.max(1)
+        };
+        if let Some(snapshot) =
+            preview.and_then(|feed| feed.snapshot_metrics(monitor_id, PreviewSurface::Inline))
+            && snapshot.server_fps.is_finite()
+            && snapshot.server_fps >= 1.0
+        {
+            fps = snapshot.server_fps.round().clamp(1.0, 120.0) as u32;
+        }
+        let bitrate_kbit = choice.max_bitrate_kbit.max(800);
+        (fps, bitrate_kbit)
+    }
+
     fn write_record_frame(state: &mut EyeRecordState, picture: &gtk::Picture) -> Result<(), String> {
         let frame_dir = state
             .frame_dir
@@ -121,8 +151,12 @@
             .take()
             .ok_or_else(|| "recording output path was not initialized".to_string())?;
         let captured_frames = state.captured_frames;
+        let encode_fps = state.encode_fps.max(1);
+        let encode_bitrate_kbit = state.encode_bitrate_kbit.max(800);
         state.captured_frames = 0;
         state.next_frame_index = 0;
+        state.encode_fps = 0;
+        state.encode_bitrate_kbit = 0;
 
         if captured_frames < 2 {
             let _ = std::fs::remove_dir_all(&frame_dir);
@@ -130,6 +164,7 @@
         }
 
         let frame_pattern = frame_dir.join("frame-%06d.png");
+        let bitrate_arg = format!("{encode_bitrate_kbit}k");
         let encode = Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -137,13 +172,17 @@
                 "error",
                 "-y",
                 "-framerate",
-                &EYE_RECORD_FPS.to_string(),
+                &encode_fps.to_string(),
                 "-i",
                 &frame_pattern.to_string_lossy(),
                 "-c:v",
                 "libx264",
                 "-pix_fmt",
                 "yuv420p",
+                "-r",
+                &encode_fps.to_string(),
+                "-b:v",
+                &bitrate_arg,
                 &output_path.to_string_lossy(),
             ])
             .status()
@@ -300,6 +339,8 @@
             let pane = pane.clone();
             let widgets = widgets_for_ui.clone();
             let save_state = Rc::clone(&save_state);
+            let state = Rc::clone(&state);
+            let preview = preview.clone();
             let record_button = pane.record_button.clone();
             record_button.connect_clicked(move |button| {
                 if save_state.borrow().timer.is_some() {
@@ -330,6 +371,10 @@
                     return;
                 }
 
+                let (record_fps, record_bitrate_kbit) = {
+                    let state = state.borrow();
+                    best_effort_recording_profile(&state, preview.as_deref(), monitor_id)
+                };
                 let root = {
                     let borrowed = save_state.borrow();
                     match ensure_eye_capture_root(borrowed.save_dir_override.as_ref()) {
@@ -361,13 +406,15 @@
                     state.output_path = Some(output_path.clone());
                     state.next_frame_index = 0;
                     state.captured_frames = 0;
+                    state.encode_fps = record_fps;
+                    state.encode_bitrate_kbit = record_bitrate_kbit;
                 }
 
                 let pane_for_tick = pane.clone();
                 let widgets_for_tick = widgets.clone();
                 let save_state_for_tick = Rc::clone(&save_state);
                 let timer = glib::timeout_add_local(
-                    Duration::from_millis(EYE_RECORD_FRAME_INTERVAL_MS),
+                    Duration::from_millis(recording_interval_ms(record_fps)),
                     move || {
                         let mut state = save_state_for_tick.borrow_mut();
                         if state.frame_dir.is_none() {
@@ -385,8 +432,8 @@
                 save_state.borrow_mut().timer = Some(timer);
                 button.set_label("Stop");
                 widgets.status_label.set_text(&format!(
-                    "Recording {}... press Stop to finish.",
-                    pane.title
+                    "Recording {} at {} fps (~{} kbit)... press Stop to finish.",
+                    pane.title, record_fps, record_bitrate_kbit
                 ));
             });
         }
@@ -400,7 +447,7 @@
         widgets.usb_recover_button.connect_clicked(move |_| {
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click.status_label.set_text(
-                "Requesting a forced USB gadget re-enumeration on the relay host...",
+                "Recover USB 1/3: sending gadget reset request to relay host...",
             );
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
@@ -411,20 +458,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "USB gadget recovery requested. Give the host a few seconds to re-enumerate keyboard, mouse, webcam, and audio.",
+                        "Recover USB 2/3: relay acknowledged reset. Recover USB 3/3: waiting for USB/UAC/UVC chips to settle.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("USB gadget recovery failed: {err}"));
+                        .set_text(&format!("Recover USB failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "USB gadget recovery ended unexpectedly before the relay answered.",
+                        "Recover USB failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }
@@ -441,7 +488,7 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Requesting UAC recovery (USB gadget rebuild) on the relay host...");
+                .set_text("Recover UAC 1/3: sending gadget reset request to relay host...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let result = reset_usb_gadget(&server_addr).map_err(|err| format!("{err:#}"));
@@ -451,20 +498,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "UAC recovery requested via USB gadget rebuild. Give the host a few seconds to re-enumerate audio.",
+                        "Recover UAC 2/3: relay acknowledged reset. Recover UAC 3/3: waiting for UAC chip to settle.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("UAC recovery failed: {err}"));
+                        .set_text(&format!("Recover UAC failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "UAC recovery ended unexpectedly before the relay answered.",
+                        "Recover UAC failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }
@@ -481,7 +528,7 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Requesting UVC recovery (USB gadget rebuild) on the relay host...");
+                .set_text("Recover UVC 1/3: sending gadget reset request to relay host...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let result = reset_usb_gadget(&server_addr).map_err(|err| format!("{err:#}"));
@@ -491,20 +538,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "UVC recovery requested via USB gadget rebuild. Give the host a few seconds to re-enumerate webcam video.",
+                        "Recover UVC 2/3: relay acknowledged reset. Recover UVC 3/3: waiting for UVC chip to settle.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("UVC recovery failed: {err}"));
+                        .set_text(&format!("Recover UVC failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "UVC recovery ended unexpectedly before the relay answered.",
+                        "Recover UVC failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }

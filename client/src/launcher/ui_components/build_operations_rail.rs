@@ -19,7 +19,7 @@
 
     connection_body.append(&relay_grid);
 
-    let recovery_heading = gtk::Label::new(Some("Recovery"));
+    let recovery_heading = gtk::Label::new(Some("Recover"));
     recovery_heading.add_css_class("subgroup-title");
     recovery_heading.set_halign(gtk::Align::Start);
     let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -29,14 +29,15 @@
     let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     recovery_buttons.set_hexpand(true);
     recovery_buttons.set_homogeneous(true);
-    let usb_recover_button = rail_button("Recover USB", "Re-enumerate remote USB gadget.");
-    let uac_recover_button = rail_button("Recover UAC", "Rebuild remote USB audio function.");
-    let uvc_recover_button = rail_button("Recover UVC", "Rebuild remote USB webcam function.");
+    let usb_recover_button = rail_button("USB", "Re-enumerate remote USB gadget.");
+    let uac_recover_button = rail_button("UAC", "Rebuild remote USB audio function.");
+    let uvc_recover_button = rail_button("UVC", "Rebuild remote USB webcam function.");
     recovery_buttons.append(&usb_recover_button);
     recovery_buttons.append(&uac_recover_button);
     recovery_buttons.append(&uvc_recover_button);
     recovery_row.append(&recovery_buttons);
     connection_body.append(&recovery_row);
+    connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
     let tools_heading = gtk::Label::new(Some("Tools"));
     tools_heading.add_css_class("subgroup-title");

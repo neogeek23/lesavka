@@ -2,7 +2,7 @@ use super::{
     DEFAULT_EYE_SOURCE_HEIGHT, DEFAULT_EYE_SOURCE_WIDTH, INLINE_PREVIEW_MAX_KBIT,
     INLINE_PREVIEW_REQUEST_FPS, INLINE_PREVIEW_REQUEST_HEIGHT, INLINE_PREVIEW_REQUEST_WIDTH,
     LauncherPreview, PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewSurface, PreviewTelemetry,
-    preview_render_size, sanitize_preview_request,
+    sanitize_preview_request,
 };
 use crate::launcher::state::{CaptureSizePreset, LauncherState};
 use futures::stream;
@@ -153,18 +153,6 @@ fn breakout_preview_profile_defaults_to_higher_quality() {
     assert_eq!(profile.requested_height, DEFAULT_EYE_SOURCE_HEIGHT);
     assert_eq!(profile.requested_fps, 60);
     assert_eq!(profile.max_bitrate_kbit, 18_000);
-}
-
-#[test]
-fn preview_render_size_fits_source_into_display_budget() {
-    let profile = PreviewSurface::Inline.profile();
-    assert_eq!(preview_render_size(profile, 1920, 1080), (960, 540));
-}
-
-#[test]
-fn preview_render_size_never_upscales_beyond_source_geometry() {
-    let profile = PreviewSurface::Window.profile();
-    assert_eq!(preview_render_size(profile, 1280, 720), (1280, 720));
 }
 
 #[test]

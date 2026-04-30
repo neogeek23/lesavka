@@ -174,10 +174,10 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("clip saved to"));
     assert!(UI_SRC.contains("record_button.connect_clicked"));
     assert!(UI_SRC.contains("recording saved to"));
-    assert!(UI_SRC.contains("Recording {}... press Stop to finish."));
+    assert!(UI_SRC.contains("press Stop to finish."));
     assert!(UI_SRC.contains("widgets.usb_recover_button.connect_clicked"));
     assert!(UI_SRC.contains("reset_usb_gadget(&server_addr)"));
-    assert!(UI_SRC.contains("USB gadget recovery requested."));
+    assert!(UI_SRC.contains("Recover USB 2/3: relay acknowledged reset."));
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn server_chip_distinguishes_reachable_from_connected() {
     assert!(UI_RUNTIME_SRC.contains("} else if relay_live {"));
     assert!(UI_RUNTIME_SRC.contains("StatusLightState::Caution"));
     assert!(UI_RUNTIME_SRC.contains("fn server_version_label("));
-    assert!(UI_RUNTIME_SRC.contains("return \"-\".to_string();"));
+    assert!(UI_RUNTIME_SRC.contains("return \"???\".to_string();"));
 }
 
 #[test]

@@ -179,18 +179,16 @@ fn build_preview_pipeline(
     profile: PreviewProfile,
     decoder_name: &str,
 ) -> Result<(gst::Pipeline, gst_app::AppSrc, gst_app::AppSink, String)> {
-    let source_mode = eye_source_mode_for_request(
+    let _display_bounds = (profile.display_width, profile.display_height);
+    let _source_mode = eye_source_mode_for_request(
         profile.requested_width.max(2) as u32,
         profile.requested_height.max(2) as u32,
     );
-    let (render_width, render_height) =
-        preview_render_size(profile, source_mode.width, source_mode.height);
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
          h264parse name=preview_parse disable-passthrough=true ! {} name=decoder ! videoconvert ! \
-         videoscale add-borders=false ! \
-         video/x-raw,format=RGBA,width=(int){render_width},height=(int){render_height},pixel-aspect-ratio=1/1 ! \
+         video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
         decoder_name,
     );
@@ -219,34 +217,11 @@ fn build_preview_pipeline(
     appsink.set_caps(Some(
         &gst::Caps::builder("video/x-raw")
             .field("format", "RGBA")
-            .field("width", render_width)
-            .field("height", render_height)
             .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
             .build(),
     ));
 
     Ok((pipeline, appsrc, appsink, decoder_name.to_string()))
-}
-
-#[cfg(not(coverage))]
-fn preview_render_size(
-    profile: PreviewProfile,
-    source_width: u32,
-    source_height: u32,
-) -> (i32, i32) {
-    fn round_down_even(value: i32) -> i32 {
-        let clamped = value.max(2);
-        clamped - (clamped % 2)
-    }
-
-    let source_w = source_width.max(2) as f32;
-    let source_h = source_height.max(2) as f32;
-    let max_w = profile.display_width.max(2) as f32;
-    let max_h = profile.display_height.max(2) as f32;
-    let scale = (max_w / source_w).min(max_h / source_h).clamp(0.01, 1.0);
-    let render_w = round_down_even((source_w * scale).round() as i32);
-    let render_h = round_down_even((source_h * scale).round() as i32);
-    (render_w.max(2), render_h.max(2))
 }
 
 #[cfg(not(coverage))]

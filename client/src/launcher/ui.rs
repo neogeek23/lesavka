@@ -8,6 +8,7 @@ use {
     super::diagnostics::PerformanceSample,
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
+    super::preview::{LauncherPreview, PreviewSurface},
     super::power::{fetch_capture_power, reset_usb_gadget, set_capture_power_mode},
     super::state::{
         BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,

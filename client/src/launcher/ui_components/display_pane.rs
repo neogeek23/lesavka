@@ -17,21 +17,25 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stream_status.set_max_width_chars(18);
     stream_status.set_tooltip_text(Some("Eye stream status."));
 
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    header.set_hexpand(true);
+    let header_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header_row.set_hexpand(true);
     let title_label = gtk::Label::new(Some(title));
     title_label.add_css_class("title-4");
     title_label.set_halign(gtk::Align::Start);
-    title_label.set_hexpand(false);
+    title_label.set_hexpand(true);
     let capture_label = gtk::Label::new(Some(capture_path));
     capture_label.add_css_class("dim-label");
     capture_label.set_halign(gtk::Align::End);
     capture_label.set_hexpand(false);
     capture_label.set_ellipsize(pango::EllipsizeMode::Start);
-    header.append(&title_label);
-    header.append(&stream_status);
-    header.append(&capture_label);
-    root.append(&header);
+    header_row.append(&title_label);
+    header_row.append(&capture_label);
+    let header_overlay = gtk::Overlay::new();
+    header_overlay.set_hexpand(true);
+    header_overlay.set_child(Some(&header_row));
+    header_overlay.add_overlay(&stream_status);
+    header_overlay.set_clip_overlay(&stream_status, true);
+    root.append(&header_overlay);
 
     let picture = gtk::Picture::new();
     picture.add_css_class("eye-preview-surface");

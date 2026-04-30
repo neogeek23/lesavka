@@ -42,6 +42,7 @@ struct DeviceControlsContext {
     camera_preview_stack: gtk::Stack,
     camera_preview_frame: gtk::AspectFrame,
     camera_preview: gtk::Picture,
+    webcam_transport_combo: gtk::ComboBoxText,
     camera_mirror_button: gtk::ToggleButton,
     camera_mirror_revealer: gtk::Revealer,
     camera_status: gtk::Label,

@@ -377,7 +377,7 @@ fn breakout_size_changes_resize_the_open_popout_window() {
 fn server_chip_state_tracks_connection_not_just_reachability() {
     let mut state = LauncherState::new();
     assert_eq!(server_light_state(&state, false), StatusLightState::Idle);
-    assert_eq!(server_version_label(&state), "-");
+    assert_eq!(server_version_label(&state), "???");
 
     state.set_server_available(true);
     state.set_server_version(Some(crate::VERSION.to_string()));
@@ -396,7 +396,7 @@ fn server_chip_state_tracks_connection_not_just_reachability() {
 
     state.set_server_version(Some("  ".to_string()));
     assert_eq!(server_light_state(&state, false), StatusLightState::Idle);
-    assert_eq!(server_version_label(&state), "-");
+    assert_eq!(server_version_label(&state), "???");
 }
 
 #[test]

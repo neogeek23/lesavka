@@ -88,13 +88,13 @@ fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width()
     assert!(UI_LAYOUT_SRC.contains("capture_label.set_ellipsize(pango::EllipsizeMode::Start);"));
     assert!(!UI_LAYOUT_SRC.contains("root.append(&stream_status);"));
     assert!(UI_LAYOUT_SRC.contains("stream_status.add_css_class(\"eye-inline-status\");"));
+    assert!(UI_LAYOUT_SRC.contains("let header_overlay = gtk::Overlay::new();"));
+    assert!(UI_LAYOUT_SRC.contains("header_row.append(&title_label);"));
+    assert!(UI_LAYOUT_SRC.contains("header_row.append(&capture_label);"));
+    assert!(UI_LAYOUT_SRC.contains("header_overlay.add_overlay(&stream_status);"));
     assert!(
-        source_index("header.append(&title_label);")
-            < source_index("header.append(&stream_status);")
-    );
-    assert!(
-        source_index("header.append(&stream_status);")
-            < source_index("header.append(&capture_label);")
+        source_index("header_row.append(&title_label);")
+            < source_index("header_row.append(&capture_label);")
     );
     assert!(
         source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
@@ -281,7 +281,7 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("let start_button = rail_button(\"Connect\""));
     assert!(UI_LAYOUT_SRC.contains("pub(crate) fn set_rail_button_label("));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&start_button, 2, 0, 1, 1);"));
-    assert!(UI_LAYOUT_SRC.contains("let recovery_heading = gtk::Label::new(Some(\"Recovery\"));"));
+    assert!(UI_LAYOUT_SRC.contains("let recovery_heading = gtk::Label::new(Some(\"Recover\"));"));
     assert!(UI_LAYOUT_SRC.contains("let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
     assert!(UI_LAYOUT_SRC.contains("let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.set_homogeneous(true);"));
@@ -292,9 +292,9 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(10);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
-    assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"Recover USB\""));
-    assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button(\"Recover UAC\""));
-    assert!(UI_LAYOUT_SRC.contains("let uvc_recover_button = rail_button(\"Recover UVC\""));
+    assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"USB\""));
+    assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button(\"UAC\""));
+    assert!(UI_LAYOUT_SRC.contains("let uvc_recover_button = rail_button(\"UVC\""));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&usb_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uac_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uvc_recover_button);"));
@@ -373,8 +373,8 @@ fn media_controls_own_stream_toggles_and_inline_gain_controls() {
         UI_LAYOUT_SRC
             .matches("connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));")
             .count(),
-        2,
-        "the operations rail should not gain extra vertical sections that stretch the lower layout"
+        3,
+        "recover/tools/gpio/inputs sections should remain visually separated"
     );
     assert!(
         source_index("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));")

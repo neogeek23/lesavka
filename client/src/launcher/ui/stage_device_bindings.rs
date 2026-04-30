@@ -157,6 +157,8 @@
                         let mut state = state.borrow_mut();
                         state.set_server_available(false);
                         state.set_server_version(None);
+                        state.set_server_media_caps(None, None, None, None);
+                        state.set_capture_power(CapturePowerStatus::default());
                     }
                     if let Some(preview) = preview.as_ref() {
                         preview.set_server_addr(server_addr.clone());
