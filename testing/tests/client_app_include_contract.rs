@@ -37,6 +37,10 @@ mod uplink_fresh_queue;
 #[allow(warnings)]
 mod uplink_telemetry;
 
+#[path = "../../client/src/live_media_control.rs"]
+#[allow(warnings)]
+mod live_media_control;
+
 mod app_support {
     use super::handshake::PeerCaps;
     use std::time::Duration;

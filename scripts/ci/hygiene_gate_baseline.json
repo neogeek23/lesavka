@@ -13,7 +13,7 @@
     "client/src/app/downlink_media.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 209
+      "loc": 231
     },
     "client/src/app/input_streams.rs": {
       "clippy_warnings": 0,
@@ -23,12 +23,12 @@
     "client/src/app/session_lifecycle.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 324
+      "loc": 348
     },
     "client/src/app/uplink_media.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 329
+      "loc": 362
     },
     "client/src/app_support.rs": {
       "clippy_warnings": 0,
@@ -148,7 +148,7 @@
     "client/src/input/microphone.rs": {
       "clippy_warnings": 0,
       "doc_debt": 12,
-      "loc": 413
+      "loc": 479
     },
     "client/src/input/mod.rs": {
       "clippy_warnings": 0,
@@ -293,7 +293,7 @@
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 193
+      "loc": 194
     },
     "client/src/launcher/ui/activation_context.rs": {
       "clippy_warnings": 0,
@@ -308,7 +308,7 @@
     "client/src/launcher/ui/control_requests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 214
+      "loc": 246
     },
     "client/src/launcher/ui/device_refresh_binding.rs": {
       "clippy_warnings": 0,
@@ -338,7 +338,7 @@
     "client/src/launcher/ui/media_device_bindings.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 167
+      "loc": 182
     },
     "client/src/launcher/ui/message_and_network_state.rs": {
       "clippy_warnings": 0,
@@ -458,7 +458,7 @@
     "client/src/launcher/ui_runtime/control_paths.rs": {
       "clippy_warnings": 0,
       "doc_debt": 9,
-      "loc": 257
+      "loc": 275
     },
     "client/src/launcher/ui_runtime/display_popouts.rs": {
       "clippy_warnings": 0,
@@ -473,7 +473,7 @@
     "client/src/launcher/ui_runtime/process_logs.rs": {
       "clippy_warnings": 0,
       "doc_debt": 5,
-      "loc": 216
+      "loc": 219
     },
     "client/src/launcher/ui_runtime/report_popouts.rs": {
       "clippy_warnings": 0,
@@ -483,12 +483,12 @@
     "client/src/launcher/ui_runtime/status_details.rs": {
       "clippy_warnings": 0,
       "doc_debt": 12,
-      "loc": 345
+      "loc": 427
     },
     "client/src/launcher/ui_runtime/status_refresh.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 316
+      "loc": 351
     },
     "client/src/layout.rs": {
       "clippy_warnings": 0,
@@ -498,12 +498,17 @@
     "client/src/lib.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 25
+      "loc": 26
     },
     "client/src/live_capture_clock.rs": {
       "clippy_warnings": 0,
       "doc_debt": 7,
       "loc": 429
+    },
+    "client/src/live_media_control.rs": {
+      "loc": 200,
+      "clippy_warnings": 0,
+      "doc_debt": 3
     },
     "client/src/main.rs": {
       "clippy_warnings": 0,
@@ -648,7 +653,7 @@
     "client/src/uplink_telemetry.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 301
+      "loc": 336
     },
     "client/src/video_support.rs": {
       "clippy_warnings": 0,
@@ -808,7 +813,7 @@
     "server/src/main.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 99
+      "loc": 100
     },
     "server/src/main/entrypoint.rs": {
       "clippy_warnings": 0,
@@ -832,8 +837,8 @@
     },
     "server/src/main/relay_service.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 5,
-      "loc": 485
+      "doc_debt": 3,
+      "loc": 498
     },
     "server/src/main/relay_service_coverage.rs": {
       "clippy_warnings": 0,
@@ -843,7 +848,12 @@
     "server/src/main/relay_service_tests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 30
+      "loc": 60
+    },
+    "server/src/main/relay_stream_lifecycle.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 130
     },
     "server/src/main/rpc_helpers.rs": {
       "clippy_warnings": 0,

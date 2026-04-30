@@ -5,6 +5,7 @@ use crate::launcher::{
     state::{BreakoutSizePreset, LauncherState, PreviewSourceSize},
     ui_components::build_launcher_view,
 };
+use crate::uplink_telemetry::UpstreamStreamTelemetry;
 use gtk::prelude::*;
 use serial_test::serial;
 use std::{
@@ -400,6 +401,88 @@ fn server_chip_state_tracks_connection_not_just_reachability() {
 }
 
 #[test]
+fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
+    let mut state = LauncherState::new();
+    state.set_server_available(true);
+    state.set_server_media_caps(Some(true), Some(true), Some("uvc".to_string()), None);
+    state.set_microphone_channel_enabled(true);
+
+    assert_eq!(
+        recovery_uac_health(&state, false, None),
+        (StatusLightState::Live, "Ready".to_string())
+    );
+    assert_eq!(
+        recovery_uac_health(&state, true, None),
+        (StatusLightState::Caution, "No Flow".to_string())
+    );
+
+    let healthy = UpstreamStreamTelemetry {
+        enabled: true,
+        connected: true,
+        packets_streamed: 24,
+        latest_delivery_age_ms: 42.0,
+        latest_enqueue_age_ms: 12.0,
+        queue_depth: 1,
+        ..UpstreamStreamTelemetry::default()
+    };
+    assert_eq!(
+        recovery_uac_health(&state, true, Some(&healthy)),
+        (StatusLightState::Live, "Flowing".to_string())
+    );
+
+    state.set_microphone_channel_enabled(false);
+    assert_eq!(
+        recovery_uac_health(&state, true, Some(&healthy)),
+        (StatusLightState::Idle, "Paused".to_string())
+    );
+}
+
+#[test]
+fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
+    let mut state = LauncherState::new();
+    state.set_server_available(true);
+    state.set_server_media_caps(
+        Some(true),
+        Some(true),
+        Some("uvc".to_string()),
+        Some("mjpeg".to_string()),
+    );
+    state.set_camera_channel_enabled(true);
+
+    assert_eq!(
+        recovery_uvc_health(&state, false, None),
+        (StatusLightState::Live, "MJPEG".to_string())
+    );
+    assert_eq!(
+        recovery_uvc_health(&state, true, None),
+        (StatusLightState::Caution, "No Frames".to_string())
+    );
+
+    let healthy = UpstreamStreamTelemetry {
+        enabled: true,
+        connected: true,
+        packets_streamed: 12,
+        latest_delivery_age_ms: 48.0,
+        latest_enqueue_age_ms: 20.0,
+        queue_depth: 3,
+        ..UpstreamStreamTelemetry::default()
+    };
+    assert_eq!(
+        recovery_uvc_health(&state, true, Some(&healthy)),
+        (StatusLightState::Live, "MJPEG".to_string())
+    );
+
+    let lagging = UpstreamStreamTelemetry {
+        latest_delivery_age_ms: 321.0,
+        ..healthy
+    };
+    assert_eq!(
+        recovery_uvc_health(&state, true, Some(&lagging)),
+        (StatusLightState::Caution, "Lagging".to_string())
+    );
+}
+
+#[test]
 fn capture_power_detail_mentions_detected_eyes_when_powered() {
     let power = CapturePowerStatus {
         available: true,
@@ -476,6 +559,22 @@ fn write_mic_gain_request_formats_live_control_file() {
     write_mic_gain_request(&path, 325).expect("write gain");
     let raw = std::fs::read_to_string(path).expect("read gain");
     assert!(raw.starts_with("3.250 "), "{raw}");
+}
+
+#[test]
+fn write_media_control_request_formats_soft_pause_state() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("media.control");
+    let mut state = LauncherState::new();
+    state.set_camera_channel_enabled(true);
+    state.set_microphone_channel_enabled(false);
+    state.set_audio_channel_enabled(true);
+
+    write_media_control_request(&path, &state).expect("write media control");
+    let raw = std::fs::read_to_string(path).expect("read media control");
+    assert!(raw.contains("camera=1"), "{raw}");
+    assert!(raw.contains("microphone=0"), "{raw}");
+    assert!(raw.contains("audio=1"), "{raw}");
 }
 
 #[gtk::test]

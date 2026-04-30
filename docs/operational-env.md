@@ -162,6 +162,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_LIVE_KEYBOARD_REPORT_DELAY_MS` | input routing/clipboard override |
 | `LESAVKA_LIVE_MODIFIER_DELAY_MS` | input routing/clipboard override |
 | `LESAVKA_MAX_SPEED` | document near use before promoting to operator config |
+| `LESAVKA_MEDIA_CONTROL` | launcher-to-relay live media control file; used for soft-pausing camera, mic, or speaker streams without hard-resetting USB |
 | `LESAVKA_MEDIA_GATE_PUSHGATEWAY_JOB` | CI metrics destination override |
 | `LESAVKA_MIC_DISABLE` | client media capture/playback override |
 | `LESAVKA_MIC_DISABLE_PIPEWIRE` | client media capture/playback override |
@@ -304,6 +305,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_UAC_SANITY_VOLUME` | manual UAC sanity probe override |
 | `LESAVKA_UPLINK_TELEMETRY` | launcher/uplink telemetry path override |
 | `LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS` | upstream A/V timing override |
+| `LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_US` | upstream A/V timing override used by test contracts and server startup grace handling |
 | `LESAVKA_UPSTREAM_REANCHOR_LATE_MS` | upstream A/V timing override |
 | `LESAVKA_UPSTREAM_SOURCE_LAG_CAP_MS` | upstream A/V timing override |
 | `LESAVKA_UVC_CONTROL_READ_ONLY` | UVC helper runtime override |

@@ -303,15 +303,31 @@ fn microphone_pipeline_desc(source_desc: &str, gain: f64, level_tap_enabled: boo
 }
 
 fn buffer_duration_us(buf: &gst::BufferRef, bytes: usize) -> u64 {
+    let payload_duration_us = pcm_payload_duration_us(bytes);
     buf.duration()
         .map(|ts| ts.nseconds() / 1_000)
-        .unwrap_or_else(|| {
-            let bytes_per_frame = MIC_CHANNELS * MIC_SAMPLE_BYTES;
-            let frames = bytes / bytes_per_frame.max(1);
-            ((frames as u128 * 1_000_000u128) / MIC_SAMPLE_RATE as u128).min(u64::MAX as u128)
-                as u64
-        })
+        .filter(|duration_us| duration_matches_pcm_payload(*duration_us, payload_duration_us))
+        .unwrap_or(payload_duration_us)
         .max(1)
+}
+
+fn pcm_payload_duration_us(bytes: usize) -> u64 {
+    let bytes_per_frame = MIC_CHANNELS * MIC_SAMPLE_BYTES;
+    let frames = bytes / bytes_per_frame.max(1);
+    ((frames as u128 * 1_000_000u128) / MIC_SAMPLE_RATE as u128).min(u64::MAX as u128) as u64
+}
+
+/// Rejects bogus capture timestamps before they can poison mic PTS rebasing.
+fn duration_matches_pcm_payload(reported_us: u64, payload_us: u64) -> bool {
+    if reported_us == 0 {
+        return false;
+    }
+    if payload_us <= 1 {
+        return true;
+    }
+    let lower = (payload_us / 8).max(1);
+    let upper = payload_us.saturating_mul(8);
+    reported_us >= lower && reported_us <= upper
 }
 
 /// Detect launcher catalog names that should be opened through Pulse directly.
@@ -409,5 +425,55 @@ impl Drop for MicrophoneCapture {
             running.store(false, AtomicOrdering::Release);
         }
         let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MIC_CHANNELS, MIC_SAMPLE_BYTES, MIC_SAMPLE_RATE, buffer_duration_us,
+        pcm_payload_duration_us,
+    };
+    use gstreamer as gst;
+
+    fn buffer_with_duration(size: usize, duration: Option<gst::ClockTime>) -> gst::Buffer {
+        gst::init().ok();
+        let mut buffer = gst::Buffer::with_size(size).expect("test buffer");
+        buffer
+            .get_mut()
+            .expect("test buffer should be uniquely owned")
+            .set_duration(duration);
+        buffer
+    }
+
+    #[test]
+    fn mic_payload_duration_uses_pcm_frame_count() {
+        let ten_ms_bytes = (MIC_SAMPLE_RATE as usize / 100) * MIC_CHANNELS * MIC_SAMPLE_BYTES;
+
+        assert_eq!(pcm_payload_duration_us(ten_ms_bytes), 10_000);
+    }
+
+    #[test]
+    fn zero_reported_duration_falls_back_to_pcm_payload_duration() {
+        let bytes = 1_024 * MIC_CHANNELS * MIC_SAMPLE_BYTES;
+        let buffer = buffer_with_duration(bytes, Some(gst::ClockTime::ZERO));
+
+        assert_eq!(buffer_duration_us(buffer.as_ref(), bytes), 21_333);
+    }
+
+    #[test]
+    fn implausibly_tiny_reported_duration_falls_back_to_payload_duration() {
+        let bytes = 1_024 * MIC_CHANNELS * MIC_SAMPLE_BYTES;
+        let buffer = buffer_with_duration(bytes, Some(gst::ClockTime::from_useconds(1)));
+
+        assert_eq!(buffer_duration_us(buffer.as_ref(), bytes), 21_333);
+    }
+
+    #[test]
+    fn plausible_reported_duration_is_preserved() {
+        let bytes = 1_024 * MIC_CHANNELS * MIC_SAMPLE_BYTES;
+        let buffer = buffer_with_duration(bytes, Some(gst::ClockTime::from_useconds(20_000)));
+
+        assert_eq!(buffer_duration_us(buffer.as_ref(), bytes), 20_000);
     }
 }

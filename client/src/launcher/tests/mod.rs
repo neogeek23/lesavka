@@ -287,7 +287,7 @@ fn runtime_env_vars_emit_selected_audio_gain() {
 }
 
 #[test]
-fn runtime_env_vars_use_channel_toggles_for_media_inclusion() {
+fn runtime_env_vars_keep_selected_media_available_for_live_soft_pause() {
     let mut state = LauncherState::new();
 
     let envs = runtime_env_vars(&state);
@@ -298,6 +298,15 @@ fn runtime_env_vars_use_channel_toggles_for_media_inclusion() {
     state.select_camera(Some("/dev/video0".to_string()));
     state.select_microphone(Some("alsa_input.usb".to_string()));
     state.select_speaker(Some("alsa_output.usb".to_string()));
+    let envs = runtime_env_vars(&state);
+    assert!(!envs.contains_key("LESAVKA_CAM_DISABLE"));
+    assert!(!envs.contains_key("LESAVKA_MIC_DISABLE"));
+    assert!(!envs.contains_key("LESAVKA_AUDIO_DISABLE"));
+    assert_eq!(
+        envs.get("LESAVKA_CAM_SOURCE"),
+        Some(&"/dev/video0".to_string())
+    );
+
     state.set_camera_channel_enabled(true);
     state.set_microphone_channel_enabled(true);
     let envs = runtime_env_vars(&state);
@@ -307,7 +316,7 @@ fn runtime_env_vars_use_channel_toggles_for_media_inclusion() {
 
     state.set_audio_channel_enabled(false);
     let envs = runtime_env_vars(&state);
-    assert_eq!(envs.get("LESAVKA_AUDIO_DISABLE"), Some(&"1".to_string()));
+    assert!(!envs.contains_key("LESAVKA_AUDIO_DISABLE"));
 }
 
 #[test]

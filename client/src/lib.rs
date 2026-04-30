@@ -13,6 +13,7 @@ pub mod input;
 pub mod launcher;
 pub mod layout;
 pub(crate) mod live_capture_clock;
+pub(crate) mod live_media_control;
 pub mod output;
 pub mod paste;
 pub mod relay_transport;

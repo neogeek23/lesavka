@@ -1,31 +1,6 @@
-/*──────────────── gRPC service ─────────────*/
-#[cfg(not(coverage))]
-fn upstream_stale_drop_budget() -> Duration {
-    let drop_ms = std::env::var("LESAVKA_UPSTREAM_STALE_DROP_MS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(80);
-    Duration::from_millis(drop_ms)
-}
-
-#[cfg(not(coverage))]
-fn retain_freshest_video_packet(
-    pending: &mut std::collections::VecDeque<VideoPacket>,
-) -> usize {
-    if pending.len() <= 1 {
-        return 0;
-    }
-    let newest = pending.pop_back().expect("non-empty pending video queue");
-    let dropped = pending.len();
-    pending.clear();
-    pending.push_back(newest);
-    dropped
-}
-
 #[cfg(not(coverage))]
 #[tonic::async_trait]
 impl Relay for Handler {
-    /* existing streams ─ unchanged, except: no more auto-reset */
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
     type StreamMouseStream = ReceiverStream<Result<MouseReport, Status>>;
     type CaptureVideoStream = VideoStream;
@@ -145,11 +120,11 @@ impl Relay for Handler {
                 session_id = lease.session_id,
                 "🎤 stream_microphone stood down before the sink became available"
             );
+            self.upstream_media_rt.close_microphone(lease.generation);
             return Err(Status::aborted(
                 "microphone stream superseded before sink became available",
             ));
         };
-        // 1 ─ build once, early
         let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
         info!(%uac_dev, "🎤 stream_microphone using UAC sink");
         let mut sink = runtime_support::open_voice_with_retry(&uac_dev)
@@ -159,13 +134,17 @@ impl Relay for Handler {
                 Status::internal(format!("{e:#}"))
             })?;
 
-        // 2 ─ dummy outbound stream (same trick as before)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         let upstream_media_rt = self.upstream_media_rt.clone();
 
-        // 3 ─ drive the sink in a background task
         tokio::spawn(async move {
             let _microphone_sink_permit = microphone_sink_permit;
+            let mut cleanup = UpstreamStreamCleanup::microphone(
+                upstream_media_rt.clone(),
+                lease.generation,
+                rpc_id,
+                lease.session_id,
+            );
             let mut inbound = req.into_inner();
             let mut pending = std::collections::VecDeque::new();
             let mut inbound_closed = false;
@@ -175,6 +154,7 @@ impl Relay for Handler {
             loop {
                 if !upstream_media_rt.is_microphone_active(lease.generation) {
                     info!(rpc_id, session_id = lease.session_id, "🎤 stream_microphone session superseded");
+                    cleanup.mark_superseded();
                     break;
                 }
                 if !inbound_closed {
@@ -183,14 +163,24 @@ impl Relay for Handler {
                         _ = tokio::time::sleep(Duration::from_millis(50)) => None,
                     };
                     if let Some(next_packet) = next_packet {
-                        match next_packet.transpose()? {
-                            Some(pkt) => pending.push_back(pkt),
-                            None => inbound_closed = true,
+                        match next_packet.transpose() {
+                            Ok(Some(pkt)) => pending.push_back(pkt),
+                            Ok(None) => inbound_closed = true,
+                            Err(err) => {
+                                cleanup.mark_aborted();
+                                warn!(
+                                    rpc_id,
+                                    session_id = lease.session_id,
+                                    "🎤 stream_microphone inbound error before clean EOF: {err}"
+                                );
+                                break;
+                            }
                         }
                     }
                 }
                 let Some(mut pkt) = pending.pop_front() else {
                     if inbound_closed {
+                        cleanup.mark_closed();
                         break;
                     }
                     continue;
@@ -237,9 +227,7 @@ impl Relay for Handler {
                 sink.push(&pkt);
             }
             sink.finish(); // flush on EOS
-            upstream_media_rt.close_microphone(lease.generation);
             let _ = tx.send(Ok(Empty {})).await;
-            info!(rpc_id, session_id = lease.session_id, "🎤 stream_microphone closed");
             Ok::<(), Status>(())
         });
 
@@ -265,26 +253,43 @@ impl Relay for Handler {
         );
 
         let upstream_lease = self.upstream_media_rt.activate_camera();
-        let (session_id, relay, _relay_reused) = self.camera_rt.activate(&cfg).await?;
+        let (camera_session_id, relay, _relay_reused) = self.camera_rt.activate(&cfg).await?;
         let camera_rt = self.camera_rt.clone();
         let upstream_media_rt = self.upstream_media_rt.clone();
-        info!(rpc_id, session_id, "🎥 stream_camera opened");
+        info!(
+            rpc_id,
+            session_id = upstream_lease.session_id,
+            camera_session_id,
+            "🎥 stream_camera opened"
+        );
         let frame_step_us = (1_000_000u64 / u64::from(cfg.fps.max(1))).max(1);
 
-        // dummy outbound (same pattern as other streams)
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         tokio::spawn(async move {
+            let mut cleanup = UpstreamStreamCleanup::camera(
+                upstream_media_rt.clone(),
+                upstream_lease.generation,
+                rpc_id,
+                upstream_lease.session_id,
+                camera_session_id,
+            );
             let mut s = req.into_inner();
             let mut pending = std::collections::VecDeque::new();
             let mut inbound_closed = false;
             let stale_drop_budget = upstream_stale_drop_budget();
             let mut startup_video_settled = false;
             loop {
-                if !camera_rt.is_active(session_id)
+                if !camera_rt.is_active(camera_session_id)
                     || !upstream_media_rt.is_camera_active(upstream_lease.generation)
                 {
-                    info!(rpc_id, session_id, "🎥 stream_camera session superseded");
+                    info!(
+                        rpc_id,
+                        session_id = upstream_lease.session_id,
+                        camera_session_id,
+                        "🎥 stream_camera session superseded"
+                    );
+                    cleanup.mark_superseded();
                     break;
                 }
                 if !inbound_closed {
@@ -293,25 +298,37 @@ impl Relay for Handler {
                         _ = tokio::time::sleep(Duration::from_millis(50)) => None,
                     };
                     if let Some(next_packet) = next_packet {
-                        match next_packet.transpose()? {
-                            Some(pkt) => {
+                        match next_packet.transpose() {
+                            Ok(Some(pkt)) => {
                                 pending.push_back(pkt);
                                 let coalesced = retain_freshest_video_packet(&mut pending);
                                 if coalesced > 0 {
                                     tracing::debug!(
                                         rpc_id,
-                                        session_id,
+                                        session_id = upstream_lease.session_id,
+                                        camera_session_id,
                                         dropped = coalesced,
                                         "🎥 coalesced stale upstream video backlog down to the freshest frame"
                                     );
                                 }
                             }
-                            None => inbound_closed = true,
+                            Ok(None) => inbound_closed = true,
+                            Err(err) => {
+                                cleanup.mark_aborted();
+                                warn!(
+                                    rpc_id,
+                                    session_id = upstream_lease.session_id,
+                                    camera_session_id,
+                                    "🎥 stream_camera inbound error before clean EOF: {err}"
+                                );
+                                break;
+                            }
                         }
                     }
                 }
                 let Some(mut pkt) = pending.pop_front() else {
                     if inbound_closed {
+                        cleanup.mark_closed();
                         break;
                     }
                     continue;
@@ -321,7 +338,8 @@ impl Relay for Handler {
                         if inbound_closed {
                             tracing::debug!(
                                 rpc_id,
-                                session_id,
+                                session_id = upstream_lease.session_id,
+                                camera_session_id,
                                 pts = pkt.pts,
                                 "🎥 dropping trailing upstream video frame because no paired audio arrived before stream close"
                             );
@@ -341,7 +359,8 @@ impl Relay for Handler {
                 {
                     tracing::warn!(
                         rpc_id,
-                        session_id,
+                        session_id = upstream_lease.session_id,
+                        camera_session_id,
                         pts = plan.local_pts_us,
                         "🎥 upstream video frame dropped because the audio master never caught up inside the pairing window"
                     );
@@ -352,7 +371,8 @@ impl Relay for Handler {
                     if startup_video_settled {
                         tracing::warn!(
                             rpc_id,
-                            session_id,
+                            session_id = upstream_lease.session_id,
+                            camera_session_id,
                             late_by_ms = plan.late_by.as_millis(),
                             pts = plan.local_pts_us,
                             dropped_pending = coalesced,
@@ -361,7 +381,8 @@ impl Relay for Handler {
                     } else {
                         tracing::debug!(
                             rpc_id,
-                            session_id,
+                            session_id = upstream_lease.session_id,
+                            camera_session_id,
                             late_by_ms = plan.late_by.as_millis(),
                             pts = plan.local_pts_us,
                             dropped_pending = coalesced,
@@ -379,7 +400,8 @@ impl Relay for Handler {
                     if startup_video_settled {
                         tracing::warn!(
                             rpc_id,
-                            session_id,
+                            session_id = upstream_lease.session_id,
+                            camera_session_id,
                             late_by_ms = actual_late_by.as_millis(),
                             pts = plan.local_pts_us,
                             dropped_pending = coalesced,
@@ -388,7 +410,8 @@ impl Relay for Handler {
                     } else {
                         tracing::debug!(
                             rpc_id,
-                            session_id,
+                            session_id = upstream_lease.session_id,
+                            camera_session_id,
                             late_by_ms = actual_late_by.as_millis(),
                             pts = plan.local_pts_us,
                             dropped_pending = coalesced,
@@ -401,9 +424,7 @@ impl Relay for Handler {
                 startup_video_settled = true;
                 relay.feed(pkt); // ← all logging inside video.rs
             }
-            upstream_media_rt.close_camera(upstream_lease.generation);
             tx.send(Ok(Empty {})).await.ok();
-            info!(rpc_id, session_id, "🎥 stream_camera closed");
             Ok::<(), Status>(())
         });
 
@@ -470,14 +491,6 @@ impl Relay for Handler {
         req: Request<CalibrationRequest>,
     ) -> Result<Response<CalibrationState>, Status> {
         self.calibrate_reply(req).await
-    }
-}
-
-fn remote_audio_status(message: String) -> Status {
-    if message.contains("remote USB gadget is not attached") {
-        Status::unavailable(message)
-    } else {
-        Status::internal(message)
     }
 }
 

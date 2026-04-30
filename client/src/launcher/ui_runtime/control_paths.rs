@@ -88,6 +88,12 @@ pub fn mic_gain_control_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_MIC_GAIN_CONTROL_PATH))
 }
 
+pub fn media_control_path() -> PathBuf {
+    std::env::var(MEDIA_CONTROL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_MEDIA_CONTROL_PATH))
+}
+
 pub fn uplink_camera_preview_path() -> PathBuf {
     std::env::var(UPLINK_CAMERA_PREVIEW_ENV)
         .map(PathBuf::from)
@@ -123,6 +129,18 @@ pub fn write_audio_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
 pub fn write_mic_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
     let gain = gain_percent.min(super::state::MAX_MIC_GAIN_PERCENT) as f64 / 100.0;
     std::fs::write(path, format!("{gain:.3} {}\n", control_request_nonce()))?;
+    Ok(())
+}
+
+pub fn write_media_control_request(path: &Path, state: &LauncherState) -> Result<()> {
+    crate::live_media_control::write_media_control_request(
+        path,
+        crate::live_media_control::MediaControlState::new(
+            state.channels.camera,
+            state.channels.microphone,
+            state.channels.audio,
+        ),
+    )?;
     Ok(())
 }
 

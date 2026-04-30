@@ -143,6 +143,20 @@ impl UplinkTelemetryPublisher {
 }
 
 impl UplinkTelemetryHandle {
+    /// Updates whether this feed is intentionally active in the current relay session.
+    pub fn record_enabled(&self, enabled: bool) {
+        self.update(true, |stream| {
+            stream.enabled = enabled;
+            if !enabled {
+                stream.connected = false;
+                stream.queue_depth = 0;
+                stream.latest_enqueue_age_ms = 0.0;
+                stream.latest_delivery_age_ms = 0.0;
+                stream.last_error.clear();
+            }
+        });
+    }
+
     /// Records a fresh gRPC connection attempt for this stream.
     pub fn record_reconnect_attempt(&self) {
         self.update(false, |stream| {
@@ -297,5 +311,26 @@ mod tests {
         assert_eq!(snapshot.camera.dropped_stale_packets, 3);
         assert_eq!(snapshot.camera.delivery_age_peak_ms, 55.0);
         assert_eq!(snapshot.camera.last_error, "stream ended");
+    }
+
+    /// Soft-paused streams should report disabled without looking stale or crashed.
+    #[test]
+    fn handle_enabled_updates_expose_live_soft_pause_state() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let path = temp_dir.path().join("uplink.json");
+        let publisher = UplinkTelemetryPublisher::new(path.clone(), true, true);
+        let microphone = publisher.handle(UpstreamStreamKind::Microphone);
+
+        microphone.record_connected();
+        microphone.record_enqueue(4, 12.0, 0.0);
+        microphone.record_enabled(false);
+        publisher.flush_now();
+
+        let snapshot = load_uplink_telemetry(&path).expect("load snapshot");
+        assert!(!snapshot.microphone.enabled);
+        assert!(!snapshot.microphone.connected);
+        assert_eq!(snapshot.microphone.queue_depth, 0);
+        assert_eq!(snapshot.microphone.latest_enqueue_age_ms, 0.0);
+        assert!(snapshot.microphone.last_error.is_empty());
     }
 }

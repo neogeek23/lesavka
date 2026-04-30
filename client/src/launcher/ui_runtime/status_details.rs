@@ -139,19 +139,35 @@ fn recovery_usb_health(state: &LauncherState) -> (StatusLightState, String) {
 }
 
 /// Summarize whether the UAC microphone/audio function is advertised by the relay.
-fn recovery_uac_health(state: &LauncherState) -> (StatusLightState, String) {
+fn recovery_uac_health(
+    state: &LauncherState,
+    relay_live: bool,
+    stream: Option<&crate::uplink_telemetry::UpstreamStreamTelemetry>,
+) -> (StatusLightState, String) {
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
     }
-    match state.server_microphone {
-        Some(true) => (StatusLightState::Live, "Ready".to_string()),
-        Some(false) => (StatusLightState::Warning, "Missing".to_string()),
-        None => (StatusLightState::Caution, "Unknown".to_string()),
+    if state.server_microphone == Some(false) {
+        return (StatusLightState::Warning, "Missing".to_string());
     }
+    if state.server_microphone.is_none() {
+        return (StatusLightState::Caution, "Unknown".to_string());
+    }
+    if !relay_live {
+        return (StatusLightState::Live, "Ready".to_string());
+    }
+    if !state.channels.microphone {
+        return (StatusLightState::Idle, "Paused".to_string());
+    }
+    media_stream_health(stream, MediaStreamKind::Microphone)
 }
 
 /// Summarize whether the UVC camera function is advertised with the expected codec.
-fn recovery_uvc_health(state: &LauncherState) -> (StatusLightState, String) {
+fn recovery_uvc_health(
+    state: &LauncherState,
+    relay_live: bool,
+    stream: Option<&crate::uplink_telemetry::UpstreamStreamTelemetry>,
+) -> (StatusLightState, String) {
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
     }
@@ -160,22 +176,88 @@ fn recovery_uvc_health(state: &LauncherState) -> (StatusLightState, String) {
         .as_deref()
         .map(|value| value.to_ascii_uppercase())
         .unwrap_or_else(|| "READY".to_string());
-    match state.server_camera {
-        Some(true) => {
-            if matches!(state.server_camera_output.as_deref(), Some("uvc")) {
-                (StatusLightState::Live, codec)
-            } else {
-                let value = state
-                    .server_camera_output
-                    .as_deref()
-                    .map(|output| format!("{}/{}", output.to_ascii_uppercase(), codec))
-                    .unwrap_or(codec);
-                (StatusLightState::Caution, value)
-            }
-        }
-        Some(false) => (StatusLightState::Warning, "Missing".to_string()),
-        None => (StatusLightState::Caution, "Unknown".to_string()),
+    if state.server_camera == Some(false) {
+        return (StatusLightState::Warning, "Missing".to_string());
     }
+    if state.server_camera.is_none() {
+        return (StatusLightState::Caution, "Unknown".to_string());
+    }
+    if !matches!(state.server_camera_output.as_deref(), Some("uvc")) {
+        let value = state
+            .server_camera_output
+            .as_deref()
+            .map(|output| format!("{}/{}", output.to_ascii_uppercase(), codec))
+            .unwrap_or(codec);
+        return (StatusLightState::Caution, value);
+    }
+    if !relay_live {
+        return (StatusLightState::Live, codec);
+    }
+    if !state.channels.camera {
+        return (StatusLightState::Idle, "Paused".to_string());
+    }
+    let (health, label) = media_stream_health(stream, MediaStreamKind::Camera);
+    if matches!(health, StatusLightState::Live) {
+        (health, codec)
+    } else {
+        (health, label)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MediaStreamKind {
+    Camera,
+    Microphone,
+}
+
+/// Converts live uplink telemetry into the small, glanceable UAC/UVC chip state.
+fn media_stream_health(
+    stream: Option<&crate::uplink_telemetry::UpstreamStreamTelemetry>,
+    kind: MediaStreamKind,
+) -> (StatusLightState, String) {
+    let Some(stream) = stream else {
+        return match kind {
+            MediaStreamKind::Camera => (StatusLightState::Caution, "No Frames".to_string()),
+            MediaStreamKind::Microphone => (StatusLightState::Caution, "No Flow".to_string()),
+        };
+    };
+    if !stream.enabled {
+        return (StatusLightState::Idle, "Paused".to_string());
+    }
+    if !stream.last_error.trim().is_empty() {
+        return (StatusLightState::Warning, "Error".to_string());
+    }
+    if !stream.connected {
+        return match kind {
+            MediaStreamKind::Camera => (StatusLightState::Caution, "No Frames".to_string()),
+            MediaStreamKind::Microphone => (StatusLightState::Caution, "No Flow".to_string()),
+        };
+    }
+    if stream.packets_streamed == 0 {
+        let label = if stream.packets_enqueued > 0 {
+            "Queued"
+        } else {
+            match kind {
+                MediaStreamKind::Camera => "No Frames",
+                MediaStreamKind::Microphone => "No Flow",
+            }
+        };
+        return (StatusLightState::Caution, label.to_string());
+    }
+
+    let (delivery_budget_ms, enqueue_budget_ms, queue_pressure, healthy_label) = match kind {
+        MediaStreamKind::Camera => (250.0, 250.0, 24, "Frames"),
+        MediaStreamKind::Microphone => (180.0, 120.0, 12, "Flowing"),
+    };
+    if stream.latest_delivery_age_ms > delivery_budget_ms
+        || stream.latest_enqueue_age_ms > enqueue_budget_ms
+    {
+        return (StatusLightState::Caution, "Lagging".to_string());
+    }
+    if stream.queue_depth >= queue_pressure {
+        return (StatusLightState::Caution, "Dropping".to_string());
+    }
+    (StatusLightState::Live, healthy_label.to_string())
 }
 
 fn gpio_light_state(power: &CapturePowerStatus) -> StatusLightState {

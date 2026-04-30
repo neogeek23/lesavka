@@ -29,6 +29,7 @@ pub const INPUT_STATE_ENV: &str = "LESAVKA_LAUNCHER_INPUT_STATE";
 pub const TOGGLE_KEY_CONTROL_ENV: &str = "LESAVKA_LAUNCHER_TOGGLE_KEY_CONTROL";
 pub const AUDIO_GAIN_CONTROL_ENV: &str = "LESAVKA_AUDIO_GAIN_CONTROL";
 pub const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
+pub const MEDIA_CONTROL_ENV: &str = crate::live_media_control::MEDIA_CONTROL_ENV;
 pub const UPLINK_CAMERA_PREVIEW_ENV: &str = "LESAVKA_UPLINK_CAMERA_PREVIEW";
 pub const UPLINK_MIC_LEVEL_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
 pub use crate::uplink_telemetry::{DEFAULT_UPLINK_TELEMETRY_PATH, UPLINK_TELEMETRY_ENV};
@@ -37,6 +38,7 @@ pub const DEFAULT_INPUT_STATE_PATH: &str = "/tmp/lesavka-launcher-input.state";
 pub const DEFAULT_TOGGLE_KEY_CONTROL_PATH: &str = "/tmp/lesavka-launcher-toggle-key.control";
 pub const DEFAULT_AUDIO_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-audio-gain.control";
 pub const DEFAULT_MIC_GAIN_CONTROL_PATH: &str = "/tmp/lesavka-mic-gain.control";
+pub const DEFAULT_MEDIA_CONTROL_PATH: &str = crate::live_media_control::DEFAULT_MEDIA_CONTROL_PATH;
 pub const DEFAULT_UPLINK_CAMERA_PREVIEW_PATH: &str = "/tmp/lesavka-uplink-camera-preview.rgba";
 pub const DEFAULT_UPLINK_MIC_LEVEL_PATH: &str = "/tmp/lesavka-uplink-mic-level.value";
 
@@ -44,6 +46,7 @@ pub type RelayChild = Child;
 
 pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, child_running: bool) {
     let relay_live = child_running || state.remote_active;
+    let latest_sample = widgets.diagnostics_log.borrow().latest().cloned();
     let server_label = server_version_label(state);
     set_status_light(
         &widgets.summary.relay_light,
@@ -86,11 +89,23 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     set_status_light(&widgets.summary.usb_light, usb_state);
     widgets.summary.usb_value.set_text(&usb_value);
     widgets.summary.usb_value.set_tooltip_text(Some(&usb_value));
-    let (uac_state, uac_value) = recovery_uac_health(state);
+    let (uac_state, uac_value) = recovery_uac_health(
+        state,
+        relay_live,
+        latest_sample
+            .as_ref()
+            .map(|sample| &sample.upstream_microphone),
+    );
     set_status_light(&widgets.summary.uac_light, uac_state);
     widgets.summary.uac_value.set_text(&uac_value);
     widgets.summary.uac_value.set_tooltip_text(Some(&uac_value));
-    let (uvc_state, uvc_value) = recovery_uvc_health(state);
+    let (uvc_state, uvc_value) = recovery_uvc_health(
+        state,
+        relay_live,
+        latest_sample
+            .as_ref()
+            .map(|sample| &sample.upstream_camera),
+    );
     set_status_light(&widgets.summary.uvc_light, uvc_state);
     widgets.summary.uvc_value.set_text(&uvc_value);
     widgets.summary.uvc_value.set_tooltip_text(Some(&uvc_value));
@@ -177,9 +192,29 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .set_sensitive(!relay_live && state.channels.audio);
     widgets.keyboard_combo.set_sensitive(!relay_live);
     widgets.mouse_combo.set_sensitive(!relay_live);
-    widgets.camera_channel_toggle.set_sensitive(!relay_live);
-    widgets.microphone_channel_toggle.set_sensitive(!relay_live);
-    widgets.audio_channel_toggle.set_sensitive(!relay_live);
+    widgets
+        .camera_channel_toggle
+        .set_sensitive(!relay_live || state.devices.camera.is_some());
+    widgets
+        .microphone_channel_toggle
+        .set_sensitive(!relay_live || state.devices.microphone.is_some());
+    widgets
+        .audio_channel_toggle
+        .set_sensitive(!relay_live || state.devices.speaker.is_some());
+    let media_toggle_tooltip = if relay_live {
+        "Soft-pause or resume this feed in the running relay without resetting USB. Use Recover for hard device resets."
+    } else {
+        "Choose which media feeds are enabled when the next relay session starts."
+    };
+    widgets
+        .camera_channel_toggle
+        .set_tooltip_text(Some(media_toggle_tooltip));
+    widgets
+        .microphone_channel_toggle
+        .set_tooltip_text(Some(media_toggle_tooltip));
+    widgets
+        .audio_channel_toggle
+        .set_tooltip_text(Some(media_toggle_tooltip));
     widgets
         .camera_test_button
         .set_sensitive(!relay_live && state.channels.camera);

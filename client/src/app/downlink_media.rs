@@ -68,12 +68,30 @@ impl LesavkaClientApp {
 
     /*──────────────── audio stream ───────────────*/
     #[cfg(not(coverage))]
-    async fn audio_loop(ep: Channel, out: AudioOut) {
+    async fn audio_loop(
+        ep: Channel,
+        out: AudioOut,
+        media_controls: crate::live_media_control::LiveMediaControls,
+    ) {
         let mut consecutive_source_failures = 0_u32;
         let mut last_usb_recovery_at: Option<Instant> = None;
         let mut delay = Duration::from_secs(1);
         let mut audio_failure_log = AudioFailureLogLimiter::default();
+        let mut paused = false;
         loop {
+            if !media_controls.refresh().audio {
+                if !paused {
+                    tracing::info!("🔇 remote audio soft-paused");
+                    paused = true;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            if paused {
+                tracing::info!("🔊 remote audio resumed");
+                paused = false;
+                delay = Duration::from_secs(1);
+            }
             let mut cli = RelayClient::new(ep.clone());
             let req = MonitorRequest {
                 id: 0,
@@ -90,6 +108,10 @@ impl LesavkaClientApp {
                     let mut warned_no_packets = false;
                     delay = Duration::from_secs(1);
                     loop {
+                        if !media_controls.refresh().audio {
+                            tracing::info!("🔇 remote audio soft-paused; closing capture stream");
+                            break;
+                        }
                         match tokio::time::timeout(
                             Duration::from_secs(1),
                             stream.get_mut().message(),

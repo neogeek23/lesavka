@@ -162,9 +162,7 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
     }
-    if state.channels.camera
-        && let Some(camera) = state.devices.camera.as_ref()
-    {
+    if let Some(camera) = state.devices.camera.as_ref() {
         envs.insert("LESAVKA_CAM_SOURCE".to_string(), camera.clone());
         if let Some(mode) = state.camera_quality {
             envs.insert("LESAVKA_CAM_WIDTH".to_string(), mode.width.to_string());
@@ -178,16 +176,12 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
     } else {
         envs.insert("LESAVKA_CAM_DISABLE".to_string(), "1".to_string());
     }
-    if state.channels.microphone
-        && let Some(microphone) = state.devices.microphone.as_ref()
-    {
+    if let Some(microphone) = state.devices.microphone.as_ref() {
         envs.insert("LESAVKA_MIC_SOURCE".to_string(), microphone.clone());
     } else {
         envs.insert("LESAVKA_MIC_DISABLE".to_string(), "1".to_string());
     }
-    if state.channels.audio
-        && let Some(speaker) = state.devices.speaker.as_ref()
-    {
+    if let Some(speaker) = state.devices.speaker.as_ref() {
         envs.insert("LESAVKA_AUDIO_SINK".to_string(), speaker.clone());
     } else {
         envs.insert("LESAVKA_AUDIO_DISABLE".to_string(), "1".to_string());

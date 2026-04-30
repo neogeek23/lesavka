@@ -93,11 +93,21 @@ fn relay_address_entry_is_locked_while_relay_is_live() {
     assert!(UI_RUNTIME_SRC.contains(".set_sensitive(!relay_live && state.channels.microphone);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.keyboard_combo.set_sensitive(!relay_live);"));
     assert!(UI_RUNTIME_SRC.contains("widgets.mouse_combo.set_sensitive(!relay_live);"));
-    assert!(UI_RUNTIME_SRC.contains("widgets.camera_channel_toggle.set_sensitive(!relay_live);"));
     assert!(
-        UI_RUNTIME_SRC.contains("widgets.microphone_channel_toggle.set_sensitive(!relay_live);")
+        UI_RUNTIME_SRC
+            .contains(".camera_channel_toggle\n        .set_sensitive(!relay_live || state.devices.camera.is_some());")
     );
-    assert!(UI_RUNTIME_SRC.contains("widgets.audio_channel_toggle.set_sensitive(!relay_live);"));
+    assert!(
+        UI_RUNTIME_SRC.contains(
+            ".microphone_channel_toggle\n        .set_sensitive(!relay_live || state.devices.microphone.is_some());"
+        )
+    );
+    assert!(
+        UI_RUNTIME_SRC.contains(
+            ".audio_channel_toggle\n        .set_sensitive(!relay_live || state.devices.speaker.is_some());"
+        )
+    );
+    assert!(UI_RUNTIME_SRC.contains("Soft-pause or resume this feed in the running relay"));
     assert!(UI_RUNTIME_SRC.contains("\"Connect\""));
     assert!(UI_RUNTIME_SRC.contains("\"Disconnect\""));
 }

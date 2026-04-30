@@ -39,6 +39,9 @@ pub fn spawn_client_process(
     let mic_gain_path = mic_gain_control_path();
     let _ = write_mic_gain_request(&mic_gain_path, state.mic_gain_percent);
     command.env(MIC_GAIN_CONTROL_ENV, mic_gain_path);
+    let media_control_path = media_control_path();
+    let _ = write_media_control_request(&media_control_path, state);
+    command.env(MEDIA_CONTROL_ENV, media_control_path);
     let camera_preview_path = uplink_camera_preview_path();
     let _ = std::fs::remove_file(&camera_preview_path);
     command.env(UPLINK_CAMERA_PREVIEW_ENV, camera_preview_path);

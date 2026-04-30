@@ -5,6 +5,7 @@ impl LesavkaClientApp {
         ep: Channel,
         mic: Arc<MicrophoneCapture>,
         telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
+        media_controls: crate::live_media_control::LiveMediaControls,
     ) {
         let mut delay = Duration::from_secs(1);
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
@@ -53,8 +54,24 @@ impl LesavkaClientApp {
                     let telemetry_thread = telemetry.clone();
                     let queue_thread = queue.clone();
                     let drop_log_thread = Arc::clone(&drop_log);
+                    let media_controls_thread = media_controls.clone();
                     let mic_worker = std::thread::spawn(move || {
+                        let mut paused = false;
                         while stop_rx.try_recv().is_err() {
+                            if !media_controls_thread.refresh().microphone {
+                                if !paused {
+                                    telemetry_thread.record_enabled(false);
+                                    tracing::info!("🎤 microphone uplink soft-paused");
+                                    paused = true;
+                                }
+                                std::thread::sleep(Duration::from_millis(20));
+                                continue;
+                            }
+                            if paused {
+                                telemetry_thread.record_enabled(true);
+                                tracing::info!("🎤 microphone uplink resumed");
+                                paused = false;
+                            }
                             if let Some(pkt) = mic_clone.pull() {
                                 trace!("🎤📤 cli  {} bytes → gRPC", pkt.data.len());
                                 let enqueue_age = crate::live_capture_clock::packet_age(pkt.pts);
@@ -108,6 +125,7 @@ impl LesavkaClientApp {
         ep: Channel,
         cam: Arc<CameraCapture>,
         telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
+        media_controls: crate::live_media_control::LiveMediaControls,
     ) {
         let mut delay = Duration::from_secs(1);
 
@@ -154,9 +172,24 @@ impl LesavkaClientApp {
                         let telemetry = telemetry.clone();
                         let queue = queue.clone();
                         let drop_log = Arc::clone(&drop_log);
+                        let media_controls = media_controls.clone();
                         move || loop {
                             if stop_rx.try_recv().is_ok() {
                                 break;
+                            }
+                            if !media_controls.refresh().camera {
+                                telemetry.record_enabled(false);
+                                tracing::info!("📸 webcam uplink soft-paused");
+                                while stop_rx.try_recv().is_err()
+                                    && !media_controls.refresh().camera
+                                {
+                                    std::thread::sleep(Duration::from_millis(25));
+                                }
+                                if stop_rx.try_recv().is_ok() {
+                                    break;
+                                }
+                                telemetry.record_enabled(true);
+                                tracing::info!("📸 webcam uplink resumed");
                             }
                             let Some(pkt) = cam.pull() else {
                                 std::thread::sleep(Duration::from_millis(5));

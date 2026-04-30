@@ -94,6 +94,7 @@ include!("main/rpc_helpers.rs");
 
 include!("main/usb_recovery_helpers.rs");
 include!("main/eye_hub.rs");
+include!("main/relay_stream_lifecycle.rs");
 include!("main/relay_service.rs");
 include!("main/relay_service_coverage.rs");
 include!("main/entrypoint.rs");

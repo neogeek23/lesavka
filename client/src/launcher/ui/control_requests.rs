@@ -104,6 +104,38 @@ fn apply_mic_gain_change(
 }
 
 #[cfg(not(coverage))]
+/// Apply a live media soft-pause/resume request without restarting USB gadget functions.
+fn apply_media_control_change(
+    state_snapshot: &LauncherState,
+    widgets: &super::ui_components::LauncherWidgets,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
+    feed_label: &str,
+    enabled: bool,
+) {
+    let relay_live = child_proc
+        .try_borrow()
+        .map(|child| child.is_some())
+        .unwrap_or(false);
+    let action = if enabled { "resumed" } else { "soft-paused" };
+    if relay_live {
+        let path = media_control_path();
+        match write_media_control_request(&path, state_snapshot) {
+            Ok(()) => widgets
+                .status_label
+                .set_text(&format!("{feed_label} {action} for the live relay.")),
+            Err(err) => widgets.status_label.set_text(&format!(
+                "{feed_label} will be {action} on the next relay launch, but the live soft-pause control could not be written: {err}"
+            )),
+        }
+    } else {
+        widgets.status_label.set_text(&format!(
+            "{feed_label} will start {} on the next relay launch.",
+            if enabled { "enabled" } else { "paused" }
+        ));
+    }
+}
+
+#[cfg(not(coverage))]
 /// Refresh relay capture-power state in the background so GTK stays responsive.
 fn request_capture_power_refresh(
     power_tx: std::sync::mpsc::Sender<PowerMessage>,

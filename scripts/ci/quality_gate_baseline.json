@@ -6,7 +6,7 @@
     },
     "client/src/app/session_lifecycle.rs": {
       "line_percent": 97.56,
-      "loc": 324
+      "loc": 348
     },
     "client/src/app_support.rs": {
       "line_percent": 100.0,
@@ -93,8 +93,8 @@
       "loc": 196
     },
     "client/src/input/microphone.rs": {
-      "line_percent": 100.0,
-      "loc": 413
+      "line_percent": 99.63,
+      "loc": 479
     },
     "client/src/input/mouse.rs": {
       "line_percent": 98.85,
@@ -146,7 +146,7 @@
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 193
+      "loc": 194
     },
     "client/src/launcher/ui/session_preview_coverage.rs": {
       "line_percent": 100.0,
@@ -159,6 +159,10 @@
     "client/src/live_capture_clock.rs": {
       "line_percent": 99.08,
       "loc": 429
+    },
+    "client/src/live_media_control.rs": {
+      "line_percent": 100.0,
+      "loc": 203
     },
     "client/src/main.rs": {
       "line_percent": 100.0,
@@ -249,8 +253,8 @@
       "loc": 284
     },
     "client/src/uplink_telemetry.rs": {
-      "line_percent": 95.76,
-      "loc": 301
+      "line_percent": 96.89,
+      "loc": 336
     },
     "client/src/video_support.rs": {
       "line_percent": 97.3,
@@ -358,7 +362,7 @@
     },
     "server/src/main.rs": {
       "line_percent": 100.0,
-      "loc": 99
+      "loc": 100
     },
     "server/src/main/entrypoint.rs": {
       "line_percent": 100.0,
@@ -383,6 +387,10 @@
     "server/src/main/relay_service_coverage.rs": {
       "line_percent": 96.53,
       "loc": 301
+    },
+    "server/src/main/relay_stream_lifecycle.rs": {
+      "line_percent": 100.0,
+      "loc": 130
     },
     "server/src/main/rpc_helpers.rs": {
       "line_percent": 100.0,
