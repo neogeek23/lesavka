@@ -42,4 +42,8 @@ fn client_install_accepts_server_generated_tls_bundle() {
         CLIENT_INSTALL.contains("scp -q -o BatchMode=yes"),
         "client installer should auto-fetch the server enrollment bundle without hanging"
     );
+    assert!(
+        CLIENT_INSTALL.contains("run_as_user mktemp"),
+        "auto-fetch destination should be owned by the user who runs scp"
+    );
 }

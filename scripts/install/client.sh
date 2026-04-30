@@ -113,7 +113,7 @@ fetch_client_pki_bundle() {
   local host=${CLIENT_PKI_SSH_SOURCE%%:*}
   local remote_path=${CLIENT_PKI_SSH_SOURCE#*:}
   local tmp_bundle
-  tmp_bundle=$(mktemp --suffix=.tar.gz)
+  tmp_bundle=$(run_as_user mktemp --tmpdir="$TMPDIR" lesavka-client-pki.XXXXXX.tar.gz)
   if run_as_user scp -q -o BatchMode=yes -o ConnectTimeout=5 \
     "$host:$remote_path" "$tmp_bundle" >/dev/null 2>&1; then
     printf '%s\n' "$tmp_bundle"
