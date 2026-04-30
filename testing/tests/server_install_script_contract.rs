@@ -199,6 +199,22 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should verify that lesavka-server reaches a running state"
     );
     assert!(
+        SERVER_INSTALL.contains("edid_bytes=$(wc -c <\"$dev/edid\""),
+        "HDMI auto-detection should count real EDID bytes instead of trusting sysfs file size"
+    );
+    assert!(
+        SERVER_INSTALL.contains("(( edid_bytes > 0 ))"),
+        "HDMI auto-detection should prefer a connector with real EDID over a boot-forced phantom connection"
+    );
+    assert!(
+        SERVER_INSTALL.contains("preserving existing LESAVKA_HDMI_CONNECTOR"),
+        "HDMI auto-detection should preserve the prior connector when physical evidence is still tied"
+    );
+    assert!(
+        SERVER_INSTALL.contains("edid=%sB"),
+        "ambiguous HDMI diagnostics should show EDID evidence for operator debugging"
+    );
+    assert!(
         SERVER_INSTALL.contains("active and listening"),
         "install script should require the TCP listener before declaring server readiness"
     );

@@ -614,18 +614,19 @@ prepare_hdmi_detection_boot_state() {
 }
 
 describe_hdmi_connectors() {
-  local dev name status id
+  local dev name status id edid_bytes
   for dev in /sys/class/drm/card*-HDMI-A-*; do
     [[ -e $dev/status ]] || continue
     name=$(basename "$dev")
     status=$(cat "$dev/status" 2>/dev/null || true)
     id=$(cat "$dev/connector_id" 2>/dev/null || true)
-    printf '    %s (%s): %s\n' "$(normalize_hdmi_connector "$name")" "${id:-no-id}" "${status:-unknown}" >&2
+    edid_bytes=$(wc -c <"$dev/edid" 2>/dev/null || echo 0)
+    printf '    %s (%s): %s, edid=%sB\n' "$(normalize_hdmi_connector "$name")" "${id:-no-id}" "${status:-unknown}" "${edid_bytes:-0}" >&2
   done
 }
 
 detect_connected_hdmi_connector() {
-  local dev name stable_name status score
+  local dev name stable_name status score existing increment edid_bytes
   local best="" best_score=0 best_count=0
   declare -A scores=()
 
@@ -639,7 +640,15 @@ detect_connected_hdmi_connector() {
       stable_name=$(normalize_hdmi_connector "$name")
       status=$(cat "$dev/status" 2>/dev/null || true)
       if [[ $status == connected ]]; then
-        scores[$stable_name]=$(( ${scores[$stable_name]:-0} + 1 ))
+        increment=1
+        # A boot-forced HDMI connector also reports "connected" on Raspberry Pi,
+        # even when no sink is present. Real EDID is stronger evidence than the
+        # status bit, so prefer it before falling back to older install state.
+        edid_bytes=$(wc -c <"$dev/edid" 2>/dev/null || echo 0)
+        if [[ ${edid_bytes:-0} =~ ^[0-9]+$ ]] && (( edid_bytes > 0 )); then
+          increment=20
+        fi
+        scores[$stable_name]=$(( ${scores[$stable_name]:-0} + increment ))
       fi
     done
     sleep 0.2
@@ -663,6 +672,14 @@ detect_connected_hdmi_connector() {
 
   if (( best_count == 1 )); then
     printf '%s\n' "$best"
+    return 0
+  fi
+
+  existing=$(read_existing_hdmi_connector)
+  if [[ -n $existing && ${scores[$existing]:-0} -eq $best_score ]]; then
+    echo "⚠️  multiple HDMI connectors are equally connected; preserving existing LESAVKA_HDMI_CONNECTOR=$existing." >&2
+    describe_hdmi_connectors
+    printf '%s\n' "$existing"
     return 0
   fi
 
