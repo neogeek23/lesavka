@@ -1040,6 +1040,7 @@ sudo systemctl enable lesavka-core lesavka-server
 UDC_STATE=$(udc_state)
 FORCE_GADGET_REBUILD=0
 GADGET_REBUILD_REASON=""
+EXPLICIT_GADGET_REBUILD=0
 if [[ -z ${LESAVKA_DISABLE_UVC:-} ]] && ! uvc_gadget_present; then
   FORCE_GADGET_REBUILD=1
   GADGET_REBUILD_REASON="UVC function is missing from the live gadget"
@@ -1052,11 +1053,13 @@ if [[ "$UVC_ENV_CHANGED" == "1" ]] && is_attached_state "$UDC_STATE"; then
 fi
 if [[ -n ${LESAVKA_FORCE_GADGET_REBUILD:-} ]]; then
   FORCE_GADGET_REBUILD=1
+  EXPLICIT_GADGET_REBUILD=1
   GADGET_REBUILD_REASON="explicit LESAVKA_FORCE_GADGET_REBUILD request"
   echo "⚠️  explicit LESAVKA_FORCE_GADGET_REBUILD request; forcing a gadget rebuild before server start."
 fi
-if [[ "$FORCE_GADGET_REBUILD" == "1" && -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]] && is_attached_state "$UDC_STATE"; then
-  echo "⚠️  ${GADGET_REBUILD_REASON:-Gadget state} requires a rebuild, but UDC state is '$UDC_STATE' and hard reset was not allowed." >&2
+if [[ "$FORCE_GADGET_REBUILD" == "1" ]] && is_attached_state "$UDC_STATE" \
+  && { [[ "$EXPLICIT_GADGET_REBUILD" != "1" ]] || [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]]; }; then
+  echo "⚠️  ${GADGET_REBUILD_REASON:-Gadget state} requires a rebuild, but UDC state is '$UDC_STATE' and attached-host hard reset was not explicitly allowed." >&2
   echo "    Preserving the attached gadget to avoid wedging the Pi USB controller." >&2
   echo "    Run during a maintenance window with LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1 if a hard rebuild is required." >&2
   FORCE_GADGET_REBUILD=0

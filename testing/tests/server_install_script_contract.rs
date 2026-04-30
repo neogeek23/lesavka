@@ -103,6 +103,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should require an explicit force knob for attached-host gadget rebuilds"
     );
     assert!(
+        SERVER_INSTALL.contains("EXPLICIT_GADGET_REBUILD=1"),
+        "installer should distinguish organic rebuild needs from an explicit operator hard-reset request"
+    );
+    assert!(
+        SERVER_INSTALL.contains("[[ \"$EXPLICIT_GADGET_REBUILD\" != \"1\" ]] || [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]]"),
+        "attached-host hard rebuilds should require both allow and explicit force flags"
+    );
+    assert!(
         SERVER_INSTALL.contains("no hard gadget rebuild is needed"),
         "LESAVKA_ALLOW_GADGET_RESET should permit recovery without causing unconditional hard rebuilds"
     );
