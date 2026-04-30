@@ -99,6 +99,22 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should trust the direct forced rebuild instead of immediately rerunning the oneshot core unit"
     );
     assert!(
+        SERVER_INSTALL.contains("LESAVKA_FORCE_GADGET_REBUILD"),
+        "install script should require an explicit force knob for attached-host gadget rebuilds"
+    );
+    assert!(
+        SERVER_INSTALL.contains("no hard gadget rebuild is needed"),
+        "LESAVKA_ALLOW_GADGET_RESET should permit recovery without causing unconditional hard rebuilds"
+    );
+    assert!(
+        !SERVER_INSTALL.contains("[[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ \"$FORCE_GADGET_REBUILD\" == \"1\" ]]"),
+        "LESAVKA_ALLOW_GADGET_RESET must not itself trigger a hard UDC detach/rebind"
+    );
+    assert!(
+        !SERVER_INSTALL.contains("LESAVKA_RELOAD_UVCVIDEO=1"),
+        "install script should not unload/reload uvcvideo during ordinary server installs"
+    );
+    assert!(
         SERVER_INSTALL.contains("sudo systemctl stop lesavka-uvc"),
         "install script should stop the UVC helper before directly rebuilding the gadget underneath it"
     );

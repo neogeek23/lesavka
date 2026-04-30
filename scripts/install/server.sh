@@ -1039,32 +1039,51 @@ sudo systemctl enable lesavka-core lesavka-server
 
 UDC_STATE=$(udc_state)
 FORCE_GADGET_REBUILD=0
+GADGET_REBUILD_REASON=""
 if [[ -z ${LESAVKA_DISABLE_UVC:-} ]] && ! uvc_gadget_present; then
   FORCE_GADGET_REBUILD=1
+  GADGET_REBUILD_REASON="UVC function is missing from the live gadget"
   echo "⚠️  UVC function is missing from the live gadget; forcing a rebuild before server start."
 fi
 if [[ "$UVC_ENV_CHANGED" == "1" ]] && is_attached_state "$UDC_STATE"; then
   FORCE_GADGET_REBUILD=1
+  GADGET_REBUILD_REASON="UVC runtime settings changed while the host is attached"
   echo "⚠️  UVC runtime settings changed while the host is attached; forcing a gadget rebuild so the new descriptors take effect."
 fi
-if [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ "$FORCE_GADGET_REBUILD" == "1" ]] || ! is_attached_state "$UDC_STATE"; then
+if [[ -n ${LESAVKA_FORCE_GADGET_REBUILD:-} ]]; then
+  FORCE_GADGET_REBUILD=1
+  GADGET_REBUILD_REASON="explicit LESAVKA_FORCE_GADGET_REBUILD request"
+  echo "⚠️  explicit LESAVKA_FORCE_GADGET_REBUILD request; forcing a gadget rebuild before server start."
+fi
+if [[ "$FORCE_GADGET_REBUILD" == "1" && -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]] && is_attached_state "$UDC_STATE"; then
+  echo "⚠️  ${GADGET_REBUILD_REASON:-Gadget state} requires a rebuild, but UDC state is '$UDC_STATE' and hard reset was not allowed." >&2
+  echo "    Preserving the attached gadget to avoid wedging the Pi USB controller." >&2
+  echo "    Run during a maintenance window with LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1 if a hard rebuild is required." >&2
+  FORCE_GADGET_REBUILD=0
+fi
+if [[ "$FORCE_GADGET_REBUILD" == "1" ]] || ! is_attached_state "$UDC_STATE"; then
   echo "⚠️  UDC state is '$UDC_STATE' - forcing a Lesavka gadget rebuild before server start."
   sudo systemctl stop lesavka-server >/dev/null 2>&1 || true
   sudo systemctl stop lesavka-uvc >/dev/null 2>&1 || true
   sudo systemctl reset-failed lesavka-uvc >/dev/null 2>&1 || true
-  sudo env \
-    LESAVKA_ALLOW_GADGET_RESET=1 \
-    LESAVKA_ATTACH_WRITE_UDC=1 \
-    LESAVKA_DETACH_CLEAR_UDC=1 \
-    LESAVKA_RELOAD_UVCVIDEO=1 \
-    LESAVKA_UVC_FALLBACK=0 \
-    LESAVKA_UVC_CODEC="${INSTALL_UVC_CODEC}" \
-    /usr/local/bin/lesavka-core.sh
+  CORE_REBUILD_ENV=(
+    "LESAVKA_ALLOW_GADGET_RESET=1"
+    "LESAVKA_ATTACH_WRITE_UDC=1"
+    "LESAVKA_DETACH_CLEAR_UDC=1"
+    "LESAVKA_UVC_FALLBACK=0"
+    "LESAVKA_UVC_CODEC=${INSTALL_UVC_CODEC}"
+  )
+  if [[ -n ${LESAVKA_RELOAD_UVCVIDEO:-} ]]; then
+    CORE_REBUILD_ENV+=("LESAVKA_RELOAD_UVCVIDEO=${LESAVKA_RELOAD_UVCVIDEO}")
+  fi
+  sudo env "${CORE_REBUILD_ENV[@]}" /usr/local/bin/lesavka-core.sh
   sudo systemctl reset-failed lesavka-core >/dev/null 2>&1 || true
   echo "✅  lesavka-core gadget rebuilt directly."
+elif [[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]]; then
+  echo "✅  UDC state is '$UDC_STATE'; LESAVKA_ALLOW_GADGET_RESET permits recovery, but no hard gadget rebuild is needed."
 else
   echo "⚠️  UDC state is '$UDC_STATE' - skipping lesavka-core restart."
-  echo "    Set LESAVKA_ALLOW_GADGET_RESET=1 to force."
+  echo "    Set LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1 to force during a maintenance window."
 fi
 
 cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-uvc.service >/dev/null
