@@ -109,6 +109,33 @@ impl Relay for ProbeRelay {
         }))
     }
 
+    async fn recover_usb(
+        &self,
+        _request: Request<lesavka_common::lesavka::Empty>,
+    ) -> Result<Response<lesavka_common::lesavka::ResetUsbReply>, Status> {
+        Ok(Response::new(lesavka_common::lesavka::ResetUsbReply {
+            ok: true,
+        }))
+    }
+
+    async fn recover_uac(
+        &self,
+        _request: Request<lesavka_common::lesavka::Empty>,
+    ) -> Result<Response<lesavka_common::lesavka::ResetUsbReply>, Status> {
+        Ok(Response::new(lesavka_common::lesavka::ResetUsbReply {
+            ok: true,
+        }))
+    }
+
+    async fn recover_uvc(
+        &self,
+        _request: Request<lesavka_common::lesavka::Empty>,
+    ) -> Result<Response<lesavka_common::lesavka::ResetUsbReply>, Status> {
+        Ok(Response::new(lesavka_common::lesavka::ResetUsbReply {
+            ok: true,
+        }))
+    }
+
     async fn get_capture_power(
         &self,
         _request: Request<lesavka_common::lesavka::Empty>,

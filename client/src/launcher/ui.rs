@@ -12,7 +12,10 @@ use {
     super::diagnostics::PerformanceSample,
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
-    super::power::{fetch_capture_power, reset_usb_gadget, set_capture_power_mode},
+    super::power::{
+        fetch_capture_power, recover_uac_soft, recover_usb_soft, recover_uvc_soft,
+        set_capture_power_mode,
+    },
     super::preview::{LauncherPreview, PreviewSurface},
     super::state::{
         BreakoutSizePreset, CalibrationStatus, CapturePowerStatus, CaptureSizePreset,

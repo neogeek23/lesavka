@@ -22,10 +22,24 @@ mod relayctl_binary {
         assert_eq!(CommandKind::parse("reset-usb"), Some(CommandKind::ResetUsb));
         assert_eq!(
             CommandKind::parse("recover-usb"),
+            Some(CommandKind::RecoverUsb)
+        );
+        assert_eq!(
+            CommandKind::parse("recover-uac"),
+            Some(CommandKind::RecoverUac)
+        );
+        assert_eq!(
+            CommandKind::parse("recover-uvc"),
+            Some(CommandKind::RecoverUvc)
+        );
+        assert_eq!(
+            CommandKind::parse("hard-reset-usb"),
             Some(CommandKind::ResetUsb)
         );
         assert_eq!(CommandKind::parse("bad"), None);
         assert!(usage().contains("lesavka-relayctl"));
+        assert!(usage().contains("recover-uac"));
+        assert!(usage().contains("recover-uvc"));
     }
 
     #[tokio::test(flavor = "current_thread")]

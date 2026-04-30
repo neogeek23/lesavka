@@ -35,6 +35,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_BREAKOUT_REQUEST_FPS` | eye preview/video transport override |
 | `LESAVKA_BREAKOUT_REQUEST_HEIGHT` | eye preview/video transport override |
 | `LESAVKA_BREAKOUT_REQUEST_WIDTH` | eye preview/video transport override |
+| `LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE` | lab-only override that lets launcher camera width/height/fps env values beat the server-negotiated UVC profile |
 | `LESAVKA_CAM_BY_ID_DIR` | client media capture/playback override |
 | `LESAVKA_CAM_CODEC` | client media capture/playback override |
 | `LESAVKA_CAM_DEV_ROOT` | client media capture/playback override |

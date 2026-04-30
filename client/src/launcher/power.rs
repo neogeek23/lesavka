@@ -37,18 +37,52 @@ pub fn set_capture_power_mode(
     })
 }
 
-pub fn reset_usb_gadget(server_addr: &str) -> Result<()> {
+pub fn recover_usb_soft(server_addr: &str) -> Result<()> {
+    run_recovery(server_addr, RecoveryKind::Usb)
+}
+
+pub fn recover_uac_soft(server_addr: &str) -> Result<()> {
+    run_recovery(server_addr, RecoveryKind::Uac)
+}
+
+pub fn recover_uvc_soft(server_addr: &str) -> Result<()> {
+    run_recovery(server_addr, RecoveryKind::Uvc)
+}
+
+#[derive(Clone, Copy)]
+enum RecoveryKind {
+    Usb,
+    Uac,
+    Uvc,
+}
+
+fn run_recovery(server_addr: &str, kind: RecoveryKind) -> Result<()> {
     with_runtime(async move {
         let mut client = connect(server_addr).await?;
-        let reply = client
-            .reset_usb(Request::new(Empty {}))
-            .await
-            .context("requesting USB gadget reset")?
-            .into_inner();
+        let request = Request::new(Empty {});
+        let response = match kind {
+            RecoveryKind::Usb => client
+                .recover_usb(request)
+                .await
+                .context("requesting soft USB recovery")?,
+            RecoveryKind::Uac => client
+                .recover_uac(request)
+                .await
+                .context("requesting soft UAC recovery")?,
+            RecoveryKind::Uvc => client
+                .recover_uvc(request)
+                .await
+                .context("requesting soft UVC recovery")?,
+        };
+        let reply = response.into_inner();
         if reply.ok {
             Ok(())
         } else {
-            anyhow::bail!("relay reported USB reset failure");
+            match kind {
+                RecoveryKind::Usb => anyhow::bail!("relay reported soft USB recovery failure"),
+                RecoveryKind::Uac => anyhow::bail!("relay reported soft UAC recovery failure"),
+                RecoveryKind::Uvc => anyhow::bail!("relay reported soft UVC recovery failure"),
+            }
         }
     })
 }

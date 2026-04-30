@@ -61,3 +61,51 @@ include!("camera/encoder_selection.rs");
 include!("camera/source_description.rs");
 include!("camera/preview_tap.rs");
 include!("camera/bus_and_encoder.rs");
+
+#[cfg(test)]
+mod tests {
+    use super::{CameraCodec, CameraConfig, resolved_capture_profile};
+    use serial_test::serial;
+
+    #[test]
+    #[serial]
+    /// Guards the browser-facing UVC contract against launcher preview overrides.
+    fn negotiated_capture_profile_overrides_launcher_quality_env_by_default() {
+        let cfg = CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 640,
+            height: 480,
+            fps: 20,
+        };
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_WIDTH", Some("1280")),
+                ("LESAVKA_CAM_HEIGHT", Some("720")),
+                ("LESAVKA_CAM_FPS", Some("30")),
+                ("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE", None),
+            ],
+            || assert_eq!(resolved_capture_profile(Some(cfg)), (640, 480, 20)),
+        );
+    }
+
+    #[test]
+    #[serial]
+    /// Keeps the explicit lab override available for controlled camera debugging.
+    fn explicit_profile_override_keeps_lab_mode_available() {
+        let cfg = CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 640,
+            height: 480,
+            fps: 20,
+        };
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_WIDTH", Some("1280")),
+                ("LESAVKA_CAM_HEIGHT", Some("720")),
+                ("LESAVKA_CAM_FPS", Some("30")),
+                ("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE", Some("1")),
+            ],
+            || assert_eq!(resolved_capture_profile(Some(cfg)), (1280, 720, 30)),
+        );
+    }
+}

@@ -105,6 +105,17 @@ impl UpstreamMediaRuntime {
         self.close(UpstreamMediaKind::Microphone, generation);
     }
 
+    /// Supersede any current microphone owner without touching the USB gadget.
+    ///
+    /// Inputs: none.
+    /// Outputs: none.
+    /// Why: UAC recovery should force the active gRPC/audio sink to drain and
+    /// reconnect, not reset UDC or disturb UVC/HID.
+    pub fn soft_recover_microphone(&self) {
+        let lease = self.activate_microphone();
+        self.close_microphone(lease.generation);
+    }
+
     fn close(&self, kind: UpstreamMediaKind, generation: u64) {
         let mut state = self
             .state

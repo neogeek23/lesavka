@@ -114,6 +114,9 @@ service Relay {
   rpc StreamCamera     (stream VideoPacket)      returns (stream Empty);
 
   rpc PasteText        (PasteRequest)            returns (PasteReply);
+  rpc RecoverUsb       (Empty)                   returns (ResetUsbReply);
+  rpc RecoverUac       (Empty)                   returns (ResetUsbReply);
+  rpc RecoverUvc       (Empty)                   returns (ResetUsbReply);
   rpc ResetUsb         (Empty)                   returns (ResetUsbReply);
   rpc GetCapturePower  (Empty)                   returns (CapturePowerState);
   rpc SetCapturePower  (SetCapturePowerRequest)  returns (CapturePowerState);

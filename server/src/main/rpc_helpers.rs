@@ -1,4 +1,53 @@
 impl Handler {
+    /// Reopen HID handles and verify enumeration without cycling the USB gadget.
+    async fn recover_usb_reply(&self) -> Result<Response<ResetUsbReply>, Status> {
+        #[cfg(not(coverage))]
+        info!("🛟 RecoverUsb() soft recovery called");
+
+        self.reopen_hid()
+            .await
+            .map_err(|e| Status::internal(format!("soft USB HID reopen failed: {e:#}")))?;
+
+        match current_controller_state_after_recovery() {
+            Ok((ctrl, state)) if UsbGadget::host_enumerated_state(&state) => {
+                #[cfg(not(coverage))]
+                info!("✅ soft USB recovery verified host enumeration ctrl={ctrl} state={state}");
+                Ok(Response::new(ResetUsbReply { ok: true }))
+            }
+            Ok((ctrl, state)) => Err(Status::failed_precondition(format!(
+                "soft USB recovery refused hard reset: UDC {ctrl} is {state}; use explicit hard ResetUsb only after closing remote UVC/audio consumers"
+            ))),
+            Err(err) => Err(Status::failed_precondition(format!(
+                "soft USB recovery could not read UDC state: {err:#}"
+            ))),
+        }
+    }
+
+    async fn recover_uac_reply(&self) -> Result<Response<ResetUsbReply>, Status> {
+        #[cfg(not(coverage))]
+        info!("🛟 RecoverUac() soft recovery called");
+
+        self.upstream_media_rt.soft_recover_microphone();
+        Ok(Response::new(ResetUsbReply { ok: true }))
+    }
+
+    /// Retire the current webcam relay sink without detaching the UVC gadget.
+    async fn recover_uvc_reply(&self) -> Result<Response<ResetUsbReply>, Status> {
+        #[cfg(not(coverage))]
+        info!("🛟 RecoverUvc() soft recovery called");
+
+        let cfg = camera::current_camera_config();
+        if cfg.output != camera::CameraOutput::Uvc {
+            return Err(Status::failed_precondition(format!(
+                "soft UVC recovery skipped because active camera output is {}",
+                cfg.output.as_str()
+            )));
+        }
+
+        self.camera_rt.soft_recover().await;
+        Ok(Response::new(ResetUsbReply { ok: true }))
+    }
+
     async fn paste_text_reply(
         &self,
         req: Request<PasteRequest>,

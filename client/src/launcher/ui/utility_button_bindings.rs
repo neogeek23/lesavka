@@ -161,18 +161,18 @@
         widgets.usb_recover_button.connect_clicked(move |_| {
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click.status_label.set_text(
-                "Recover USB 1/3: sending gadget reset request to relay host...",
+                "Recover USB 1/3: reopening HID handles and checking enumeration...",
             );
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let result = reset_usb_gadget(&server_addr).map_err(|err| format!("{err:#}"));
+                let result = recover_usb_soft(&server_addr).map_err(|err| format!("{err:#}"));
                 let _ = tx.send(result);
             });
             let widgets = widgets_for_click.clone();
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Recover USB 2/3: relay acknowledged reset. Recover USB 3/3: waiting for USB/UAC/UVC chips to settle.",
+                        "Recover USB 2/3: HID reopened. Recover USB 3/3: watching chips for stable enumeration.",
                     );
                     glib::ControlFlow::Break
                 }
@@ -202,17 +202,17 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Recover UAC 1/3: sending gadget reset request to relay host...");
+                .set_text("Recover UAC 1/3: asking microphone stream to stand down cleanly...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let result = reset_usb_gadget(&server_addr).map_err(|err| format!("{err:#}"));
+                let result = recover_uac_soft(&server_addr).map_err(|err| format!("{err:#}"));
                 let _ = tx.send(result);
             });
             let widgets = widgets_for_click.clone();
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Recover UAC 2/3: relay acknowledged reset. Recover UAC 3/3: waiting for UAC chip to settle.",
+                        "Recover UAC 2/3: old mic sink released. Recover UAC 3/3: client will reconnect without resetting USB.",
                     );
                     glib::ControlFlow::Break
                 }
@@ -242,17 +242,17 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Recover UVC 1/3: sending gadget reset request to relay host...");
+                .set_text("Recover UVC 1/3: retiring the webcam spool pipeline safely...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let result = reset_usb_gadget(&server_addr).map_err(|err| format!("{err:#}"));
+                let result = recover_uvc_soft(&server_addr).map_err(|err| format!("{err:#}"));
                 let _ = tx.send(result);
             });
             let widgets = widgets_for_click.clone();
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Recover UVC 2/3: relay acknowledged reset. Recover UVC 3/3: waiting for UVC chip to settle.",
+                        "Recover UVC 2/3: webcam sink retired. Recover UVC 3/3: client will recreate the UVC spool on reconnect.",
                     );
                     glib::ControlFlow::Break
                 }

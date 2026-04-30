@@ -457,6 +457,15 @@ if [[ -z $DISABLE_UAC ]]; then
   echo adaptive >"$U/c_sync"    2>/dev/null || true
   # Optional: allocate a few extra request buffers
   echo 32      >"$U/req_number" 2>/dev/null || true
+  # Friendly host-side labels when this kernel exposes UAC2 descriptor names.
+  # Browsers still choose their own wording, but these make Lesavka easier to
+  # recognize than the generic "Multifunction Composite Gadget" fallback.
+  echo "Lesavka Audio Bridge" >"$U/function_name" 2>/dev/null || true
+  echo "Lesavka Audio Control" >"$U/if_ctrl_name" 2>/dev/null || true
+  echo "Lesavka Speaker Playback" >"$U/p_it_name" 2>/dev/null || true
+  echo "Lesavka Host Speaker" >"$U/p_ot_name" 2>/dev/null || true
+  echo "Lesavka Remote Mic" >"$U/c_it_name" 2>/dev/null || true
+  echo "Lesavka Microphone" >"$U/c_ot_name" 2>/dev/null || true
 else
   log "🔇 UAC2 disabled (LESAVKA_DISABLE_UAC set)"
 fi

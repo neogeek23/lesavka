@@ -167,7 +167,8 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(DEVICE_TEST_SRC.contains("pub fn set_camera_quality"));
     assert!(DEVICE_TEST_SRC.contains("build_camera_preview_pipeline(&device, mode)"));
     assert!(DEVICE_TEST_SRC.contains("capsfilter caps=\\\"video/x-raw"));
-    assert!(CAMERA_SRC.contains("env_u32(\"LESAVKA_CAM_WIDTH\", cfg.map_or"));
+    assert!(CAMERA_SRC.contains("fn resolved_capture_profile"));
+    assert!(CAMERA_SRC.contains("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE"));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_WIDTH\""));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_H264_KBIT\""));
 }
@@ -191,8 +192,10 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("recording saved to"));
     assert!(UI_SRC.contains("press Stop to finish."));
     assert!(UI_SRC.contains("widgets.usb_recover_button.connect_clicked"));
-    assert!(UI_SRC.contains("reset_usb_gadget(&server_addr)"));
-    assert!(UI_SRC.contains("Recover USB 2/3: relay acknowledged reset."));
+    assert!(UI_SRC.contains("recover_usb_soft(&server_addr)"));
+    assert!(UI_SRC.contains("recover_uac_soft(&server_addr)"));
+    assert!(UI_SRC.contains("recover_uvc_soft(&server_addr)"));
+    assert!(UI_SRC.contains("Recover USB 2/3: HID reopened."));
 }
 
 #[test]

@@ -116,6 +116,25 @@ impl CameraRuntime {
         self.generation.load(Ordering::Relaxed) == session_id
     }
 
+    /// Supersede the active camera stream and drop the userspace relay sink.
+    ///
+    /// Inputs: none.
+    /// Outputs: none.
+    /// Why: UVC recovery should make the client reconnect and recreate the
+    /// spool/appsrc pipeline without cycling the USB controller while a browser
+    /// may still own the gadget.
+    #[cfg(coverage)]
+    pub async fn soft_recover(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[cfg(not(coverage))]
+    pub async fn soft_recover(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let mut slot = self.slot.lock().await;
+        let _dropped = slot.take();
+    }
+
     #[allow(clippy::result_large_err)]
     #[cfg(not(coverage))]
     fn make_relay(&self, cfg: &camera::CameraConfig) -> Result<Arc<video::CameraRelay>, Status> {

@@ -271,6 +271,27 @@ impl Relay for Handler {
         self.reset_usb_reply().await
     }
 
+    async fn recover_usb(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<ResetUsbReply>, Status> {
+        self.recover_usb_reply().await
+    }
+
+    async fn recover_uac(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<ResetUsbReply>, Status> {
+        self.recover_uac_reply().await
+    }
+
+    async fn recover_uvc(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<ResetUsbReply>, Status> {
+        self.recover_uvc_reply().await
+    }
+
     async fn get_capture_power(
         &self,
         _req: Request<Empty>,

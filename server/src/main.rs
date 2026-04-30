@@ -36,6 +36,7 @@ const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 
 type VideoStream = Pin<Box<dyn Stream<Item = Result<VideoPacket, Status>> + Send>>;
 type AudioStream = Pin<Box<dyn Stream<Item = Result<AudioPacket, Status>> + Send>>;
+type ResetReply = Result<Response<ResetUsbReply>, Status>;
 
 fn hid_endpoint(index: u8) -> String {
     std::env::var("LESAVKA_HID_DIR")

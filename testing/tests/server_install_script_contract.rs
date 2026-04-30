@@ -115,7 +115,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_ALLOW_GADGET_RESET should permit recovery without causing unconditional hard rebuilds"
     );
     assert!(
-        !SERVER_INSTALL.contains("[[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ \"$FORCE_GADGET_REBUILD\" == \"1\" ]]"),
+        !SERVER_INSTALL.contains(
+            "[[ -n ${LESAVKA_ALLOW_GADGET_RESET:-} ]] || [[ \"$FORCE_GADGET_REBUILD\" == \"1\" ]]"
+        ),
         "LESAVKA_ALLOW_GADGET_RESET must not itself trigger a hard UDC detach/rebind"
     );
     assert!(

@@ -16,17 +16,24 @@ enum CommandKind {
     Auto,
     On,
     Off,
+    RecoverUsb,
+    RecoverUac,
+    RecoverUvc,
     ResetUsb,
 }
 
 impl CommandKind {
+    /// Parse the intentionally small CLI vocabulary into safe relay actions.
     fn parse(value: &str) -> Option<Self> {
         match value {
             "status" | "get" => Some(Self::Status),
             "auto" => Some(Self::Auto),
             "on" | "force-on" => Some(Self::On),
             "off" | "force-off" => Some(Self::Off),
-            "reset-usb" | "recover-usb" => Some(Self::ResetUsb),
+            "recover-usb" => Some(Self::RecoverUsb),
+            "recover-uac" => Some(Self::RecoverUac),
+            "recover-uvc" => Some(Self::RecoverUvc),
+            "reset-usb" | "hard-reset-usb" => Some(Self::ResetUsb),
             _ => None,
         }
     }
@@ -45,7 +52,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|auto|on|off|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
 }
 
 fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -103,7 +110,11 @@ fn parse_args() -> Result<ParseOutcome> {
 
 fn capture_power_request(command: CommandKind) -> Option<SetCapturePowerRequest> {
     let (enabled, command) = match command {
-        CommandKind::Status | CommandKind::ResetUsb => return None,
+        CommandKind::Status
+        | CommandKind::RecoverUsb
+        | CommandKind::RecoverUac
+        | CommandKind::RecoverUvc
+        | CommandKind::ResetUsb => return None,
         CommandKind::Auto => (false, CapturePowerCommand::Auto),
         CommandKind::On => (true, CapturePowerCommand::ForceOn),
         CommandKind::Off => (false, CapturePowerCommand::ForceOff),
@@ -160,7 +171,11 @@ async fn main() -> Result<()> {
             CommandKind::Auto => "setting capture power to auto",
             CommandKind::On => "forcing capture power on",
             CommandKind::Off => "forcing capture power off",
-            CommandKind::Status | CommandKind::ResetUsb => unreachable!(),
+            CommandKind::Status
+            | CommandKind::RecoverUsb
+            | CommandKind::RecoverUac
+            | CommandKind::RecoverUvc
+            | CommandKind::ResetUsb => unreachable!(),
         };
         let reply = client
             .set_capture_power(Request::new(request))
@@ -177,6 +192,33 @@ async fn main() -> Result<()> {
             .await
             .context("querying capture power state")?
             .into_inner(),
+        CommandKind::RecoverUsb => {
+            let reply = client
+                .recover_usb(Request::new(Empty {}))
+                .await
+                .context("requesting soft USB recovery")?
+                .into_inner();
+            println!("ok={}", reply.ok);
+            return Ok(());
+        }
+        CommandKind::RecoverUac => {
+            let reply = client
+                .recover_uac(Request::new(Empty {}))
+                .await
+                .context("requesting soft UAC recovery")?
+                .into_inner();
+            println!("ok={}", reply.ok);
+            return Ok(());
+        }
+        CommandKind::RecoverUvc => {
+            let reply = client
+                .recover_uvc(Request::new(Empty {}))
+                .await
+                .context("requesting soft UVC recovery")?
+                .into_inner();
+            println!("ok={}", reply.ok);
+            return Ok(());
+        }
         CommandKind::ResetUsb => {
             let reply = client
                 .reset_usb(Request::new(Empty {}))
@@ -207,6 +249,7 @@ mod tests {
     use lesavka_common::lesavka::CapturePowerState;
 
     #[test]
+    /// Verifies safe recovery commands stay separate from explicit hard reset.
     fn command_aliases_parse_to_stable_actions() {
         assert_eq!(CommandKind::parse("status"), Some(CommandKind::Status));
         assert_eq!(CommandKind::parse("get"), Some(CommandKind::Status));
@@ -214,6 +257,18 @@ mod tests {
         assert_eq!(CommandKind::parse("force-off"), Some(CommandKind::Off));
         assert_eq!(
             CommandKind::parse("recover-usb"),
+            Some(CommandKind::RecoverUsb)
+        );
+        assert_eq!(
+            CommandKind::parse("recover-uac"),
+            Some(CommandKind::RecoverUac)
+        );
+        assert_eq!(
+            CommandKind::parse("recover-uvc"),
+            Some(CommandKind::RecoverUvc)
+        );
+        assert_eq!(
+            CommandKind::parse("hard-reset-usb"),
             Some(CommandKind::ResetUsb)
         );
         assert_eq!(CommandKind::parse("wat"), None);
@@ -272,6 +327,7 @@ mod tests {
     }
 
     #[test]
+    /// Keeps status/read commands from accidentally mutating capture power.
     fn mutating_commands_map_to_capture_power_requests() {
         let auto = capture_power_request(CommandKind::Auto).expect("auto request");
         assert!(!auto.enabled);
@@ -286,6 +342,9 @@ mod tests {
         assert_eq!(off.command, CapturePowerCommand::ForceOff as i32);
 
         assert!(capture_power_request(CommandKind::Status).is_none());
+        assert!(capture_power_request(CommandKind::RecoverUsb).is_none());
+        assert!(capture_power_request(CommandKind::RecoverUac).is_none());
+        assert!(capture_power_request(CommandKind::RecoverUvc).is_none());
         assert!(capture_power_request(CommandKind::ResetUsb).is_none());
     }
 

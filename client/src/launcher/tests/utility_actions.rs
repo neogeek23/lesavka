@@ -1,4 +1,7 @@
-use super::super::{clipboard::send_clipboard_text_to_remote, power::reset_usb_gadget};
+use super::super::{
+    clipboard::send_clipboard_text_to_remote,
+    power::{recover_uac_soft, recover_usb_soft, recover_uvc_soft},
+};
 use futures::stream;
 use lesavka_common::lesavka::{
     AudioPacket, CalibrationRequest, CalibrationState, CapturePowerState, Empty, KeyboardReport,
@@ -104,6 +107,30 @@ impl Relay for UtilityRelay {
         Ok(Response::new(ResetUsbReply { ok: self.reset_ok }))
     }
 
+    async fn recover_usb(
+        &self,
+        _request: Request<Empty>,
+    ) -> Result<Response<ResetUsbReply>, Status> {
+        *self.reset_count.lock().expect("reset count") += 1;
+        Ok(Response::new(ResetUsbReply { ok: self.reset_ok }))
+    }
+
+    async fn recover_uac(
+        &self,
+        _request: Request<Empty>,
+    ) -> Result<Response<ResetUsbReply>, Status> {
+        *self.reset_count.lock().expect("reset count") += 1;
+        Ok(Response::new(ResetUsbReply { ok: self.reset_ok }))
+    }
+
+    async fn recover_uvc(
+        &self,
+        _request: Request<Empty>,
+    ) -> Result<Response<ResetUsbReply>, Status> {
+        *self.reset_count.lock().expect("reset count") += 1;
+        Ok(Response::new(ResetUsbReply { ok: self.reset_ok }))
+    }
+
     async fn get_capture_power(
         &self,
         _request: Request<Empty>,
@@ -183,13 +210,25 @@ fn recover_usb_action_reports_relay_success_and_failure() {
     let relay = UtilityRelay::new(true);
     let reset_count = Arc::clone(&relay.reset_count);
     let (_rt, addr) = serve(relay);
-    reset_usb_gadget(&addr).expect("successful reset");
+    recover_usb_soft(&addr).expect("successful soft USB recovery");
     assert_eq!(*reset_count.lock().expect("reset count"), 1);
 
     let relay = UtilityRelay::new(false);
     let reset_count = Arc::clone(&relay.reset_count);
     let (_rt, addr) = serve(relay);
-    let err = reset_usb_gadget(&addr).expect_err("reset failure");
-    assert!(format!("{err:#}").contains("relay reported USB reset failure"));
+    let err = recover_usb_soft(&addr).expect_err("soft USB recovery failure");
+    assert!(format!("{err:#}").contains("relay reported soft USB recovery failure"));
     assert_eq!(*reset_count.lock().expect("reset count"), 1);
+}
+
+#[test]
+#[serial]
+fn soft_recovery_actions_report_relay_success() {
+    let relay = UtilityRelay::new(true);
+    let reset_count = Arc::clone(&relay.reset_count);
+    let (_rt, addr) = serve(relay);
+    recover_usb_soft(&addr).expect("usb soft recover");
+    recover_uac_soft(&addr).expect("uac soft recover");
+    recover_uvc_soft(&addr).expect("uvc soft recover");
+    assert_eq!(*reset_count.lock().expect("reset count"), 3);
 }

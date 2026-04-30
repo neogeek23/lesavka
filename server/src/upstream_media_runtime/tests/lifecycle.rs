@@ -189,3 +189,37 @@ fn close_ignores_superseded_generation_values() {
     let next = runtime.activate_camera();
     assert_eq!(next.session_id, 2);
 }
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn soft_microphone_recovery_preserves_camera_and_shared_clock() {
+    let runtime = runtime_without_offsets();
+    let camera = runtime.activate_camera();
+    let microphone = runtime.activate_microphone();
+
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let audio_first = play(runtime.plan_audio_pts(1_000_000));
+    let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+    assert_eq!(audio_first.local_pts_us, video_first.local_pts_us);
+
+    runtime.soft_recover_microphone();
+
+    assert!(runtime.is_camera_active(camera.generation));
+    assert!(!runtime.is_microphone_active(microphone.generation));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("runtime");
+    assert!(
+        rt.block_on(runtime.wait_for_audio_master(video_first.local_pts_us, video_first.due_at)),
+        "video should not wait on a soft-recovered microphone slot"
+    );
+
+    let next_microphone = runtime.activate_microphone();
+    assert_eq!(next_microphone.session_id, camera.session_id);
+    let recovered_audio = play(runtime.plan_audio_pts(1_010_000));
+    assert_eq!(recovered_audio.local_pts_us, 10_000);
+}

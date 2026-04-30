@@ -38,9 +38,18 @@
     let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     recovery_buttons.set_hexpand(true);
     recovery_buttons.set_homogeneous(true);
-    let usb_recover_button = rail_button("USB", "Re-enumerate remote USB gadget.");
-    let uac_recover_button = rail_button("UAC", "Rebuild remote USB audio function.");
-    let uvc_recover_button = rail_button("UVC", "Rebuild remote USB webcam function.");
+    let usb_recover_button = rail_button(
+        "USB",
+        "Soft recovery: reopen HID and verify enumeration without detaching the USB gadget.",
+    );
+    let uac_recover_button = rail_button(
+        "UAC",
+        "Soft recovery: retire the active mic sink so the audio stream reconnects without resetting USB.",
+    );
+    let uvc_recover_button = rail_button(
+        "UVC",
+        "Soft recovery: retire the webcam spool pipeline so video reconnects without restarting the gadget.",
+    );
     recovery_buttons.append(&usb_recover_button);
     recovery_buttons.append(&uac_recover_button);
     recovery_buttons.append(&uvc_recover_button);

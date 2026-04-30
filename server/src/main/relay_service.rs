@@ -460,10 +460,10 @@ impl Relay for Handler {
         self.paste_text_reply(req).await
     }
 
-    /*────────────── USB-reset RPC ────────────*/
-    async fn reset_usb(&self, _req: Request<Empty>) -> Result<Response<ResetUsbReply>, Status> {
-        self.reset_usb_reply().await
-    }
+    async fn recover_usb(&self, _req: Request<Empty>) -> ResetReply { self.recover_usb_reply().await }
+    async fn recover_uac(&self, _req: Request<Empty>) -> ResetReply { self.recover_uac_reply().await }
+    async fn recover_uvc(&self, _req: Request<Empty>) -> ResetReply { self.recover_uvc_reply().await }
+    async fn reset_usb(&self, _req: Request<Empty>) -> ResetReply { self.reset_usb_reply().await }
 
     async fn get_capture_power(
         &self,
