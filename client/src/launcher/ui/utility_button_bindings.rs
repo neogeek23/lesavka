@@ -6,11 +6,17 @@
         save_dir_override: Option<PathBuf>,
         timer: Option<glib::SourceId>,
         frame_dir: Option<PathBuf>,
-        output_path: Option<PathBuf>,
+        frame_writer_tx: Option<std::sync::mpsc::Sender<RecordFrameTask>>,
+        finalize_rx: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
         next_frame_index: u32,
-        captured_frames: u32,
-        encode_fps: u32,
-        encode_bitrate_kbit: u32,
+    }
+
+    enum RecordFrameTask {
+        Frame {
+            texture: gtk::gdk::Texture,
+            frame_path: PathBuf,
+        },
+        Finish,
     }
 
     fn eye_slug(title: &str) -> &'static str {
@@ -22,6 +28,11 @@
     }
 
     fn timestamp_slug() -> String {
+        if let Ok(now) = glib::DateTime::now_local()
+            && let Ok(stamp) = now.format("%Y%m%d-%H%M%S")
+        {
+            return stamp.to_string();
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
@@ -46,18 +57,18 @@
         if let Some(raw) = std::env::var_os("XDG_PICTURES_DIR") {
             let path = expand_home_token(&raw.to_string_lossy());
             if !path.as_os_str().is_empty() {
-                return path.join("Lesavka");
+                return path.join("lesavka");
             }
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Pictures").join("Lesavka");
+            return PathBuf::from(home).join("Pictures").join("lesavka");
         }
         if let Some(profile) = std::env::var_os("USERPROFILE") {
-            return PathBuf::from(profile).join("Pictures").join("Lesavka");
+            return PathBuf::from(profile).join("Pictures").join("lesavka");
         }
         std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
-            .join("Lesavka")
+            .join("lesavka")
     }
 
     fn ensure_eye_capture_root(override_dir: Option<&PathBuf>) -> Result<PathBuf, String> {
@@ -127,44 +138,37 @@
         (fps, bitrate_kbit)
     }
 
-    fn write_record_frame(state: &mut EyeRecordState, picture: &gtk::Picture) -> Result<(), String> {
+    fn queue_record_frame(state: &mut EyeRecordState, picture: &gtk::Picture) -> Result<(), String> {
         let frame_dir = state
             .frame_dir
             .as_ref()
             .ok_or_else(|| "recording session is not initialized".to_string())?
             .clone();
+        let frame_writer_tx = state
+            .frame_writer_tx
+            .as_ref()
+            .ok_or_else(|| "recording worker is not initialized".to_string())?
+            .clone();
         let texture = current_eye_texture(picture)?;
         let frame_path = frame_dir.join(format!("frame-{:06}.png", state.next_frame_index));
-        save_texture_png(&texture, &frame_path)?;
+        frame_writer_tx
+            .send(RecordFrameTask::Frame {
+                texture,
+                frame_path,
+            })
+            .map_err(|_| "recording worker stopped unexpectedly".to_string())?;
         state.next_frame_index = state.next_frame_index.saturating_add(1);
-        state.captured_frames = state.captured_frames.saturating_add(1);
         Ok(())
     }
 
-    fn finalize_recording(state: &mut EyeRecordState) -> Result<PathBuf, String> {
-        let frame_dir = state
-            .frame_dir
-            .take()
-            .ok_or_else(|| "recording frames were not initialized".to_string())?;
-        let output_path = state
-            .output_path
-            .take()
-            .ok_or_else(|| "recording output path was not initialized".to_string())?;
-        let captured_frames = state.captured_frames;
-        let encode_fps = state.encode_fps.max(1);
-        let encode_bitrate_kbit = state.encode_bitrate_kbit.max(800);
-        state.captured_frames = 0;
-        state.next_frame_index = 0;
-        state.encode_fps = 0;
-        state.encode_bitrate_kbit = 0;
-
-        if captured_frames < 2 {
-            let _ = std::fs::remove_dir_all(&frame_dir);
-            return Err("need at least two captured frames to build a recording".to_string());
-        }
-
+    fn encode_recording(
+        frame_dir: &PathBuf,
+        output_path: &PathBuf,
+        encode_fps: u32,
+        encode_bitrate_kbit: u32,
+    ) -> Result<(), String> {
         let frame_pattern = frame_dir.join("frame-%06d.png");
-        let bitrate_arg = format!("{encode_bitrate_kbit}k");
+        let bitrate_arg = format!("{}k", encode_bitrate_kbit.max(800));
         let encode = Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -172,7 +176,7 @@
                 "error",
                 "-y",
                 "-framerate",
-                &encode_fps.to_string(),
+                &encode_fps.max(1).to_string(),
                 "-i",
                 &frame_pattern.to_string_lossy(),
                 "-c:v",
@@ -180,7 +184,7 @@
                 "-pix_fmt",
                 "yuv420p",
                 "-r",
-                &encode_fps.to_string(),
+                &encode_fps.max(1).to_string(),
                 "-b:v",
                 &bitrate_arg,
                 &output_path.to_string_lossy(),
@@ -195,7 +199,36 @@
                 frame_dir.display()
             ));
         }
+        Ok(())
+    }
 
+    fn run_recording_worker(
+        frame_rx: std::sync::mpsc::Receiver<RecordFrameTask>,
+        frame_dir: PathBuf,
+        output_path: PathBuf,
+        encode_fps: u32,
+        encode_bitrate_kbit: u32,
+    ) -> Result<PathBuf, String> {
+        let mut captured_frames = 0_u32;
+        loop {
+            match frame_rx.recv() {
+                Ok(RecordFrameTask::Frame {
+                    texture,
+                    frame_path,
+                }) => {
+                    save_texture_png(&texture, &frame_path)?;
+                    captured_frames = captured_frames.saturating_add(1);
+                }
+                Ok(RecordFrameTask::Finish) | Err(_) => break,
+            }
+        }
+
+        if captured_frames < 2 {
+            let _ = std::fs::remove_dir_all(&frame_dir);
+            return Err("need at least two captured frames to build a recording".to_string());
+        }
+
+        encode_recording(&frame_dir, &output_path, encode_fps, encode_bitrate_kbit)?;
         let _ = std::fs::remove_dir_all(&frame_dir);
         Ok(output_path)
     }
@@ -344,30 +377,65 @@
             let record_button = pane.record_button.clone();
             record_button.connect_clicked(move |button| {
                 if save_state.borrow().timer.is_some() {
-                    let mut state = save_state.borrow_mut();
-                    if let Some(timer) = state.timer.take() {
-                        timer.remove();
-                    }
-                    drop(state);
+                    let finalize_rx = {
+                        let mut state = save_state.borrow_mut();
+                        if let Some(timer) = state.timer.take() {
+                            timer.remove();
+                        }
+                        if let Some(frame_writer_tx) = state.frame_writer_tx.take() {
+                            let _ = frame_writer_tx.send(RecordFrameTask::Finish);
+                        }
+                        state.next_frame_index = 0;
+                        state.frame_dir = None;
+                        state.finalize_rx.take()
+                    };
+                    let Some(finalize_rx) = finalize_rx else {
+                        button.set_label("Record");
+                        widgets.status_label.set_text(&format!(
+                            "{} recording stop failed: recording worker state was missing.",
+                            pane.title
+                        ));
+                        return;
+                    };
 
-                    let mut state = save_state.borrow_mut();
-                    match finalize_recording(&mut state) {
-                        Ok(output) => {
+                    button.set_sensitive(false);
+                    button.set_label("Finishing...");
+                    let button = button.clone();
+                    let widgets = widgets.clone();
+                    let pane_title = pane.title.clone();
+                    glib::timeout_add_local(Duration::from_millis(100), move || match finalize_rx
+                        .try_recv()
+                    {
+                        Ok(Ok(output)) => {
+                            button.set_sensitive(true);
                             button.set_label("Record");
                             widgets.status_label.set_text(&format!(
                                 "{} recording saved to {}.",
-                                pane.title,
+                                pane_title,
                                 output.display()
                             ));
+                            glib::ControlFlow::Break
                         }
-                        Err(err) => {
+                        Ok(Err(err)) => {
+                            button.set_sensitive(true);
                             button.set_label("Record");
                             widgets.status_label.set_text(&format!(
                                 "{} recording stop failed: {err}",
-                                pane.title,
+                                pane_title,
                             ));
+                            glib::ControlFlow::Break
                         }
-                    }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            button.set_sensitive(true);
+                            button.set_label("Record");
+                            widgets.status_label.set_text(&format!(
+                                "{} recording stop failed: recording worker disconnected.",
+                                pane_title
+                            ));
+                            glib::ControlFlow::Break
+                        }
+                    });
                     return;
                 }
 
@@ -400,14 +468,27 @@
                     return;
                 }
 
+                let (frame_tx, frame_rx) = std::sync::mpsc::channel::<RecordFrameTask>();
+                let (result_tx, result_rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
+                let frame_dir_worker = frame_dir.clone();
+                let output_path_worker = output_path.clone();
+                std::thread::spawn(move || {
+                    let result = run_recording_worker(
+                        frame_rx,
+                        frame_dir_worker,
+                        output_path_worker,
+                        record_fps,
+                        record_bitrate_kbit,
+                    );
+                    let _ = result_tx.send(result);
+                });
+
                 {
                     let mut state = save_state.borrow_mut();
                     state.frame_dir = Some(frame_dir);
-                    state.output_path = Some(output_path.clone());
+                    state.frame_writer_tx = Some(frame_tx);
+                    state.finalize_rx = Some(result_rx);
                     state.next_frame_index = 0;
-                    state.captured_frames = 0;
-                    state.encode_fps = record_fps;
-                    state.encode_bitrate_kbit = record_bitrate_kbit;
                 }
 
                 let pane_for_tick = pane.clone();
@@ -420,16 +501,21 @@
                         if state.frame_dir.is_none() {
                             return glib::ControlFlow::Break;
                         }
-                        if let Err(err) = write_record_frame(&mut state, &pane_for_tick.picture) {
+                        if let Err(err) = queue_record_frame(&mut state, &pane_for_tick.picture) {
+                            if let Some(frame_writer_tx) = state.frame_writer_tx.take() {
+                                let _ = frame_writer_tx.send(RecordFrameTask::Finish);
+                            }
                             widgets_for_tick.status_label.set_text(&format!(
                                 "{} recording frame skipped: {err}",
                                 pane_for_tick.title
                             ));
+                            return glib::ControlFlow::Break;
                         }
                         glib::ControlFlow::Continue
                     },
                 );
                 save_state.borrow_mut().timer = Some(timer);
+                button.set_sensitive(true);
                 button.set_label("Stop");
                 widgets.status_label.set_text(&format!(
                     "Recording {} at {} fps (~{} kbit)... press Stop to finish.",

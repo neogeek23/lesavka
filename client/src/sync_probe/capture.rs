@@ -44,7 +44,7 @@ pub use runtime::SyncProbeCapture;
 #[cfg(any(not(coverage), test))]
 const PROBE_VIDEO_QUEUE: FreshQueueConfig = FreshQueueConfig {
     capacity: 32,
-    max_age: Duration::from_secs(1),
+    max_age: Duration::from_millis(350),
 };
 
 #[cfg(any(not(coverage), test))]

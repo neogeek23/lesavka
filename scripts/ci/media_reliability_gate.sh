@@ -29,6 +29,8 @@ MEDIA_TESTS=(
   --test client_launcher_runtime_contract
   --test client_microphone_include_contract
   --test client_microphone_source_contract
+  --test client_uplink_freshness_contract
+  --test client_uplink_performance_contract
   --test client_output_video_include_contract
   --test handshake_camera_contract
   --test server_camera_contract
@@ -127,6 +129,7 @@ lines = [
     'deterministic coverage',
     '- bounded appsrc/appsink queue contracts',
     '- stale-frame/drop-over-latency contracts',
+    '- A/V uplink freshness budget contracts',
     '- local monotonic timestamp contracts',
     '- IDR/keyframe recovery contracts',
     '- HDMI/UVC sink construction contracts',

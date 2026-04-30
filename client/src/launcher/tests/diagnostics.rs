@@ -201,7 +201,7 @@ fn snapshot_json_is_serializable_and_mentions_probe_command() {
         quality_probe_command().to_string(),
     );
     let json = report.to_pretty_json().expect("serialize");
-    assert!(json.contains("quality_gate.sh"));
+    assert!(json.contains("platform_quality_gate.sh"));
     assert!(json.contains("routing"));
     assert!(json.contains("view_mode"));
 }
@@ -349,10 +349,9 @@ fn snapshot_report_uses_effective_mirrored_capture_profile() {
 }
 
 #[test]
-fn quality_probe_command_mentions_both_gates() {
+fn quality_probe_command_runs_full_platform_gate() {
     let cmd = quality_probe_command();
-    assert!(cmd.contains("hygiene_gate.sh"));
-    assert!(cmd.contains("quality_gate.sh"));
+    assert_eq!(cmd, "scripts/ci/platform_quality_gate.sh");
 }
 
 #[test]

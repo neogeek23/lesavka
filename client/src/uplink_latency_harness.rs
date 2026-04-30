@@ -26,6 +26,9 @@ pub struct UplinkHarnessConfig {
     pub consume_interval: Duration,
     /// Number of packets admitted to the async queue before backpressure kicks in.
     pub queue_capacity: usize,
+    /// Optional maximum packet age before delivery. Older queued packets are
+    /// discarded to model freshness-first live media delivery.
+    pub freshness_max_age: Option<Duration>,
     /// Total packets the synthetic capture source will attempt to produce.
     pub total_packets: usize,
     /// Optional one-shot downstream stall start time.
@@ -95,6 +98,15 @@ pub fn run_uplink_harness(
         let now = event_time;
 
         if consume_ready == Some(now) {
+            if let Some(max_age) = config.freshness_max_age {
+                while let Some(packet) = queue.front() {
+                    if now.saturating_sub(packet.captured_at) <= max_age {
+                        break;
+                    }
+                    let _ = queue.pop_front();
+                    result.dropped_packets += 1;
+                }
+            }
             if let Some(packet) = queue.pop_front() {
                 result.delivered_packets += 1;
                 result.max_delivery_age = result.max_delivery_age.max(now - packet.captured_at);
@@ -182,6 +194,7 @@ mod tests {
             capture_interval: Duration::from_millis(33),
             consume_interval: Duration::from_millis(33),
             queue_capacity: 8,
+            freshness_max_age: None,
             total_packets: 160,
             stall_after: Some(Duration::from_millis(800)),
             stall_duration: Duration::from_secs(2),
@@ -193,6 +206,7 @@ mod tests {
             capture_interval: Duration::from_millis(20),
             consume_interval: Duration::from_millis(20),
             queue_capacity: 16,
+            freshness_max_age: None,
             total_packets: 320,
             stall_after: Some(Duration::from_millis(600)),
             stall_duration: Duration::from_secs(2),

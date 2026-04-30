@@ -203,7 +203,7 @@ impl LesavkaClientApp {
 const VIDEO_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
     crate::uplink_fresh_queue::FreshQueueConfig {
         capacity: 32,
-        max_age: Duration::from_secs(1),
+        max_age: Duration::from_millis(350),
     };
 
 #[cfg(not(coverage))]

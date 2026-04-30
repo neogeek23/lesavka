@@ -1,5 +1,5 @@
 pub fn quality_probe_command() -> &'static str {
-    "scripts/ci/hygiene_gate.sh && scripts/ci/quality_gate.sh"
+    "scripts/ci/platform_quality_gate.sh"
 }
 
 fn capture_profile_label(capture: &CaptureSizeChoice, stream_caps_label: &str) -> String {
