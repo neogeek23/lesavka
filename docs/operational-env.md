@@ -11,7 +11,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 `ca.crt`, `client.crt`, and `client.key` for HTTPS/mTLS relay connections.
 
 | `LESAVKA_ALLOW_GADGET_CYCLE` | document near use before promoting to operator config |
-| `LESAVKA_ALLOW_GADGET_RESET` | document near use before promoting to operator config |
+| `LESAVKA_ALLOW_GADGET_RESET` | permits installer/recovery flows to reset the USB gadget when a hard rebuild is otherwise required; by itself it must not force a live attached-host reset |
 | `LESAVKA_ALLOW_INSECURE` | client transport override; permits non-local `http://` relay URLs only for lab/debug use |
 | `LESAVKA_ALSA_DEV` | server hardware/device override |
 | `LESAVKA_ATTACH_WRITE_UDC` | server hardware/device override |
@@ -106,6 +106,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_FAKE_SYSTEMCTL_MODE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_FOCUS_LAUNCHER_ON_LOCAL` | launcher UI/runtime override |
 | `LESAVKA_FORCE_CORE_REBUILD_WITHOUT_UDC` | document near use before promoting to operator config |
+| `LESAVKA_FORCE_GADGET_REBUILD` | explicit maintenance-window override for hard UDC detach/rebind during server install; pair with `LESAVKA_ALLOW_GADGET_RESET=1` only when a live gadget rebuild is intentional |
 | `LESAVKA_GADGET_CONFIGFS_ROOT` | server hardware/device override |
 | `LESAVKA_GADGET_FORCE_CYCLE` | server hardware/device override |
 | `LESAVKA_GADGET_SYSFS_ROOT` | server hardware/device override |
