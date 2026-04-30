@@ -57,6 +57,38 @@ message SetCapturePowerRequest {
   CapturePowerCommand command = 2;
 }
 
+enum CalibrationAction {
+  CALIBRATION_ACTION_UNSPECIFIED = 0;
+  CALIBRATION_ACTION_RESTORE_DEFAULT = 1;
+  CALIBRATION_ACTION_RESTORE_FACTORY = 2;
+  CALIBRATION_ACTION_ADJUST_ACTIVE = 3;
+  CALIBRATION_ACTION_BLIND_ESTIMATE = 4;
+  CALIBRATION_ACTION_SAVE_ACTIVE_AS_DEFAULT = 5;
+}
+
+message CalibrationState {
+  string profile = 1;
+  int64 factory_audio_offset_us = 2;
+  int64 factory_video_offset_us = 3;
+  int64 default_audio_offset_us = 4;
+  int64 default_video_offset_us = 5;
+  int64 active_audio_offset_us = 6;
+  int64 active_video_offset_us = 7;
+  string source = 8;
+  string confidence = 9;
+  string updated_at = 10;
+  string detail = 11;
+}
+
+message CalibrationRequest {
+  CalibrationAction action = 1;
+  int64 audio_delta_us = 2;
+  int64 video_delta_us = 3;
+  float observed_delivery_skew_ms = 4;
+  float observed_enqueue_skew_ms = 5;
+  string note = 6;
+}
+
 message HandshakeSet  {
   bool camera = 1;
   bool microphone = 2;
@@ -85,6 +117,8 @@ service Relay {
   rpc ResetUsb         (Empty)                   returns (ResetUsbReply);
   rpc GetCapturePower  (Empty)                   returns (CapturePowerState);
   rpc SetCapturePower  (SetCapturePowerRequest)  returns (CapturePowerState);
+  rpc GetCalibration   (Empty)                   returns (CalibrationState);
+  rpc Calibrate        (CalibrationRequest)       returns (CalibrationState);
 }
 
 service Handshake {

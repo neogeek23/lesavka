@@ -152,6 +152,12 @@ pub struct LauncherWidgets {
     pub usb_recover_button: gtk::Button,
     pub uac_recover_button: gtk::Button,
     pub uvc_recover_button: gtk::Button,
+    pub calibration_default_button: gtk::Button,
+    pub calibration_factory_button: gtk::Button,
+    pub calibration_blind_button: gtk::Button,
+    pub calibration_minus_button: gtk::Button,
+    pub calibration_plus_button: gtk::Button,
+    pub calibration_rig_button: gtk::Button,
     pub device_refresh_button: gtk::Button,
     pub swap_key_button: gtk::Button,
     pub camera_test_button: gtk::Button,
@@ -205,11 +211,11 @@ pub const LESAVKA_ICON_NAME: &str = "dev.lesavka.launcher";
 const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1540;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 880;
-const OPERATIONS_RAIL_WIDTH: i32 = 288;
+const OPERATIONS_RAIL_WIDTH: i32 = 276;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 225;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 400;
-const EYE_PREVIEW_MIN_HEIGHT: i32 = 315;
-const EYE_PREVIEW_MIN_WIDTH: i32 = 560;
+const EYE_PREVIEW_MIN_HEIGHT: i32 = 299;
+const EYE_PREVIEW_MIN_WIDTH: i32 = 532;
 const SIDE_LOG_MIN_HEIGHT: i32 = 124;
-const SIDE_LOG_RECOVERY_BUDGET_SPLIT: i32 = 63;
+const SIDE_LOG_RECOVERY_BUDGET_SPLIT: i32 = 102;
 const SIDE_LOG_RECOVERY_MIN_HEIGHT: i32 = SIDE_LOG_MIN_HEIGHT - SIDE_LOG_RECOVERY_BUDGET_SPLIT;

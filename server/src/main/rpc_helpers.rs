@@ -102,4 +102,17 @@ impl Handler {
         ))
     }
 
+    async fn get_calibration_reply(&self) -> Result<Response<CalibrationState>, Status> {
+        Ok(Response::new(self.calibration.current()))
+    }
+
+    async fn calibrate_reply(
+        &self,
+        req: Request<CalibrationRequest>,
+    ) -> Result<Response<CalibrationState>, Status> {
+        self.calibration
+            .apply(req.into_inner())
+            .map(Response::new)
+            .map_err(|e| Status::internal(format!("{e:#}")))
+    }
 }

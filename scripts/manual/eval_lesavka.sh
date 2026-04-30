@@ -6,7 +6,7 @@
 # - Optional: if THEIA_HOST is set, ssh to show core/server status + hidg/uvc presence
 #
 # Env:
-#   LESAVKA_SERVER_ADDR (default http://38.28.125.112:50051)
+#   LESAVKA_SERVER_ADDR (default https://38.28.125.112:50051)
 #   ITER=0 (loop forever) or number of iterations
 #   SLEEP=10 (seconds between iterations)
 #   TETHYS_HOST=host (ssh target for target machine; requires key auth)
@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-SERVER=${LESAVKA_SERVER_ADDR:-http://38.28.125.112:50051}
+SERVER=${LESAVKA_SERVER_ADDR:-https://38.28.125.112:50051}
 # default to a few iterations instead of infinite to avoid unintentional long runs
 ITER=${ITER:-5}
 SLEEP=${SLEEP:-10}

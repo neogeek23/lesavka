@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(coverage))]
 use std::time::{Duration, Instant};
 #[cfg(not(coverage))]
-use tonic::{Request, transport::Channel};
+use tonic::Request;
 #[cfg(not(coverage))]
 use tracing::{debug, warn};
 

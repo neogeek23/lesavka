@@ -119,6 +119,9 @@ mod server_main_binary_extra {
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                 upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
+                calibration: std::sync::Arc::new(CalibrationStore::load(std::sync::Arc::new(
+                    UpstreamMediaRuntime::new(),
+                ))),
                 capture_power: CapturePowerManager::new(),
                 eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashMap::new(),

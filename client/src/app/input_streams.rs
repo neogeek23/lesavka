@@ -34,6 +34,7 @@ impl LesavkaClientApp {
     /*──────────────── keyboard stream ───────────────*/
     #[cfg(not(coverage))]
     async fn stream_loop_keyboard(&self, ep: Channel) {
+        let mut delay = INPUT_RECONNECT_BASE_DELAY;
         loop {
             info!("⌨️🤙 Keyboard dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
@@ -52,6 +53,7 @@ impl LesavkaClientApp {
 
             match cli.stream_keyboard(Request::new(outbound)).await {
                 Ok(mut resp) => {
+                    delay = INPUT_RECONNECT_BASE_DELAY;
                     while let Some(msg) = resp.get_mut().message().await.transpose() {
                         if let Err(e) = msg {
                             warn!("⌨️ server err: {e}");
@@ -59,15 +61,19 @@ impl LesavkaClientApp {
                         }
                     }
                 }
-                Err(e) => warn!("❌⌨️ connect failed: {e}"),
+                Err(e) => {
+                    warn!("❌⌨️ connect failed: {e}");
+                    delay = app_support::next_delay(delay);
+                }
             }
-            tokio::time::sleep(Duration::from_secs(1)).await; // retry
+            tokio::time::sleep(delay).await; // retry
         }
     }
 
     /*──────────────── mouse stream ──────────────────*/
     #[cfg(not(coverage))]
     async fn stream_loop_mouse(&self, ep: Channel) {
+        let mut delay = INPUT_RECONNECT_BASE_DELAY;
         loop {
             info!("🖱️🤙 Mouse dial {}", self.server_addr);
             let mut cli = RelayClient::new(ep.clone());
@@ -86,6 +92,7 @@ impl LesavkaClientApp {
 
             match cli.stream_mouse(Request::new(outbound)).await {
                 Ok(mut resp) => {
+                    delay = INPUT_RECONNECT_BASE_DELAY;
                     while let Some(msg) = resp.get_mut().message().await.transpose() {
                         if let Err(e) = msg {
                             warn!("🖱️ server err: {e}");
@@ -93,10 +100,16 @@ impl LesavkaClientApp {
                         }
                     }
                 }
-                Err(e) => warn!("❌🖱️ connect failed: {e}"),
+                Err(e) => {
+                    warn!("❌🖱️ connect failed: {e}");
+                    delay = app_support::next_delay(delay);
+                }
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(delay).await;
         }
     }
 
 }
+
+#[cfg(not(coverage))]
+const INPUT_RECONNECT_BASE_DELAY: Duration = Duration::from_millis(250);

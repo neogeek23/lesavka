@@ -11,6 +11,7 @@ REPO_URL=${LESAVKA_REPO_URL:-}
 SRC=/var/src/lesavka
 export TMPDIR=${TMPDIR:-/var/tmp}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
+CLIENT_PKI_DIR=${LESAVKA_CLIENT_PKI_DIR:-$USER_HOME/.config/lesavka/pki}
 
 log() {
   printf '==> %s\n' "$*"
@@ -102,6 +103,36 @@ run_as_user() {
   sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
 }
 
+install_client_pki_bundle() {
+  local bundle=${LESAVKA_CLIENT_PKI_BUNDLE:-}
+  if [[ -z $bundle ]]; then
+    if [[ -s "$CLIENT_PKI_DIR/ca.crt" && -s "$CLIENT_PKI_DIR/client.crt" && -s "$CLIENT_PKI_DIR/client.key" ]]; then
+      echo "   ↪ TLS client identity already present: $CLIENT_PKI_DIR"
+    else
+      echo "⚠️  no LESAVKA_CLIENT_PKI_BUNDLE supplied; HTTPS relay connections will need a trusted public cert or a bundle install later."
+    fi
+    return 0
+  fi
+
+  log "5b. Installing TLS client identity"
+  local tmp
+  tmp=$(mktemp -d)
+  sudo tar -xzf "$bundle" -C "$tmp"
+  for item in ca.crt client.crt client.key; do
+    if [[ ! -s "$tmp/$item" ]]; then
+      echo "❌ TLS client bundle $bundle is missing $item" >&2
+      sudo rm -rf "$tmp"
+      exit 1
+    fi
+  done
+  sudo install -d -m 0700 -o "$ORIG_USER" -g "$ORIG_USER" "$CLIENT_PKI_DIR"
+  sudo install -m 0644 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/ca.crt" "$CLIENT_PKI_DIR/ca.crt"
+  sudo install -m 0644 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/client.crt" "$CLIENT_PKI_DIR/client.crt"
+  sudo install -m 0600 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/client.key" "$CLIENT_PKI_DIR/client.key"
+  sudo rm -rf "$tmp"
+  echo "   ↪ installed TLS client identity: $CLIENT_PKI_DIR"
+}
+
 mkdir -p "$TMPDIR"
 
 if [[ -z $REPO_URL ]] && [[ -d $SCRIPT_REPO_ROOT/.git ]]; then
@@ -114,7 +145,7 @@ sudo pacman -Sq --needed --noconfirm \
   git rustup protobuf abseil-cpp gcc clang llvm-libs compiler-rt evtest base-devel libpulse \
   pipewire pipewire-pulse wireplumber alsa-utils gst-plugin-pipewire \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
-  wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils
+  wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils openssl
 
 ensure_yay() {
   if command -v yay >/dev/null 2>&1; then
@@ -201,6 +232,7 @@ run_as_user env TMPDIR="$TMPDIR" bash -c "cd '$SRC/client' && cargo clean && car
 log "5. Installing launchable client binaries"
 sudo install -Dm755 "$SRC/target/release/lesavka-client" /usr/local/bin/lesavka-client
 sudo ln -sf /usr/local/bin/lesavka-client /usr/local/bin/lesavka
+install_client_pki_bundle
 
 log "6. Registering desktop application"
 sudo install -Dm644 "$SRC/client/assets/icons/hicolor/1024x1024/apps/lesavka.png" \
@@ -232,6 +264,7 @@ echo "   Binary: /usr/local/bin/lesavka-client"
 echo "   Launch alias: /usr/local/bin/lesavka"
 echo "   Desktop entry: /usr/share/applications/lesavka.desktop"
 echo "   Build source: $SRC/target/release/lesavka-client"
+echo "   TLS identity: $CLIENT_PKI_DIR"
 echo "✅  Installed version: lesavka-client ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
 echo
 echo "Quick start:"

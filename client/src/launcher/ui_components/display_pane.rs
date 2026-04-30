@@ -158,17 +158,17 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     breakout_combo.set_hexpand(true);
 
     let clip_button = gtk::Button::with_label("Clip");
-    stabilize_button(&clip_button, 72);
+    stabilize_button(&clip_button, 66);
     clip_button.set_tooltip_text(Some("Capture a still image for this eye."));
     let record_button = gtk::Button::with_label("Record");
-    stabilize_button(&record_button, 84);
+    stabilize_button(&record_button, 78);
     record_button.set_tooltip_text(Some("Record this eye feed until you stop."));
     let save_button = gtk::Button::with_label("Save");
-    stabilize_button(&save_button, 72);
+    stabilize_button(&save_button, 66);
     save_button.set_tooltip_text(Some("Choose where this eye saves clips and recordings."));
 
     let action_button = gtk::Button::with_label("Break Out");
-    stabilize_button(&action_button, 90);
+    stabilize_button(&action_button, 82);
     action_button.set_halign(gtk::Align::End);
 
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);

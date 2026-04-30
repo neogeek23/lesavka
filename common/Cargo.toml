@@ -1,6 +1,6 @@
 [package]
 name                    = "lesavka_common"
-version                 = "0.15.5"
+version                 = "0.16.0"
 edition                 = "2024"
 build                   = "build.rs"
 
@@ -9,7 +9,7 @@ name                    = "lesavka_common"
 path                    = "src/lib.rs"
 
 [dependencies]
-tonic                   = { version = "0.13", features = ["transport"] }
+tonic                   = { version = "0.13", features = ["transport", "tls-ring", "tls-native-roots"] }
 prost                   = "0.13"
 anyhow                  = "1.0"
 base64                  = "0.22"

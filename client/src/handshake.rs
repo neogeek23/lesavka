@@ -4,7 +4,7 @@
 use lesavka_common::lesavka::{self as pb, handshake_client::HandshakeClient};
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
-use tonic::{Code, transport::Endpoint};
+use tonic::Code;
 use tracing::{info, warn};
 
 #[derive(Default, Clone, Debug)]
@@ -53,7 +53,7 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
         return PeerCaps::default();
     }
 
-    let ep = match Endpoint::from_shared(uri.to_owned()) {
+    let ep = match crate::relay_transport::endpoint(uri) {
         Ok(ep) => ep
             .tcp_nodelay(true)
             .http2_keep_alive_interval(Duration::from_secs(15))
@@ -97,7 +97,7 @@ pub async fn probe(uri: &str) -> HandshakeProbe {
     }
 
     let started = Instant::now();
-    let ep = match Endpoint::from_shared(uri.to_owned()) {
+    let ep = match crate::relay_transport::endpoint(uri) {
         Ok(ep) => ep
             .tcp_nodelay(true)
             .http2_keep_alive_interval(Duration::from_secs(15))
@@ -155,7 +155,7 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
     info!(%uri, "🤝 dial handshake");
 
     let Some(hint) = likely_port_typo_hint(uri) else {
-        let ep = match Endpoint::from_shared(uri.to_owned()) {
+        let ep = match crate::relay_transport::endpoint(uri) {
             Ok(ep) => ep
                 .tcp_nodelay(true)
                 .http2_keep_alive_interval(Duration::from_secs(15))
@@ -270,7 +270,7 @@ pub async fn probe(uri: &str) -> HandshakeProbe {
 
     let Some(hint) = likely_port_typo_hint(uri) else {
         let started = Instant::now();
-        let ep = match Endpoint::from_shared(uri.to_owned()) {
+        let ep = match crate::relay_transport::endpoint(uri) {
             Ok(ep) => ep
                 .tcp_nodelay(true)
                 .http2_keep_alive_interval(Duration::from_secs(15))

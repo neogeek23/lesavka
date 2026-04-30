@@ -30,7 +30,7 @@ mod relayctl_binary {
 
     #[tokio::test(flavor = "current_thread")]
     async fn connect_rejects_invalid_endpoint_without_network_retry() {
-        let err = connect("not a uri").await.expect_err("invalid endpoint");
+        let err = connect("http://[::1").await.expect_err("invalid endpoint");
         assert!(err.to_string().contains("invalid relay server address"));
     }
 

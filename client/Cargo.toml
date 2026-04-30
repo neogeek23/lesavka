@@ -4,12 +4,12 @@ path                    = "src/main.rs"
 
 [package]
 name                    = "lesavka_client"
-version                 = "0.15.5"
+version                 = "0.16.0"
 edition                 = "2024"
 
 [dependencies]
 tokio                   = { version = "1.45", features = ["full", "fs", "rt-multi-thread", "macros", "sync", "time"] }
-tonic                   = { version = "0.13", features = ["transport"] }
+tonic                   = { version = "0.13", features = ["transport", "tls-ring", "tls-native-roots"] }
 tokio-stream            = { version = "0.1", features = ["sync"] }
 anyhow                  = "1.0"
 lesavka_common          = { path = "../common" }

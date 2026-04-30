@@ -15,6 +15,7 @@ pub mod layout;
 pub(crate) mod live_capture_clock;
 pub mod output;
 pub mod paste;
+pub mod relay_transport;
 pub mod sync_probe;
 pub(crate) mod uplink_fresh_queue;
 pub(crate) mod uplink_latency_harness;

@@ -4,11 +4,9 @@ use std::time::Duration;
 
 #[cfg(not(coverage))]
 use {
-    crate::paste,
-    async_stream::stream,
-    lesavka_common::lesavka::relay_client::RelayClient,
-    tokio::runtime::Builder as RuntimeBuilder,
-    tonic::{Request, transport::Channel},
+    crate::paste, crate::relay_transport, async_stream::stream,
+    lesavka_common::lesavka::relay_client::RelayClient, tokio::runtime::Builder as RuntimeBuilder,
+    tonic::Request,
 };
 
 #[cfg(not(coverage))]
@@ -34,12 +32,9 @@ fn send_clipboard_via_rpc(server_addr: &str, text: &str) -> Result<()> {
     let timeout = clipboard_transport_timeout();
     let rt = RuntimeBuilder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
-        let channel = tokio::time::timeout(
-            timeout,
-            Channel::from_shared(server_addr.to_string())?.connect(),
-        )
-        .await
-        .map_err(|_| anyhow!("timed out connecting paste RPC after {:?}", timeout))??;
+        let channel = tokio::time::timeout(timeout, relay_transport::connect(server_addr))
+            .await
+            .map_err(|_| anyhow!("timed out connecting paste RPC after {:?}", timeout))??;
         let mut cli = RelayClient::new(channel);
         let reply = tokio::time::timeout(timeout, cli.paste_text(Request::new(req)))
             .await
@@ -62,7 +57,7 @@ fn send_clipboard_via_hid(server_addr: &str, text: &str) -> Result<()> {
     let timeout = clipboard_transport_timeout();
     let rt = RuntimeBuilder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
-        let channel = tokio::time::timeout(timeout, Channel::from_shared(server_addr.to_string())?.connect())
+        let channel = tokio::time::timeout(timeout, relay_transport::connect(server_addr))
             .await
             .map_err(|_| anyhow!("timed out connecting keyboard fallback stream after {:?}", timeout))??;
         let mut cli = RelayClient::new(channel);

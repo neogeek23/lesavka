@@ -327,7 +327,7 @@ fn run_preview_feed(
                 }
             };
 
-            let channel = match Channel::from_shared(current_addr.clone()) {
+            let channel = match crate::relay_transport::endpoint(&current_addr) {
                 Ok(endpoint) => match endpoint.tcp_nodelay(true).connect().await {
                     Ok(channel) => channel,
                     Err(err) => {

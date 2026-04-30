@@ -1,7 +1,9 @@
 use super::UpstreamMediaKind;
+use serial_test::serial;
 use std::time::Duration;
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn upstream_playout_delay_defaults_to_one_second_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", || {
         assert_eq!(super::upstream_playout_delay(), Duration::from_secs(1));
@@ -13,6 +15,7 @@ fn upstream_playout_delay_defaults_to_one_second_and_accepts_overrides() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", || {
         temp_env::with_var_unset("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", || {
@@ -50,6 +53,7 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn upstream_pairing_master_slack_defaults_to_twenty_ms_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_PAIR_SLACK_US", || {
         assert_eq!(
@@ -67,6 +71,7 @@ fn upstream_pairing_master_slack_defaults_to_twenty_ms_and_accepts_overrides() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn upstream_reanchor_late_threshold_defaults_to_half_the_buffer_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", || {
         assert_eq!(
@@ -88,6 +93,7 @@ fn upstream_reanchor_late_threshold_defaults_to_half_the_buffer_and_accepts_over
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn upstream_timing_trace_flag_accepts_false_values() {
     temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("off"), || {
         assert!(!super::upstream_timing_trace_enabled());
@@ -101,6 +107,7 @@ fn upstream_timing_trace_flag_accepts_false_values() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn apply_playout_offset_supports_negative_offsets() {
     let base = tokio::time::Instant::now() + Duration::from_millis(50);
     let shifted = super::apply_playout_offset(base, -20_000);
@@ -109,6 +116,7 @@ fn apply_playout_offset_supports_negative_offsets() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn apply_playout_offset_supports_positive_offsets() {
     let base = tokio::time::Instant::now();
     let shifted = super::apply_playout_offset(base, 30_000);

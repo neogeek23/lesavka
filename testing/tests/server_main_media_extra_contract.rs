@@ -89,6 +89,9 @@ mod server_main_media_extra {
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                 upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
+                calibration: std::sync::Arc::new(CalibrationStore::load(std::sync::Arc::new(
+                    UpstreamMediaRuntime::new(),
+                ))),
                 capture_power: CapturePowerManager::new(),
                 eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashMap::new(),
@@ -188,10 +191,17 @@ mod server_main_media_extra {
                 drop(tx);
 
                 let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                let mut resp = cli
-                    .stream_camera(tonic::Request::new(outbound))
-                    .await
-                    .expect("stream camera should terminate cleanly");
+                let mut resp = match cli.stream_camera(tonic::Request::new(outbound)).await {
+                    Ok(resp) => resp,
+                    Err(err)
+                        if err.code() == tonic::Code::Internal
+                            && err.message().contains("no Lesavka video_output") =>
+                    {
+                        server.abort();
+                        return;
+                    }
+                    Err(err) => panic!("stream camera should terminate cleanly: {err:?}"),
+                };
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_secs(2),
                     resp.get_mut().message(),

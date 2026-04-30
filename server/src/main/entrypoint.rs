@@ -25,9 +25,13 @@ async fn main() -> anyhow::Result<()> {
 
     let bind_addr = server_bind_addr()?;
     info!("🌐 lesavka-server listening on {bind_addr}");
-    Server::builder()
+    let mut server = Server::builder()
         .tcp_nodelay(true)
-        .max_frame_size(Some(2 * 1024 * 1024))
+        .max_frame_size(Some(2 * 1024 * 1024));
+    if let Some(tls) = security::server_tls_config()? {
+        server = server.tls_config(tls)?;
+    }
+    server
         .add_service(RelayServer::new(handler))
         .add_service(HandshakeSvc::server())
         .add_service(ReflBuilder::configure().build_v1().unwrap())

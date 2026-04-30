@@ -1,4 +1,5 @@
-use super::{UpstreamMediaRuntime, play};
+use super::{UpstreamMediaRuntime, play, runtime_without_offsets};
+use serial_test::serial;
 use std::time::Duration;
 
 fn with_info_tracing<T>(f: impl FnOnce() -> T) -> T {
@@ -10,8 +11,9 @@ fn with_info_tracing<T>(f: impl FnOnce() -> T) -> T {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn shared_playout_epoch_is_reused_across_audio_and_video() {
-    let runtime = UpstreamMediaRuntime::new();
+    let runtime = runtime_without_offsets();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
@@ -35,6 +37,7 @@ fn shared_playout_epoch_is_reused_across_audio_and_video() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn pairing_window_can_expire_into_one_sided_playout() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
         let runtime = UpstreamMediaRuntime::new();
@@ -49,6 +52,7 @@ fn pairing_window_can_expire_into_one_sided_playout() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn map_wrappers_hide_unpaired_and_pre_overlap_packets() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
@@ -60,6 +64,7 @@ fn map_wrappers_hide_unpaired_and_pre_overlap_packets() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn shared_playout_trace_path_keeps_planned_pts_stable() {
     temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("1"), || {
         let runtime = UpstreamMediaRuntime::new();
@@ -79,10 +84,12 @@ fn shared_playout_trace_path_keeps_planned_pts_stable() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn catastrophic_lateness_reanchors_the_shared_playout_epoch() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
             let runtime = UpstreamMediaRuntime::new();
+            runtime.set_playout_offsets(0, 0);
             let _camera = runtime.activate_camera();
             let _microphone = runtime.activate_microphone();
 
@@ -115,9 +122,11 @@ fn catastrophic_lateness_reanchors_the_shared_playout_epoch() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn overlap_anchor_gets_a_fresh_playout_budget_when_pairing_finishes_late() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         let runtime = UpstreamMediaRuntime::new();
+        runtime.set_playout_offsets(0, 0);
         let _camera = runtime.activate_camera();
         let _microphone = runtime.activate_microphone();
 
@@ -143,10 +152,12 @@ fn overlap_anchor_gets_a_fresh_playout_budget_when_pairing_finishes_late() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn catastrophic_lateness_reanchors_only_once_per_session() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
             let runtime = UpstreamMediaRuntime::new();
+            runtime.set_playout_offsets(0, 0);
             let _camera = runtime.activate_camera();
             let _microphone = runtime.activate_microphone();
 
@@ -172,10 +183,12 @@ fn catastrophic_lateness_reanchors_only_once_per_session() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn catastrophic_lateness_does_not_reanchor_once_the_session_is_well_past_startup() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
             let runtime = UpstreamMediaRuntime::new();
+            runtime.set_playout_offsets(0, 0);
             let _camera = runtime.activate_camera();
             let _microphone = runtime.activate_microphone();
 
@@ -202,6 +215,7 @@ fn catastrophic_lateness_does_not_reanchor_once_the_session_is_well_past_startup
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn default_runtime_covers_video_map_play_path() {
     let runtime = UpstreamMediaRuntime::default();
     let _camera = runtime.activate_camera();
@@ -216,22 +230,26 @@ fn default_runtime_covers_video_map_play_path() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn wait_for_audio_master_returns_false_immediately_once_due_time_has_already_passed() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
-    assert!(!runtime
-        .wait_for_audio_master(
-            123_456,
-            tokio::time::Instant::now()
-                .checked_sub(Duration::from_millis(1))
-                .unwrap_or_else(tokio::time::Instant::now),
-        )
-        .await);
+    assert!(
+        !runtime
+            .wait_for_audio_master(
+                123_456,
+                tokio::time::Instant::now()
+                    .checked_sub(Duration::from_millis(1))
+                    .unwrap_or_else(tokio::time::Instant::now),
+            )
+            .await
+    );
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn timing_trace_paths_emit_overlap_and_dropbeforeoverlap_details() {
     temp_env::with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("1"), || {
         with_info_tracing(|| {

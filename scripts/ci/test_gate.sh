@@ -30,7 +30,7 @@ set +e
 cargo build --workspace --bins --color never 2>&1 | tee "${TEST_LOG}"
 build_status=${PIPESTATUS[0]}
 if [[ "${build_status}" -eq 0 ]]; then
-  cargo test --workspace --all-targets --color never 2>&1 | tee -a "${TEST_LOG}"
+  RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo test --workspace --all-targets --color never 2>&1 | tee -a "${TEST_LOG}"
   status=${PIPESTATUS[0]}
 else
   status=${build_status}

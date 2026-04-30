@@ -2,6 +2,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::UpstreamMediaKind;
+use crate::calibration::{FACTORY_MJPEG_AUDIO_OFFSET_US, FACTORY_MJPEG_VIDEO_OFFSET_US};
 
 pub(super) fn upstream_timing_trace_enabled() -> bool {
     std::env::var("LESAVKA_UPSTREAM_TIMING_TRACE")
@@ -30,12 +31,12 @@ pub(super) fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
         UpstreamMediaKind::Microphone => "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
     };
     let default_offset_us = match kind {
-        UpstreamMediaKind::Camera => 0,
+        UpstreamMediaKind::Camera => FACTORY_MJPEG_VIDEO_OFFSET_US,
         // Hardware sync probes on the MJPEG UVC path show the UAC leg arriving
         // about 80ms after video when using the older +35ms default. Bias the
         // server playout earlier so the shipped default lands in the preferred
         // lip-sync band instead of hovering at the guardrail.
-        UpstreamMediaKind::Microphone => -45_000,
+        UpstreamMediaKind::Microphone => FACTORY_MJPEG_AUDIO_OFFSET_US,
     };
     std::env::var(name)
         .ok()

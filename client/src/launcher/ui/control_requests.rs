@@ -104,6 +104,7 @@ fn apply_mic_gain_change(
 }
 
 #[cfg(not(coverage))]
+/// Refresh relay capture-power state in the background so GTK stays responsive.
 fn request_capture_power_refresh(
     power_tx: std::sync::mpsc::Sender<PowerMessage>,
     server_addr: String,
@@ -131,6 +132,37 @@ fn request_capture_power_command(
 }
 
 #[cfg(not(coverage))]
+/// Refresh upstream calibration state in the background so the UI can poll safely.
+fn request_calibration_refresh(
+    calibration_tx: std::sync::mpsc::Sender<CalibrationMessage>,
+    server_addr: String,
+    delay: Duration,
+) {
+    std::thread::spawn(move || {
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        let result = fetch_calibration(&server_addr).map_err(|err| err.to_string());
+        let _ = calibration_tx.send(CalibrationMessage::Refresh(result));
+    });
+}
+
+#[cfg(not(coverage))]
+fn request_calibration_command<F>(
+    calibration_tx: std::sync::mpsc::Sender<CalibrationMessage>,
+    server_addr: String,
+    action: F,
+) where
+    F: FnOnce(&str) -> anyhow::Result<CalibrationStatus> + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let result = action(&server_addr).map_err(|err| err.to_string());
+        let _ = calibration_tx.send(CalibrationMessage::Command(result));
+    });
+}
+
+#[cfg(not(coverage))]
+/// Probe server capabilities on a short-lived runtime without blocking the UI thread.
 fn request_handshake_caps(
     caps_tx: std::sync::mpsc::Sender<CapsMessage>,
     server_addr: String,
@@ -162,4 +194,21 @@ fn unavailable_capture_power(detail: String) -> CapturePowerStatus {
         mode: "auto".to_string(),
         detected_devices: 0,
     }
+}
+
+#[cfg(not(coverage))]
+fn unavailable_calibration(detail: String) -> CalibrationStatus {
+    CalibrationStatus::unavailable(detail)
+}
+
+#[cfg(not(coverage))]
+fn calibration_summary(calibration: &CalibrationStatus) -> String {
+    format!(
+        "Upstream A/V calibration: {} audio {:+.1} ms, video {:+.1} ms ({}, {}).",
+        calibration.profile,
+        calibration.active_audio_offset_us as f64 / 1000.0,
+        calibration.active_video_offset_us as f64 / 1000.0,
+        calibration.source,
+        calibration.confidence
+    )
 }

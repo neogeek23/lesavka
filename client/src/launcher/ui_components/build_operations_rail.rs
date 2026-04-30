@@ -1,5 +1,5 @@
 {
-    let (connection_panel, connection_body) = build_panel("Relay Controls");
+    let (connection_panel, connection_body) = build_panel("Relay");
     let server_entry = gtk::Entry::new();
     server_entry.add_css_class("server-entry");
     server_entry.set_hexpand(true);
@@ -39,20 +39,50 @@
     connection_body.append(&recovery_row);
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-    let tools_heading = gtk::Label::new(Some("Tools"));
-    tools_heading.add_css_class("subgroup-title");
-    tools_heading.set_halign(gtk::Align::Start);
-    let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    tools_row.set_hexpand(true);
-    tools_heading.set_width_chars(10);
-    tools_row.append(&tools_heading);
-    let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    tools_buttons.set_hexpand(true);
-    tools_buttons.set_homogeneous(true);
-    let clipboard_button = rail_button("Clipboard", "Type clipboard remotely.");
-    tools_buttons.append(&clipboard_button);
-    tools_row.append(&tools_buttons);
-    connection_body.append(&tools_row);
+    let calibration_heading = gtk::Label::new(Some("AV Upstream\nCalibration"));
+    calibration_heading.add_css_class("subgroup-title");
+    calibration_heading.set_halign(gtk::Align::Start);
+    calibration_heading.set_width_chars(12);
+    let calibration_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    calibration_row.set_hexpand(true);
+    calibration_row.append(&calibration_heading);
+    let calibration_buttons = gtk::Grid::new();
+    calibration_buttons.set_column_homogeneous(true);
+    calibration_buttons.set_column_spacing(8);
+    calibration_buttons.set_row_spacing(6);
+    calibration_buttons.set_hexpand(true);
+    let calibration_default_button = rail_button(
+        "Default",
+        "Restore the saved upstream A/V calibration profile for this relay.",
+    );
+    let calibration_factory_button = rail_button(
+        "Factory",
+        "Restore the release-shipped MJPEG upstream A/V calibration.",
+    );
+    let calibration_blind_button = rail_button(
+        "Blind",
+        "Estimate upstream A/V calibration from live queue and timestamp telemetry; use only when no test rig is attached.",
+    );
+    let calibration_minus_button = rail_button(
+        "-5 ms",
+        "Move upstream audio 5 ms earlier relative to video for the active session.",
+    );
+    let calibration_plus_button = rail_button(
+        "+5 ms",
+        "Move upstream audio 5 ms later relative to video for the active session.",
+    );
+    let calibration_rig_button = rail_button(
+        "Rig...",
+        "Open the test-equipment calibration path for measuring a new saved default.",
+    );
+    calibration_buttons.attach(&calibration_default_button, 0, 0, 1, 1);
+    calibration_buttons.attach(&calibration_factory_button, 1, 0, 1, 1);
+    calibration_buttons.attach(&calibration_blind_button, 2, 0, 1, 1);
+    calibration_buttons.attach(&calibration_minus_button, 0, 1, 1, 1);
+    calibration_buttons.attach(&calibration_plus_button, 1, 1, 1, 1);
+    calibration_buttons.attach(&calibration_rig_button, 2, 1, 1, 1);
+    calibration_row.append(&calibration_buttons);
+    connection_body.append(&calibration_row);
 
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let power_heading = gtk::Label::new(Some("GPIO Power"));
@@ -113,6 +143,22 @@
     routing_buttons.append(&swap_key_button);
     routing_row.append(&routing_buttons);
     connection_body.append(&routing_row);
+
+    connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let tools_heading = gtk::Label::new(Some("Tools"));
+    tools_heading.add_css_class("subgroup-title");
+    tools_heading.set_halign(gtk::Align::Start);
+    let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    tools_row.set_hexpand(true);
+    tools_heading.set_width_chars(10);
+    tools_row.append(&tools_heading);
+    let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    tools_buttons.set_hexpand(true);
+    tools_buttons.set_homogeneous(true);
+    let clipboard_button = rail_button("Clipboard", "Type clipboard remotely.");
+    tools_buttons.append(&clipboard_button);
+    tools_row.append(&tools_buttons);
+    connection_body.append(&tools_row);
     operations.append(&connection_panel);
 
     let (diagnostics_panel, diagnostics_body) = build_panel("Diagnostics");
@@ -235,6 +281,12 @@
         usb_recover_button,
         uac_recover_button,
         uvc_recover_button,
+        calibration_default_button,
+        calibration_factory_button,
+        calibration_blind_button,
+        calibration_minus_button,
+        calibration_plus_button,
+        calibration_rig_button,
         power_auto_button,
         power_on_button,
         power_off_button,

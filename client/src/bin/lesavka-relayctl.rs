@@ -8,6 +8,8 @@ use lesavka_common::lesavka::{
 use tonic::Request;
 use tonic::transport::Channel;
 
+use lesavka_client::relay_transport;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CommandKind {
     Status,
@@ -115,8 +117,7 @@ fn capture_power_request(command: CommandKind) -> Option<SetCapturePowerRequest>
 
 #[cfg(not(coverage))]
 async fn connect(server_addr: &str) -> Result<RelayClient<Channel>> {
-    let channel = Channel::from_shared(server_addr.to_string())
-        .context("invalid relay server address")?
+    let channel = relay_transport::endpoint(server_addr)?
         .tcp_nodelay(true)
         .connect()
         .await
@@ -126,8 +127,7 @@ async fn connect(server_addr: &str) -> Result<RelayClient<Channel>> {
 
 #[cfg(coverage)]
 async fn connect(server_addr: &str) -> Result<RelayClient<Channel>> {
-    let channel = Channel::from_shared(server_addr.to_string())
-        .context("invalid relay server address")?
+    let channel = relay_transport::endpoint(server_addr)?
         .tcp_nodelay(true)
         .connect_lazy();
     Ok(RelayClient::new(channel))

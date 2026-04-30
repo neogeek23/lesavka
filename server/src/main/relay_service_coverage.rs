@@ -284,4 +284,18 @@ impl Relay for Handler {
     ) -> Result<Response<CapturePowerState>, Status> {
         self.set_capture_power_reply(req).await
     }
+
+    async fn get_calibration(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<CalibrationState>, Status> {
+        self.get_calibration_reply().await
+    }
+
+    async fn calibrate(
+        &self,
+        req: Request<CalibrationRequest>,
+    ) -> Result<Response<CalibrationState>, Status> {
+        self.calibrate_reply(req).await
+    }
 }

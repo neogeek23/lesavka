@@ -35,6 +35,50 @@ fn is_recoverable_remote_audio_error(message: &str) -> bool {
         || message.contains("remote speaker capture cadence is too low")
 }
 
+#[cfg(not(coverage))]
+#[derive(Debug, Default)]
+struct AudioFailureLogLimiter {
+    last_warn_at: Option<Instant>,
+    suppressed_repeats: u64,
+    last_message: String,
+}
+
+#[cfg(not(coverage))]
+/// Rate-limit repeated remote audio failures so operators see state changes, not log floods.
+impl AudioFailureLogLimiter {
+    /// Emit the first failure promptly, then aggregate identical repeats.
+    fn record(&mut self, context: &'static str, message: &str) {
+        let same_message = self.last_message == message;
+        let should_warn = !same_message
+            || self
+                .last_warn_at
+                .map(|last| last.elapsed() >= AUDIO_FAILURE_WARN_INTERVAL)
+                .unwrap_or(true);
+
+        if should_warn {
+            tracing::warn!(
+                context,
+                suppressed_repeats = self.suppressed_repeats,
+                "❌🔊 audio stream unhealthy: {message}"
+            );
+            self.last_warn_at = Some(Instant::now());
+            self.suppressed_repeats = 0;
+            self.last_message.clear();
+            self.last_message.push_str(message);
+        } else {
+            self.suppressed_repeats = self.suppressed_repeats.saturating_add(1);
+            tracing::debug!(
+                context,
+                suppressed_repeats = self.suppressed_repeats,
+                "audio stream repeated unhealthy state suppressed from WARN noise: {message}"
+            );
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+const AUDIO_FAILURE_WARN_INTERVAL: Duration = Duration::from_secs(30);
+
 pub(crate) fn keyboard_stream_report(
     report: Result<KeyboardReport, BroadcastStreamRecvError>,
     remote_capture_enabled: bool,

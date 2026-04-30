@@ -18,14 +18,16 @@ use tonic_reflection::server::Builder as ReflBuilder;
 use tracing::{debug, error, info, warn};
 
 use lesavka_common::lesavka::{
-    AudioPacket, CapturePowerCommand, CapturePowerState, Empty, KeyboardReport, MonitorRequest,
-    MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
+    AudioPacket, CalibrationRequest, CalibrationState, CapturePowerCommand, CapturePowerState,
+    Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply, PasteRequest, ResetUsbReply,
+    SetCapturePowerRequest, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 
 use lesavka_server::{
-    camera, camera_runtime::CameraRuntime, capture_power::CapturePowerManager, gadget::UsbGadget,
-    handshake::HandshakeSvc, paste, runtime_support, runtime_support::init_tracing,
+    calibration::CalibrationStore, camera, camera_runtime::CameraRuntime,
+    capture_power::CapturePowerManager, gadget::UsbGadget, handshake::HandshakeSvc, paste,
+    runtime_support, runtime_support::init_tracing, security,
     upstream_media_runtime::UpstreamMediaRuntime, uvc_runtime, video,
 };
 
@@ -66,6 +68,7 @@ struct Handler {
     did_cycle: Arc<AtomicBool>,
     camera_rt: Arc<CameraRuntime>,
     upstream_media_rt: Arc<UpstreamMediaRuntime>,
+    calibration: Arc<CalibrationStore>,
     capture_power: CapturePowerManager,
     eye_hubs: Arc<Mutex<HashMap<EyeHubKey, Arc<EyeHub>>>>,
 }

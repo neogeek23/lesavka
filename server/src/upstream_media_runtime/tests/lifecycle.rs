@@ -1,7 +1,9 @@
-use super::{UpstreamMediaRuntime, play};
+use super::{UpstreamMediaRuntime, play, runtime_without_offsets};
+use serial_test::serial;
 use std::time::Duration;
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn first_stream_starts_a_new_shared_session() {
     let runtime = UpstreamMediaRuntime::new();
     let camera = runtime.activate_camera();
@@ -14,6 +16,7 @@ fn first_stream_starts_a_new_shared_session() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn replacing_one_kind_keeps_the_session_but_preempts_the_old_owner() {
     let runtime = UpstreamMediaRuntime::new();
     let first = runtime.activate_microphone();
@@ -25,6 +28,7 @@ fn replacing_one_kind_keeps_the_session_but_preempts_the_old_owner() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn closing_the_last_stream_resets_the_next_session_anchor() {
     let runtime = UpstreamMediaRuntime::new();
     let camera = runtime.activate_camera();
@@ -37,8 +41,9 @@ fn closing_the_last_stream_resets_the_next_session_anchor() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn first_packets_wait_for_the_counterpart_before_pairing() {
-    let runtime = UpstreamMediaRuntime::new();
+    let runtime = runtime_without_offsets();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
@@ -56,6 +61,7 @@ fn first_packets_wait_for_the_counterpart_before_pairing() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn overlap_waits_for_camera_startup_grace_before_establishing_the_shared_base() {
     temp_env::with_var(
         "LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS",
@@ -88,6 +94,7 @@ fn overlap_waits_for_camera_startup_grace_before_establishing_the_shared_base() 
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn pairing_window_does_not_expire_into_one_sided_playout_while_camera_warms_up() {
     temp_env::with_var(
         "LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS",
@@ -125,6 +132,7 @@ fn pairing_window_does_not_expire_into_one_sided_playout_while_camera_warms_up()
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn overlap_pairing_drops_leading_packets_before_the_shared_base() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
@@ -150,6 +158,7 @@ fn overlap_pairing_drops_leading_packets_before_the_shared_base() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn shared_clock_keeps_each_kind_monotonic_when_remote_pts_repeat() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
@@ -168,6 +177,7 @@ fn shared_clock_keeps_each_kind_monotonic_when_remote_pts_repeat() {
 }
 
 #[test]
+#[serial(upstream_media_runtime)]
 fn close_ignores_superseded_generation_values() {
     let runtime = UpstreamMediaRuntime::new();
     let first = runtime.activate_camera();

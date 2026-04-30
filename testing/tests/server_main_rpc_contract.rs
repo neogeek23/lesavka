@@ -12,7 +12,6 @@ mod server_main_rpc {
     use serial_test::serial;
     use temp_env::with_var;
     use tempfile::tempdir;
-
     fn build_handler_for_tests_with_modes(
         kb_writable: bool,
         ms_writable: bool,
@@ -22,7 +21,6 @@ mod server_main_rpc {
         let ms_path = dir.path().join("hidg1.bin");
         std::fs::write(&kb_path, []).expect("create kb file");
         std::fs::write(&ms_path, []).expect("create ms file");
-
         let kb = tokio::fs::File::from_std(
             std::fs::OpenOptions::new()
                 .read(true)
@@ -41,7 +39,6 @@ mod server_main_rpc {
                 .open(&ms_path)
                 .expect("open ms"),
         );
-
         let handler = with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || Handler {
             kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
             ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
@@ -49,6 +46,9 @@ mod server_main_rpc {
             did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             camera_rt: std::sync::Arc::new(CameraRuntime::new()),
             upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
+            calibration: std::sync::Arc::new(CalibrationStore::load(std::sync::Arc::new(
+                UpstreamMediaRuntime::new(),
+            ))),
             capture_power: CapturePowerManager::new(),
             eye_hubs: std::sync::Arc::new(
                 tokio::sync::Mutex::new(std::collections::HashMap::new()),
@@ -57,11 +57,9 @@ mod server_main_rpc {
 
         (dir, handler)
     }
-
     fn build_handler_for_tests() -> (tempfile::TempDir, Handler) {
         build_handler_for_tests_with_modes(true, true)
     }
-
     #[test]
     #[serial]
     fn reopen_hid_tolerates_missing_hid_endpoints() {
@@ -447,5 +445,55 @@ mod server_main_rpc {
         assert!(legacy_fallback.available);
         assert!(legacy_fallback.enabled);
         assert_eq!(legacy_fallback.mode, "forced-on");
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn calibration_rpcs_surface_current_state_and_apply_updates() {
+        let dir = tempdir().expect("calibration dir");
+        let calibration_path = dir.path().join("calibration.toml");
+        with_var(
+            "LESAVKA_CALIBRATION_PATH",
+            Some(calibration_path.to_string_lossy().to_string()),
+            || {
+                let (_dir, handler) = build_handler_for_tests();
+                let rt = tokio::runtime::Runtime::new().expect("runtime");
+
+                let initial = rt
+                    .block_on(async {
+                        handler.get_calibration(tonic::Request::new(Empty {})).await
+                    })
+                    .expect("initial calibration")
+                    .into_inner();
+                assert_eq!(initial.profile, "mjpeg");
+                assert_eq!(initial.active_audio_offset_us, -45_000);
+
+                let adjusted = rt
+                    .block_on(async {
+                        handler
+                            .calibrate(tonic::Request::new(CalibrationRequest {
+                                action: lesavka_common::lesavka::CalibrationAction::BlindEstimate
+                                    as i32,
+                                audio_delta_us: 10_000,
+                                video_delta_us: 2_000,
+                                observed_delivery_skew_ms: 42.0,
+                                observed_enqueue_skew_ms: 2.5,
+                                note: "coverage estimate".to_string(),
+                            }))
+                            .await
+                    })
+                    .expect("calibrate")
+                    .into_inner();
+                assert_eq!(adjusted.source, "blind");
+                assert_eq!(adjusted.active_audio_offset_us, -35_000);
+                assert_eq!(adjusted.active_video_offset_us, 2_000);
+                assert!(
+                    std::fs::read_to_string(calibration_path)
+                        .expect("persisted")
+                        .contains("active_audio_offset_us=-35000")
+                );
+            },
+        );
     }
 }

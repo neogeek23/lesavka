@@ -131,6 +131,23 @@ impl Relay for ProbeRelay {
         self.get_capture_power(Request::new(lesavka_common::lesavka::Empty {}))
             .await
     }
+
+    async fn get_calibration(
+        &self,
+        _request: Request<lesavka_common::lesavka::Empty>,
+    ) -> Result<Response<lesavka_common::lesavka::CalibrationState>, Status> {
+        Ok(Response::new(
+            lesavka_common::lesavka::CalibrationState::default(),
+        ))
+    }
+
+    async fn calibrate(
+        &self,
+        _request: Request<lesavka_common::lesavka::CalibrationRequest>,
+    ) -> Result<Response<lesavka_common::lesavka::CalibrationState>, Status> {
+        self.get_calibration(Request::new(lesavka_common::lesavka::Empty {}))
+            .await
+    }
 }
 
 #[test]

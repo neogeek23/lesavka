@@ -2,7 +2,7 @@
   "files": {
     "client/src/app/audio_recovery_config.rs": {
       "line_percent": 100.0,
-      "loc": 82
+      "loc": 126
     },
     "client/src/app/session_lifecycle.rs": {
       "line_percent": 97.56,
@@ -102,7 +102,7 @@
     },
     "client/src/launcher/clipboard.rs": {
       "line_percent": 100.0,
-      "loc": 178
+      "loc": 173
     },
     "client/src/launcher/devices.rs": {
       "line_percent": 96.74,
@@ -110,35 +110,43 @@
     },
     "client/src/launcher/diagnostics/diagnostics_models.rs": {
       "line_percent": 100.0,
-      "loc": 170
+      "loc": 185
     },
     "client/src/launcher/diagnostics/recommendations.rs": {
       "line_percent": 97.62,
       "loc": 277
     },
     "client/src/launcher/diagnostics/snapshot_report.rs": {
-      "line_percent": 98.22,
-      "loc": 465
+      "line_percent": 98.31,
+      "loc": 286
+    },
+    "client/src/launcher/diagnostics/snapshot_report_text.rs": {
+      "line_percent": 96.69,
+      "loc": 292
     },
     "client/src/launcher/mod.rs": {
       "line_percent": 100.0,
-      "loc": 244
+      "loc": 246
     },
     "client/src/launcher/state/launcher_state_impl.rs": {
-      "line_percent": 95.91,
-      "loc": 465
+      "line_percent": 100.0,
+      "loc": 456
+    },
+    "client/src/launcher/state/launcher_status_line.rs": {
+      "line_percent": 96.3,
+      "loc": 48
     },
     "client/src/launcher/state/profile_helpers.rs": {
       "line_percent": 100.0,
       "loc": 244
     },
     "client/src/launcher/state/selection_models.rs": {
-      "line_percent": 99.42,
-      "loc": 380
+      "line_percent": 99.53,
+      "loc": 456
     },
     "client/src/launcher/ui.rs": {
       "line_percent": 100.0,
-      "loc": 182
+      "loc": 193
     },
     "client/src/launcher/ui/session_preview_coverage.rs": {
       "line_percent": 100.0,
@@ -179,6 +187,10 @@
     "client/src/paste.rs": {
       "line_percent": 100.0,
       "loc": 82
+    },
+    "client/src/relay_transport.rs": {
+      "line_percent": 95.54,
+      "loc": 257
     },
     "client/src/sync_probe/analyze.rs": {
       "line_percent": 97.92,
@@ -222,7 +234,7 @@
     },
     "client/src/sync_probe/runner.rs": {
       "line_percent": 95.65,
-      "loc": 222
+      "loc": 221
     },
     "client/src/sync_probe/schedule.rs": {
       "line_percent": 98.74,
@@ -233,8 +245,8 @@
       "loc": 288
     },
     "client/src/uplink_latency_harness.rs": {
-      "line_percent": 98.65,
-      "loc": 270
+      "line_percent": 98.73,
+      "loc": 284
     },
     "client/src/uplink_telemetry.rs": {
       "line_percent": 95.76,
@@ -294,11 +306,15 @@
     },
     "server/src/bin/lesavka_uvc/coverage_startup.rs": {
       "line_percent": 98.99,
-      "loc": 128
+      "loc": 129
     },
     "server/src/bin/lesavka_uvc/payload_limits.rs": {
       "line_percent": 100.0,
       "loc": 74
+    },
+    "server/src/calibration.rs": {
+      "line_percent": 99.72,
+      "loc": 467
     },
     "server/src/camera.rs": {
       "line_percent": 100.0,
@@ -342,11 +358,11 @@
     },
     "server/src/main.rs": {
       "line_percent": 100.0,
-      "loc": 96
+      "loc": 99
     },
     "server/src/main/entrypoint.rs": {
       "line_percent": 100.0,
-      "loc": 45
+      "loc": 49
     },
     "server/src/main/eye_hub.rs": {
       "line_percent": 100.0,
@@ -358,19 +374,19 @@
     },
     "server/src/main/handler_startup.rs": {
       "line_percent": 100.0,
-      "loc": 136
+      "loc": 140
     },
     "server/src/main/relay_service.rs": {
       "line_percent": 100.0,
-      "loc": 499
+      "loc": 485
     },
     "server/src/main/relay_service_coverage.rs": {
-      "line_percent": 95.86,
-      "loc": 287
+      "line_percent": 96.53,
+      "loc": 301
     },
     "server/src/main/rpc_helpers.rs": {
       "line_percent": 100.0,
-      "loc": 105
+      "loc": 118
     },
     "server/src/main/usb_recovery_helpers.rs": {
       "line_percent": 100.0,
@@ -396,13 +412,21 @@
       "line_percent": 100.0,
       "loc": 90
     },
+    "server/src/security.rs": {
+      "line_percent": 97.44,
+      "loc": 211
+    },
     "server/src/upstream_media_runtime.rs": {
-      "line_percent": 98.04,
-      "loc": 495
+      "line_percent": 97.36,
+      "loc": 392
     },
     "server/src/upstream_media_runtime/config.rs": {
       "line_percent": 100.0,
-      "loc": 79
+      "loc": 88
+    },
+    "server/src/upstream_media_runtime/lease_lifecycle.rs": {
+      "line_percent": 100.0,
+      "loc": 142
     },
     "server/src/uvc_runtime.rs": {
       "line_percent": 97.53,

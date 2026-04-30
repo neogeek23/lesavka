@@ -5,6 +5,7 @@ use lesavka_common::lesavka::{
 use tonic::{Request, transport::Channel};
 
 use super::state::CapturePowerStatus;
+use crate::relay_transport;
 
 pub fn fetch_capture_power(server_addr: &str) -> Result<CapturePowerStatus> {
     with_runtime(async move {
@@ -64,8 +65,7 @@ where
 }
 
 async fn connect(server_addr: &str) -> Result<RelayClient<Channel>> {
-    let channel = Channel::from_shared(server_addr.to_string())
-        .context("invalid launcher server address")?
+    let channel = relay_transport::endpoint(server_addr)?
         .tcp_nodelay(true)
         .connect()
         .await

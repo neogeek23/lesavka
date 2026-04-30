@@ -5,6 +5,12 @@ enum PowerMessage {
 }
 
 #[cfg(not(coverage))]
+enum CalibrationMessage {
+    Refresh(std::result::Result<CalibrationStatus, String>),
+    Command(std::result::Result<CalibrationStatus, String>),
+}
+
+#[cfg(not(coverage))]
 enum RelayMessage {
     Spawned(std::result::Result<RelayChild, String>),
 }

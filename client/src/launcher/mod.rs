@@ -2,6 +2,8 @@ pub mod devices;
 pub mod diagnostics;
 pub mod state;
 
+#[cfg(not(coverage))]
+mod calibration;
 mod clipboard;
 #[cfg(not(coverage))]
 mod device_test;

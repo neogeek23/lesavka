@@ -101,6 +101,7 @@ fn normalize_version(version: &str) -> &str {
     version.trim().trim_start_matches('v')
 }
 
+/// Show the connected server version, or an explicit unknown marker when disconnected.
 fn server_version_label(state: &LauncherState) -> String {
     if !state.server_available {
         return "???".to_string();
@@ -117,6 +118,7 @@ fn server_version_label(state: &LauncherState) -> String {
     }
 }
 
+/// Summarize whether the composite USB gadget appears reachable to the host.
 fn recovery_usb_health(state: &LauncherState) -> (StatusLightState, String) {
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
@@ -136,6 +138,7 @@ fn recovery_usb_health(state: &LauncherState) -> (StatusLightState, String) {
     (StatusLightState::Caution, "Partial".to_string())
 }
 
+/// Summarize whether the UAC microphone/audio function is advertised by the relay.
 fn recovery_uac_health(state: &LauncherState) -> (StatusLightState, String) {
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
@@ -147,6 +150,7 @@ fn recovery_uac_health(state: &LauncherState) -> (StatusLightState, String) {
     }
 }
 
+/// Summarize whether the UVC camera function is advertised with the expected codec.
 fn recovery_uvc_health(state: &LauncherState) -> (StatusLightState, String) {
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());

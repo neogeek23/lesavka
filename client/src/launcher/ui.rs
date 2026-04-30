@@ -2,17 +2,21 @@ use anyhow::Result;
 
 #[cfg(not(coverage))]
 use {
+    super::calibration::{
+        blind_calibration_estimate, fetch_calibration, nudge_audio_calibration,
+        restore_default_calibration, restore_factory_calibration,
+    },
     super::clipboard::send_clipboard_text_to_remote,
     super::device_test::{DeviceTestController, DeviceTestKind},
     super::devices::{CameraMode, DeviceCatalog},
     super::diagnostics::PerformanceSample,
     super::launcher_clipboard_control_path,
     super::launcher_focus_signal_path,
-    super::preview::{LauncherPreview, PreviewSurface},
     super::power::{fetch_capture_power, reset_usb_gadget, set_capture_power_mode},
+    super::preview::{LauncherPreview, PreviewSurface},
     super::state::{
-        BreakoutSizePreset, CapturePowerStatus, CaptureSizePreset, DisplaySurface,
-        FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
+        BreakoutSizePreset, CalibrationStatus, CapturePowerStatus, CaptureSizePreset,
+        DisplaySurface, FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
         MAX_MIC_GAIN_PERCENT,
     },
     super::ui_components::{
@@ -41,7 +45,7 @@ use {
     serde_json::json,
     std::cell::{Cell, RefCell},
     std::collections::VecDeque,
-    std::path::PathBuf,
+    std::path::{Path, PathBuf},
     std::process::Command,
     std::rc::Rc,
     std::time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -133,6 +137,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 power_tx,
                 power_rx,
                 power_request_in_flight,
+                calibration_tx,
+                calibration_rx,
+                calibration_request_in_flight,
                 relay_tx,
                 relay_rx,
                 relay_request_in_flight,
@@ -142,6 +149,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 diagnostics_network,
                 diagnostics_process,
                 next_power_probe,
+                next_calibration_probe,
                 next_diagnostics_probe,
                 next_diagnostics_sample,
                 preview_session_active,
@@ -156,6 +164,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             include!("ui/media_device_bindings.rs");
             let _: () = include!("ui/device_refresh_binding.rs");
             include!("ui/relay_input_bindings.rs");
+            include!("ui/eye_capture_bindings.rs");
             include!("ui/utility_button_bindings.rs");
             include!("ui/local_test_bindings.rs");
             include!("ui/power_display_key_bindings.rs");

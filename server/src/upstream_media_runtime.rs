@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
@@ -36,6 +36,8 @@ pub struct UpstreamMediaRuntime {
     microphone_sink_gate: Arc<Semaphore>,
     pairing_state_notify: Arc<Notify>,
     audio_progress_notify: Arc<Notify>,
+    camera_playout_offset_us: AtomicI64,
+    microphone_playout_offset_us: AtomicI64,
     state: Mutex<UpstreamClockState>,
 }
 
@@ -50,151 +52,46 @@ impl UpstreamMediaRuntime {
             microphone_sink_gate: Arc::new(Semaphore::new(1)),
             pairing_state_notify: Arc::new(Notify::new()),
             audio_progress_notify: Arc::new(Notify::new()),
+            camera_playout_offset_us: AtomicI64::new(upstream_playout_offset_us(
+                UpstreamMediaKind::Camera,
+            )),
+            microphone_playout_offset_us: AtomicI64::new(upstream_playout_offset_us(
+                UpstreamMediaKind::Microphone,
+            )),
             state: Mutex::new(UpstreamClockState::default()),
         }
     }
 
-    /// Activate a camera stream as the current owner for the session.
+    /// Apply live upstream playout offsets without restarting the relay.
+    pub fn set_playout_offsets(&self, camera_offset_us: i64, microphone_offset_us: i64) {
+        self.camera_playout_offset_us
+            .store(camera_offset_us, Ordering::Relaxed);
+        self.microphone_playout_offset_us
+            .store(microphone_offset_us, Ordering::Relaxed);
+    }
+
+    /// Return `(camera_offset_us, microphone_offset_us)` currently used for live playout.
     #[must_use]
-    pub fn activate_camera(&self) -> UpstreamStreamLease {
-        self.activate(UpstreamMediaKind::Camera)
+    pub fn playout_offsets(&self) -> (i64, i64) {
+        (
+            self.camera_playout_offset_us.load(Ordering::Relaxed),
+            self.microphone_playout_offset_us.load(Ordering::Relaxed),
+        )
     }
 
-    /// Activate a microphone stream as the current owner for the session.
-    #[must_use]
-    pub fn activate_microphone(&self) -> UpstreamStreamLease {
-        self.activate(UpstreamMediaKind::Microphone)
-    }
-
-    /// Reserve the single live microphone sink slot for one generation.
-    ///
-    /// Inputs: the microphone lease generation that wants to own the UAC sink.
-    /// Outputs: an owned semaphore permit while that generation still owns the
-    /// microphone slot, or `None` if a newer stream superseded it before the
-    /// previous sink fully stood down.
-    /// Why: ALSA only allows one live owner of the UAC playback device, so a
-    /// replacement stream must wait for the old owner to release the sink
-    /// before opening a new playback pipeline.
-    pub async fn reserve_microphone_sink(&self, generation: u64) -> Option<OwnedSemaphorePermit> {
-        let permit = self
-            .microphone_sink_gate
-            .clone()
-            .acquire_owned()
-            .await
-            .ok()?;
-        self.is_microphone_active(generation).then_some(permit)
-    }
-
-    fn activate(&self, kind: UpstreamMediaKind) -> UpstreamStreamLease {
-        let generation = match kind {
-            UpstreamMediaKind::Camera => {
-                self.next_camera_generation.fetch_add(1, Ordering::SeqCst) + 1
-            }
+    fn playout_offset_us(&self, kind: UpstreamMediaKind) -> i64 {
+        match kind {
+            UpstreamMediaKind::Camera => self.camera_playout_offset_us.load(Ordering::Relaxed),
             UpstreamMediaKind::Microphone => {
-                self.next_microphone_generation
-                    .fetch_add(1, Ordering::SeqCst)
-                    + 1
+                self.microphone_playout_offset_us.load(Ordering::Relaxed)
             }
-        };
-
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
-        {
-            state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
-            state.first_camera_remote_pts_us = None;
-            state.first_microphone_remote_pts_us = None;
-            state.camera_startup_ready = false;
-            state.session_base_remote_pts_us = None;
-            state.last_video_local_pts_us = None;
-            state.last_audio_local_pts_us = None;
-            state.camera_packet_count = 0;
-            state.microphone_packet_count = 0;
-            state.startup_anchor_logged = false;
-            state.playout_epoch = None;
-            state.pairing_anchor_deadline = None;
-            state.catastrophic_reanchor_done = false;
-        }
-        match kind {
-            UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
-            UpstreamMediaKind::Microphone => state.active_microphone_generation = Some(generation),
-        }
-        UpstreamStreamLease {
-            session_id: state.session_id,
-            generation,
         }
     }
+}
 
-    /// Return whether the supplied camera lease is still the active owner.
-    #[must_use]
-    pub fn is_camera_active(&self, generation: u64) -> bool {
-        self.is_active(UpstreamMediaKind::Camera, generation)
-    }
+include!("upstream_media_runtime/lease_lifecycle.rs");
 
-    /// Return whether the supplied microphone lease is still the active owner.
-    #[must_use]
-    pub fn is_microphone_active(&self, generation: u64) -> bool {
-        self.is_active(UpstreamMediaKind::Microphone, generation)
-    }
-
-    fn is_active(&self, kind: UpstreamMediaKind, generation: u64) -> bool {
-        let state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        match kind {
-            UpstreamMediaKind::Camera => state.active_camera_generation == Some(generation),
-            UpstreamMediaKind::Microphone => state.active_microphone_generation == Some(generation),
-        }
-    }
-
-    /// Mark a camera stream as closed if it still owns the camera slot.
-    pub fn close_camera(&self, generation: u64) {
-        self.close(UpstreamMediaKind::Camera, generation);
-    }
-
-    /// Mark a microphone stream as closed if it still owns the microphone slot.
-    pub fn close_microphone(&self, generation: u64) {
-        self.close(UpstreamMediaKind::Microphone, generation);
-    }
-
-    fn close(&self, kind: UpstreamMediaKind, generation: u64) {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        match kind {
-            UpstreamMediaKind::Camera if state.active_camera_generation == Some(generation) => {
-                state.active_camera_generation = None;
-            }
-            UpstreamMediaKind::Microphone
-                if state.active_microphone_generation == Some(generation) =>
-            {
-                state.active_microphone_generation = None;
-            }
-            _ => return,
-        }
-        if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
-        {
-            state.first_camera_remote_pts_us = None;
-            state.first_microphone_remote_pts_us = None;
-            state.camera_startup_ready = false;
-            state.session_base_remote_pts_us = None;
-            state.last_video_local_pts_us = None;
-            state.last_audio_local_pts_us = None;
-            state.camera_packet_count = 0;
-            state.microphone_packet_count = 0;
-            state.startup_anchor_logged = false;
-            state.playout_epoch = None;
-            state.pairing_anchor_deadline = None;
-            state.catastrophic_reanchor_done = false;
-        }
-        self.pairing_state_notify.notify_waiters();
-        self.audio_progress_notify.notify_waiters();
-    }
-
+impl UpstreamMediaRuntime {
     /// Rebase one upstream video packet timestamp onto the shared session clock.
     #[must_use]
     pub fn map_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> Option<u64> {
@@ -417,7 +314,7 @@ impl UpstreamMediaRuntime {
         }
         *last_slot = Some(local_pts_us);
         let epoch = *state.playout_epoch.get_or_insert(pairing_deadline);
-        let sink_offset_us = upstream_playout_offset_us(kind);
+        let sink_offset_us = self.playout_offset_us(kind);
         let playout_delay = upstream_playout_delay();
         let mut due_at =
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);

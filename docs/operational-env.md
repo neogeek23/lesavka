@@ -5,6 +5,7 @@ This is the tracked inventory for `LESAVKA_*` knobs used by source, scripts, CI,
 Hardware-facing assumptions belong near the code that uses them; this file is the repo-wide index.
 | `LESAVKA_ALLOW_GADGET_CYCLE` | document near use before promoting to operator config |
 | `LESAVKA_ALLOW_GADGET_RESET` | document near use before promoting to operator config |
+| `LESAVKA_ALLOW_INSECURE` | client transport override; permits non-local `http://` relay URLs only for lab/debug use |
 | `LESAVKA_ALSA_DEV` | server hardware/device override |
 | `LESAVKA_ATTACH_WRITE_UDC` | server hardware/device override |
 | `LESAVKA_AUDIO_AUTO_RECOVER_AFTER` | client media capture/playback override |
@@ -42,10 +43,12 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_CAM_TEST_ENCODER` | client media capture/playback override |
 | `LESAVKA_CAM_TEST_PATTERN` | client media capture/playback override |
 | `LESAVKA_CAM_WIDTH` | client media capture/playback override |
+| `LESAVKA_CALIBRATION_PATH` | server upstream A/V calibration storage path override |
 | `LESAVKA_CAPTURE_POWER_GRACE_SECS` | runtime/install/session override |
 | `LESAVKA_CAPTURE_POWER_UNIT` | runtime/install/session override |
 | `LESAVKA_CAPTURE_REMOTE` | runtime/install/session override |
 | `LESAVKA_CLIENT_APP_SRC` | test/build contract variable; not runtime operator config |
+| `LESAVKA_CLIENT_BUNDLE` | server installer output path for the generated client TLS enrollment bundle |
 | `LESAVKA_CLIENT_CAMERA_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_INPUTS_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_KEYBOARD_SRC` | test/build contract variable; not runtime operator config |
@@ -55,6 +58,8 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_CLIENT_OUTPUT_AUDIO_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_OUTPUT_DISPLAY_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_OUTPUT_VIDEO_SRC` | test/build contract variable; not runtime operator config |
+| `LESAVKA_CLIENT_PKI_BUNDLE` | client installer input path for a server-generated TLS enrollment bundle |
+| `LESAVKA_CLIENT_PKI_DIR` | client installer/runtime TLS identity directory override |
 | `LESAVKA_CLIENT_RELAYCTL_BIN_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_VIDEO_SUPPORT_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIPBOARD_CHORD` | input routing/clipboard override |
@@ -161,6 +166,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_PASTE_KEY_FILE` | input routing/clipboard override |
 | `LESAVKA_PASTE_MAX` | input routing/clipboard override |
 | `LESAVKA_PASTE_RPC` | input routing/clipboard override |
+| `LESAVKA_PERFORMANCE_GATE_PUSHGATEWAY_JOB` | CI metrics destination override for latency/performance checks |
 | `LESAVKA_PREVIEW_HEIGHT` | eye preview/video transport override |
 | `LESAVKA_PREVIEW_MAX_KBIT` | eye preview/video transport override |
 | `LESAVKA_PREVIEW_REQUEST_FPS` | eye preview/video transport override |
@@ -170,6 +176,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_REF` | runtime/install/session override |
 | `LESAVKA_RELOAD_UVCVIDEO` | document near use before promoting to operator config |
 | `LESAVKA_REPO_URL` | runtime/install/session override |
+| `LESAVKA_REQUIRE_TLS` | server security override; require TLS credentials before binding public relay service |
 | `LESAVKA_RGBA` | document near use before promoting to operator config |
 | `LESAVKA_SERVER_ADDR` | runtime/install/session override |
 | `LESAVKA_SERVER_BIND_ADDR` | server bind address override; defaults to `0.0.0.0:50051` |
@@ -183,6 +190,18 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_SONAR_ENFORCE` | CI gate enforcement override |
 | `LESAVKA_SUPPLY_CHAIN_ENFORCE_TOOLS` | CI gate enforcement override |
 | `LESAVKA_TAP_AUDIO` | client media capture/playback override |
+| `LESAVKA_TLS_CA` | client transport CA path override for relay TLS verification |
+| `LESAVKA_TLS_CA_DAYS` | server installer certificate-authority lifetime override |
+| `LESAVKA_TLS_CERT` | server TLS certificate path override |
+| `LESAVKA_TLS_CERT_DAYS` | server installer leaf certificate lifetime override |
+| `LESAVKA_TLS_CLIENT_AUTH_OPTIONAL` | server TLS override; allow clients without certs only for controlled migration/debug |
+| `LESAVKA_TLS_CLIENT_CA` | server TLS client-CA path override for mTLS verification |
+| `LESAVKA_TLS_CLIENT_CERT` | client transport certificate path override for mTLS |
+| `LESAVKA_TLS_CLIENT_KEY` | client transport private-key path override for mTLS |
+| `LESAVKA_TLS_DIR` | server installer/runtime TLS directory override |
+| `LESAVKA_TLS_DOMAIN` | client transport SNI/domain override when dialing by IP |
+| `LESAVKA_TLS_KEY` | server TLS private-key path override |
+| `LESAVKA_TLS_SAN` | server installer extra certificate SAN list for additional relay hostnames/IPs |
 | `LESAVKA_UAC_BUFFER_TIME_US` | server audio sink latency override |
 | `LESAVKA_UAC_COMPENSATION_US` | server audio sink latency override |
 | `LESAVKA_UAC_DEV` | server hardware/device override |

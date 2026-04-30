@@ -114,6 +114,7 @@ fn open_with_retry(path: &str) -> Result<std::fs::File> {
 }
 
 #[cfg(coverage)]
+/// Keep coverage-mode UVC control opens read-only unless a test opts into writes.
 fn uvc_control_read_only() -> bool {
     env::var("LESAVKA_UVC_CONTROL_READ_ONLY")
         .ok()

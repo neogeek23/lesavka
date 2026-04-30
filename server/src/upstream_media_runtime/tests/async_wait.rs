@@ -1,8 +1,10 @@
 use super::{UpstreamMediaRuntime, play};
+use serial_test::serial;
 use std::sync::Arc;
 use std::time::Duration;
 
 #[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
     let _camera = runtime.activate_camera();
@@ -31,6 +33,7 @@ async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
     let _camera = runtime.activate_camera();
@@ -52,6 +55,7 @@ async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn wait_for_audio_master_returns_true_when_no_microphone_stream_is_active() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
     let camera = runtime.activate_camera();
@@ -70,6 +74,7 @@ async fn wait_for_audio_master_returns_true_when_no_microphone_stream_is_active(
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn new_microphone_owner_waits_for_the_previous_sink_to_release() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
     let first = runtime.activate_microphone();
@@ -97,6 +102,7 @@ async fn new_microphone_owner_waits_for_the_previous_sink_to_release() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn superseded_microphone_waiter_stands_down_before_opening_a_sink() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
     let first = runtime.activate_microphone();

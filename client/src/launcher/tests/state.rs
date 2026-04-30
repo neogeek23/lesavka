@@ -402,11 +402,84 @@ fn capture_power_status_updates_snapshot_state() {
 }
 
 #[test]
+fn calibration_status_tracks_proto_unavailable_and_status_line() {
+    let mut state = LauncherState::new();
+    assert!(!state.calibration.available);
+    assert_eq!(state.calibration.active_audio_offset_us, -45_000);
+
+    let unavailable = CalibrationStatus::unavailable("server unreachable");
+    assert!(!unavailable.available);
+    assert_eq!(unavailable.detail, "server unreachable");
+
+    state.set_calibration(CalibrationStatus::from_proto(
+        lesavka_common::lesavka::CalibrationState {
+            profile: "mjpeg".to_string(),
+            factory_audio_offset_us: -45_000,
+            factory_video_offset_us: 0,
+            default_audio_offset_us: -40_000,
+            default_video_offset_us: 1_000,
+            active_audio_offset_us: -35_000,
+            active_video_offset_us: 2_000,
+            source: "manual".to_string(),
+            confidence: "measured".to_string(),
+            updated_at: "now".to_string(),
+            detail: "operator-set".to_string(),
+        },
+    ));
+
+    assert!(state.calibration.available);
+    assert_eq!(state.calibration.profile, "mjpeg");
+    assert_eq!(state.calibration.factory_audio_offset_us, -45_000);
+    assert_eq!(state.calibration.factory_video_offset_us, 0);
+    assert_eq!(state.calibration.default_audio_offset_us, -40_000);
+    assert_eq!(state.calibration.default_video_offset_us, 1_000);
+    assert_eq!(state.calibration.active_audio_offset_us, -35_000);
+    assert_eq!(state.calibration.active_video_offset_us, 2_000);
+    assert_eq!(state.calibration.source, "manual");
+    assert_eq!(state.calibration.confidence, "measured");
+    assert_eq!(state.calibration.updated_at, "now");
+    assert_eq!(state.calibration.detail, "operator-set");
+    assert!(state.status_line().contains("cal=manual:-35.0ms"));
+}
+
+#[test]
 fn server_availability_tracks_reachability() {
     let mut state = LauncherState::new();
     assert!(!state.server_available);
     state.set_server_available(true);
     assert!(state.server_available);
+}
+
+#[test]
+fn server_identity_and_media_caps_trim_blank_values() {
+    let mut state = LauncherState::new();
+    state.set_server_version(Some("   ".to_string()));
+    assert_eq!(state.server_version, None);
+
+    state.set_server_version(Some(" 0.16.0 ".to_string()));
+    assert_eq!(state.server_version.as_deref(), Some("0.16.0"));
+
+    state.set_server_media_caps(
+        Some(true),
+        Some(false),
+        Some("   ".to_string()),
+        Some(" mjpeg ".to_string()),
+    );
+    assert_eq!(state.server_camera, Some(true));
+    assert_eq!(state.server_microphone, Some(false));
+    assert_eq!(state.server_camera_output, None);
+    assert_eq!(state.server_camera_codec.as_deref(), Some("mjpeg"));
+
+    state.set_server_media_caps(
+        None,
+        None,
+        Some(" uvc ".to_string()),
+        Some("   ".to_string()),
+    );
+    assert_eq!(state.server_camera, None);
+    assert_eq!(state.server_microphone, None);
+    assert_eq!(state.server_camera_output.as_deref(), Some("uvc"));
+    assert_eq!(state.server_camera_codec, None);
 }
 
 #[test]
@@ -461,6 +534,20 @@ fn breakout_size_choices_track_the_negotiated_source_size() {
     assert!(breakout_options.iter().any(|choice| {
         choice.preset == BreakoutSizePreset::Source && choice.width == 1280 && choice.height == 720
     }));
+}
+
+#[test]
+fn capture_option_methods_report_native_timing_and_bitrate_tiers() {
+    let mut state = LauncherState::new();
+    state.set_preview_source_profile(1920, 1080, 30);
+
+    let fps_options = state.capture_fps_options();
+    assert_eq!(fps_options.len(), 1);
+    assert_eq!(fps_options[0].fps, 30);
+
+    let bitrate_options = state.capture_bitrate_options();
+    assert_eq!(bitrate_options.len(), 1);
+    assert_eq!(bitrate_options[0].max_bitrate_kbit, 12_000);
 }
 
 #[test]

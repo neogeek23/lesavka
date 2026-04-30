@@ -12,6 +12,8 @@ REPO_URL=${LESAVKA_REPO_URL:-}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}
 INSTALL_SERVER_BIND_ADDR=${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}
+LESAVKA_TLS_DIR=${LESAVKA_TLS_DIR:-/etc/lesavka/pki}
+LESAVKA_CLIENT_BUNDLE=${LESAVKA_CLIENT_BUNDLE:-/etc/lesavka/lesavka-client-pki.tar.gz}
 
 manifest_package_version() {
   local manifest=$1
@@ -39,6 +41,135 @@ LESAVKA_UVC_BLOCKING=${LESAVKA_UVC_BLOCKING:-1}
 LESAVKA_UVC_CONTROL_READ_ONLY=${LESAVKA_UVC_CONTROL_READ_ONLY:-0}
 LESAVKA_UVC_MAXBURST=${LESAVKA_UVC_MAXBURST:-0}
 EOF
+}
+
+append_san_entry() {
+  local value=$1
+  [[ -n $value ]] || return 0
+  case "$value" in
+    IP:*)
+      TLS_SAN_IPS+=("${value#IP:}")
+      ;;
+    DNS:*)
+      TLS_SAN_DNS+=("${value#DNS:}")
+      ;;
+    *[!0-9.]*)
+      TLS_SAN_DNS+=("$value")
+      ;;
+    *)
+      TLS_SAN_IPS+=("$value")
+      ;;
+  esac
+}
+
+render_server_cert_ext() {
+  local ext_file=$1
+  local dns_index=1
+  local ip_index=1
+  {
+    echo "basicConstraints = CA:FALSE"
+    echo "keyUsage = digitalSignature,keyEncipherment"
+    echo "extendedKeyUsage = serverAuth"
+    echo "subjectAltName = @alt_names"
+    echo "[alt_names]"
+    local value
+    for value in "${TLS_SAN_DNS[@]}"; do
+      [[ -n $value ]] || continue
+      printf 'DNS.%d = %s\n' "$dns_index" "$value"
+      dns_index=$((dns_index + 1))
+    done
+    for value in "${TLS_SAN_IPS[@]}"; do
+      [[ -n $value ]] || continue
+      printf 'IP.%d = %s\n' "$ip_index" "$value"
+      ip_index=$((ip_index + 1))
+    done
+  } >"$ext_file"
+}
+
+ensure_server_tls_pki() {
+  echo "==> 5c. TLS/mTLS identity"
+  sudo install -d -m 0750 "$LESAVKA_TLS_DIR"
+
+  if ! sudo test -s "$LESAVKA_TLS_DIR/ca.key" || ! sudo test -s "$LESAVKA_TLS_DIR/ca.crt"; then
+    echo "   ↪ generating Lesavka local CA"
+    sudo openssl genrsa -out "$LESAVKA_TLS_DIR/ca.key" 4096 >/dev/null 2>&1
+    sudo openssl req -x509 -new -nodes \
+      -key "$LESAVKA_TLS_DIR/ca.key" \
+      -sha256 -days "${LESAVKA_TLS_CA_DAYS:-3650}" \
+      -subj "/CN=Lesavka Local Relay CA" \
+      -out "$LESAVKA_TLS_DIR/ca.crt" >/dev/null 2>&1
+  fi
+
+  TLS_SAN_DNS=(lesavka-server "$(hostname -s 2>/dev/null || true)" "$(hostname -f 2>/dev/null || true)")
+  TLS_SAN_IPS=(127.0.0.1 38.28.125.112)
+  local extra_san
+  IFS=',' read -r -a extra_san <<<"${LESAVKA_TLS_SAN:-}"
+  local san
+  for san in "${extra_san[@]}"; do
+    append_san_entry "${san//[[:space:]]/}"
+  done
+
+  local ext_file client_ext_file
+  ext_file=$(mktemp)
+  client_ext_file=$(mktemp)
+  render_server_cert_ext "$ext_file"
+  {
+    echo "basicConstraints = CA:FALSE"
+    echo "keyUsage = digitalSignature,keyEncipherment"
+    echo "extendedKeyUsage = clientAuth"
+  } >"$client_ext_file"
+
+  if ! sudo test -s "$LESAVKA_TLS_DIR/server.key" || ! sudo test -s "$LESAVKA_TLS_DIR/server.crt"; then
+    echo "   ↪ generating server certificate"
+    sudo openssl genrsa -out "$LESAVKA_TLS_DIR/server.key" 2048 >/dev/null 2>&1
+    sudo openssl req -new \
+      -key "$LESAVKA_TLS_DIR/server.key" \
+      -subj "/CN=lesavka-server" \
+      -out "$LESAVKA_TLS_DIR/server.csr" >/dev/null 2>&1
+    sudo openssl x509 -req \
+      -in "$LESAVKA_TLS_DIR/server.csr" \
+      -CA "$LESAVKA_TLS_DIR/ca.crt" \
+      -CAkey "$LESAVKA_TLS_DIR/ca.key" \
+      -CAcreateserial \
+      -out "$LESAVKA_TLS_DIR/server.crt" \
+      -days "${LESAVKA_TLS_CERT_DAYS:-825}" \
+      -sha256 \
+      -extfile "$ext_file" >/dev/null 2>&1
+    sudo rm -f "$LESAVKA_TLS_DIR/server.csr"
+  fi
+
+  if ! sudo test -s "$LESAVKA_TLS_DIR/client.key" || ! sudo test -s "$LESAVKA_TLS_DIR/client.crt"; then
+    echo "   ↪ generating default client certificate"
+    sudo openssl genrsa -out "$LESAVKA_TLS_DIR/client.key" 2048 >/dev/null 2>&1
+    sudo openssl req -new \
+      -key "$LESAVKA_TLS_DIR/client.key" \
+      -subj "/CN=lesavka-client" \
+      -out "$LESAVKA_TLS_DIR/client.csr" >/dev/null 2>&1
+    sudo openssl x509 -req \
+      -in "$LESAVKA_TLS_DIR/client.csr" \
+      -CA "$LESAVKA_TLS_DIR/ca.crt" \
+      -CAkey "$LESAVKA_TLS_DIR/ca.key" \
+      -CAcreateserial \
+      -out "$LESAVKA_TLS_DIR/client.crt" \
+      -days "${LESAVKA_TLS_CERT_DAYS:-825}" \
+      -sha256 \
+      -extfile "$client_ext_file" >/dev/null 2>&1
+    sudo rm -f "$LESAVKA_TLS_DIR/client.csr"
+  fi
+
+  sudo chmod 0600 "$LESAVKA_TLS_DIR/"*.key
+  sudo chmod 0644 "$LESAVKA_TLS_DIR/"*.crt
+  rm -f "$ext_file" "$client_ext_file"
+
+  local bundle_tmp
+  bundle_tmp=$(mktemp -d)
+  sudo cp "$LESAVKA_TLS_DIR/ca.crt" "$bundle_tmp/ca.crt"
+  sudo cp "$LESAVKA_TLS_DIR/client.crt" "$bundle_tmp/client.crt"
+  sudo cp "$LESAVKA_TLS_DIR/client.key" "$bundle_tmp/client.key"
+  sudo tar -C "$bundle_tmp" -czf "$LESAVKA_CLIENT_BUNDLE" ca.crt client.crt client.key
+  sudo chmod 0640 "$LESAVKA_CLIENT_BUNDLE"
+  sudo rm -rf "$bundle_tmp"
+  echo "   ↪ client enrollment bundle: $LESAVKA_CLIENT_BUNDLE"
 }
 
 find_uvc_output_node() {
@@ -641,7 +772,8 @@ sudo pacman -Sq --needed --noconfirm git \
                                       gst-plugins-ugly \
                                       gst-libav \
                                       tcpdump \
-                                      lsof
+                                      lsof \
+                                      openssl
 if ! command -v yay >/dev/null 2>&1; then
   echo "==> 1b. installing yay from AUR ..."
   run_as_user env TMPDIR="$TMPDIR" bash -c '
@@ -772,6 +904,7 @@ sudo install -Dm755 "$SRC_DIR/scripts/manual/run_uac_output_sanity.sh" /usr/loca
 
 echo "==> 5b. Runtime environment defaults"
 sudo install -d -m 0755 /etc/lesavka
+ensure_server_tls_pki
 HDMI_CONNECTOR=$(resolve_hdmi_connector)
 if [[ -n $HDMI_CONNECTOR ]]; then
   echo "   ↪ HDMI connector: $HDMI_CONNECTOR"
@@ -806,6 +939,10 @@ fi
   printf 'LESAVKA_UPSTREAM_STALE_DROP_MS=%s\n' "${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"
   printf 'LESAVKA_SERVER_BIND_ADDR=%s\n' "${INSTALL_SERVER_BIND_ADDR}"
   printf 'LESAVKA_UVC_CODEC=%s\n' "${INSTALL_UVC_CODEC}"
+  printf 'LESAVKA_REQUIRE_TLS=%s\n' "${LESAVKA_REQUIRE_TLS:-1}"
+  printf 'LESAVKA_TLS_CERT=%s\n' "${LESAVKA_TLS_CERT:-$LESAVKA_TLS_DIR/server.crt}"
+  printf 'LESAVKA_TLS_KEY=%s\n' "${LESAVKA_TLS_KEY:-$LESAVKA_TLS_DIR/server.key}"
+  printf 'LESAVKA_TLS_CLIENT_CA=%s\n' "${LESAVKA_TLS_CLIENT_CA:-$LESAVKA_TLS_DIR/ca.crt}"
 } | sudo tee /etc/lesavka/server.env >/dev/null
 
 UVC_ENV_TMP=$(mktemp)

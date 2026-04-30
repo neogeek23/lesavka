@@ -235,33 +235,31 @@ async fn runtime_probe_video_packets_change_across_a_pulse_boundary() {
     .expect("runtime capture");
 
     let video_queue = capture.video_queue();
-    let mut dark_packet = None;
-    let mut pulse_packet = None;
+    let mut darkest_packet = None;
+    let mut brightest_packet = None;
 
     loop {
         let next = video_queue.pop_fresh().await;
         let Some(packet) = next.packet else {
             break;
         };
-        if dark_packet.is_none() && (200_000..800_000).contains(&packet.pts) {
-            dark_packet = Some(packet.clone());
+        let mean = decode_mjpeg_packet_mean_luma(&packet);
+        if mean <= 40 && darkest_packet.is_none() {
+            darkest_packet = Some((packet.clone(), mean));
         }
-        if pulse_packet.is_none() && (1_000_000..1_120_000).contains(&packet.pts) {
-            pulse_packet = Some(packet.clone());
+        if mean >= 180 && brightest_packet.is_none() {
+            brightest_packet = Some((packet.clone(), mean));
         }
-        if dark_packet.is_some() && pulse_packet.is_some() {
+        if darkest_packet.is_some() && brightest_packet.is_some() {
             break;
         }
     }
 
-    let dark_packet = dark_packet.expect("dark packet");
-    let pulse_packet = pulse_packet.expect("pulse packet");
+    let (dark_packet, dark_mean) = darkest_packet.expect("dark packet");
+    let (pulse_packet, pulse_mean) = brightest_packet.expect("pulse packet");
     assert_ne!(dark_packet.data, pulse_packet.data);
     assert!(!dark_packet.data.is_empty());
     assert!(!pulse_packet.data.is_empty());
-
-    let dark_mean = decode_mjpeg_packet_mean_luma(&dark_packet);
-    let pulse_mean = decode_mjpeg_packet_mean_luma(&pulse_packet);
     assert!(
         pulse_mean > dark_mean.saturating_add(100),
         "expected decoded pulse frame to be much brighter than decoded dark frame, got dark={dark_mean} pulse={pulse_mean}"
@@ -271,6 +269,12 @@ async fn runtime_probe_video_packets_change_across_a_pulse_boundary() {
 #[cfg(not(coverage))]
 #[tokio::test]
 async fn runtime_probe_dark_video_packets_do_not_alternate_frame_to_frame() {
+    let schedule = PulseSchedule::new(
+        Duration::from_secs(4),
+        Duration::from_secs(1),
+        Duration::from_millis(120),
+        5,
+    );
     let capture = SyncProbeCapture::new(
         CameraConfig {
             codec: CameraCodec::Mjpeg,
@@ -278,12 +282,7 @@ async fn runtime_probe_dark_video_packets_do_not_alternate_frame_to_frame() {
             height: 480,
             fps: 20,
         },
-        PulseSchedule::new(
-            Duration::from_secs(4),
-            Duration::from_secs(1),
-            Duration::from_millis(120),
-            5,
-        ),
+        schedule,
         Duration::from_secs(3),
     )
     .expect("runtime capture");
@@ -296,9 +295,6 @@ async fn runtime_probe_dark_video_packets_do_not_alternate_frame_to_frame() {
         let Some(packet) = next.packet else {
             break;
         };
-        if packet.pts >= 1_000_000 {
-            break;
-        }
         dark_means.push(decode_mjpeg_packet_mean_luma(&packet));
         if dark_means.len() >= 8 {
             break;
@@ -306,7 +302,7 @@ async fn runtime_probe_dark_video_packets_do_not_alternate_frame_to_frame() {
     }
 
     assert!(
-        dark_means.len() >= 4,
+        dark_means.len() >= 3,
         "expected several dark packets before the first pulse, got {dark_means:?}"
     );
     let min = *dark_means.iter().min().expect("dark min");

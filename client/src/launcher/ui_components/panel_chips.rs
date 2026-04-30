@@ -2,6 +2,7 @@ fn build_panel(title: &str) -> (gtk::Box, gtk::Box) {
     build_panel_with_action(title, None)
 }
 
+/// Build a vertical panel with an optional header action.
 fn build_panel_with_action(title: &str, action: Option<&gtk::Widget>) -> (gtk::Box, gtk::Box) {
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
     panel.add_css_class("panel");
@@ -28,6 +29,7 @@ fn build_subgroup(title: &str) -> gtk::Box {
     build_subgroup_with_action(title, None)
 }
 
+/// Build a titled subgroup row matching the relay-control section style.
 fn build_subgroup_with_action(title: &str, action: Option<&gtk::Widget>) -> gtk::Box {
     let group = gtk::Box::new(gtk::Orientation::Vertical, 8);
     group.add_css_class("subgroup");
@@ -45,6 +47,7 @@ fn build_subgroup_with_action(title: &str, action: Option<&gtk::Widget>) -> gtk:
     group
 }
 
+/// Build a fixed-width status chip so changing labels do not move the header row.
 fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
     let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
     chip.add_css_class("status-chip");
@@ -67,6 +70,7 @@ fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
     (chip, value_widget)
 }
 
+/// Build a fixed-width status chip with a colored health light.
 fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box, gtk::Label) {
     let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
     chip.add_css_class("status-chip");

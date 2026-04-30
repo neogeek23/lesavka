@@ -64,13 +64,13 @@ impl LesavkaClientApp {
         );
 
         /*────────── persistent gRPC channels ──────────*/
-        let hid_ep = Channel::from_shared(self.server_addr.clone())?
+        let hid_ep = relay_transport::endpoint(&self.server_addr)?
             .tcp_nodelay(true)
             .concurrency_limit(4)
             .http2_keep_alive_interval(Duration::from_secs(15))
             .connect_lazy();
 
-        let vid_ep = Channel::from_shared(self.server_addr.clone())?
+        let vid_ep = relay_transport::endpoint(&self.server_addr)?
             .initial_connection_window_size(4 << 20)
             .initial_stream_window_size(4 << 20)
             .tcp_nodelay(true)

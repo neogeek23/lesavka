@@ -45,13 +45,17 @@ impl Handler {
             warn!("⌛ HID endpoints are not ready; relay will keep running and open them lazily");
         }
 
+        let upstream_media_rt = Arc::new(UpstreamMediaRuntime::new());
+        let calibration = Arc::new(CalibrationStore::load(upstream_media_rt.clone()));
+
         Ok(Self {
             kb: Arc::new(Mutex::new(kb)),
             ms: Arc::new(Mutex::new(ms)),
             gadget,
             did_cycle: Arc::new(AtomicBool::new(false)),
             camera_rt: Arc::new(CameraRuntime::new()),
-            upstream_media_rt: Arc::new(UpstreamMediaRuntime::new()),
+            upstream_media_rt,
+            calibration,
             capture_power: CapturePowerManager::new(),
             eye_hubs: Arc::new(Mutex::new(HashMap::new())),
         })

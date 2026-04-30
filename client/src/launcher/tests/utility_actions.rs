@@ -1,8 +1,9 @@
 use super::super::{clipboard::send_clipboard_text_to_remote, power::reset_usb_gadget};
 use futures::stream;
 use lesavka_common::lesavka::{
-    AudioPacket, CapturePowerState, Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply,
-    PasteRequest, ResetUsbReply, SetCapturePowerRequest, VideoPacket,
+    AudioPacket, CalibrationRequest, CalibrationState, CapturePowerState, Empty, KeyboardReport,
+    MonitorRequest, MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest,
+    VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 use serial_test::serial;
@@ -115,6 +116,20 @@ impl Relay for UtilityRelay {
         _request: Request<SetCapturePowerRequest>,
     ) -> Result<Response<CapturePowerState>, Status> {
         Ok(Response::new(CapturePowerState::default()))
+    }
+
+    async fn get_calibration(
+        &self,
+        _request: Request<Empty>,
+    ) -> Result<Response<CalibrationState>, Status> {
+        Ok(Response::new(CalibrationState::default()))
+    }
+
+    async fn calibrate(
+        &self,
+        _request: Request<CalibrationRequest>,
+    ) -> Result<Response<CalibrationState>, Status> {
+        Ok(Response::new(CalibrationState::default()))
     }
 }
 

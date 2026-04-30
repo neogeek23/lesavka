@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::handshake::PeerCaps;
 use crate::input::camera::{CameraCodec, CameraConfig};
 
-pub const DEFAULT_SERVER_ADDR: &str = "http://38.28.125.112:50051";
+pub const DEFAULT_SERVER_ADDR: &str = "https://38.28.125.112:50051";
 
 #[must_use]
 /// Resolve the server address from `--server`, positional args, env, or default.

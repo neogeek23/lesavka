@@ -22,6 +22,7 @@ const UI_SRC: &str = concat!(
     include_str!("../../client/src/launcher/ui/relay_input_bindings.rs"),
     include_str!("../../client/src/launcher/ui/runtime_poll.rs"),
     include_str!("../../client/src/launcher/ui/stage_device_bindings.rs"),
+    include_str!("../../client/src/launcher/ui/eye_capture_bindings.rs"),
     include_str!("../../client/src/launcher/ui/utility_button_bindings.rs"),
 );
 const DEVICE_TEST_SRC: &str = concat!(

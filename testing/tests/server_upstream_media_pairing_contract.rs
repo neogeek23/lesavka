@@ -60,6 +60,9 @@ mod server_upstream_media_pairing {
                 did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 camera_rt: std::sync::Arc::new(CameraRuntime::new()),
                 upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
+                calibration: std::sync::Arc::new(CalibrationStore::load(std::sync::Arc::new(
+                    UpstreamMediaRuntime::new(),
+                ))),
                 capture_power: CapturePowerManager::new(),
                 eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashMap::new(),
@@ -138,12 +141,14 @@ mod server_upstream_media_pairing {
                         .await
                         .expect("mouse stream should open")
                         .into_inner();
-                    let echoed_mouse =
-                        tokio::time::timeout(std::time::Duration::from_secs(1), mouse_stream.message())
-                            .await
-                            .expect("mouse response timeout")
-                            .expect("mouse grpc")
-                            .expect("mouse echo");
+                    let echoed_mouse = tokio::time::timeout(
+                        std::time::Duration::from_secs(1),
+                        mouse_stream.message(),
+                    )
+                    .await
+                    .expect("mouse response timeout")
+                    .expect("mouse grpc")
+                    .expect("mouse echo");
                     assert_eq!(echoed_mouse.data, vec![8, 7, 6, 5, 4, 3, 2, 1]);
 
                     server.abort();
@@ -236,39 +241,43 @@ mod server_upstream_media_pairing {
         with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
             with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
                 with_var("LESAVKA_UPSTREAM_STALE_DROP_MS", Some("0"), || {
-                    with_var("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", Some("-500000"), || {
-                        rt.block_on(async {
-                            let (_dir, handler) = build_handler_for_tests();
-                            let (server, mut cli) = serve_handler(handler).await;
-                            let (tx, rx) = tokio::sync::mpsc::channel(4);
+                    with_var(
+                        "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
+                        Some("-500000"),
+                        || {
+                            rt.block_on(async {
+                                let (_dir, handler) = build_handler_for_tests();
+                                let (server, mut cli) = serve_handler(handler).await;
+                                let (tx, rx) = tokio::sync::mpsc::channel(4);
 
-                            tx.send(AudioPacket {
-                                id: 0,
-                                pts: 12_345,
-                                data: vec![1, 2, 3, 4, 5, 6],
-                            })
-                            .await
-                            .expect("send stale synthetic upstream audio");
-                            drop(tx);
-
-                            let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                            let mut response = cli
-                                .stream_microphone(tonic::Request::new(outbound))
+                                tx.send(AudioPacket {
+                                    id: 0,
+                                    pts: 12_345,
+                                    data: vec![1, 2, 3, 4, 5, 6],
+                                })
                                 .await
-                                .expect("microphone stream should open");
-                            let ack = tokio::time::timeout(
-                                std::time::Duration::from_secs(1),
-                                response.get_mut().message(),
-                            )
-                            .await
-                            .expect("microphone ack timeout")
-                            .expect("microphone ack grpc")
-                            .expect("microphone ack item");
-                            assert_eq!(ack, Empty {});
+                                .expect("send stale synthetic upstream audio");
+                                drop(tx);
 
-                            server.abort();
-                        });
-                    });
+                                let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
+                                let mut response = cli
+                                    .stream_microphone(tonic::Request::new(outbound))
+                                    .await
+                                    .expect("microphone stream should open");
+                                let ack = tokio::time::timeout(
+                                    std::time::Duration::from_secs(1),
+                                    response.get_mut().message(),
+                                )
+                                .await
+                                .expect("microphone ack timeout")
+                                .expect("microphone ack grpc")
+                                .expect("microphone ack item");
+                                assert_eq!(ack, Empty {});
+
+                                server.abort();
+                            });
+                        },
+                    );
                 });
             });
         });
@@ -412,123 +421,6 @@ mod server_upstream_media_pairing {
                             })
                             .await
                             .expect("send post-anchor video packet");
-                        drop(audio_tx);
-                        drop(video_tx);
-
-                        let audio_ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            audio_response.message(),
-                        )
-                        .await
-                        .expect("microphone ack timeout")
-                        .expect("microphone ack grpc")
-                        .expect("microphone ack item");
-                        let video_ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            video_response.message(),
-                        )
-                        .await
-                        .expect("camera ack timeout")
-                        .expect("camera ack grpc")
-                        .expect("camera ack item");
-                        assert_eq!(audio_ack, Empty {});
-                        assert_eq!(video_ack, Empty {});
-
-                        server.abort();
-                    });
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_microphone_drops_stale_packets_when_freshness_budget_is_zero() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
-                with_var("LESAVKA_UPSTREAM_STALE_DROP_MS", Some("0"), || {
-                    rt.block_on(async {
-                        let (_dir, handler) = build_handler_for_tests();
-                        let (server, mut cli) = serve_handler(handler).await;
-                        let (tx, rx) = tokio::sync::mpsc::channel(4);
-
-                        tx.send(AudioPacket {
-                            id: 0,
-                            pts: 12_345,
-                            data: vec![1, 2, 3, 4, 5, 6],
-                        })
-                        .await
-                        .expect("send stale synthetic upstream audio");
-                        drop(tx);
-
-                        let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                        let mut response = cli
-                            .stream_microphone(tonic::Request::new(outbound))
-                            .await
-                            .expect("microphone stream should open");
-                        let ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            response.get_mut().message(),
-                        )
-                        .await
-                        .expect("microphone ack timeout")
-                        .expect("microphone ack grpc")
-                        .expect("microphone ack item");
-                        assert_eq!(ack, Empty {});
-
-                        server.abort();
-                    });
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_camera_drops_frames_that_never_reach_the_audio_master() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
-                with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("80"), || {
-                    rt.block_on(async {
-                        let (_dir, handler) = build_handler_for_tests();
-                        let (server, mut cli) = serve_handler(handler).await;
-                        let (audio_tx, audio_rx) = tokio::sync::mpsc::channel(4);
-                        let (video_tx, video_rx) = tokio::sync::mpsc::channel(4);
-
-                        let mut audio_response = cli
-                            .stream_microphone(tonic::Request::new(
-                                tokio_stream::wrappers::ReceiverStream::new(audio_rx),
-                            ))
-                            .await
-                            .expect("microphone stream should open")
-                            .into_inner();
-                        let mut video_response = cli
-                            .stream_camera(tonic::Request::new(
-                                tokio_stream::wrappers::ReceiverStream::new(video_rx),
-                            ))
-                            .await
-                            .expect("camera stream should open")
-                            .into_inner();
-
-                        audio_tx
-                            .send(AudioPacket {
-                                id: 0,
-                                pts: 1_000_000,
-                                data: vec![1, 2, 3, 4],
-                            })
-                            .await
-                            .expect("send first audio packet");
-                        video_tx
-                            .send(VideoPacket {
-                                id: 2,
-                                pts: 1_050_000,
-                                data: vec![0, 0, 0, 1, 0x65, 0x55],
-                                ..Default::default()
-                            })
-                            .await
-                            .expect("send unmatched video packet");
                         drop(audio_tx);
                         drop(video_tx);
 

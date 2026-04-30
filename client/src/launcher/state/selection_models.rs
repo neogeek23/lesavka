@@ -294,6 +294,72 @@ impl Default for CapturePowerStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalibrationStatus {
+    pub available: bool,
+    pub profile: String,
+    pub factory_audio_offset_us: i64,
+    pub factory_video_offset_us: i64,
+    pub default_audio_offset_us: i64,
+    pub default_video_offset_us: i64,
+    pub active_audio_offset_us: i64,
+    pub active_video_offset_us: i64,
+    pub source: String,
+    pub confidence: String,
+    pub updated_at: String,
+    pub detail: String,
+}
+
+/// Convert relay calibration payloads into visible launcher state.
+impl CalibrationStatus {
+    /// Convert the relay calibration RPC payload into launcher state.
+    #[must_use]
+    pub fn from_proto(reply: lesavka_common::lesavka::CalibrationState) -> Self {
+        Self {
+            available: true,
+            profile: reply.profile,
+            factory_audio_offset_us: reply.factory_audio_offset_us,
+            factory_video_offset_us: reply.factory_video_offset_us,
+            default_audio_offset_us: reply.default_audio_offset_us,
+            default_video_offset_us: reply.default_video_offset_us,
+            active_audio_offset_us: reply.active_audio_offset_us,
+            active_video_offset_us: reply.active_video_offset_us,
+            source: reply.source,
+            confidence: reply.confidence,
+            updated_at: reply.updated_at,
+            detail: reply.detail,
+        }
+    }
+    #[must_use]
+    pub fn unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Provide factory MJPEG offsets until the relay reports saved calibration.
+impl Default for CalibrationStatus {
+    /// Start with the current lab-validated MJPEG baseline.
+    fn default() -> Self {
+        Self {
+            available: false,
+            profile: "mjpeg".to_string(),
+            factory_audio_offset_us: -45_000,
+            factory_video_offset_us: 0,
+            default_audio_offset_us: -45_000,
+            default_video_offset_us: 0,
+            active_audio_offset_us: -45_000,
+            active_video_offset_us: 0,
+            source: "unknown".to_string(),
+            confidence: "unknown".to_string(),
+            updated_at: String::new(),
+            detail: "calibration status unavailable".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeviceSelection {
     pub camera: Option<String>,
@@ -348,6 +414,7 @@ pub struct LauncherState {
     pub swap_key_binding: bool,
     pub swap_key_binding_token: u64,
     pub capture_power: CapturePowerStatus,
+    pub calibration: CalibrationStatus,
     pub remote_active: bool,
     pub notes: Vec<String>,
 }
@@ -381,6 +448,7 @@ impl Default for LauncherState {
             swap_key_binding: false,
             swap_key_binding_token: 0,
             capture_power: CapturePowerStatus::default(),
+            calibration: CalibrationStatus::default(),
             remote_active: false,
             notes: Vec::new(),
         }

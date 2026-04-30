@@ -79,6 +79,14 @@ mod app_support {
     }
 }
 
+mod relay_transport {
+    pub fn endpoint(server_addr: &str) -> anyhow::Result<tonic::transport::Endpoint> {
+        Ok(tonic::transport::Channel::from_shared(
+            server_addr.to_string(),
+        )?)
+    }
+}
+
 mod input {
     pub mod camera {
         use crate::app_support::CameraConfig;
@@ -242,6 +250,7 @@ mod tests {
     use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
     const DOWNLINK_MEDIA_SRC: &str = include_str!("../../client/src/app/downlink_media.rs");
+    const INPUT_STREAMS_SRC: &str = include_str!("../../client/src/app/input_streams.rs");
 
     #[test]
     #[serial]
@@ -394,5 +403,13 @@ mod tests {
         assert!(DOWNLINK_MEDIA_SRC.contains("tokio::time::sleep(delay).await;"));
         assert!(DOWNLINK_MEDIA_SRC.contains("delay = app_support::next_delay(delay);"));
         assert!(DOWNLINK_MEDIA_SRC.contains("consecutive_source_failures = 0;"));
+    }
+
+    #[test]
+    fn input_streams_reconnect_quickly_then_back_off_under_outage() {
+        assert!(INPUT_STREAMS_SRC.contains("INPUT_RECONNECT_BASE_DELAY"));
+        assert!(INPUT_STREAMS_SRC.contains("Duration::from_millis(250)"));
+        assert!(INPUT_STREAMS_SRC.contains("delay = app_support::next_delay(delay);"));
+        assert!(INPUT_STREAMS_SRC.contains("tokio::time::sleep(delay).await;"));
     }
 }

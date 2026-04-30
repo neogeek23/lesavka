@@ -72,6 +72,7 @@ impl LesavkaClientApp {
         let mut consecutive_source_failures = 0_u32;
         let mut last_usb_recovery_at: Option<Instant> = None;
         let mut delay = Duration::from_secs(1);
+        let mut audio_failure_log = AudioFailureLogLimiter::default();
         loop {
             let mut cli = RelayClient::new(ep.clone());
             let req = MonitorRequest {
@@ -117,7 +118,7 @@ impl LesavkaClientApp {
                             }
                             Ok(Err(err)) => {
                                 let message = err.to_string();
-                                tracing::warn!("❌🔊 audio stream recv error: {message}");
+                                audio_failure_log.record("recv", &message);
                                 Self::maybe_recover_audio_usb(
                                     &ep,
                                     &mut consecutive_source_failures,
@@ -141,7 +142,7 @@ impl LesavkaClientApp {
                 }
                 Err(e) => {
                     let message = e.to_string();
-                    tracing::warn!("❌🔊 audio stream err: {message}");
+                    audio_failure_log.record("connect", &message);
                     Self::maybe_recover_audio_usb(
                         &ep,
                         &mut consecutive_source_failures,
@@ -170,7 +171,7 @@ impl LesavkaClientApp {
         *consecutive_source_failures = consecutive_source_failures.saturating_add(1);
         let threshold = audio_usb_recover_after();
         if *consecutive_source_failures < threshold {
-            tracing::warn!(
+            tracing::debug!(
                 failures = *consecutive_source_failures,
                 threshold,
                 "🔊🛟 remote speaker capture is unhealthy; waiting before USB recovery"

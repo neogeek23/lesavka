@@ -68,8 +68,8 @@ fn launcher_default_size_stays_inside_1080p() {
 
 #[test]
 fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width() {
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 560);
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 315);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 532);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 299);
     assert!(UI_LAYOUT_SRC.contains("display_row.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("display_row.set_valign(gtk::Align::Start);"));
     assert!(
@@ -211,7 +211,7 @@ fn device_testing_keeps_webcam_and_mic_playback_compact() {
 #[test]
 fn operations_column_fills_height_and_splits_extra_space_between_logs() {
     assert_eq!(const_i32("SIDE_LOG_MIN_HEIGHT"), 124);
-    assert_eq!(const_i32("SIDE_LOG_RECOVERY_BUDGET_SPLIT"), 63);
+    assert_eq!(const_i32("SIDE_LOG_RECOVERY_BUDGET_SPLIT"), 102);
     assert!(UI_LAYOUT_SRC.contains("operations.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("operations.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("diagnostics_panel.set_vexpand(true);"));
@@ -271,8 +271,8 @@ fn status_chip_text_is_centered_inside_each_pill() {
 
 #[test]
 fn relay_controls_keep_connect_inline_with_server_entry() {
-    assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay Controls\")"));
-    assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 288);
+    assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay\")"));
+    assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 276);
     assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 86);
     assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 11);
     assert!(UI_LAYOUT_SRC.contains("let relay_grid = gtk::Grid::new();"));
@@ -282,13 +282,36 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("pub(crate) fn set_rail_button_label("));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&start_button, 2, 0, 1, 1);"));
     assert!(UI_LAYOUT_SRC.contains("let recovery_heading = gtk::Label::new(Some(\"Recover\"));"));
-    assert!(UI_LAYOUT_SRC.contains("let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
-    assert!(UI_LAYOUT_SRC.contains("let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
+    assert!(
+        UI_LAYOUT_SRC
+            .contains("let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
+    );
+    assert!(
+        UI_LAYOUT_SRC
+            .contains("let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
+    );
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.set_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_heading.set_width_chars(10);"));
+    assert!(UI_LAYOUT_SRC.contains(
+        "let calibration_heading = gtk::Label::new(Some(\"AV Upstream\\nCalibration\"));"
+    ));
+    assert!(UI_LAYOUT_SRC.contains("calibration_heading.set_width_chars(12);"));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_buttons = gtk::Grid::new();"));
+    assert!(UI_LAYOUT_SRC.contains("calibration_buttons.set_column_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_default_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_factory_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_blind_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_minus_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_plus_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("let calibration_rig_button = rail_button("));
     assert!(UI_LAYOUT_SRC.contains("let tools_heading = gtk::Label::new(Some(\"Tools\"));"));
-    assert!(UI_LAYOUT_SRC.contains("let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
-    assert!(UI_LAYOUT_SRC.contains("let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
+    );
+    assert!(
+        UI_LAYOUT_SRC
+            .contains("let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
+    );
     assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(10);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
@@ -298,6 +321,17 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&usb_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uac_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uvc_recover_button);"));
+    assert!(
+        source_index("let recovery_heading = gtk::Label::new(Some(\"Recover\"));")
+            < source_index(
+                "let calibration_heading = gtk::Label::new(Some(\"AV Upstream\\nCalibration\"));"
+            )
+    );
+    assert!(
+        source_index(
+            "let calibration_heading = gtk::Label::new(Some(\"AV Upstream\\nCalibration\"));"
+        ) < source_index("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));")
+    );
     assert!(UI_LAYOUT_SRC.contains("tools_buttons.append(&clipboard_button);"));
     assert!(!UI_LAYOUT_SRC.contains("Gate Probe"));
     assert!(UI_LAYOUT_SRC.contains("text.set_ellipsize(pango::EllipsizeMode::End);"));
@@ -373,8 +407,8 @@ fn media_controls_own_stream_toggles_and_inline_gain_controls() {
         UI_LAYOUT_SRC
             .matches("connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));")
             .count(),
-        3,
-        "recover/tools/gpio/inputs sections should remain visually separated"
+        4,
+        "recover/calibration/gpio/inputs/tools sections should remain visually separated"
     );
     assert!(
         source_index("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));")
@@ -383,6 +417,10 @@ fn media_controls_own_stream_toggles_and_inline_gain_controls() {
     assert!(
         source_index("power_shell.append(&power_row);")
             < source_index("let routing_heading = gtk::Label::new(Some(\"Inputs\"));")
+    );
+    assert!(
+        source_index("let routing_heading = gtk::Label::new(Some(\"Inputs\"));")
+            < source_index("let tools_heading = gtk::Label::new(Some(\"Tools\"));")
     );
     assert!(UI_LAYOUT_SRC.contains("routing_buttons.set_homogeneous(true);"));
 }

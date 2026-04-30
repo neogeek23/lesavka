@@ -13,18 +13,25 @@ impl LesavkaClientApp {
             telemetry.record_reconnect_attempt();
             let mut cli = RelayClient::new(ep.clone());
             let queue = crate::uplink_fresh_queue::FreshPacketQueue::new(AUDIO_UPLINK_QUEUE);
+            let drop_log = Arc::new(std::sync::Mutex::new(UplinkDropLogLimiter::new(
+                "microphone",
+                "🎤",
+            )));
 
             let queue_stream = queue.clone();
             let telemetry_stream = telemetry.clone();
+            let drop_log_stream = Arc::clone(&drop_log);
             let outbound = async_stream::stream! {
                 loop {
                     let next = queue_stream.pop_fresh().await;
                     if next.dropped_stale > 0 {
                         telemetry_stream.record_stale_drop(next.dropped_stale);
-                        warn!(
-                            dropped_stale = next.dropped_stale,
-                            queue_depth = next.queue_depth,
-                            "🎤 upstream microphone queue dropped stale packets"
+                        log_uplink_drop(
+                            &drop_log_stream,
+                            UplinkDropReason::Stale,
+                            next.dropped_stale,
+                            next.queue_depth,
+                            duration_ms(next.delivery_age),
                         );
                     }
                     if let Some(packet) = next.packet {
@@ -45,6 +52,7 @@ impl LesavkaClientApp {
                     let mic_clone = mic.clone();
                     let telemetry_thread = telemetry.clone();
                     let queue_thread = queue.clone();
+                    let drop_log_thread = Arc::clone(&drop_log);
                     let mic_worker = std::thread::spawn(move || {
                         while stop_rx.try_recv().is_err() {
                             if let Some(pkt) = mic_clone.pull() {
@@ -53,11 +61,12 @@ impl LesavkaClientApp {
                                 let stats = queue_thread.push(pkt, enqueue_age);
                                 if stats.dropped_queue_full > 0 {
                                     telemetry_thread.record_queue_full_drop(stats.dropped_queue_full);
-                                    warn!(
-                                        dropped_queue_full = stats.dropped_queue_full,
-                                        queue_depth = stats.queue_depth,
-                                        enqueue_age_ms = duration_ms(enqueue_age),
-                                        "🎤 upstream microphone queue dropped the oldest packet because it was full"
+                                    log_uplink_drop(
+                                        &drop_log_thread,
+                                        UplinkDropReason::QueueFull,
+                                        stats.dropped_queue_full,
+                                        stats.queue_depth,
+                                        duration_ms(enqueue_age),
                                     );
                                 }
                                 telemetry_thread.record_enqueue(
@@ -106,18 +115,23 @@ impl LesavkaClientApp {
             telemetry.record_reconnect_attempt();
             let mut cli = RelayClient::new(ep.clone());
             let queue = crate::uplink_fresh_queue::FreshPacketQueue::new(VIDEO_UPLINK_QUEUE);
+            let drop_log =
+                Arc::new(std::sync::Mutex::new(UplinkDropLogLimiter::new("camera", "📸")));
 
             let queue_stream = queue.clone();
             let telemetry_stream = telemetry.clone();
+            let drop_log_stream = Arc::clone(&drop_log);
             let outbound = async_stream::stream! {
                 loop {
                     let next = queue_stream.pop_fresh().await;
                     if next.dropped_stale > 0 {
                         telemetry_stream.record_stale_drop(next.dropped_stale);
-                        warn!(
-                            dropped_stale = next.dropped_stale,
-                            queue_depth = next.queue_depth,
-                            "📸 upstream camera queue dropped stale packets"
+                        log_uplink_drop(
+                            &drop_log_stream,
+                            UplinkDropReason::Stale,
+                            next.dropped_stale,
+                            next.queue_depth,
+                            duration_ms(next.delivery_age),
                         );
                     }
                     if let Some(packet) = next.packet {
@@ -139,6 +153,7 @@ impl LesavkaClientApp {
                         let cam = cam.clone();
                         let telemetry = telemetry.clone();
                         let queue = queue.clone();
+                        let drop_log = Arc::clone(&drop_log);
                         move || loop {
                             if stop_rx.try_recv().is_ok() {
                                 break;
@@ -158,11 +173,12 @@ impl LesavkaClientApp {
                             let stats = queue.push(pkt, enqueue_age);
                             if stats.dropped_queue_full > 0 {
                                 telemetry.record_queue_full_drop(stats.dropped_queue_full);
-                                warn!(
-                                    dropped_queue_full = stats.dropped_queue_full,
-                                    queue_depth = stats.queue_depth,
-                                    enqueue_age_ms = duration_ms(enqueue_age),
-                                    "📸 upstream camera queue dropped the oldest frame because it was full"
+                                log_uplink_drop(
+                                    &drop_log,
+                                    UplinkDropReason::QueueFull,
+                                    stats.dropped_queue_full,
+                                    stats.queue_depth,
+                                    duration_ms(enqueue_age),
                                 );
                             }
                             telemetry.record_enqueue(
@@ -221,4 +237,93 @@ fn queue_depth_u32(depth: usize) -> u32 {
 #[cfg(not(coverage))]
 fn duration_ms(duration: Duration) -> f32 {
     duration.as_secs_f32() * 1_000.0
+}
+
+#[cfg(not(coverage))]
+#[derive(Clone, Copy, Debug)]
+enum UplinkDropReason {
+    QueueFull,
+    Stale,
+}
+
+#[cfg(not(coverage))]
+#[derive(Debug)]
+struct UplinkDropLogLimiter {
+    stream: &'static str,
+    icon: &'static str,
+    last_warn_at: Option<Instant>,
+    suppressed_full: u64,
+    suppressed_stale: u64,
+}
+
+#[cfg(not(coverage))]
+/// Aggregate freshness-first upstream drops into periodic warnings per stream.
+impl UplinkDropLogLimiter {
+    fn new(stream: &'static str, icon: &'static str) -> Self {
+        Self {
+            stream,
+            icon,
+            last_warn_at: None,
+            suppressed_full: 0,
+            suppressed_stale: 0,
+        }
+    }
+
+    /// Fold full-queue and stale-packet drops into one periodic warning.
+    fn record(&mut self, reason: UplinkDropReason, count: u64, queue_depth: usize, age_ms: f32) {
+        match reason {
+            UplinkDropReason::QueueFull => {
+                self.suppressed_full = self.suppressed_full.saturating_add(count)
+            }
+            UplinkDropReason::Stale => {
+                self.suppressed_stale = self.suppressed_stale.saturating_add(count)
+            }
+        }
+
+        let should_warn = self
+            .last_warn_at
+            .map(|last| last.elapsed() >= UPLINK_DROP_WARN_INTERVAL)
+            .unwrap_or(true);
+        if should_warn {
+            warn!(
+                stream = self.stream,
+                dropped_queue_full = self.suppressed_full,
+                dropped_stale = self.suppressed_stale,
+                queue_depth,
+                latest_age_ms = age_ms,
+                "{} upstream {} queue is dropping stale/superseded packets to preserve live A/V sync",
+                self.icon,
+                self.stream
+            );
+            self.suppressed_full = 0;
+            self.suppressed_stale = 0;
+            self.last_warn_at = Some(Instant::now());
+        } else {
+            debug!(
+                stream = self.stream,
+                ?reason,
+                count,
+                queue_depth,
+                latest_age_ms = age_ms,
+                "upstream media queue drop suppressed from WARN noise"
+            );
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+const UPLINK_DROP_WARN_INTERVAL: Duration = Duration::from_secs(5);
+
+#[cfg(not(coverage))]
+/// Report an upstream queue drop through the shared rate limiter.
+fn log_uplink_drop(
+    limiter: &Arc<std::sync::Mutex<UplinkDropLogLimiter>>,
+    reason: UplinkDropReason,
+    count: u64,
+    queue_depth: usize,
+    age_ms: f32,
+) {
+    if let Ok(mut limiter) = limiter.lock() {
+        limiter.record(reason, count, queue_depth, age_ms);
+    }
 }

@@ -31,6 +31,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UVC_HEIGHT=",
         "LESAVKA_UVC_CODEC=",
         "LESAVKA_UVC_CONTROL_READ_ONLY=",
+        "LESAVKA_REQUIRE_TLS=%s",
+        "LESAVKA_TLS_CERT=%s",
+        "LESAVKA_TLS_KEY=%s",
+        "LESAVKA_TLS_CLIENT_CA=%s",
     ] {
         assert!(
             SERVER_INSTALL.contains(expected),
@@ -205,6 +209,33 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("failed to reach active/running state"),
         "install script should explain server startup failures instead of claiming success"
+    );
+}
+
+#[test]
+fn server_install_generates_mtls_identity_and_client_bundle() {
+    for expected in [
+        "ensure_server_tls_pki",
+        "openssl genrsa",
+        "extendedKeyUsage = serverAuth",
+        "extendedKeyUsage = clientAuth",
+        "LESAVKA_CLIENT_BUNDLE",
+        "lesavka-client-pki.tar.gz",
+        "LESAVKA_REQUIRE_TLS=%s",
+        "LESAVKA_TLS_CLIENT_CA=%s",
+    ] {
+        assert!(
+            SERVER_INSTALL.contains(expected),
+            "server install script should include TLS/mTLS contract fragment {expected}"
+        );
+    }
+    assert!(
+        SERVER_INSTALL.contains("LESAVKA_REQUIRE_TLS:-1"),
+        "installed servers should require TLS by default"
+    );
+    assert!(
+        SERVER_INSTALL.contains("38.28.125.112"),
+        "server cert SAN defaults should include the current public relay endpoint"
     );
 }
 

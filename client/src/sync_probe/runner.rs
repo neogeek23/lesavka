@@ -148,8 +148,7 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
 
 #[cfg(not(coverage))]
 async fn connect(server_addr: &str) -> Result<Channel> {
-    Channel::from_shared(server_addr.to_string())
-        .context("invalid relay server address")?
+    crate::relay_transport::endpoint(server_addr)?
         .tcp_nodelay(true)
         .connect()
         .await
