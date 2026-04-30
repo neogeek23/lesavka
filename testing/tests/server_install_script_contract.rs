@@ -221,6 +221,9 @@ fn server_install_generates_mtls_identity_and_client_bundle() {
         "extendedKeyUsage = clientAuth",
         "LESAVKA_CLIENT_BUNDLE",
         "lesavka-client-pki.tar.gz",
+        "Client TLS bundle:",
+        "Client install can use:",
+        "sudo chown \"$ORIG_USER\":\"$ORIG_USER\" \"$LESAVKA_CLIENT_BUNDLE\"",
         "LESAVKA_REQUIRE_TLS=%s",
         "LESAVKA_TLS_CLIENT_CA=%s",
     ] {

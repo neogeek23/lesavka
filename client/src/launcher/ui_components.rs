@@ -85,6 +85,7 @@ pub fn build_launcher_view(
     let OperationsRailContext {
         server_entry,
         start_button,
+        certs_button,
         clipboard_button,
         usb_recover_button,
         uac_recover_button,

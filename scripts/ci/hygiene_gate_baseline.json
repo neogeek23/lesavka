@@ -382,23 +382,23 @@
     },
     "client/src/launcher/ui/utility_button_bindings.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 387
+      "doc_debt": 3,
+      "loc": 489
     },
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 124
+      "loc": 125
     },
     "client/src/launcher/ui_components/assemble_view.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 204
+      "loc": 205
     },
     "client/src/launcher/ui_components/build_contexts.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 87
+      "loc": 88
     },
     "client/src/launcher/ui_components/build_device_controls.rs": {
       "clippy_warnings": 0,
@@ -408,7 +408,7 @@
     "client/src/launcher/ui_components/build_operations_rail.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 310
+      "loc": 323
     },
     "client/src/launcher/ui_components/build_shell.rs": {
       "clippy_warnings": 0,
@@ -448,7 +448,7 @@
     "client/src/launcher/ui_components/types.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 221
+      "loc": 223
     },
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 0,
@@ -457,8 +457,8 @@
     },
     "client/src/launcher/ui_runtime/control_paths.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 8,
-      "loc": 244
+      "doc_debt": 9,
+      "loc": 257
     },
     "client/src/launcher/ui_runtime/display_popouts.rs": {
       "clippy_warnings": 0,
@@ -552,8 +552,8 @@
     },
     "client/src/relay_transport.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 7,
-      "loc": 257
+      "doc_debt": 9,
+      "loc": 296
     },
     "client/src/sync_probe/analyze.rs": {
       "clippy_warnings": 0,

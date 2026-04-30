@@ -3,18 +3,27 @@
     let server_entry = gtk::Entry::new();
     server_entry.add_css_class("server-entry");
     server_entry.set_hexpand(true);
-    server_entry.set_width_chars(14);
+    server_entry.set_width_chars(11);
     server_entry.set_text(server_addr);
-    server_entry.set_tooltip_text(Some("Relay host address."));
+    server_entry.set_tooltip_text(Some(
+        "Relay host address. If no scheme is provided, Lesavka uses https://.",
+    ));
     let relay_grid = gtk::Grid::new();
-    relay_grid.set_column_homogeneous(true);
+    relay_grid.set_column_homogeneous(false);
     relay_grid.set_column_spacing(6);
     relay_grid.set_hexpand(true);
     relay_grid.set_row_spacing(8);
-    relay_grid.attach(&server_entry, 0, 0, 2, 1);
+    relay_grid.attach(&server_entry, 0, 0, 1, 1);
+
+    let certs_button = rail_button("Certs", "Install or replace the client TLS enrollment bundle.");
+    certs_button.set_hexpand(false);
+    stabilize_button(&certs_button, 66);
+    relay_grid.attach(&certs_button, 1, 0, 1, 1);
 
     let start_button = rail_button("Connect", "Start or stop relay.");
     start_button.add_css_class("suggested-action");
+    start_button.set_hexpand(false);
+    stabilize_button(&start_button, 76);
     relay_grid.attach(&start_button, 2, 0, 1, 1);
 
     connection_body.append(&relay_grid);
@@ -24,7 +33,7 @@
     recovery_heading.set_halign(gtk::Align::Start);
     let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     recovery_row.set_hexpand(true);
-    recovery_heading.set_width_chars(10);
+    recovery_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);
     recovery_row.append(&recovery_heading);
     let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     recovery_buttons.set_hexpand(true);
@@ -39,10 +48,11 @@
     connection_body.append(&recovery_row);
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-    let calibration_heading = gtk::Label::new(Some("AV Upstream\nCalibration"));
+    let calibration_heading = gtk::Label::new(Some("Audio/Video\nUpstream\nCalibration"));
     calibration_heading.add_css_class("subgroup-title");
     calibration_heading.set_halign(gtk::Align::Start);
-    calibration_heading.set_width_chars(12);
+    calibration_heading.set_justify(gtk::Justification::Center);
+    calibration_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);
     let calibration_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     calibration_row.set_hexpand(true);
     calibration_row.append(&calibration_heading);
@@ -93,7 +103,7 @@
     power_shell.set_halign(gtk::Align::Fill);
     let power_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     power_row.set_hexpand(true);
-    power_heading.set_width_chars(10);
+    power_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);
     power_row.append(&power_heading);
     let power_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     power_buttons.set_hexpand(true);
@@ -127,7 +137,7 @@
 
     let routing_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     routing_row.set_hexpand(true);
-    routing_heading.set_width_chars(10);
+    routing_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);
     routing_row.append(&routing_heading);
     let routing_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     routing_buttons.set_hexpand(true);
@@ -150,7 +160,7 @@
     tools_heading.set_halign(gtk::Align::Start);
     let tools_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tools_row.set_hexpand(true);
-    tools_heading.set_width_chars(10);
+    tools_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);
     tools_row.append(&tools_heading);
     let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tools_buttons.set_hexpand(true);
@@ -196,6 +206,7 @@
         .child(&diagnostics_shell)
         .build();
     diagnostics_scroll.set_propagate_natural_width(false);
+    diagnostics_scroll.set_propagate_natural_height(false);
     diagnostics_body.append(&diagnostics_toolbar);
     diagnostics_body.append(&diagnostics_scroll);
     operations.append(&diagnostics_panel);
@@ -252,6 +263,7 @@
         .child(&session_log_view)
         .build();
     log_scroll.set_propagate_natural_width(false);
+    log_scroll.set_propagate_natural_height(false);
     console_body.append(&console_toolbar);
     console_body.append(&log_scroll);
     operations.append(&console_panel);
@@ -277,6 +289,7 @@
     OperationsRailContext {
         server_entry,
         start_button,
+        certs_button,
         clipboard_button,
         usb_recover_button,
         uac_recover_button,

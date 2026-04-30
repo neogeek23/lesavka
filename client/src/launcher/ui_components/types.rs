@@ -131,6 +131,7 @@ pub struct LauncherWidgets {
     pub display_panes: [DisplayPaneWidgets; 2],
     pub server_entry: gtk::Entry,
     pub start_button: gtk::Button,
+    pub certs_button: gtk::Button,
     pub camera_combo: gtk::ComboBoxText,
     pub camera_quality_combo: gtk::ComboBoxText,
     pub microphone_combo: gtk::ComboBoxText,
@@ -212,6 +213,7 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1540;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 880;
 const OPERATIONS_RAIL_WIDTH: i32 = 276;
+const RELAY_SUBGROUP_LABEL_WIDTH: i32 = 11;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 225;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 400;
 const EYE_PREVIEW_MIN_HEIGHT: i32 = 299;

@@ -39,9 +39,22 @@ pub fn selected_server_addr(entry: &gtk::Entry, fallback: &str) -> String {
     let current = entry.text();
     let trimmed = current.trim();
     if trimmed.is_empty() {
-        fallback.to_string()
+        normalize_server_addr(fallback)
     } else {
+        let normalized = normalize_server_addr(trimmed);
+        if normalized != trimmed {
+            entry.set_text(&normalized);
+        }
+        normalized
+    }
+}
+
+pub fn normalize_server_addr(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("://") {
         trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
     }
 }
 

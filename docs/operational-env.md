@@ -3,6 +3,13 @@
 This is the tracked inventory for `LESAVKA_*` knobs used by source, scripts, CI, and tests. The hygiene gate fails when a new variable is added without appearing here, which keeps operator-facing configuration from drifting into folklore.
 
 Hardware-facing assumptions belong near the code that uses them; this file is the repo-wide index.
+
+Install security flow: the server installer creates `/etc/lesavka/lesavka-client-pki.tar.gz`
+and makes it readable only by the installing account. The client installer first uses
+`LESAVKA_CLIENT_PKI_BUNDLE` when supplied, otherwise it tries to fetch that same bundle
+from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the installed
+`ca.crt`, `client.crt`, and `client.key` for HTTPS/mTLS relay connections.
+
 | `LESAVKA_ALLOW_GADGET_CYCLE` | document near use before promoting to operator config |
 | `LESAVKA_ALLOW_GADGET_RESET` | document near use before promoting to operator config |
 | `LESAVKA_ALLOW_INSECURE` | client transport override; permits non-local `http://` relay URLs only for lab/debug use |
@@ -49,6 +56,7 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_CAPTURE_REMOTE` | runtime/install/session override |
 | `LESAVKA_CLIENT_APP_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_BUNDLE` | server installer output path for the generated client TLS enrollment bundle |
+| `LESAVKA_CLIENT_CAPTURE_DIR` | client installer capture folder override; defaults to `~/Pictures/lesavka` |
 | `LESAVKA_CLIENT_CAMERA_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_INPUTS_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_KEYBOARD_SRC` | test/build contract variable; not runtime operator config |
@@ -59,7 +67,9 @@ Hardware-facing assumptions belong near the code that uses them; this file is th
 | `LESAVKA_CLIENT_OUTPUT_DISPLAY_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_OUTPUT_VIDEO_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_PKI_BUNDLE` | client installer input path for a server-generated TLS enrollment bundle |
+| `LESAVKA_CLIENT_PKI_AUTO_FETCH` | client installer toggle for SSH enrollment auto-fetch; defaults to enabled |
 | `LESAVKA_CLIENT_PKI_DIR` | client installer/runtime TLS identity directory override |
+| `LESAVKA_CLIENT_PKI_SSH_SOURCE` | client installer SSH source for auto-fetching the server enrollment bundle; defaults to `theia:/etc/lesavka/lesavka-client-pki.tar.gz` |
 | `LESAVKA_CLIENT_RELAYCTL_BIN_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIENT_VIDEO_SUPPORT_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_CLIPBOARD_CHORD` | input routing/clipboard override |

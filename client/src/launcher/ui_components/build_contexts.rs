@@ -55,6 +55,7 @@ struct DeviceControlsContext {
 struct OperationsRailContext {
     server_entry: gtk::Entry,
     start_button: gtk::Button,
+    certs_button: gtk::Button,
     clipboard_button: gtk::Button,
     usb_recover_button: gtk::Button,
     uac_recover_button: gtk::Button,

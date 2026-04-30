@@ -12,6 +12,9 @@ SRC=/var/src/lesavka
 export TMPDIR=${TMPDIR:-/var/tmp}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 CLIENT_PKI_DIR=${LESAVKA_CLIENT_PKI_DIR:-$USER_HOME/.config/lesavka/pki}
+CLIENT_PKI_AUTO_FETCH=${LESAVKA_CLIENT_PKI_AUTO_FETCH:-1}
+CLIENT_PKI_SSH_SOURCE=${LESAVKA_CLIENT_PKI_SSH_SOURCE:-theia:/etc/lesavka/lesavka-client-pki.tar.gz}
+CLIENT_CAPTURE_DIR=${LESAVKA_CLIENT_CAPTURE_DIR:-$USER_HOME/Pictures/lesavka}
 
 log() {
   printf '==> %s\n' "$*"
@@ -103,15 +106,42 @@ run_as_user() {
   sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
 }
 
+fetch_client_pki_bundle() {
+  [[ $CLIENT_PKI_AUTO_FETCH != 0 && $CLIENT_PKI_AUTO_FETCH != false && $CLIENT_PKI_AUTO_FETCH != no ]] || return 1
+  [[ $CLIENT_PKI_SSH_SOURCE == *:* ]] || return 1
+
+  local host=${CLIENT_PKI_SSH_SOURCE%%:*}
+  local remote_path=${CLIENT_PKI_SSH_SOURCE#*:}
+  local tmp_bundle
+  tmp_bundle=$(mktemp --suffix=.tar.gz)
+  if run_as_user scp -q -o BatchMode=yes -o ConnectTimeout=5 \
+    "$host:$remote_path" "$tmp_bundle" >/dev/null 2>&1; then
+    printf '%s\n' "$tmp_bundle"
+    return 0
+  fi
+  rm -f "$tmp_bundle"
+  return 1
+}
+
 install_client_pki_bundle() {
   local bundle=${LESAVKA_CLIENT_PKI_BUNDLE:-}
+  local fetched_bundle=0
   if [[ -z $bundle ]]; then
     if [[ -s "$CLIENT_PKI_DIR/ca.crt" && -s "$CLIENT_PKI_DIR/client.crt" && -s "$CLIENT_PKI_DIR/client.key" ]]; then
       echo "   ↪ TLS client identity already present: $CLIENT_PKI_DIR"
-    else
-      echo "⚠️  no LESAVKA_CLIENT_PKI_BUNDLE supplied; HTTPS relay connections will need a trusted public cert or a bundle install later."
+      return 0
     fi
-    return 0
+
+    if bundle=$(fetch_client_pki_bundle); then
+      fetched_bundle=1
+      echo "   ↪ fetched TLS client enrollment bundle from $CLIENT_PKI_SSH_SOURCE"
+    else
+      echo "⚠️  no TLS client identity installed."
+      echo "   Rerun with LESAVKA_CLIENT_PKI_BUNDLE=/path/to/lesavka-client-pki.tar.gz,"
+      echo "   or make $CLIENT_PKI_SSH_SOURCE readable over SSH and rerun the installer."
+      echo "   HTTPS/mTLS relay connections will not work until this bundle is installed."
+      return 0
+    fi
   fi
 
   log "5b. Installing TLS client identity"
@@ -130,6 +160,9 @@ install_client_pki_bundle() {
   sudo install -m 0644 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/client.crt" "$CLIENT_PKI_DIR/client.crt"
   sudo install -m 0600 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/client.key" "$CLIENT_PKI_DIR/client.key"
   sudo rm -rf "$tmp"
+  if [[ $fetched_bundle == 1 ]]; then
+    rm -f "$bundle"
+  fi
   echo "   ↪ installed TLS client identity: $CLIENT_PKI_DIR"
 }
 
@@ -233,6 +266,8 @@ log "5. Installing launchable client binaries"
 sudo install -Dm755 "$SRC/target/release/lesavka-client" /usr/local/bin/lesavka-client
 sudo ln -sf /usr/local/bin/lesavka-client /usr/local/bin/lesavka
 install_client_pki_bundle
+sudo install -d -m 0755 -o "$ORIG_USER" -g "$ORIG_USER" "$CLIENT_CAPTURE_DIR"
+echo "   ↪ capture folder: $CLIENT_CAPTURE_DIR"
 
 log "6. Registering desktop application"
 sudo install -Dm644 "$SRC/client/assets/icons/hicolor/1024x1024/apps/lesavka.png" \
@@ -265,6 +300,7 @@ echo "   Launch alias: /usr/local/bin/lesavka"
 echo "   Desktop entry: /usr/share/applications/lesavka.desktop"
 echo "   Build source: $SRC/target/release/lesavka-client"
 echo "   TLS identity: $CLIENT_PKI_DIR"
+echo "   Captures: $CLIENT_CAPTURE_DIR"
 echo "✅  Installed version: lesavka-client ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
 echo
 echo "Quick start:"

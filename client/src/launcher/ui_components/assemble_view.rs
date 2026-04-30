@@ -124,6 +124,7 @@
         display_panes: [left_pane.clone(), right_pane.clone()],
         server_entry: server_entry.clone(),
         start_button: start_button.clone(),
+        certs_button: certs_button.clone(),
         camera_combo: camera_combo.clone(),
         camera_quality_combo: camera_quality_combo.clone(),
         microphone_combo: microphone_combo.clone(),

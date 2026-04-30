@@ -167,7 +167,8 @@ ensure_server_tls_pki() {
   sudo cp "$LESAVKA_TLS_DIR/client.crt" "$bundle_tmp/client.crt"
   sudo cp "$LESAVKA_TLS_DIR/client.key" "$bundle_tmp/client.key"
   sudo tar -C "$bundle_tmp" -czf "$LESAVKA_CLIENT_BUNDLE" ca.crt client.crt client.key
-  sudo chmod 0640 "$LESAVKA_CLIENT_BUNDLE"
+  sudo chown "$ORIG_USER":"$ORIG_USER" "$LESAVKA_CLIENT_BUNDLE"
+  sudo chmod 0600 "$LESAVKA_CLIENT_BUNDLE"
   sudo rm -rf "$bundle_tmp"
   echo "   ↪ client enrollment bundle: $LESAVKA_CLIENT_BUNDLE"
 }
@@ -1121,6 +1122,8 @@ fi
 if [[ -n $PERSISTED_UVC_CODEC ]]; then
   echo "➡️  UVC codec: ${PERSISTED_UVC_CODEC}"
 fi
+echo "➡️  Client TLS bundle: ${LESAVKA_CLIENT_BUNDLE}"
+echo "➡️  Client install can use: sudo env LESAVKA_CLIENT_PKI_BUNDLE=${LESAVKA_CLIENT_BUNDLE} ./scripts/install/client.sh"
 echo "➡️  Status: sudo systemctl status lesavka-server --no-pager"
 echo "➡️  Logs:   sudo journalctl -u lesavka-server -f --no-pager"
 echo "✅  Installed version: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"

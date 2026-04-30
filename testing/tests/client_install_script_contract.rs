@@ -16,8 +16,14 @@ fn client_install_accepts_server_generated_tls_bundle() {
         "client.crt",
         "client.key",
         "install_client_pki_bundle",
-        "HTTPS relay connections will need a trusted public cert or a bundle install later",
+        "fetch_client_pki_bundle",
+        "LESAVKA_CLIENT_PKI_SSH_SOURCE",
+        "LESAVKA_CLIENT_CAPTURE_DIR",
+        "theia:/etc/lesavka/lesavka-client-pki.tar.gz",
+        "Pictures/lesavka",
+        "HTTPS/mTLS relay connections will not work until this bundle is installed",
         "TLS identity:",
+        "Captures:",
     ] {
         assert!(
             CLIENT_INSTALL.contains(expected),
@@ -31,5 +37,9 @@ fn client_install_accepts_server_generated_tls_bundle() {
     assert!(
         CLIENT_INSTALL.contains("0600"),
         "client private key should be installed with private permissions"
+    );
+    assert!(
+        CLIENT_INSTALL.contains("scp -q -o BatchMode=yes"),
+        "client installer should auto-fetch the server enrollment bundle without hanging"
     );
 }

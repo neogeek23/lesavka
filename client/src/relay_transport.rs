@@ -39,28 +39,47 @@ fn client_tls_config(server_addr: &str) -> Result<ClientTlsConfig> {
         .domain_name(tls_domain(server_addr))
         .with_enabled_roots();
 
-    if let Some(ca_path) = env_path("LESAVKA_TLS_CA").or_else(|| default_pki_path("ca.crt"))
-        && ca_path.exists()
-    {
-        let ca = std::fs::read(&ca_path)
-            .with_context(|| format!("reading TLS CA certificate {}", ca_path.display()))?;
-        tls = tls.ca_certificate(Certificate::from_pem(ca));
-    }
-
+    let ca_path = env_path("LESAVKA_TLS_CA").or_else(|| default_pki_path("ca.crt"));
     let cert_path = env_path("LESAVKA_TLS_CLIENT_CERT").or_else(|| default_pki_path("client.crt"));
     let key_path = env_path("LESAVKA_TLS_CLIENT_KEY").or_else(|| default_pki_path("client.key"));
-    if let (Some(cert_path), Some(key_path)) = (cert_path, key_path)
-        && cert_path.exists()
-        && key_path.exists()
-    {
-        let cert = std::fs::read(&cert_path)
-            .with_context(|| format!("reading TLS client certificate {}", cert_path.display()))?;
-        let key = std::fs::read(&key_path)
-            .with_context(|| format!("reading TLS client key {}", key_path.display()))?;
-        tls = tls.identity(Identity::from_pem(cert, key));
-    }
+    require_tls_enrollment(&ca_path, &cert_path, &key_path)?;
+
+    let ca_path = ca_path.expect("enrollment check guarantees CA path");
+    let cert_path = cert_path.expect("enrollment check guarantees cert path");
+    let key_path = key_path.expect("enrollment check guarantees key path");
+
+    let ca = std::fs::read(&ca_path)
+        .with_context(|| format!("reading TLS CA certificate {}", ca_path.display()))?;
+    tls = tls.ca_certificate(Certificate::from_pem(ca));
+
+    let cert = std::fs::read(&cert_path)
+        .with_context(|| format!("reading TLS client certificate {}", cert_path.display()))?;
+    let key = std::fs::read(&key_path)
+        .with_context(|| format!("reading TLS client key {}", key_path.display()))?;
+    tls = tls.identity(Identity::from_pem(cert, key));
 
     Ok(tls)
+}
+
+fn require_tls_enrollment(
+    ca_path: &Option<PathBuf>,
+    cert_path: &Option<PathBuf>,
+    key_path: &Option<PathBuf>,
+) -> Result<()> {
+    if path_exists(ca_path) && path_exists(cert_path) && path_exists(key_path) {
+        return Ok(());
+    }
+
+    let pki_hint = default_pki_path("")
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "~/.config/lesavka/pki".to_string());
+    bail!(
+        "TLS enrollment is missing for the Lesavka relay. Run the server installer first, then run the client installer with the server-generated bundle, or let the client installer auto-fetch it from the configured SSH host. Expected ca.crt, client.crt, and client.key under {pki_hint}."
+    )
+}
+
+fn path_exists(path: &Option<PathBuf>) -> bool {
+    path.as_ref().is_some_and(|path| path.exists())
 }
 
 fn tls_domain(server_addr: &str) -> String {
@@ -251,6 +270,26 @@ mod tests {
                 let err = endpoint("https://lesavka-server:50051")
                     .expect_err("fake explicit PEM should be rejected after file discovery");
                 assert!(err.to_string().contains("configuring relay TLS"));
+            },
+        );
+    }
+
+    #[test]
+    fn https_endpoint_fails_fast_without_client_enrollment() {
+        let dir = tempdir().expect("empty pki dir");
+        with_vars(
+            [
+                ("HOME", Some(dir.path().to_string_lossy().as_ref())),
+                ("LESAVKA_TLS_CA", None::<&str>),
+                ("LESAVKA_TLS_CLIENT_CERT", None::<&str>),
+                ("LESAVKA_TLS_CLIENT_KEY", None::<&str>),
+                ("LESAVKA_TLS_DOMAIN", None::<&str>),
+            ],
+            || {
+                let err = endpoint("https://38.28.125.112:50051")
+                    .expect_err("missing mTLS enrollment should be explicit");
+                assert!(err.to_string().contains("TLS enrollment is missing"));
+                assert!(err.to_string().contains("client.key"));
             },
         );
     }

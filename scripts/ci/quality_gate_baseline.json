@@ -189,8 +189,8 @@
       "loc": 82
     },
     "client/src/relay_transport.rs": {
-      "line_percent": 95.54,
-      "loc": 257
+      "line_percent": 97.0,
+      "loc": 296
     },
     "client/src/sync_probe/analyze.rs": {
       "line_percent": 97.92,

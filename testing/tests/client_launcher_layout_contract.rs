@@ -230,6 +230,13 @@ fn operations_column_fills_height_and_splits_extra_space_between_logs() {
     );
     assert_eq!(
         UI_LAYOUT_SRC
+            .matches(".set_propagate_natural_height(false)")
+            .count(),
+        2,
+        "Diagnostics and Log scrollports should split height by allocation rather than content"
+    );
+    assert_eq!(
+        UI_LAYOUT_SRC
             .matches(".max_content_height(SIDE_LOG")
             .count(),
         0,
@@ -273,14 +280,20 @@ fn status_chip_text_is_centered_inside_each_pill() {
 fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay\")"));
     assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 276);
+    assert_eq!(const_i32("RELAY_SUBGROUP_LABEL_WIDTH"), 11);
     assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 86);
     assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 11);
     assert!(UI_LAYOUT_SRC.contains("let relay_grid = gtk::Grid::new();"));
-    assert!(UI_LAYOUT_SRC.contains("relay_grid.set_column_homogeneous(true);"));
-    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&server_entry, 0, 0, 2, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("server_entry.set_width_chars(11);"));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.set_column_homogeneous(false);"));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&server_entry, 0, 0, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("let certs_button = rail_button(\"Certs\""));
     assert!(UI_LAYOUT_SRC.contains("let start_button = rail_button(\"Connect\""));
     assert!(UI_LAYOUT_SRC.contains("pub(crate) fn set_rail_button_label("));
+    assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&certs_button, 1, 0, 1, 1);"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.attach(&start_button, 2, 0, 1, 1);"));
+    assert!(UI_LAYOUT_SRC.contains("stabilize_button(&certs_button, 66);"));
+    assert!(UI_LAYOUT_SRC.contains("stabilize_button(&start_button, 76);"));
     assert!(UI_LAYOUT_SRC.contains("let recovery_heading = gtk::Label::new(Some(\"Recover\"));"));
     assert!(
         UI_LAYOUT_SRC
@@ -291,11 +304,16 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
             .contains("let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
     );
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.set_homogeneous(true);"));
-    assert!(UI_LAYOUT_SRC.contains("recovery_heading.set_width_chars(10);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("recovery_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);")
+    );
     assert!(UI_LAYOUT_SRC.contains(
-        "let calibration_heading = gtk::Label::new(Some(\"AV Upstream\\nCalibration\"));"
+        "let calibration_heading = gtk::Label::new(Some(\"Audio/Video\\nUpstream\\nCalibration\"));"
     ));
-    assert!(UI_LAYOUT_SRC.contains("calibration_heading.set_width_chars(12);"));
+    assert!(UI_LAYOUT_SRC.contains("calibration_heading.set_justify(gtk::Justification::Center);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("calibration_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);")
+    );
     assert!(UI_LAYOUT_SRC.contains("let calibration_buttons = gtk::Grid::new();"));
     assert!(UI_LAYOUT_SRC.contains("calibration_buttons.set_column_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("let calibration_default_button = rail_button("));
@@ -313,7 +331,7 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
             .contains("let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
     );
     assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(true);"));
-    assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(10);"));
+    assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
     assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"USB\""));
     assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button(\"UAC\""));
@@ -324,19 +342,23 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(
         source_index("let recovery_heading = gtk::Label::new(Some(\"Recover\"));")
             < source_index(
-                "let calibration_heading = gtk::Label::new(Some(\"AV Upstream\\nCalibration\"));"
+                "let calibration_heading = gtk::Label::new(Some(\"Audio/Video\\nUpstream\\nCalibration\"));"
             )
     );
     assert!(
         source_index(
-            "let calibration_heading = gtk::Label::new(Some(\"AV Upstream\\nCalibration\"));"
+            "let calibration_heading = gtk::Label::new(Some(\"Audio/Video\\nUpstream\\nCalibration\"));"
         ) < source_index("let power_heading = gtk::Label::new(Some(\"GPIO Power\"));")
     );
     assert!(UI_LAYOUT_SRC.contains("tools_buttons.append(&clipboard_button);"));
     assert!(!UI_LAYOUT_SRC.contains("Gate Probe"));
     assert!(UI_LAYOUT_SRC.contains("text.set_ellipsize(pango::EllipsizeMode::End);"));
     assert!(
-        source_index("relay_grid.attach(&server_entry, 0, 0, 2, 1);")
+        source_index("relay_grid.attach(&server_entry, 0, 0, 1, 1);")
+            < source_index("relay_grid.attach(&certs_button, 1, 0, 1, 1);")
+    );
+    assert!(
+        source_index("relay_grid.attach(&certs_button, 1, 0, 1, 1);")
             < source_index("relay_grid.attach(&start_button, 2, 0, 1, 1);")
     );
 }

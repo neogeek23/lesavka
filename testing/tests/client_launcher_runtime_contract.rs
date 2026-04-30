@@ -165,6 +165,10 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
 #[test]
 fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("widgets.clipboard_button.connect_clicked"));
+    assert!(UI_SRC.contains("certs_button.connect_clicked"));
+    assert!(UI_SRC.contains("Choose Lesavka Client TLS Bundle"));
+    assert!(UI_SRC.contains("install_client_pki_bundle(&bundle)"));
+    assert!(UI_SRC.contains(".config/lesavka/pki"));
     assert!(UI_SRC.contains("send_clipboard_text_to_remote(&server_addr, &text)"));
     assert!(UI_SRC.contains("Start the relay before sending clipboard text."));
     assert!(!UI_SRC.contains("widgets.probe_button.connect_clicked"));
@@ -179,6 +183,14 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("widgets.usb_recover_button.connect_clicked"));
     assert!(UI_SRC.contains("reset_usb_gadget(&server_addr)"));
     assert!(UI_SRC.contains("Recover USB 2/3: relay acknowledged reset."));
+}
+
+#[test]
+fn launcher_normalizes_bare_relay_addresses_to_https() {
+    assert!(UI_RUNTIME_SRC.contains("pub fn normalize_server_addr(raw: &str) -> String"));
+    assert!(UI_RUNTIME_SRC.contains("trimmed.contains(\"://\")"));
+    assert!(UI_RUNTIME_SRC.contains("format!(\"https://{trimmed}\")"));
+    assert!(UI_RUNTIME_SRC.contains("entry.set_text(&normalized);"));
 }
 
 #[test]
