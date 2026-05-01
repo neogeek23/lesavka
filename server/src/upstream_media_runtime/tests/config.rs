@@ -16,6 +16,28 @@ fn upstream_playout_delay_defaults_to_one_second_and_accepts_overrides() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn upstream_requires_paired_startup_by_default_with_compatibility_override() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_REQUIRE_PAIRED_STARTUP", || {
+        assert!(super::upstream_require_paired_startup());
+    });
+
+    for disabled in ["0", "false", "no", "off"] {
+        temp_env::with_var(
+            "LESAVKA_UPSTREAM_REQUIRE_PAIRED_STARTUP",
+            Some(disabled),
+            || {
+                assert!(!super::upstream_require_paired_startup());
+            },
+        );
+    }
+
+    temp_env::with_var("LESAVKA_UPSTREAM_REQUIRE_PAIRED_STARTUP", Some("1"), || {
+        assert!(super::upstream_require_paired_startup());
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", || {
         temp_env::with_var_unset("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", || {

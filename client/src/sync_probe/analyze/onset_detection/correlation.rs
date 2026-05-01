@@ -34,7 +34,10 @@ pub(super) fn correlate_onsets(
         bail!("pulse period must stay positive");
     }
 
-    let activity_start_delta_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
+    let raw_first_video_activity_s = video_onsets_s[0];
+    let raw_first_audio_activity_s = audio_onsets_s[0];
+    let activity_start_delta_ms =
+        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(video_onsets_s, audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
@@ -72,6 +75,8 @@ pub(super) fn correlate_onsets(
         common_window.filter_onsets(video_onsets_s),
         common_window.filter_onsets(audio_onsets_s),
         activity_start_delta_ms,
+        raw_first_video_activity_s,
+        raw_first_audio_activity_s,
         pairs,
     ))
 }
@@ -124,7 +129,10 @@ pub(crate) fn correlate_segments(
         bail!("audio onset list is empty");
     }
 
-    let activity_start_delta_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
+    let raw_first_video_activity_s = video_onsets_s[0];
+    let raw_first_audio_activity_s = audio_onsets_s[0];
+    let activity_start_delta_ms =
+        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
@@ -171,6 +179,8 @@ pub(crate) fn correlate_segments(
         video_onsets_s,
         audio_onsets_s,
         activity_start_delta_ms,
+        raw_first_video_activity_s,
+        raw_first_audio_activity_s,
         pairs,
     ))
 }
@@ -219,7 +229,10 @@ pub(crate) fn correlate_coded_segments(
         .iter()
         .map(|segment| segment.start_s)
         .collect::<Vec<_>>();
-    let activity_start_delta_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
+    let raw_first_video_activity_s = video_onsets_s[0];
+    let raw_first_audio_activity_s = audio_onsets_s[0];
+    let activity_start_delta_ms =
+        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
     let (_, _, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let filtered_video_segments = filter_segments_to_window(&video_segments, common_window);
@@ -287,6 +300,8 @@ pub(crate) fn correlate_coded_segments(
         &video_onsets_s,
         &audio_onsets_s,
         activity_start_delta_ms,
+        raw_first_video_activity_s,
+        raw_first_audio_activity_s,
         pairs,
     ))
 }
@@ -724,6 +739,8 @@ fn sync_report_from_pairs(
     video_onsets_s: &[f64],
     audio_onsets_s: &[f64],
     activity_start_delta_ms: f64,
+    raw_first_video_activity_s: f64,
+    raw_first_audio_activity_s: f64,
     pairs: Vec<MatchedOnsetPair>,
 ) -> SyncAnalysisReport {
     let paired_events = pairs
@@ -758,6 +775,8 @@ fn sync_report_from_pairs(
         audio_event_count: audio_onsets_s.len(),
         paired_event_count: skews_ms.len(),
         activity_start_delta_ms,
+        raw_first_video_activity_s,
+        raw_first_audio_activity_s,
         first_skew_ms,
         last_skew_ms,
         mean_skew_ms,

@@ -164,7 +164,18 @@ impl Relay for Handler {
                     };
                     if let Some(next_packet) = next_packet {
                         match next_packet.transpose() {
-                            Ok(Some(pkt)) => pending.push_back(pkt),
+                            Ok(Some(pkt)) => {
+                                pending.push_back(pkt);
+                                let coalesced = retain_freshest_audio_packet(&mut pending);
+                                if coalesced > 0 {
+                                    tracing::debug!(
+                                        rpc_id,
+                                        session_id = lease.session_id,
+                                        dropped = coalesced,
+                                        "🎤 coalesced stale upstream audio backlog down to the freshest chunk"
+                                    );
+                                }
+                            }
                             Ok(None) => inbound_closed = true,
                             Err(err) => {
                                 cleanup.mark_aborted();

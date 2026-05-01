@@ -38,17 +38,72 @@ fn shared_playout_epoch_is_reused_across_audio_and_video() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn pairing_window_can_expire_into_one_sided_playout() {
+fn pairing_window_holds_one_sided_playout_by_default() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
         let runtime = UpstreamMediaRuntime::new();
         let _camera = runtime.activate_camera();
 
-        let first = play(runtime.plan_video_pts(1_000_000, 16_666));
-        let second = play(runtime.plan_video_pts(1_016_666, 16_666));
-
-        assert_eq!(first.local_pts_us, 0);
-        assert_eq!(second.local_pts_us, 16_666);
+        assert!(matches!(
+            runtime.plan_video_pts(1_000_000, 16_666),
+            super::UpstreamPlanDecision::AwaitingPair
+        ));
+        assert!(matches!(
+            runtime.plan_video_pts(1_016_666, 16_666),
+            super::UpstreamPlanDecision::AwaitingPair
+        ));
     });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn explicit_override_allows_one_sided_playout_for_compatibility() {
+    temp_env::with_var("LESAVKA_UPSTREAM_REQUIRE_PAIRED_STARTUP", Some("0"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+            let runtime = UpstreamMediaRuntime::new();
+            let _camera = runtime.activate_camera();
+
+            let first = play(runtime.plan_video_pts(1_000_000, 16_666));
+            let second = play(runtime.plan_video_pts(1_016_666, 16_666));
+
+            assert_eq!(first.local_pts_us, 0);
+            assert_eq!(second.local_pts_us, 16_666);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn overdue_pairing_refreshes_waiting_anchor_before_late_counterpart_arrives() {
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS",
+        Some("0"),
+        || {
+            temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+                let runtime = runtime_without_offsets();
+                let _camera = runtime.activate_camera();
+                let _microphone = runtime.activate_microphone();
+
+                assert!(matches!(
+                    runtime.plan_video_pts(1_000_000, 16_666),
+                    super::UpstreamPlanDecision::AwaitingPair
+                ));
+                assert!(matches!(
+                    runtime.plan_video_pts(9_000_000, 16_666),
+                    super::UpstreamPlanDecision::AwaitingPair
+                ));
+
+                let audio = play(runtime.plan_audio_pts(9_010_000));
+                assert!(matches!(
+                    runtime.plan_video_pts(9_000_000, 16_666),
+                    super::UpstreamPlanDecision::DropBeforeOverlap
+                ));
+                let video = play(runtime.plan_video_pts(9_016_666, 16_666));
+
+                assert_eq!(audio.local_pts_us, 0);
+                assert_eq!(video.local_pts_us, 6_666);
+            });
+        },
+    );
 }
 
 #[test]

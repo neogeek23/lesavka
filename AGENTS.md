@@ -94,3 +94,58 @@ Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind
 - [x] `LESAVKA_REQUIRE_SYNC_PROBE=1 ./scripts/ci/media_reliability_gate.sh`
   - Used a synthetic passing report at `target/media-reliability-gate/sync-probe/report.json` to verify gate parsing/enforcement.
   - This validates CI glue only; a real Theia/Tethys probe is still required for product judgment.
+
+## Real Upstream Lip-Sync Fix Checklist
+
+Context: the mirrored browser probe finally reproduced the real failure class on 2026-05-01:
+`activity_start_delta_ms=+9591.1`. This means the end-to-end browser-visible path can still start video far ahead of audio. The fix target is not silence in the logs; it is a freshness-first A/V uplink whose startup can heal briefly but cannot drift into seconds of skew.
+
+### Acceptance Criteria
+- [ ] Mirrored browser probe passes with `activity_start_delta_ms <= 1000`.
+- [ ] Steady-state preferred sync: median skew within `35 ms`.
+- [ ] Steady-state acceptable sync: p95 absolute skew within `80 ms`.
+- [ ] Any sustained or startup A/V split near `1000 ms` remains a hard failure.
+- [ ] No stale audio backlog is ever drained into UAC to catch up.
+- [ ] No stale video backlog is ever drained into UVC to catch up.
+- [ ] Google Meet manual testing agrees with the mirrored probe instead of revealing hidden seconds-scale skew.
+
+### Phase 0: Keep The Probe Honest
+- [x] Split raw activity-start fields from filtered/coded paired-pulse fields in probe reports.
+- [x] Print explicit raw first-video and first-audio timestamps in `report.txt`.
+- [ ] Keep the mirrored browser probe as the release/blocking upstream A/V gate.
+- [ ] Keep the old raw-device probe as a lower-level diagnostic only.
+
+### Phase 1: Stop One-Sided Startup Drift
+- [x] Default upstream planning must require both camera and microphone before live playout.
+- [x] One-sided playout may only happen through an explicit compatibility override.
+- [x] While pairing is overdue, keep replacing the waiting-side anchor with fresh packets instead of preserving stale startup anchors.
+- [x] While awaiting the peer stream, keep only fresh pending camera packets.
+- [x] While awaiting the peer stream, keep only fresh pending microphone packets.
+- [x] Add tests proving the pairing window no longer expires into one-sided playout by default.
+- [x] Add tests proving the explicit one-sided override still works for intentional single-stream scenarios.
+
+### Phase 2: Bound UAC Freshness
+- [x] Configure UAC `appsrc` as non-blocking and bounded.
+- [x] Log and drop UAC appsrc push failures instead of treating enqueue as guaranteed playback.
+- [ ] Flush/stop UAC cleanly on session close, replacement, and recovery.
+- [x] Add tests or contract coverage for bounded UAC settings where practical.
+
+### Phase 3: Add Real Timing Evidence
+- [ ] Add server timing counters for first camera packet, first mic packet, first UVC write, and first UAC push per session.
+- [ ] Add dropped-stale audio/video counters to diagnostics.
+- [ ] Add a concise health explanation when startup pairing exceeds the healing window.
+- [ ] Surface `Starting`, `Healing`, `Flowing`, `Lagging`, `Dropping`, and `Stale` states in chips/diagnostics from real path evidence.
+
+### Phase 4: Recovery And Mid-Session Changes
+- [ ] Make device changes trigger soft-pause, stream replacement, queue flush, and re-pairing.
+- [ ] Keep recovery soft-first; reserve hard UVC/UAC gadget rebuilds for explicit guarded recoveries.
+- [ ] Add cooldown/state guards so recovery buttons cannot wedge Theia.
+- [ ] Ensure disconnect closes all client/server media tasks for the session.
+
+### Phase 5: Verification Loop
+- [x] Run focused upstream runtime tests.
+- [x] Run server/client media contract tests.
+- [x] Run `cargo check` for touched packages.
+- [x] Bump version for the fix release.
+- [ ] Run the mirrored browser probe on installed client/server.
+- [ ] Run Google Meet manual validation.

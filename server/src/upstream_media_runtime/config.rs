@@ -25,6 +25,19 @@ pub(super) fn upstream_playout_delay() -> Duration {
     Duration::from_millis(delay_ms)
 }
 
+pub(super) fn upstream_require_paired_startup() -> bool {
+    std::env::var("LESAVKA_UPSTREAM_REQUIRE_PAIRED_STARTUP")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
 pub(super) fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
     let name = match kind {
         UpstreamMediaKind::Camera => "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",

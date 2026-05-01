@@ -14,7 +14,7 @@ mod types;
 use config::{
     apply_playout_offset, upstream_camera_startup_grace_us, upstream_pairing_master_slack,
     upstream_playout_delay, upstream_playout_offset_us, upstream_reanchor_late_threshold,
-    upstream_reanchor_window_us, upstream_timing_trace_enabled,
+    upstream_reanchor_window_us, upstream_require_paired_startup, upstream_timing_trace_enabled,
 };
 use state::UpstreamClockState;
 pub use types::{
@@ -262,6 +262,25 @@ impl UpstreamMediaRuntime {
                     );
                 }
                 return UpstreamPlanDecision::AwaitingPair;
+            } else if upstream_require_paired_startup() {
+                let refreshed = refresh_unpaired_pairing_anchor(
+                    &mut state,
+                    kind,
+                    remote_pts_us,
+                    now + playout_delay,
+                );
+                if refreshed || upstream_timing_trace_enabled() {
+                    info!(
+                        session_id,
+                        ?kind,
+                        packet_count,
+                        remote_pts_us,
+                        refreshed_anchor = refreshed,
+                        healing_window_ms = playout_delay.as_millis(),
+                        "upstream media pairing window expired; holding one-sided stream for synced startup"
+                    );
+                }
+                return UpstreamPlanDecision::AwaitingPair;
             } else {
                 let single_stream_base_remote_pts_us = match kind {
                     UpstreamMediaKind::Camera => {
@@ -379,6 +398,26 @@ impl UpstreamMediaRuntime {
             due_at,
             late_by,
         })
+    }
+}
+
+fn refresh_unpaired_pairing_anchor(
+    state: &mut UpstreamClockState,
+    kind: UpstreamMediaKind,
+    remote_pts_us: u64,
+    next_deadline: Instant,
+) -> bool {
+    state.pairing_anchor_deadline = Some(next_deadline);
+    match kind {
+        UpstreamMediaKind::Camera if state.first_microphone_remote_pts_us.is_none() => {
+            state.first_camera_remote_pts_us = Some(remote_pts_us);
+            true
+        }
+        UpstreamMediaKind::Microphone if state.first_camera_remote_pts_us.is_none() => {
+            state.first_microphone_remote_pts_us = Some(remote_pts_us);
+            true
+        }
+        _ => false,
     }
 }
 

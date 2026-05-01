@@ -22,6 +22,20 @@ fn retain_freshest_video_packet(
 }
 
 #[cfg(coverage)]
+fn retain_freshest_audio_packet(
+    pending: &mut std::collections::VecDeque<AudioPacket>,
+) -> usize {
+    if pending.len() <= 1 {
+        return 0;
+    }
+    let newest = pending.pop_back().expect("non-empty pending audio queue");
+    let dropped = pending.len();
+    pending.clear();
+    pending.push_back(newest);
+    dropped
+}
+
+#[cfg(coverage)]
 #[tonic::async_trait]
 impl Relay for Handler {
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
@@ -115,7 +129,10 @@ impl Relay for Handler {
                     };
                     if let Some(next_packet) = next_packet {
                         match next_packet.transpose()? {
-                            Some(pkt) => pending.push_back(pkt),
+                            Some(pkt) => {
+                                pending.push_back(pkt);
+                                let _ = retain_freshest_audio_packet(&mut pending);
+                            }
                             None => inbound_closed = true,
                         }
                     }

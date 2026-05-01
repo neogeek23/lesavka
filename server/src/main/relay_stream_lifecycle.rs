@@ -23,6 +23,21 @@ fn retain_freshest_video_packet(
 }
 
 #[cfg(not(coverage))]
+/// Keeps only the newest microphone packet while startup pairing is healing.
+fn retain_freshest_audio_packet(
+    pending: &mut std::collections::VecDeque<AudioPacket>,
+) -> usize {
+    if pending.len() <= 1 {
+        return 0;
+    }
+    let newest = pending.pop_back().expect("non-empty pending audio queue");
+    let dropped = pending.len();
+    pending.clear();
+    pending.push_back(newest);
+    dropped
+}
+
+#[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug)]
 enum UpstreamStreamCleanupKind {
     Microphone,

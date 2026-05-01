@@ -128,6 +128,45 @@ fn voice_sink_delay_queue_enabled(compensation_us: i64) -> bool {
     compensation_us > 0
 }
 
+fn voice_appsrc_max_buffers() -> u64 {
+    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_BUFFERS", 8)
+}
+
+fn voice_appsrc_max_bytes() -> u64 {
+    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_BYTES", 32_768)
+}
+
+fn voice_appsrc_max_time_ns() -> u64 {
+    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_TIME_NS", 80_000_000)
+}
+
+fn positive_voice_appsrc_limit_env(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+#[cfg(not(coverage))]
+fn configure_voice_appsrc(appsrc: &gst_app::AppSrc) {
+    use gst::prelude::*;
+
+    appsrc.set_property("block", false);
+    if appsrc.has_property("max-buffers", None) {
+        appsrc.set_property("max-buffers", voice_appsrc_max_buffers());
+    }
+    if appsrc.has_property("max-bytes", None) {
+        appsrc.set_property("max-bytes", voice_appsrc_max_bytes());
+    }
+    if appsrc.has_property("max-time", None) {
+        appsrc.set_property("max-time", voice_appsrc_max_time_ns());
+    }
+    if appsrc.has_property("leaky-type", None) {
+        appsrc.set_property_from_str("leaky-type", "downstream");
+    }
+}
+
 impl Voice {
     #[cfg(coverage)]
     pub async fn new(_alsa_dev: &str) -> anyhow::Result<Self> {
@@ -178,6 +217,7 @@ impl Voice {
         appsrc.set_caps(Some(&voice_input_caps()));
         appsrc.set_format(gst::Format::Time);
         appsrc.set_is_live(true);
+        configure_voice_appsrc(&appsrc);
 
         let convert = gst::ElementFactory::make("audioconvert")
             .build()
@@ -328,7 +368,15 @@ impl Voice {
             )));
         }
 
-        let _ = self.appsrc.push_buffer(buf);
+        if let Err(err) = self.appsrc.push_buffer(buf) {
+            tracing::warn!(
+                target: "lesavka_server::audio",
+                %err,
+                pts = pkt.pts,
+                bytes = pkt.data.len(),
+                "🎤⚠️  UAC appsrc rejected upstream microphone packet"
+            );
+        }
     }
     pub fn finish(&mut self) {
         self.tap.flush();
@@ -349,6 +397,7 @@ mod voice_sink_timing_tests {
     use crate::camera::update_camera_config;
     use super::{voice_sink_buffer_time_us, voice_sink_latency_time_us};
     use super::{default_voice_sink_compensation_us, voice_sink_compensation_us};
+    use super::{voice_appsrc_max_buffers, voice_appsrc_max_bytes, voice_appsrc_max_time_ns};
 
     #[test]
     fn voice_sink_timing_defaults_stay_live_call_friendly() {
@@ -363,6 +412,42 @@ mod voice_sink_timing_tests {
                             assert_eq!(voice_sink_compensation_us(), 0);
                         });
                     });
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn voice_appsrc_limits_default_to_a_short_freshness_window() {
+        temp_env::with_var_unset("LESAVKA_UAC_APP_MAX_BUFFERS", || {
+            temp_env::with_var_unset("LESAVKA_UAC_APP_MAX_BYTES", || {
+                temp_env::with_var_unset("LESAVKA_UAC_APP_MAX_TIME_NS", || {
+                    assert_eq!(voice_appsrc_max_buffers(), 8);
+                    assert_eq!(voice_appsrc_max_bytes(), 32_768);
+                    assert_eq!(voice_appsrc_max_time_ns(), 80_000_000);
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn voice_appsrc_limits_accept_positive_overrides_only() {
+        temp_env::with_var("LESAVKA_UAC_APP_MAX_BUFFERS", Some("12"), || {
+            temp_env::with_var("LESAVKA_UAC_APP_MAX_BYTES", Some("65536"), || {
+                temp_env::with_var("LESAVKA_UAC_APP_MAX_TIME_NS", Some("10000000"), || {
+                    assert_eq!(voice_appsrc_max_buffers(), 12);
+                    assert_eq!(voice_appsrc_max_bytes(), 65_536);
+                    assert_eq!(voice_appsrc_max_time_ns(), 10_000_000);
+                });
+            });
+        });
+
+        temp_env::with_var("LESAVKA_UAC_APP_MAX_BUFFERS", Some("0"), || {
+            temp_env::with_var("LESAVKA_UAC_APP_MAX_BYTES", Some("nope"), || {
+                temp_env::with_var("LESAVKA_UAC_APP_MAX_TIME_NS", Some("0"), || {
+                    assert_eq!(voice_appsrc_max_buffers(), 8);
+                    assert_eq!(voice_appsrc_max_bytes(), 32_768);
+                    assert_eq!(voice_appsrc_max_time_ns(), 80_000_000);
                 });
             });
         });
