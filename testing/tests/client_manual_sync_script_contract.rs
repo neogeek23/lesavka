@@ -47,6 +47,10 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "Lesavka audio source not found in PipeWire or ALSA; capture host does not currently expose the gadget microphone.",
         "artifact_dir: ${LOCAL_REPORT_DIR}",
         "events_csv: ${LOCAL_EVENTS_CSV}",
+        "==> Lesavka versions under test",
+        "lesavka-relayctl",
+        "--bin lesavka-relayctl",
+        "server_version=",
     ] {
         assert!(
             SYNC_SCRIPT.contains(expected),
@@ -92,6 +96,10 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "run_upstream_browser_av_sync.sh",
         "wait_for_stimulus_page_ready 15",
         "Point the real webcam at the stimulus window",
+        "==> Lesavka versions under test",
+        "lesavka-relayctl",
+        "--bin lesavka-relayctl",
+        "server_version=",
     ] {
         assert!(
             MIRRORED_SYNC_SCRIPT.contains(expected),

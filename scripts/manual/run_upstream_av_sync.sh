@@ -190,6 +190,37 @@ systemctl is-active lesavka-server lesavka-uvc lesavka-core >/dev/null
 REMOTE_PREFLIGHT
 }
 
+print_lesavka_versions() {
+  echo "==> Lesavka versions under test"
+  if [[ ! -x "${REPO_ROOT}/target/debug/lesavka-relayctl" ]]; then
+    (cd "${REPO_ROOT}" && cargo build -p lesavka_client --bin lesavka-relayctl >/dev/null)
+  fi
+  local version_output
+  if ! version_output="$(
+    LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+      version 2>&1
+  )"; then
+    echo "failed to query Lesavka versions through ${RESOLVED_LESAVKA_SERVER_ADDR}" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  if ! grep -q "^client_version=" <<<"${version_output}"; then
+    echo "Lesavka version query did not report client_version=; refusing to run an unattributed probe" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  if ! grep -q "^server_version=" <<<"${version_output}"; then
+    echo "Lesavka version query did not report server_version=; refusing to run an unattributed probe" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && echo "   ↪ ${line}"
+  done <<<"${version_output}"
+}
+
 if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
   echo "==> verifying local speaker-to-mic sanity before upstream sync run"
   "${SCRIPT_DIR}/run_local_audio_sanity.sh"
@@ -199,7 +230,7 @@ if [[ "${PROBE_PREBUILD}" != "0" ]]; then
   echo "==> prebuilding sync probe/analyzer before opening the capture window"
   (
     cd "${REPO_ROOT}"
-    cargo build -p lesavka_client --bin lesavka-sync-probe --bin lesavka-sync-analyze
+    cargo build -p lesavka_client --bin lesavka-sync-probe --bin lesavka-sync-analyze --bin lesavka-relayctl
   )
 fi
 
@@ -218,6 +249,7 @@ if [[ -n "${SERVER_TUNNEL_PID}" ]]; then
   echo "   ↪ tunneled to ${LESAVKA_SERVER_HOST}:127.0.0.1:${SERVER_TUNNEL_REMOTE_PORT}"
 fi
 
+print_lesavka_versions
 preflight_server_path
 
 echo "==> starting Tethys capture on ${TETHYS_HOST}"

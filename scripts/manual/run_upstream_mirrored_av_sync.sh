@@ -154,6 +154,37 @@ start_server_tunnel_if_needed() {
   echo "   ↪ tunneled to ${LESAVKA_SERVER_HOST}:127.0.0.1:${LESAVKA_SERVER_PORT}"
 }
 
+print_lesavka_versions() {
+  echo "==> Lesavka versions under test"
+  if [[ ! -x "${REPO_ROOT}/target/debug/lesavka-relayctl" ]]; then
+    (cd "${REPO_ROOT}" && cargo build -p lesavka_client --bin lesavka-relayctl >/dev/null)
+  fi
+  local version_output
+  if ! version_output="$(
+    LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+      version 2>&1
+  )"; then
+    echo "failed to query Lesavka versions through ${RESOLVED_LESAVKA_SERVER_ADDR}" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  if ! grep -q "^client_version=" <<<"${version_output}"; then
+    echo "Lesavka version query did not report client_version=; refusing to run an unattributed probe" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  if ! grep -q "^server_version=" <<<"${version_output}"; then
+    echo "Lesavka version query did not report server_version=; refusing to run an unattributed probe" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && echo "   ↪ ${line}"
+  done <<<"${version_output}"
+}
+
 start_local_stimulus() {
   echo "==> starting local A/V stimulus server"
   python3 "${REPO_ROOT}/scripts/manual/local_av_stimulus.py" \
@@ -230,10 +261,11 @@ run_browser_capture_with_real_driver() {
 echo "==> prebuilding real client and analyzer"
 (
   cd "${REPO_ROOT}"
-  cargo build -p lesavka_client --bin lesavka-client --bin lesavka-sync-analyze >/dev/null
+  cargo build -p lesavka_client --bin lesavka-client --bin lesavka-sync-analyze --bin lesavka-relayctl >/dev/null
 )
 
 start_server_tunnel_if_needed
+print_lesavka_versions
 start_local_stimulus
 start_real_lesavka_client
 run_browser_capture_with_real_driver

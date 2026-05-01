@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail};
-#[cfg(not(coverage))]
-use lesavka_common::lesavka::Empty;
 use lesavka_common::lesavka::{
-    CapturePowerCommand, SetCapturePowerRequest, relay_client::RelayClient,
+    CapturePowerCommand, HandshakeSet, SetCapturePowerRequest, relay_client::RelayClient,
 };
+#[cfg(not(coverage))]
+use lesavka_common::lesavka::{Empty, handshake_client::HandshakeClient};
 #[cfg(not(coverage))]
 use tonic::Request;
 use tonic::transport::Channel;
@@ -13,6 +13,7 @@ use lesavka_client::relay_transport;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CommandKind {
     Status,
+    Version,
     Auto,
     On,
     Off,
@@ -27,6 +28,7 @@ impl CommandKind {
     fn parse(value: &str) -> Option<Self> {
         match value {
             "status" | "get" => Some(Self::Status),
+            "version" | "versions" => Some(Self::Version),
             "auto" => Some(Self::Auto),
             "on" | "force-on" => Some(Self::On),
             "off" | "force-off" => Some(Self::Off),
@@ -52,7 +54,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
 }
 
 fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -111,6 +113,7 @@ fn parse_args() -> Result<ParseOutcome> {
 fn capture_power_request(command: CommandKind) -> Option<SetCapturePowerRequest> {
     let (enabled, command) = match command {
         CommandKind::Status
+        | CommandKind::Version
         | CommandKind::RecoverUsb
         | CommandKind::RecoverUac
         | CommandKind::RecoverUvc
@@ -136,6 +139,21 @@ async fn connect(server_addr: &str) -> Result<RelayClient<Channel>> {
     Ok(RelayClient::new(channel))
 }
 
+#[cfg(not(coverage))]
+async fn get_server_capabilities(server_addr: &str) -> Result<HandshakeSet> {
+    let channel = relay_transport::endpoint(server_addr)?
+        .tcp_nodelay(true)
+        .connect()
+        .await
+        .with_context(|| format!("connecting to handshake at {server_addr}"))?;
+    let mut client = HandshakeClient::new(channel);
+    Ok(client
+        .get_capabilities(Request::new(Empty {}))
+        .await
+        .context("querying server capabilities")?
+        .into_inner())
+}
+
 #[cfg(coverage)]
 async fn connect(server_addr: &str) -> Result<RelayClient<Channel>> {
     let channel = relay_transport::endpoint(server_addr)?
@@ -154,6 +172,20 @@ fn print_state(state: lesavka_common::lesavka::CapturePowerState) {
     println!("detail={}", state.detail);
 }
 
+fn print_versions(server_addr: &str, caps: &HandshakeSet) {
+    let server_version = if caps.server_version.is_empty() {
+        "unknown"
+    } else {
+        caps.server_version.as_str()
+    };
+    println!("client_version={}", lesavka_client::VERSION);
+    println!("client_full_version={}", lesavka_client::FULL_VERSION);
+    println!("server_addr={server_addr}");
+    println!("server_version={server_version}");
+    println!("server_camera_output={}", caps.camera_output);
+    println!("server_camera_codec={}", caps.camera_codec);
+}
+
 #[cfg(not(coverage))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -164,6 +196,13 @@ async fn main() -> Result<()> {
             return Ok(());
         }
     };
+
+    if config.command == CommandKind::Version {
+        let caps = get_server_capabilities(config.server.as_str()).await?;
+        print_versions(config.server.as_str(), &caps);
+        return Ok(());
+    }
+
     let mut client = connect(config.server.as_str()).await?;
 
     if let Some(request) = capture_power_request(config.command) {
@@ -172,6 +211,7 @@ async fn main() -> Result<()> {
             CommandKind::On => "forcing capture power on",
             CommandKind::Off => "forcing capture power off",
             CommandKind::Status
+            | CommandKind::Version
             | CommandKind::RecoverUsb
             | CommandKind::RecoverUac
             | CommandKind::RecoverUvc
@@ -228,7 +268,9 @@ async fn main() -> Result<()> {
             println!("ok={}", reply.ok);
             return Ok(());
         }
-        CommandKind::Auto | CommandKind::On | CommandKind::Off => unreachable!(),
+        CommandKind::Version | CommandKind::Auto | CommandKind::On | CommandKind::Off => {
+            unreachable!()
+        }
     };
 
     print_state(reply);
@@ -253,6 +295,8 @@ mod tests {
     fn command_aliases_parse_to_stable_actions() {
         assert_eq!(CommandKind::parse("status"), Some(CommandKind::Status));
         assert_eq!(CommandKind::parse("get"), Some(CommandKind::Status));
+        assert_eq!(CommandKind::parse("version"), Some(CommandKind::Version));
+        assert_eq!(CommandKind::parse("versions"), Some(CommandKind::Version));
         assert_eq!(CommandKind::parse("force-on"), Some(CommandKind::On));
         assert_eq!(CommandKind::parse("force-off"), Some(CommandKind::Off));
         assert_eq!(
@@ -342,6 +386,7 @@ mod tests {
         assert_eq!(off.command, CapturePowerCommand::ForceOff as i32);
 
         assert!(capture_power_request(CommandKind::Status).is_none());
+        assert!(capture_power_request(CommandKind::Version).is_none());
         assert!(capture_power_request(CommandKind::RecoverUsb).is_none());
         assert!(capture_power_request(CommandKind::RecoverUac).is_none());
         assert!(capture_power_request(CommandKind::RecoverUvc).is_none());
