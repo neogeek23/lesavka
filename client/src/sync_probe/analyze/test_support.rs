@@ -84,6 +84,24 @@ pub(super) fn thumbnail_video_bytes(brightness_values: &[u8]) -> Vec<u8> {
     bytes
 }
 
+pub(super) fn thumbnail_rgb_video_bytes(colors: &[(u8, u8, u8)]) -> Vec<u8> {
+    const SIDE: usize = 32;
+    let mut bytes = Vec::with_capacity(colors.len() * SIDE * SIDE * 3);
+    for (r, g, b) in colors {
+        let mut frame = vec![0u8; SIDE * SIDE * 3];
+        for y in SIDE / 4..SIDE - SIDE / 4 {
+            for x in SIDE / 4..SIDE - SIDE / 4 {
+                let offset = (y * SIDE + x) * 3;
+                frame[offset] = *r;
+                frame[offset + 1] = *g;
+                frame[offset + 2] = *b;
+            }
+        }
+        bytes.extend_from_slice(&frame);
+    }
+    bytes
+}
+
 pub(super) fn audio_samples_to_bytes(samples: &[i16]) -> Vec<u8> {
     samples
         .iter()

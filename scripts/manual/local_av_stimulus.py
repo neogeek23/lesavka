@@ -104,12 +104,14 @@ def page_html() -> str:
 <title>Lesavka Local A/V Stimulus</title>
 <style>
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #02040a; color: #eaf2ff; font: 20px/1.4 system-ui, sans-serif; }
-#stage { position: fixed; inset: 0; display: grid; place-items: center; background: #02040a; transition: none; }
-#stage.active { background: #f8fbff; color: #02040a; }
-#card { max-width: 900px; padding: 28px; border-radius: 24px; background: rgba(16, 24, 40, 0.78); border: 1px solid rgba(255,255,255,0.18); text-align: center; }
-#stage.active #card { background: rgba(255,255,255,0.84); border-color: rgba(0,0,0,0.18); }
-#big { font-size: clamp(48px, 9vw, 140px); font-weight: 900; letter-spacing: 0.06em; }
-#status { white-space: pre-wrap; font: 15px/1.45 ui-monospace, monospace; opacity: 0.86; }
+#stage { position: fixed; inset: 0; display: grid; place-items: center; background: #000; transition: none; }
+#stage.active { background: var(--pulse-color, #ff2d2d); color: #02040a; }
+#card { max-width: 900px; padding: 28px; border-radius: 24px; background: rgba(0, 0, 0, 0.82); border: 1px solid rgba(52, 65, 86, 0.34); text-align: center; }
+#stage.active #card { background: transparent; border-color: transparent; }
+#big { font-size: clamp(48px, 9vw, 140px); font-weight: 900; letter-spacing: 0.06em; color: #111827; }
+#stage.active #big { color: rgba(0,0,0,0.16); }
+#status { white-space: pre-wrap; font: 15px/1.45 ui-monospace, monospace; color: #1f2937; opacity: 0.72; }
+#stage.active #status { color: rgba(0,0,0,0.22); opacity: 0.68; }
 </style>
 </head>
 <body>
@@ -123,6 +125,18 @@ let audioCtx = null;
 let oscillator = null;
 let gain = null;
 let startedAt = 0;
+const pulseColors = {
+  1: '#ff2d2d',
+  2: '#00e676',
+  3: '#2979ff',
+  4: '#ffb300'
+};
+const pulseFrequencies = {
+  1: 660,
+  2: 880,
+  3: 1100,
+  4: 1320
+};
 
 function setStatus(message) { statusEl.textContent = message; }
 async function postJson(path, payload) {
@@ -139,16 +153,16 @@ function ensureAudio() {
   oscillator.connect(gain).connect(audioCtx.destination);
   oscillator.start();
 }
-function activeAt(elapsedMs, command) {
+function eventAt(elapsedMs, command) {
   const warmupMs = command.warmup_seconds * 1000;
-  if (elapsedMs < warmupMs || elapsedMs > command.duration_seconds * 1000) return false;
+  if (elapsedMs < warmupMs || elapsedMs > command.duration_seconds * 1000) return { active: false, pulseIndex: 0, widthCode: 1 };
   const sinceWarmup = elapsedMs - warmupMs;
   const pulseIndex = Math.floor(sinceWarmup / command.pulse_period_ms);
   const offset = sinceWarmup % command.pulse_period_ms;
   const codes = command.event_width_codes && command.event_width_codes.length ? command.event_width_codes : [1];
   const widthCode = codes[pulseIndex % codes.length];
   const width = Math.min(command.pulse_period_ms - 1, command.pulse_width_ms * widthCode);
-  return offset < width;
+  return { active: offset < width, pulseIndex, widthCode };
 }
 async function runStimulus(command) {
   if (running) return;
@@ -159,12 +173,13 @@ async function runStimulus(command) {
   await postJson('/status', { ready: true, started: true, completed: false, page_message: 'stimulus running' });
   const tick = async () => {
     const elapsed = performance.now() - startedAt;
-    const active = activeAt(elapsed, command);
-    const warmupMs = command.warmup_seconds * 1000;
-    const pulseIndex = Math.max(0, Math.floor((elapsed - warmupMs) / command.pulse_period_ms));
-    const codes = command.event_width_codes && command.event_width_codes.length ? command.event_width_codes : [1];
-    const widthCode = codes[pulseIndex % codes.length];
+    const event = eventAt(elapsed, command);
+    const active = event.active;
+    const pulseIndex = event.pulseIndex;
+    const widthCode = event.widthCode;
+    stage.style.setProperty('--pulse-color', pulseColors[widthCode] || pulseColors[1]);
     stage.classList.toggle('active', active);
+    oscillator.frequency.setTargetAtTime(pulseFrequencies[widthCode] || pulseFrequencies[1], audioCtx.currentTime, 0.003);
     gain.gain.setTargetAtTime(active ? 0.28 : 0.0, audioCtx.currentTime, 0.005);
     setStatus(`running\nelapsed=${(elapsed / 1000).toFixed(2)}s\nactive=${active}\nevent=${pulseIndex}\nwidth_code=${widthCode}\nPoint the real webcam at this window and keep the real microphone hearing the tone.`);
     if (elapsed <= command.duration_seconds * 1000 + 500) {

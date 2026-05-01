@@ -9,10 +9,12 @@ pub(super) mod test_support;
 use anyhow::{Result, bail};
 use std::path::Path;
 
-use media_extract::{extract_audio_samples, extract_video_brightness, extract_video_timestamps};
+use media_extract::{
+    extract_audio_samples, extract_video_brightness, extract_video_colors, extract_video_timestamps,
+};
 use onset_detection::{
     DEFAULT_AUDIO_SAMPLE_RATE_HZ, correlate_coded_segments, correlate_segments,
-    detect_audio_segments, detect_video_segments,
+    detect_audio_segments, detect_color_coded_video_segments, detect_video_segments,
 };
 
 pub use onset_detection::{detect_audio_onsets, detect_video_onsets};
@@ -28,9 +30,20 @@ pub fn analyze_capture(
     options: &SyncAnalysisOptions,
 ) -> Result<SyncAnalysisReport> {
     let raw_timestamps = extract_video_timestamps(capture_path)?;
-    let brightness = extract_video_brightness(capture_path)?;
-    let timestamps = reconcile_video_timestamps(raw_timestamps, brightness.len())?;
-    let video_segments = detect_video_segments(&timestamps, &brightness)?;
+    let video_segments = if options.event_width_codes.is_empty() {
+        let brightness = extract_video_brightness(capture_path)?;
+        let timestamps = reconcile_video_timestamps(raw_timestamps, brightness.len())?;
+        detect_video_segments(&timestamps, &brightness)?
+    } else {
+        let colors = extract_video_colors(capture_path)?;
+        let timestamps = reconcile_video_timestamps(raw_timestamps, colors.len())?;
+        detect_color_coded_video_segments(
+            &timestamps,
+            &colors,
+            &options.event_width_codes,
+            options.pulse_width_s,
+        )?
+    };
 
     let audio_samples = extract_audio_samples(capture_path)?;
     let audio_segments = detect_audio_segments(
@@ -93,8 +106,8 @@ fn reconcile_video_timestamps(timestamps: Vec<f64>, frame_count: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::test_support::{
-        audio_samples_to_bytes, click_track_samples, frame_json, thumbnail_video_bytes,
-        with_fake_media_tools,
+        audio_samples_to_bytes, click_track_samples, frame_json, thumbnail_rgb_video_bytes,
+        thumbnail_video_bytes, with_fake_media_tools,
     };
     use super::{SyncAnalysisOptions, analyze_capture};
     use crate::sync_probe::analyze::reconcile_video_timestamps;
@@ -157,6 +170,48 @@ mod tests {
                 .expect("analysis report");
                 assert_eq!(report.video_event_count, 3);
                 assert_eq!(report.audio_event_count, 3);
+                assert_eq!(report.paired_event_count, 3);
+                assert!(report.max_abs_skew_ms < 120.0);
+            },
+        );
+    }
+
+    #[test]
+    fn analyze_capture_uses_color_codes_for_mirrored_video_events() {
+        let timestamps = (0..45).map(|index| index as f64 * 0.1).collect::<Vec<_>>();
+        let colors = timestamps
+            .iter()
+            .enumerate()
+            .map(|(index, _)| match index {
+                10 | 11 => (255, 45, 45),
+                20 | 21 | 22 | 23 => (0, 230, 118),
+                30 | 31 | 32 => (41, 121, 255),
+                _ => (0, 0, 0),
+            })
+            .collect::<Vec<_>>();
+        let mut audio = vec![0i16; 220_000];
+        for (start_s, code) in [(1.05, 1usize), (2.05, 2usize), (3.05, 3usize)] {
+            let start = (start_s * 48_000.0) as usize;
+            for sample in audio.iter_mut().skip(start).take(5_760 * code) {
+                *sample = 18_000;
+            }
+        }
+
+        with_fake_media_tools(
+            &frame_json(&timestamps),
+            &thumbnail_rgb_video_bytes(&colors),
+            &audio_samples_to_bytes(&audio),
+            |capture_path| {
+                let report = analyze_capture(
+                    capture_path,
+                    &SyncAnalysisOptions {
+                        pulse_period_s: 1.0,
+                        event_width_codes: vec![1, 2, 3],
+                        ..SyncAnalysisOptions::default()
+                    },
+                )
+                .expect("analysis report");
+                assert_eq!(report.video_event_count, 3);
                 assert_eq!(report.paired_event_count, 3);
                 assert!(report.max_abs_skew_ms < 120.0);
             },

@@ -3,6 +3,8 @@ use serde::Deserialize;
 use std::path::Path;
 use std::process::Command;
 
+use super::onset_detection::VideoColorFrame;
+
 const VIDEO_ANALYSIS_SIDE_PX: usize = 32;
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +91,49 @@ pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
         .collect())
 }
 
+pub(super) fn extract_video_colors(capture_path: &Path) -> Result<Vec<VideoColorFrame>> {
+    let output = run_command(
+        Command::new("ffmpeg")
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(capture_path)
+            .arg("-map")
+            .arg("0:v:0")
+            .arg("-vf")
+            .arg(format!(
+                "scale={side}:{side}:flags=area,format=rgb24",
+                side = VIDEO_ANALYSIS_SIDE_PX
+            ))
+            .arg("-f")
+            .arg("rawvideo")
+            .arg("-pix_fmt")
+            .arg("rgb24")
+            .arg("-"),
+        "ffmpeg video color extraction",
+    )?;
+    if output.is_empty() {
+        bail!("ffmpeg did not emit any video color data");
+    }
+
+    let frame_bytes = VIDEO_ANALYSIS_SIDE_PX * VIDEO_ANALYSIS_SIDE_PX * 3;
+    if output.len() % frame_bytes != 0 {
+        bail!(
+            "ffmpeg emitted {} bytes of video color data, which is not divisible by the {}-byte analysis frame size",
+            output.len(),
+            frame_bytes
+        );
+    }
+    let extracted_frames = output.len() / frame_bytes;
+
+    Ok(output
+        .chunks_exact(frame_bytes)
+        .take(extracted_frames)
+        .map(summarize_frame_color)
+        .collect())
+}
+
 pub(super) fn extract_audio_samples(capture_path: &Path) -> Result<Vec<i16>> {
     let output = run_command(
         Command::new("ffmpeg")
@@ -135,13 +180,51 @@ fn summarize_frame_brightness(frame: &[u8]) -> u8 {
     mean.min(u64::from(u8::MAX)) as u8
 }
 
+fn summarize_frame_color(frame: &[u8]) -> VideoColorFrame {
+    let mut r_sum = 0u64;
+    let mut g_sum = 0u64;
+    let mut b_sum = 0u64;
+    let mut selected = 0u64;
+
+    for pixel in frame.chunks_exact(3) {
+        let r = pixel[0];
+        let g = pixel[1];
+        let b = pixel[2];
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        if max >= 60 && max.saturating_sub(min) >= 24 {
+            r_sum += u64::from(r);
+            g_sum += u64::from(g);
+            b_sum += u64::from(b);
+            selected += 1;
+        }
+    }
+
+    if selected == 0 {
+        selected = (frame.len() / 3).max(1) as u64;
+        for pixel in frame.chunks_exact(3) {
+            r_sum += u64::from(pixel[0]);
+            g_sum += u64::from(pixel[1]);
+            b_sum += u64::from(pixel[2]);
+        }
+    }
+
+    VideoColorFrame {
+        r: (r_sum / selected).min(u64::from(u8::MAX)) as u8,
+        g: (g_sum / selected).min(u64::from(u8::MAX)) as u8,
+        b: (b_sum / selected).min(u64::from(u8::MAX)) as u8,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_audio_samples, extract_video_brightness, extract_video_timestamps, run_command,
+        extract_audio_samples, extract_video_brightness, extract_video_colors,
+        extract_video_timestamps, run_command,
     };
     use crate::sync_probe::analyze::test_support::{
-        audio_samples_to_bytes, frame_json, thumbnail_video_bytes, with_fake_media_tools,
+        audio_samples_to_bytes, frame_json, thumbnail_rgb_video_bytes, thumbnail_video_bytes,
+        with_fake_media_tools,
     };
     use std::process::Command;
 
@@ -233,6 +316,22 @@ mod tests {
             let error = extract_video_brightness(capture_path).expect_err("truncated frame bytes");
             assert!(error.to_string().contains("not divisible"));
         });
+    }
+
+    #[test]
+    fn extract_video_colors_reads_fake_ffmpeg_output() {
+        let colors = vec![(255, 45, 45), (0, 230, 118), (41, 121, 255)];
+        with_fake_media_tools(
+            &frame_json(&[0.0, 0.1, 0.2]),
+            &thumbnail_rgb_video_bytes(&colors),
+            &[1, 0],
+            |capture_path| {
+                let parsed = extract_video_colors(capture_path).expect("video colors");
+                assert_eq!(parsed[0].r, 255);
+                assert_eq!(parsed[1].g, 230);
+                assert_eq!(parsed[2].b, 255);
+            },
+        );
     }
 
     #[test]

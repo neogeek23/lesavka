@@ -13,6 +13,16 @@ pub(super) const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
 const MIN_VIDEO_CONTRAST: u8 = 4;
 const MAX_VIDEO_ACTIVE_FRAME_FRACTION: f64 = 0.35;
 const MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER: f64 = 1.5;
+const MIN_COLOR_PULSE_SATURATION: u8 = 36;
+const MIN_COLOR_PULSE_VALUE: u8 = 70;
+const MAX_COLOR_DISTANCE_SQUARED: u32 = 42_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct VideoColorFrame {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PulseSegment {
@@ -100,6 +110,183 @@ pub(crate) fn detect_video_segments(
     }
 
     Ok(segments)
+}
+
+pub(crate) fn detect_color_coded_video_segments(
+    timestamps_s: &[f64],
+    frames: &[VideoColorFrame],
+    event_codes: &[u32],
+    pulse_width_s: f64,
+) -> Result<Vec<PulseSegment>> {
+    let frame_count = timestamps_s.len().min(frames.len());
+    if frame_count == 0 {
+        bail!("capture did not contain any video frames");
+    }
+    if pulse_width_s <= 0.0 {
+        bail!("pulse width must stay positive");
+    }
+    if event_codes.is_empty() {
+        bail!("event code list must not be empty");
+    }
+    if let Some(unsupported) = event_codes
+        .iter()
+        .find(|code| color_for_event_code(**code).is_none())
+    {
+        bail!("event code {unsupported} has no video color signature");
+    }
+
+    let frame_step_s = median_frame_step_seconds(&timestamps_s[..frame_count]).max(1.0 / 120.0);
+    let mut segments = Vec::new();
+    let mut previous_code = None::<u32>;
+    let mut segment_start = 0.0_f64;
+    let mut previous_timestamp = None;
+    let mut last_active_timestamp = None;
+    let mut segment_codes = Vec::<u32>::new();
+
+    for (timestamp, frame) in timestamps_s.iter().copied().zip(frames.iter().copied()) {
+        let code = color_event_code(frame).filter(|code| event_codes.contains(code));
+        if code.is_some() && previous_code.is_none() {
+            segment_start = previous_timestamp
+                .map(|prior| edge_midpoint(prior, timestamp))
+                .unwrap_or(timestamp);
+            segment_codes.clear();
+        }
+        if let Some(code) = code {
+            last_active_timestamp = Some(timestamp);
+            segment_codes.push(code);
+        }
+        if previous_code.is_some() && code.is_none() {
+            push_color_segment(
+                &mut segments,
+                segment_start,
+                edge_midpoint(
+                    last_active_timestamp.unwrap_or(timestamp - frame_step_s),
+                    timestamp,
+                ),
+                pulse_width_s,
+                &segment_codes,
+                frame_step_s,
+            );
+            segment_codes.clear();
+        }
+        previous_code = code;
+        previous_timestamp = Some(timestamp);
+    }
+    if previous_code.is_some() {
+        let last_timestamp = timestamps_s[frame_count - 1];
+        push_color_segment(
+            &mut segments,
+            segment_start,
+            last_timestamp + frame_step_s / 2.0,
+            pulse_width_s,
+            &segment_codes,
+            frame_step_s,
+        );
+    }
+
+    if segments.is_empty() {
+        bail!("video did not contain any recognizable color-coded sync pulses");
+    }
+
+    Ok(segments)
+}
+
+fn push_color_segment(
+    segments: &mut Vec<PulseSegment>,
+    start_s: f64,
+    observed_end_s: f64,
+    pulse_width_s: f64,
+    codes: &[u32],
+    frame_step_s: f64,
+) {
+    let Some(code) = dominant_event_code(codes) else {
+        return;
+    };
+    let encoded_duration_s = pulse_width_s * f64::from(code);
+    segments.push(PulseSegment {
+        start_s,
+        end_s: observed_end_s.max(start_s + frame_step_s / 2.0),
+        duration_s: encoded_duration_s,
+    });
+}
+
+fn dominant_event_code(codes: &[u32]) -> Option<u32> {
+    let mut counts = std::collections::BTreeMap::<u32, usize>::new();
+    for code in codes {
+        *counts.entry(*code).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .max_by(|(left_code, left_count), (right_code, right_count)| {
+            left_count
+                .cmp(right_count)
+                .then_with(|| right_code.cmp(left_code))
+        })
+        .map(|(code, _)| code)
+}
+
+fn color_event_code(frame: VideoColorFrame) -> Option<u32> {
+    let max = frame.r.max(frame.g).max(frame.b);
+    let min = frame.r.min(frame.g).min(frame.b);
+    if max < MIN_COLOR_PULSE_VALUE || max.saturating_sub(min) < MIN_COLOR_PULSE_SATURATION {
+        return None;
+    }
+
+    color_palette()
+        .into_iter()
+        .map(|(code, color)| (code, color_distance_squared(frame, color)))
+        .min_by_key(|(_, distance)| *distance)
+        .and_then(|(code, distance)| (distance <= MAX_COLOR_DISTANCE_SQUARED).then_some(code))
+}
+
+fn color_for_event_code(code: u32) -> Option<VideoColorFrame> {
+    color_palette()
+        .into_iter()
+        .find_map(|(palette_code, color)| (palette_code == code).then_some(color))
+}
+
+fn color_palette() -> [(u32, VideoColorFrame); 4] {
+    [
+        (
+            1,
+            VideoColorFrame {
+                r: 255,
+                g: 45,
+                b: 45,
+            },
+        ),
+        (
+            2,
+            VideoColorFrame {
+                r: 0,
+                g: 230,
+                b: 118,
+            },
+        ),
+        (
+            3,
+            VideoColorFrame {
+                r: 41,
+                g: 121,
+                b: 255,
+            },
+        ),
+        (
+            4,
+            VideoColorFrame {
+                r: 255,
+                g: 179,
+                b: 0,
+            },
+        ),
+    ]
+}
+
+fn color_distance_squared(left: VideoColorFrame, right: VideoColorFrame) -> u32 {
+    let dr = i32::from(left.r) - i32::from(right.r);
+    let dg = i32::from(left.g) - i32::from(right.g);
+    let db = i32::from(left.b) - i32::from(right.b);
+    (dr * dr + dg * dg + db * db) as u32
 }
 
 pub fn detect_audio_onsets(

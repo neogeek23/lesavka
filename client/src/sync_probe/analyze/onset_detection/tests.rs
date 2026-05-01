@@ -3,8 +3,9 @@ use super::correlation::{
     index_onsets_by_spacing, marker_index_offsets, marker_onsets, shortest_wrapped_difference,
 };
 use super::{
-    PulseSegment, correlate_coded_segments, correlate_segments, detect_audio_onsets,
-    detect_audio_segments, detect_video_onsets, detect_video_segments, median,
+    PulseSegment, VideoColorFrame, correlate_coded_segments, correlate_segments,
+    detect_audio_onsets, detect_audio_segments, detect_color_coded_video_segments,
+    detect_video_onsets, detect_video_segments, median,
 };
 use crate::sync_probe::analyze::report::SyncAnalysisReport;
 use std::collections::BTreeMap;
@@ -53,6 +54,63 @@ fn detect_video_segments_keeps_regular_and_marker_durations_distinct() {
     let segments = detect_video_segments(&timestamps, &brightness).expect("video segments");
     assert_eq!(segments.len(), 2);
     assert!(segments[1].duration_s > segments[0].duration_s);
+}
+
+#[test]
+fn detect_video_segments_ignores_dim_positioning_prelude() {
+    let timestamps = (0..90).map(|idx| idx as f64 / 30.0).collect::<Vec<_>>();
+    let brightness = timestamps
+        .iter()
+        .enumerate()
+        .map(|(idx, _)| {
+            if (45..49).contains(&idx) || (75..79).contains(&idx) {
+                245
+            } else {
+                8
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let segments = detect_video_segments(&timestamps, &brightness).expect("video segments");
+    assert_eq!(segments.len(), 2);
+    assert!(
+        segments[0].start_s > 1.4,
+        "dim pre-start positioning screen must not become a fake onset"
+    );
+}
+
+#[test]
+fn detect_color_coded_video_segments_ignores_generic_bright_changes() {
+    let timestamps = (0..80).map(|idx| idx as f64 / 20.0).collect::<Vec<_>>();
+    let frames = timestamps
+        .iter()
+        .enumerate()
+        .map(|(idx, _)| match idx {
+            0..=4 => VideoColorFrame {
+                r: 245,
+                g: 245,
+                b: 245,
+            },
+            20..=22 => VideoColorFrame {
+                r: 255,
+                g: 45,
+                b: 45,
+            },
+            40..=45 => VideoColorFrame {
+                r: 0,
+                g: 230,
+                b: 118,
+            },
+            _ => VideoColorFrame { r: 0, g: 0, b: 0 },
+        })
+        .collect::<Vec<_>>();
+
+    let segments =
+        detect_color_coded_video_segments(&timestamps, &frames, &[1, 2], 0.12).expect("segments");
+    assert_eq!(segments.len(), 2);
+    assert!(segments[0].start_s > 0.9);
+    assert!((segments[0].duration_s - 0.12).abs() < 0.001);
+    assert!((segments[1].duration_s - 0.24).abs() < 0.001);
 }
 
 #[test]

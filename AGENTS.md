@@ -112,6 +112,12 @@ Context: the mirrored browser probe finally reproduced the real failure class on
 ### Phase 0: Keep The Probe Honest
 - [x] Split raw activity-start fields from filtered/coded paired-pulse fields in probe reports.
 - [x] Print explicit raw first-video and first-audio timestamps in `report.txt`.
+- [x] Root-cause the 0.16.17 `raw_first_video_activity_s=0.000` artifact as the mirrored probe counting its own bright pre-start positioning card.
+- [x] Make the mirrored stimulus pre-start screen dark/dim so only real flash pulses can be detected as video activity.
+- [x] Add analyzer coverage proving dim pre-start positioning frames are ignored.
+- [x] Replace generic light/dark mirrored flashes with color-coded event IDs.
+- [x] Make mirrored audio pulses unique by the same event ID via pulse width plus tone frequency.
+- [x] Teach the analyzer to decode mirrored video event IDs from color, not grayscale brightness.
 - [ ] Keep the mirrored browser probe as the release/blocking upstream A/V gate.
 - [ ] Keep the old raw-device probe as a lower-level diagnostic only.
 
@@ -147,5 +153,7 @@ Context: the mirrored browser probe finally reproduced the real failure class on
 - [x] Run server/client media contract tests.
 - [x] Run `cargo check` for touched packages.
 - [x] Bump version for the fix release.
-- [ ] Run the mirrored browser probe on installed client/server.
+- [x] Run the mirrored browser probe on installed client/server.
+  - 0.16.17 still failed: reported `activity_start_delta_ms=+6735.0`, but `raw_first_video_activity_s=0.000` exposed a probe false-positive from the pre-start screen. Paired pulses still showed real steady-state skew (`p95=411.8 ms`, `median=-99.0 ms`), so the product remains unfixed.
+- [ ] Re-run the mirrored browser probe after the pre-start false-positive fix.
 - [ ] Run Google Meet manual validation.
