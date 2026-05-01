@@ -124,3 +124,17 @@ fn local_stimulus_matches_sync_analyzer_pulse_contract() {
         );
     }
 }
+
+#[test]
+fn manual_probe_python_servers_use_reentrant_state_locks() {
+    const BROWSER_CONSUMER: &str = include_str!("../../scripts/manual/browser_consumer_probe.py");
+    for (name, script) in [
+        ("local stimulus", LOCAL_STIMULUS),
+        ("browser consumer", BROWSER_CONSUMER),
+    ] {
+        assert!(
+            script.contains("threading.RLock()"),
+            "{name} server request handlers call snapshot while holding state lock; use RLock to avoid /start deadlocks"
+        );
+    }
+}

@@ -43,7 +43,7 @@ class StimulusState:
     def __init__(self, status_path: Path, args: argparse.Namespace) -> None:
         self.status_path = status_path
         self.args = args
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.start_token = 0
         self.status = {
             "booted_at": time.time(),

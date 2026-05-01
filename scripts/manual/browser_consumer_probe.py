@@ -23,7 +23,7 @@ class ProbeState:
         self.output_path = output_path
         self.status_path = status_path
         self.duration_seconds = duration_seconds
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.start_token = 0
         self.status = {
             "booted_at": time.time(),
