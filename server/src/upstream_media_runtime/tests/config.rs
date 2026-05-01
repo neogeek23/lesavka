@@ -43,7 +43,7 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
         temp_env::with_var_unset("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", || {
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Microphone),
-                720_000
+                1_260_000
             );
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Camera),

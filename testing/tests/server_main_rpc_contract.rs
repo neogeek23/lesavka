@@ -467,7 +467,7 @@ mod server_main_rpc {
                     .expect("initial calibration")
                     .into_inner();
                 assert_eq!(initial.profile, "mjpeg");
-                assert_eq!(initial.active_audio_offset_us, 720_000);
+                assert_eq!(initial.active_audio_offset_us, 1_260_000);
 
                 let adjusted = rt
                     .block_on(async {
