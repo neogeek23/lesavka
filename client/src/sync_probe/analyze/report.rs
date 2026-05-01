@@ -9,6 +9,7 @@ const CALIBRATION_MIN_PAIRED_EVENTS: usize = 8;
 const CALIBRATION_MAX_DRIFT_MS: f64 = 40.0;
 const CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS: f64 = 250.0;
 const CALIBRATION_SETTLED_SKEW_MS: f64 = 5.0;
+const RAW_ACTIVITY_CONFIRMS_PAIR_MAX_DISAGREEMENT_MS: f64 = 250.0;
 const VERDICT_MIN_PAIRED_EVENTS: usize = 3;
 const VERDICT_PREFERRED_P95_ABS_SKEW_MS: f64 = 35.0;
 const VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS: f64 = 80.0;
@@ -20,6 +21,7 @@ pub struct SyncAnalysisReport {
     pub video_event_count: usize,
     pub audio_event_count: usize,
     pub paired_event_count: usize,
+    pub coded_events: bool,
     pub activity_start_delta_ms: f64,
     pub raw_first_video_activity_s: f64,
     pub raw_first_audio_activity_s: f64,
@@ -81,17 +83,6 @@ impl SyncAnalysisReport {
             reason: String::new(),
         };
 
-        if self.activity_start_delta_ms.abs() >= VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS {
-            return SyncAnalysisVerdict {
-                status: "catastrophic_failure".to_string(),
-                reason: format!(
-                    "audio/video activity starts are separated by {:+.1} ms, at or above the {:.1} ms catastrophic boundary",
-                    self.activity_start_delta_ms, VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
-                ),
-                ..base
-            };
-        }
-
         if self.paired_event_count < VERDICT_MIN_PAIRED_EVENTS {
             return SyncAnalysisVerdict {
                 status: "insufficient_data".to_string(),
@@ -114,6 +105,19 @@ impl SyncAnalysisReport {
             };
         }
 
+        if self.activity_start_delta_ms.abs() >= VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
+            && self.raw_activity_start_is_verdict_relevant()
+        {
+            return SyncAnalysisVerdict {
+                status: "catastrophic_failure".to_string(),
+                reason: format!(
+                    "audio/video activity starts are separated by {:+.1} ms, at or above the {:.1} ms catastrophic boundary",
+                    self.activity_start_delta_ms, VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
+                ),
+                ..base
+            };
+        }
+
         if p95_abs_skew_ms > VERDICT_GROSS_FAILURE_P95_ABS_SKEW_MS {
             return SyncAnalysisVerdict {
                 status: "gross_failure".to_string(),
@@ -125,13 +129,14 @@ impl SyncAnalysisReport {
             };
         }
 
+        let raw_activity_note = self.raw_activity_note();
         if p95_abs_skew_ms <= VERDICT_PREFERRED_P95_ABS_SKEW_MS {
             return SyncAnalysisVerdict {
                 status: "preferred".to_string(),
                 passed: true,
                 reason: format!(
-                    "p95 skew {:.1} ms is inside the preferred {:.1} ms band",
-                    p95_abs_skew_ms, VERDICT_PREFERRED_P95_ABS_SKEW_MS
+                    "p95 skew {:.1} ms is inside the preferred {:.1} ms band{}",
+                    p95_abs_skew_ms, VERDICT_PREFERRED_P95_ABS_SKEW_MS, raw_activity_note
                 ),
                 ..base
             };
@@ -142,8 +147,8 @@ impl SyncAnalysisReport {
                 status: "acceptable".to_string(),
                 passed: true,
                 reason: format!(
-                    "p95 skew {:.1} ms is inside the acceptable {:.1} ms band",
-                    p95_abs_skew_ms, VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS
+                    "p95 skew {:.1} ms is inside the acceptable {:.1} ms band{}",
+                    p95_abs_skew_ms, VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS, raw_activity_note
                 ),
                 ..base
             };
@@ -185,8 +190,10 @@ impl SyncAnalysisReport {
             };
         }
 
-        let start_median_disagreement_ms = self.activity_start_delta_ms - self.median_skew_ms;
-        if start_median_disagreement_ms.abs() > CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS {
+        let start_median_disagreement_ms = self.activity_start_pair_disagreement_ms();
+        if !self.coded_events
+            && start_median_disagreement_ms.abs() > CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS
+        {
             return SyncCalibrationRecommendation {
                 ready: false,
                 recommended_audio_offset_adjust_us: 0,
@@ -203,15 +210,16 @@ impl SyncAnalysisReport {
 
         let recommended_audio_offset_adjust_us = (-(self.median_skew_ms * 1_000.0)).round() as i64;
         let recommended_video_offset_adjust_us = -recommended_audio_offset_adjust_us;
+        let raw_activity_note = self.raw_activity_calibration_note();
         let note = if self.median_skew_ms.abs() <= CALIBRATION_SETTLED_SKEW_MS {
             format!(
-                "median skew {:.1} ms is already within the settled {:.1} ms band",
-                self.median_skew_ms, CALIBRATION_SETTLED_SKEW_MS
+                "median skew {:.1} ms is already within the settled {:.1} ms band{}",
+                self.median_skew_ms, CALIBRATION_SETTLED_SKEW_MS, raw_activity_note
             )
         } else {
             format!(
-                "apply the audio offset adjustment to move median skew from {:+.1} ms toward 0.0 ms",
-                self.median_skew_ms
+                "apply the audio offset adjustment to move median skew from {:+.1} ms toward 0.0 ms{}",
+                self.median_skew_ms, raw_activity_note
             )
         };
 
@@ -220,6 +228,48 @@ impl SyncAnalysisReport {
             recommended_audio_offset_adjust_us,
             recommended_video_offset_adjust_us,
             note,
+        }
+    }
+
+    #[must_use]
+    pub fn activity_start_pair_disagreement_ms(&self) -> f64 {
+        self.activity_start_delta_ms - self.median_skew_ms
+    }
+
+    #[must_use]
+    pub fn raw_activity_start_confirms_pairs(&self) -> bool {
+        self.activity_start_pair_disagreement_ms().abs()
+            <= RAW_ACTIVITY_CONFIRMS_PAIR_MAX_DISAGREEMENT_MS
+    }
+
+    fn raw_activity_start_is_verdict_relevant(&self) -> bool {
+        !self.coded_events || self.raw_activity_start_confirms_pairs()
+    }
+
+    fn raw_activity_note(&self) -> String {
+        if !self.coded_events
+            || self.activity_start_delta_ms.abs() < VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
+            || self.raw_activity_start_confirms_pairs()
+        {
+            String::new()
+        } else {
+            format!(
+                "; raw activity start delta {:+.1} ms is reported separately because it disagrees with coded pairs by {:.1} ms",
+                self.activity_start_delta_ms,
+                self.activity_start_pair_disagreement_ms().abs()
+            )
+        }
+    }
+
+    fn raw_activity_calibration_note(&self) -> String {
+        if !self.coded_events || self.raw_activity_start_confirms_pairs() {
+            String::new()
+        } else {
+            format!(
+                "; raw activity start delta {:+.1} ms is not used for calibration because coded pairs disagree by {:.1} ms",
+                self.activity_start_delta_ms,
+                self.activity_start_pair_disagreement_ms().abs()
+            )
         }
     }
 }
@@ -281,6 +331,7 @@ mod tests {
             video_event_count: 4,
             audio_event_count: 4,
             paired_event_count: 4,
+            coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -312,6 +363,7 @@ mod tests {
             video_event_count: 12,
             audio_event_count: 12,
             paired_event_count: 12,
+            coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -339,6 +391,7 @@ mod tests {
             video_event_count: 14,
             audio_event_count: 14,
             paired_event_count: 12,
+            coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -367,6 +420,7 @@ mod tests {
             video_event_count: 16,
             audio_event_count: 16,
             paired_event_count: 16,
+            coded_events: false,
             activity_start_delta_ms: -766.4,
             raw_first_video_activity_s: 7.491,
             raw_first_audio_activity_s: 6.725,
@@ -394,6 +448,7 @@ mod tests {
             video_event_count: 16,
             audio_event_count: 16,
             paired_event_count: 16,
+            coded_events: false,
             activity_start_delta_ms: 6_735.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 6.735,
@@ -415,11 +470,40 @@ mod tests {
     }
 
     #[test]
+    fn calibration_recommendation_uses_coded_pairs_when_raw_activity_disagrees() {
+        let report = SyncAnalysisReport {
+            video_event_count: 14,
+            audio_event_count: 14,
+            paired_event_count: 10,
+            coded_events: true,
+            activity_start_delta_ms: -3_620.7,
+            raw_first_video_activity_s: 9.361,
+            raw_first_audio_activity_s: 5.740,
+            first_skew_ms: -270.0,
+            last_skew_ms: -230.0,
+            mean_skew_ms: -205.0,
+            median_skew_ms: -188.4,
+            max_abs_skew_ms: 273.8,
+            drift_ms: 40.0,
+            skews_ms: vec![-270.0, -240.0, -188.4, -175.0, -130.0],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let recommendation = report.calibration_recommendation();
+        assert!(recommendation.ready);
+        assert_eq!(recommendation.recommended_audio_offset_adjust_us, 188_400);
+        assert!(recommendation.note.contains("coded pairs disagree"));
+    }
+
+    #[test]
     fn calibration_recommendation_reports_when_skew_is_already_settled() {
         let report = SyncAnalysisReport {
             video_event_count: 14,
             audio_event_count: 14,
             paired_event_count: 12,
+            coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -447,6 +531,7 @@ mod tests {
             video_event_count: 5,
             audio_event_count: 5,
             paired_event_count: 5,
+            coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -473,6 +558,7 @@ mod tests {
             video_event_count: 5,
             audio_event_count: 5,
             paired_event_count: 5,
+            coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -499,6 +585,7 @@ mod tests {
             video_event_count: 20,
             audio_event_count: 20,
             paired_event_count: 20,
+            coded_events: false,
             activity_start_delta_ms: 20_000.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
@@ -518,5 +605,33 @@ mod tests {
         assert!(!verdict.passed);
         assert_eq!(verdict.status, "catastrophic_failure");
         assert!(verdict.reason.contains("activity starts"));
+    }
+
+    #[test]
+    fn verdict_ignores_uncorroborated_raw_activity_for_coded_runs() {
+        let report = SyncAnalysisReport {
+            video_event_count: 20,
+            audio_event_count: 20,
+            paired_event_count: 20,
+            coded_events: true,
+            activity_start_delta_ms: -3_620.7,
+            raw_first_video_activity_s: 9.361,
+            raw_first_audio_activity_s: 5.740,
+            first_skew_ms: -20.0,
+            last_skew_ms: -18.0,
+            mean_skew_ms: -19.0,
+            median_skew_ms: -19.0,
+            max_abs_skew_ms: 20.0,
+            drift_ms: 2.0,
+            skews_ms: vec![-20.0; 20],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let verdict = report.verdict();
+        assert!(verdict.passed);
+        assert_eq!(verdict.status, "preferred");
+        assert!(verdict.reason.contains("raw activity start delta"));
     }
 }

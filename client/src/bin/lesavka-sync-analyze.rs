@@ -157,11 +157,30 @@ fn format_human_report(
     calibration: &SyncCalibrationRecommendation,
     verdict: &SyncAnalysisVerdict,
 ) -> String {
+    let first_paired_video = report
+        .paired_events
+        .first()
+        .map(|event| event.video_time_s)
+        .unwrap_or(0.0);
+    let first_paired_audio = report
+        .paired_events
+        .first()
+        .map(|event| event.audio_time_s)
+        .unwrap_or(0.0);
+    let unpaired_video = format_onset_list(&unpaired_video_onsets(report));
+    let unpaired_audio = format_onset_list(&unpaired_audio_onsets(report));
+    let raw_activity_handling =
+        if report.coded_events && !report.raw_activity_start_confirms_pairs() {
+            "reported only; ignored for verdict/calibration because it disagrees with coded pairs"
+        } else {
+            "used as verdict evidence"
+        };
     format!(
         "\
 A/V sync report for {capture}
 - verdict: {status} ({passed})
 - verdict reason: {reason}
+- evidence mode: {evidence_mode}
 - p95 abs skew: {p95:.1} ms
 - video onsets: {video_events}
 - audio onsets: {audio_events}
@@ -169,7 +188,11 @@ A/V sync report for {capture}
 - activity start delta: {activity_start_delta:+.1} ms (audio after video is positive)
 - raw first video activity: {raw_video:.3} s
 - raw first audio activity: {raw_audio:.3} s
+- raw-vs-paired disagreement: {raw_pair_disagreement:.1} ms
+- raw activity handling: {raw_activity_handling}
 - paired window first video/audio: {paired_video:.3} s / {paired_audio:.3} s
+- unpaired video onsets: {unpaired_video}
+- unpaired audio onsets: {unpaired_audio}
 - first skew: {first_skew:+.1} ms (audio after video is positive)
 - last skew: {last_skew:+.1} ms
 - mean skew: {mean_skew:+.1} ms
@@ -185,6 +208,11 @@ A/V sync report for {capture}
         status = verdict.status,
         passed = if verdict.passed { "pass" } else { "fail" },
         reason = verdict.reason,
+        evidence_mode = if report.coded_events {
+            "coded pulses"
+        } else {
+            "cadence/brightness pulses"
+        },
         p95 = verdict.p95_abs_skew_ms,
         video_events = report.video_event_count,
         audio_events = report.audio_event_count,
@@ -192,8 +220,12 @@ A/V sync report for {capture}
         activity_start_delta = report.activity_start_delta_ms,
         raw_video = report.raw_first_video_activity_s,
         raw_audio = report.raw_first_audio_activity_s,
-        paired_video = report.video_onsets_s.first().copied().unwrap_or(0.0),
-        paired_audio = report.audio_onsets_s.first().copied().unwrap_or(0.0),
+        raw_pair_disagreement = report.activity_start_pair_disagreement_ms().abs(),
+        raw_activity_handling = raw_activity_handling,
+        paired_video = first_paired_video,
+        paired_audio = first_paired_audio,
+        unpaired_video = unpaired_video,
+        unpaired_audio = unpaired_audio,
         first_skew = report.first_skew_ms,
         last_skew = report.last_skew_ms,
         mean_skew = report.mean_skew_ms,
@@ -205,6 +237,61 @@ A/V sync report for {capture}
         video_adjust = calibration.recommended_video_offset_adjust_us,
         cal_note = calibration.note,
     )
+}
+
+#[cfg(not(coverage))]
+fn unpaired_video_onsets(report: &SyncAnalysisReport) -> Vec<f64> {
+    unpaired_onsets(
+        &report.video_onsets_s,
+        &report
+            .paired_events
+            .iter()
+            .map(|event| event.video_time_s)
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[cfg(not(coverage))]
+fn unpaired_audio_onsets(report: &SyncAnalysisReport) -> Vec<f64> {
+    unpaired_onsets(
+        &report.audio_onsets_s,
+        &report
+            .paired_events
+            .iter()
+            .map(|event| event.audio_time_s)
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[cfg(not(coverage))]
+fn unpaired_onsets(all_onsets: &[f64], paired_onsets: &[f64]) -> Vec<f64> {
+    const SAME_ONSET_EPSILON_S: f64 = 0.000_001;
+    all_onsets
+        .iter()
+        .copied()
+        .filter(|onset| {
+            !paired_onsets
+                .iter()
+                .any(|paired| (paired - onset).abs() <= SAME_ONSET_EPSILON_S)
+        })
+        .collect()
+}
+
+#[cfg(not(coverage))]
+fn format_onset_list(onsets: &[f64]) -> String {
+    const MAX_PRINTED_ONSETS: usize = 12;
+    if onsets.is_empty() {
+        return "none".to_string();
+    }
+    let mut formatted = onsets
+        .iter()
+        .take(MAX_PRINTED_ONSETS)
+        .map(|onset| format!("{onset:.3}s"))
+        .collect::<Vec<_>>();
+    if onsets.len() > MAX_PRINTED_ONSETS {
+        formatted.push(format!("...+{}", onsets.len() - MAX_PRINTED_ONSETS));
+    }
+    formatted.join(", ")
 }
 
 #[cfg(not(coverage))]
@@ -244,6 +331,9 @@ fn main() {}
 #[cfg(test)]
 mod tests {
     use super::parse_args;
+    use lesavka_client::sync_probe::analyze::{
+        SyncAnalysisReport, SyncAnalysisVerdict, SyncCalibrationRecommendation, SyncEventPair,
+    };
 
     #[test]
     fn parse_args_accepts_capture_path_and_json_flag() {
@@ -288,5 +378,64 @@ mod tests {
     #[test]
     fn coverage_main_stub_is_non_panicking() {
         let _ = super::main();
+    }
+
+    #[test]
+    fn human_report_explains_coded_raw_activity_and_unpaired_onsets() {
+        let report = SyncAnalysisReport {
+            video_event_count: 3,
+            audio_event_count: 3,
+            paired_event_count: 1,
+            coded_events: true,
+            activity_start_delta_ms: -3_620.7,
+            raw_first_video_activity_s: 9.361,
+            raw_first_audio_activity_s: 5.740,
+            first_skew_ms: -188.4,
+            last_skew_ms: -188.4,
+            mean_skew_ms: -188.4,
+            median_skew_ms: -188.4,
+            max_abs_skew_ms: 188.4,
+            drift_ms: 0.0,
+            skews_ms: vec![-188.4],
+            video_onsets_s: vec![9.461, 11.420, 13.367],
+            audio_onsets_s: vec![9.135, 11.146, 13.135],
+            paired_events: vec![SyncEventPair {
+                event_id: 0,
+                video_time_s: 11.420,
+                audio_time_s: 11.146,
+                skew_ms: -188.4,
+                confidence: 0.62,
+            }],
+        };
+        let calibration = SyncCalibrationRecommendation {
+            ready: false,
+            recommended_audio_offset_adjust_us: 0,
+            recommended_video_offset_adjust_us: 0,
+            note: "need more pairs".to_string(),
+        };
+        let verdict = SyncAnalysisVerdict {
+            status: "gross_failure".to_string(),
+            passed: false,
+            p95_abs_skew_ms: 188.4,
+            max_abs_skew_ms: 188.4,
+            preferred_p95_abs_skew_ms: 35.0,
+            acceptable_p95_abs_skew_ms: 80.0,
+            gross_failure_p95_abs_skew_ms: 250.0,
+            catastrophic_max_abs_skew_ms: 1_000.0,
+            reason: "coded pulse skew is too high".to_string(),
+        };
+
+        let text = super::format_human_report(
+            std::path::Path::new("/tmp/capture.webm"),
+            &report,
+            &calibration,
+            &verdict,
+        );
+
+        assert!(text.contains("- evidence mode: coded pulses"));
+        assert!(text.contains("raw activity handling: reported only"));
+        assert!(text.contains("- paired window first video/audio: 11.420 s / 11.146 s"));
+        assert!(text.contains("- unpaired video onsets: 9.461s, 13.367s"));
+        assert!(text.contains("- unpaired audio onsets: 9.135s, 13.135s"));
     }
 }

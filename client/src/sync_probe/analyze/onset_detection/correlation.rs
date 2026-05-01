@@ -75,6 +75,7 @@ pub(super) fn correlate_onsets(
     Ok(sync_report_from_pairs(
         common_window.filter_onsets(video_onsets_s),
         common_window.filter_onsets(audio_onsets_s),
+        false,
         activity_start_delta_ms,
         raw_first_video_activity_s,
         raw_first_audio_activity_s,
@@ -186,6 +187,7 @@ pub(crate) fn correlate_segments(
     Ok(sync_report_from_pairs(
         video_onsets_s,
         audio_onsets_s,
+        false,
         activity_start_delta_ms,
         raw_first_video_activity_s,
         raw_first_audio_activity_s,
@@ -312,6 +314,7 @@ pub(crate) fn correlate_coded_segments(
             return Ok(sync_report_from_pairs(
                 &full_video_onsets_s,
                 &full_audio_onsets_s,
+                true,
                 activity_start_delta_ms,
                 raw_first_video_activity_s,
                 raw_first_audio_activity_s,
@@ -346,6 +349,7 @@ pub(crate) fn correlate_coded_segments(
     Ok(sync_report_from_pairs(
         &video_onsets_s,
         &audio_onsets_s,
+        true,
         activity_start_delta_ms,
         raw_first_video_activity_s,
         raw_first_audio_activity_s,
@@ -830,6 +834,7 @@ pub(super) fn shortest_wrapped_difference(delta_s: f64, pulse_period_s: f64) -> 
 fn sync_report_from_pairs(
     video_onsets_s: &[f64],
     audio_onsets_s: &[f64],
+    coded_events: bool,
     activity_start_delta_ms: f64,
     raw_first_video_activity_s: f64,
     raw_first_audio_activity_s: f64,
@@ -866,6 +871,7 @@ fn sync_report_from_pairs(
         video_event_count: video_onsets_s.len(),
         audio_event_count: audio_onsets_s.len(),
         paired_event_count: skews_ms.len(),
+        coded_events,
         activity_start_delta_ms,
         raw_first_video_activity_s,
         raw_first_audio_activity_s,

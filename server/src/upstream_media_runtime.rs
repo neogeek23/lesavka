@@ -91,9 +91,7 @@ impl UpstreamMediaRuntime {
     fn positive_audio_delay_allowance_us(&self) -> u64 {
         let camera_offset_us = self.camera_playout_offset_us.load(Ordering::Relaxed);
         let microphone_offset_us = self.microphone_playout_offset_us.load(Ordering::Relaxed);
-        microphone_offset_us
-            .saturating_sub(camera_offset_us)
-            .max(0) as u64
+        microphone_offset_us.saturating_sub(camera_offset_us).max(0) as u64
     }
 }
 
