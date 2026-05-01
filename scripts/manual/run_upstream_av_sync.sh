@@ -14,6 +14,8 @@ TETHYS_HOST=${TETHYS_HOST:-tethys}
 LESAVKA_SERVER_HOST=${LESAVKA_SERVER_HOST:-theia}
 LESAVKA_SERVER_CONNECT_HOST=${LESAVKA_SERVER_CONNECT_HOST:-38.28.125.112}
 LESAVKA_SERVER_ADDR=${LESAVKA_SERVER_ADDR:-auto}
+LESAVKA_SERVER_SCHEME=${LESAVKA_SERVER_SCHEME:-https}
+LESAVKA_TLS_DOMAIN=${LESAVKA_TLS_DOMAIN:-lesavka-server}
 PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-10}
 PROBE_WARMUP_SECONDS=${PROBE_WARMUP_SECONDS:-4}
 PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + 20))}
@@ -23,8 +25,7 @@ PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE
 LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}
 TAIL_SECONDS=${TAIL_SECONDS:-2}
 CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}
-REMOTE_CAPTURE=${REMOTE_CAPTURE:-/tmp/lesavka-upstream-av-sync.mkv}
-LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-"${REPO_ROOT}/tmp"}
+LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-/tmp}
 REMOTE_VIDEO_DEVICE=${REMOTE_VIDEO_DEVICE:-auto}
 VIDEO_SIZE=${VIDEO_SIZE:-auto}
 VIDEO_FPS=${VIDEO_FPS:-auto}
@@ -50,11 +51,15 @@ REMOTE_EXPECT_CAM_OUTPUT=${REMOTE_EXPECT_CAM_OUTPUT:-uvc}
 REMOTE_EXPECT_UVC_CODEC=${REMOTE_EXPECT_UVC_CODEC:-mjpeg}
 CAPTURE_READY_MARKER="__LESAVKA_CAPTURE_READY__"
 
-mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
-LOCAL_CAPTURE="${LOCAL_OUTPUT_DIR}/lesavka-upstream-av-sync-${STAMP}.mkv"
-LOCAL_ANALYSIS_JSON="${LOCAL_CAPTURE%.mkv}.json"
-LOCAL_CAPTURE_LOG="${LOCAL_CAPTURE%.mkv}.capture.log"
+REMOTE_CAPTURE=${REMOTE_CAPTURE:-"/tmp/lesavka-sync-probe-${STAMP}.mkv"}
+LOCAL_REPORT_DIR="${LOCAL_OUTPUT_DIR%/}/lesavka-sync-probe-${STAMP}"
+LOCAL_CAPTURE="${LOCAL_REPORT_DIR}/capture.mkv"
+LOCAL_ANALYSIS_JSON="${LOCAL_REPORT_DIR}/report.json"
+LOCAL_REPORT_TXT="${LOCAL_REPORT_DIR}/report.txt"
+LOCAL_EVENTS_CSV="${LOCAL_REPORT_DIR}/events.csv"
+LOCAL_CAPTURE_LOG="${LOCAL_REPORT_DIR}/capture.log"
+mkdir -p "${LOCAL_REPORT_DIR}"
 RESOLVED_LESAVKA_SERVER_ADDR=""
 SERVER_TUNNEL_PID=""
 SERVER_TUNNEL_REMOTE_PORT=""
@@ -133,12 +138,12 @@ resolve_server_addr() {
   port="${bind_addr##*:}"
   if [[ "${port}" =~ ^[0-9]+$ ]]; then
     start_server_tunnel "${port}"
-    RESOLVED_LESAVKA_SERVER_ADDR="http://127.0.0.1:${SERVER_TUNNEL_LOCAL_PORT}"
+    RESOLVED_LESAVKA_SERVER_ADDR="${LESAVKA_SERVER_SCHEME}://127.0.0.1:${SERVER_TUNNEL_LOCAL_PORT}"
     return 0
   fi
 
   start_server_tunnel "50051"
-  RESOLVED_LESAVKA_SERVER_ADDR="http://127.0.0.1:${SERVER_TUNNEL_LOCAL_PORT}"
+  RESOLVED_LESAVKA_SERVER_ADDR="${LESAVKA_SERVER_SCHEME}://127.0.0.1:${SERVER_TUNNEL_LOCAL_PORT}"
 }
 
 preflight_server_path() {
@@ -766,7 +771,8 @@ probe_status=0
 probe_timed_out=0
 (
   cd "${REPO_ROOT}"
-  timeout --signal=INT "${PROBE_TIMEOUT_SECONDS}" "${PROBE_BIN}" \
+  LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+    timeout --signal=INT "${PROBE_TIMEOUT_SECONDS}" "${PROBE_BIN}" \
     --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
     --duration-seconds "${PROBE_DURATION_SECONDS}" \
     --warmup-seconds "${PROBE_WARMUP_SECONDS}"
@@ -864,27 +870,51 @@ if [[ "${REMOTE_ANALYZE}" != "0" ]]; then
     exit 92
   fi
   echo "==> remote analysis summary"
-  python - <<'PY' "${LOCAL_ANALYSIS_JSON}"
+  python - <<'PY' "${LOCAL_ANALYSIS_JSON}" "${LOCAL_REPORT_TXT}" "${LOCAL_EVENTS_CSV}"
+import csv
 import json
 import pathlib
 import sys
 
 report = json.loads(pathlib.Path(sys.argv[1]).read_text())
-print(f"A/V sync report for {sys.argv[1]}")
-print(f"- video onsets: {report['video_event_count']}")
-print(f"- audio onsets: {report['audio_event_count']}")
-print(f"- paired pulses: {report['paired_event_count']}")
-print(f"- first skew: {report['first_skew_ms']:+.1f} ms (audio after video is positive)")
-print(f"- last skew: {report['last_skew_ms']:+.1f} ms")
-print(f"- mean skew: {report['mean_skew_ms']:+.1f} ms")
-print(f"- median skew: {report['median_skew_ms']:+.1f} ms")
-print(f"- max abs skew: {report['max_abs_skew_ms']:.1f} ms")
-print(f"- drift: {report['drift_ms']:+.1f} ms")
+verdict = report.get('verdict', {})
 cal = report.get('calibration', {})
-print(f"- calibration ready: {cal.get('ready')}")
-print(f"- recommended audio offset adjust: {int(cal.get('recommended_audio_offset_adjust_us', 0)):+d} us")
-print(f"- alternative video offset adjust: {int(cal.get('recommended_video_offset_adjust_us', 0)):+d} us")
-print(f"- calibration note: {cal.get('note', '')}")
+lines = [
+    f"A/V sync report for {sys.argv[1]}",
+    f"- verdict: {verdict.get('status', 'unknown')} ({'pass' if verdict.get('passed') else 'fail'})",
+    f"- verdict reason: {verdict.get('reason', '')}",
+    f"- p95 abs skew: {float(verdict.get('p95_abs_skew_ms', 0.0)):.1f} ms",
+    f"- video onsets: {report['video_event_count']}",
+    f"- audio onsets: {report['audio_event_count']}",
+    f"- paired pulses: {report['paired_event_count']}",
+    f"- first skew: {report['first_skew_ms']:+.1f} ms (audio after video is positive)",
+    f"- last skew: {report['last_skew_ms']:+.1f} ms",
+    f"- mean skew: {report['mean_skew_ms']:+.1f} ms",
+    f"- median skew: {report['median_skew_ms']:+.1f} ms",
+    f"- max abs skew: {report['max_abs_skew_ms']:.1f} ms",
+    f"- drift: {report['drift_ms']:+.1f} ms",
+    f"- calibration ready: {cal.get('ready')}",
+    f"- recommended audio offset adjust: {int(cal.get('recommended_audio_offset_adjust_us', 0)):+d} us",
+    f"- alternative video offset adjust: {int(cal.get('recommended_video_offset_adjust_us', 0)):+d} us",
+    f"- calibration note: {cal.get('note', '')}",
+]
+summary = "\n".join(lines) + "\n"
+pathlib.Path(sys.argv[2]).write_text(summary)
+with pathlib.Path(sys.argv[3]).open("w", newline="") as handle:
+    writer = csv.DictWriter(
+        handle,
+        fieldnames=["event_id", "video_time_s", "audio_time_s", "skew_ms", "confidence"],
+    )
+    writer.writeheader()
+    for event in report.get("paired_events", []):
+        writer.writerow({
+            "event_id": event.get("event_id"),
+            "video_time_s": event.get("video_time_s"),
+            "audio_time_s": event.get("audio_time_s"),
+            "skew_ms": event.get("skew_ms"),
+            "confidence": event.get("confidence"),
+        })
+print(summary, end="")
 PY
 else
   if [[ ! -f "${LOCAL_CAPTURE}" ]]; then
@@ -894,7 +924,7 @@ else
   echo "==> analyzing capture"
   (
     cd "${REPO_ROOT}"
-    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}"
+    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}" --report-dir "${LOCAL_REPORT_DIR}"
   )
 fi
 
@@ -903,11 +933,18 @@ if [[ "${capture_v4l2_fault}" -eq 1 ]]; then
 fi
 
 echo "==> done"
+echo "artifact_dir: ${LOCAL_REPORT_DIR}"
 if [[ -f "${LOCAL_CAPTURE}" ]]; then
   echo "capture: ${LOCAL_CAPTURE}"
 fi
 if [[ -f "${LOCAL_ANALYSIS_JSON}" ]]; then
-  echo "analysis_json: ${LOCAL_ANALYSIS_JSON}"
+  echo "report_json: ${LOCAL_ANALYSIS_JSON}"
+fi
+if [[ -f "${LOCAL_REPORT_TXT}" ]]; then
+  echo "report_txt: ${LOCAL_REPORT_TXT}"
+fi
+if [[ -f "${LOCAL_EVENTS_CSV}" ]]; then
+  echo "events_csv: ${LOCAL_EVENTS_CSV}"
 fi
 if [[ -f "${LOCAL_CAPTURE_LOG}" ]]; then
   echo "capture_log: ${LOCAL_CAPTURE_LOG}"

@@ -46,13 +46,7 @@ pub(super) fn extract_video_timestamps(capture_path: &Path) -> Result<Vec<f64>> 
     Ok(timestamps)
 }
 
-pub(super) fn extract_video_brightness(
-    capture_path: &Path,
-    expected_frames: usize,
-) -> Result<Vec<u8>> {
-    if expected_frames == 0 {
-        bail!("expected at least one video frame when extracting brightness");
-    }
+pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
     let output = run_command(
         Command::new("ffmpeg")
             .arg("-hide_banner")
@@ -87,15 +81,10 @@ pub(super) fn extract_video_brightness(
         );
     }
     let extracted_frames = output.len() / frame_pixels;
-    if extracted_frames < expected_frames {
-        bail!(
-            "ffmpeg emitted only {extracted_frames} brightness frames for {expected_frames} expected timestamps"
-        );
-    }
 
     Ok(output
         .chunks_exact(frame_pixels)
-        .take(expected_frames)
+        .take(extracted_frames)
         .map(summarize_frame_brightness)
         .collect())
 }
@@ -201,8 +190,8 @@ mod tests {
             &thumbnail_video_bytes(&brightness),
             &[1, 0],
             |capture_path| {
-                let parsed = extract_video_brightness(capture_path, 1).expect("video brightness");
-                assert_eq!(parsed, vec![16]);
+                let parsed = extract_video_brightness(capture_path).expect("video brightness");
+                assert_eq!(parsed, vec![16, 40, 77]);
             },
         );
     }
@@ -214,8 +203,7 @@ mod tests {
             &[],
             &[1, 0],
             |capture_path| {
-                let error =
-                    extract_video_brightness(capture_path, 1).expect_err("empty brightness");
+                let error = extract_video_brightness(capture_path).expect_err("empty brightness");
                 assert!(
                     error
                         .to_string()
@@ -233,7 +221,7 @@ mod tests {
             &thumbnail_video_bytes(&brightness),
             &[1, 0],
             |capture_path| {
-                let parsed = extract_video_brightness(capture_path, 3).expect("video brightness");
+                let parsed = extract_video_brightness(capture_path).expect("video brightness");
                 assert_eq!(parsed, vec![20, 26, 20]);
             },
         );
@@ -242,8 +230,7 @@ mod tests {
     #[test]
     fn extract_video_brightness_rejects_truncated_frame_data() {
         with_fake_media_tools(&frame_json(&[0.0]), &[1, 2, 3], &[1, 0], |capture_path| {
-            let error =
-                extract_video_brightness(capture_path, 1).expect_err("truncated frame bytes");
+            let error = extract_video_brightness(capture_path).expect_err("truncated frame bytes");
             assert!(error.to_string().contains("not divisible"));
         });
     }

@@ -29,6 +29,55 @@ fn replacing_one_kind_keeps_the_session_but_preempts_the_old_owner() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn replacing_one_kind_resets_stale_timing_anchors_before_repairing() {
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_CAMERA_STARTUP_GRACE_MS",
+        Some("0"),
+        || {
+            let runtime = runtime_without_offsets();
+            let first_camera = runtime.activate_camera();
+            let first_microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let stale_audio = play(runtime.plan_audio_pts(1_000_000));
+            let stale_video = play(runtime.plan_video_pts(1_000_000, 16_666));
+            assert_eq!(stale_audio.local_pts_us, stale_video.local_pts_us);
+
+            let replacement_camera = runtime.activate_camera();
+            assert_eq!(replacement_camera.session_id, first_camera.session_id);
+            assert!(!runtime.is_camera_active(first_camera.generation));
+            assert!(runtime.is_microphone_active(first_microphone.generation));
+
+            assert!(matches!(
+                runtime.plan_video_pts(6_700_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let repaired_audio = play(runtime.plan_audio_pts(6_700_010_000));
+            assert!(matches!(
+                runtime.plan_video_pts(6_700_000_000, 16_666),
+                super::UpstreamPlanDecision::DropBeforeOverlap
+            ));
+            let repaired_video = play(runtime.plan_video_pts(6_700_026_666, 16_666));
+
+            assert_eq!(repaired_audio.local_pts_us, 0);
+            assert_eq!(repaired_video.local_pts_us, 16_666);
+            assert!(
+                repaired_audio.due_at > tokio::time::Instant::now(),
+                "replacement stream should get a fresh playout budget instead of inheriting stale lateness"
+            );
+            assert!(
+                repaired_video.due_at > tokio::time::Instant::now(),
+                "replacement video should also get a fresh playout budget after re-pairing"
+            );
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn closing_the_last_stream_resets_the_next_session_anchor() {
     let runtime = UpstreamMediaRuntime::new();
     let camera = runtime.activate_camera();

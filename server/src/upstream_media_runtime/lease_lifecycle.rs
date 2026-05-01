@@ -2,13 +2,13 @@ impl UpstreamMediaRuntime {
     /// Activate a camera stream as the current owner for the session.
     #[must_use]
     pub fn activate_camera(&self) -> UpstreamStreamLease {
-        self.activate(UpstreamMediaKind::Camera)
+        self.activate(UpstreamMediaKind::Camera, true)
     }
 
     /// Activate a microphone stream as the current owner for the session.
     #[must_use]
     pub fn activate_microphone(&self) -> UpstreamStreamLease {
-        self.activate(UpstreamMediaKind::Microphone)
+        self.activate(UpstreamMediaKind::Microphone, true)
     }
 
     /// Reserve the single live microphone sink slot for one generation.
@@ -30,7 +30,7 @@ impl UpstreamMediaRuntime {
         self.is_microphone_active(generation).then_some(permit)
     }
 
-    fn activate(&self, kind: UpstreamMediaKind) -> UpstreamStreamLease {
+    fn activate(&self, kind: UpstreamMediaKind, reset_on_replace: bool) -> UpstreamStreamLease {
         let generation = match kind {
             UpstreamMediaKind::Camera => {
                 self.next_camera_generation.fetch_add(1, Ordering::SeqCst) + 1
@@ -46,21 +46,17 @@ impl UpstreamMediaRuntime {
             .state
             .lock()
             .expect("upstream media state mutex poisoned");
-        if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
-        {
+        let replacing_existing_owner = match kind {
+            UpstreamMediaKind::Camera => state.active_camera_generation.is_some(),
+            UpstreamMediaKind::Microphone => state.active_microphone_generation.is_some(),
+        };
+        let starting_new_session =
+            state.active_camera_generation.is_none() && state.active_microphone_generation.is_none();
+        if starting_new_session {
             state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
-            state.first_camera_remote_pts_us = None;
-            state.first_microphone_remote_pts_us = None;
-            state.camera_startup_ready = false;
-            state.session_base_remote_pts_us = None;
-            state.last_video_local_pts_us = None;
-            state.last_audio_local_pts_us = None;
-            state.camera_packet_count = 0;
-            state.microphone_packet_count = 0;
-            state.startup_anchor_logged = false;
-            state.playout_epoch = None;
-            state.pairing_anchor_deadline = None;
-            state.catastrophic_reanchor_done = false;
+            reset_timing_anchors(&mut state);
+        } else if reset_on_replace && replacing_existing_owner {
+            reset_timing_anchors(&mut state);
         }
         match kind {
             UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
@@ -112,7 +108,7 @@ impl UpstreamMediaRuntime {
     /// Why: UAC recovery should force the active gRPC/audio sink to drain and
     /// reconnect, not reset UDC or disturb UVC/HID.
     pub fn soft_recover_microphone(&self) {
-        let lease = self.activate_microphone();
+        let lease = self.activate(UpstreamMediaKind::Microphone, false);
         self.close_microphone(lease.generation);
     }
 
@@ -134,20 +130,24 @@ impl UpstreamMediaRuntime {
         }
         if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
         {
-            state.first_camera_remote_pts_us = None;
-            state.first_microphone_remote_pts_us = None;
-            state.camera_startup_ready = false;
-            state.session_base_remote_pts_us = None;
-            state.last_video_local_pts_us = None;
-            state.last_audio_local_pts_us = None;
-            state.camera_packet_count = 0;
-            state.microphone_packet_count = 0;
-            state.startup_anchor_logged = false;
-            state.playout_epoch = None;
-            state.pairing_anchor_deadline = None;
-            state.catastrophic_reanchor_done = false;
+            reset_timing_anchors(&mut state);
         }
         self.pairing_state_notify.notify_waiters();
         self.audio_progress_notify.notify_waiters();
     }
+}
+
+fn reset_timing_anchors(state: &mut UpstreamClockState) {
+    state.first_camera_remote_pts_us = None;
+    state.first_microphone_remote_pts_us = None;
+    state.camera_startup_ready = false;
+    state.session_base_remote_pts_us = None;
+    state.last_video_local_pts_us = None;
+    state.last_audio_local_pts_us = None;
+    state.camera_packet_count = 0;
+    state.microphone_packet_count = 0;
+    state.startup_anchor_logged = false;
+    state.playout_epoch = None;
+    state.pairing_anchor_deadline = None;
+    state.catastrophic_reanchor_done = false;
 }

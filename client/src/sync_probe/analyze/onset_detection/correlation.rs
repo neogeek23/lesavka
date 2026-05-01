@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 
-use crate::sync_probe::analyze::report::SyncAnalysisReport;
+use crate::sync_probe::analyze::report::{SyncAnalysisReport, SyncEventPair};
 
 use super::{PulseSegment, median};
 
@@ -39,7 +39,7 @@ pub(super) fn correlate_onsets(
     let video_pulses = index_onsets_by_spacing(video_onsets_s, pulse_period_s);
     let audio_pulses = index_onsets_by_spacing(audio_onsets_s, pulse_period_s);
     let offset_candidates = candidate_index_offsets(&video_pulses, &audio_pulses);
-    let mut skews_ms = best_skews_for_index_offsets(
+    let mut pairs = best_pairs_for_index_offsets(
         &video_pulses,
         &audio_pulses,
         &offset_candidates,
@@ -47,24 +47,29 @@ pub(super) fn correlate_onsets(
         expected_start_skew_ms,
     );
 
-    if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
+    if pairs.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
         let video_phase_s = estimate_phase(video_onsets_s, pulse_period_s);
         let audio_phase_s = estimate_phase(audio_onsets_s, pulse_period_s);
         let phase_skew_ms =
             shortest_wrapped_difference(audio_phase_s - video_phase_s, pulse_period_s) * 1000.0;
         if phase_skew_ms.abs() <= max_pair_gap_s * 1000.0 {
-            skews_ms.push(phase_skew_ms);
+            pairs.push(MatchedOnsetPair::new(
+                video_onsets_s[0],
+                audio_onsets_s[0],
+                phase_skew_ms,
+                max_pair_gap_s,
+            ));
         }
     }
 
-    if skews_ms.is_empty() {
+    if pairs.is_empty() {
         bail!("no audio/video pulse pairs were close enough to compare");
     }
 
-    Ok(sync_report_from_skews(
+    Ok(sync_report_from_pairs(
         common_window.filter_onsets(video_onsets_s),
         common_window.filter_onsets(audio_onsets_s),
-        skews_ms,
+        pairs,
     ))
 }
 
@@ -131,7 +136,7 @@ pub(crate) fn correlate_segments(
         video_marker_onsets,
         audio_marker_onsets,
     );
-    let mut skews_ms = best_skews_for_index_offsets(
+    let mut pairs = best_pairs_for_index_offsets(
         &video_indexed,
         &audio_indexed,
         &offset_candidates,
@@ -139,24 +144,29 @@ pub(crate) fn correlate_segments(
         expected_start_skew_ms,
     );
 
-    if skews_ms.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
+    if pairs.is_empty() && video_onsets_s.len() == 1 && audio_onsets_s.len() == 1 {
         let video_phase_s = estimate_phase(video_onsets_s, pulse_period_s);
         let audio_phase_s = estimate_phase(audio_onsets_s, pulse_period_s);
         let phase_skew_ms =
             shortest_wrapped_difference(audio_phase_s - video_phase_s, pulse_period_s) * 1000.0;
         if phase_skew_ms.abs() <= max_pair_gap_s * 1000.0 {
-            skews_ms.push(phase_skew_ms);
+            pairs.push(MatchedOnsetPair::new(
+                video_onsets_s[0],
+                audio_onsets_s[0],
+                phase_skew_ms,
+                max_pair_gap_s,
+            ));
         }
     }
 
-    if skews_ms.is_empty() {
+    if pairs.is_empty() {
         bail!("no audio/video pulse pairs were close enough to compare");
     }
 
-    Ok(sync_report_from_skews(
+    Ok(sync_report_from_pairs(
         video_onsets_s,
         audio_onsets_s,
-        skews_ms,
+        pairs,
     ))
 }
 
@@ -318,35 +328,63 @@ fn pulse_indices_for_onsets(indexed: &BTreeMap<i64, f64>, marker_onsets: &[f64])
         .collect()
 }
 
-fn best_skews_for_index_offsets(
+#[derive(Clone, Debug, PartialEq)]
+struct MatchedOnsetPair {
+    video_time_s: f64,
+    audio_time_s: f64,
+    skew_ms: f64,
+    confidence: f64,
+}
+
+impl MatchedOnsetPair {
+    fn new(video_time_s: f64, audio_time_s: f64, skew_ms: f64, max_pair_gap_s: f64) -> Self {
+        let max_pair_gap_ms = max_pair_gap_s * 1000.0;
+        let confidence = if max_pair_gap_ms <= 0.0 {
+            0.0
+        } else {
+            (1.0 - (skew_ms.abs() / max_pair_gap_ms)).clamp(0.0, 1.0)
+        };
+        Self {
+            video_time_s,
+            audio_time_s,
+            skew_ms,
+            confidence,
+        }
+    }
+}
+
+fn best_pairs_for_index_offsets(
     video_indexed: &BTreeMap<i64, f64>,
     audio_indexed: &BTreeMap<i64, f64>,
     offset_candidates: &[i64],
     max_pair_gap_s: f64,
     expected_start_skew_ms: f64,
-) -> Vec<f64> {
+) -> Vec<MatchedOnsetPair> {
     let max_pair_gap_ms = max_pair_gap_s * 1000.0;
     let startup_phase_anchor_tolerance_ms =
         max_pair_gap_ms * STARTUP_PHASE_ANCHOR_TOLERANCE_FRACTION;
-    let mut best: Option<(bool, usize, f64, f64, Vec<f64>)> = None;
+    let mut best: Option<(bool, usize, f64, f64, Vec<MatchedOnsetPair>)> = None;
 
     for offset in offset_candidates.iter().copied() {
-        let skews_ms = video_indexed
+        let pairs = video_indexed
             .iter()
             .filter_map(|(pulse_index, video_time)| {
                 audio_indexed
                     .get(&(pulse_index + offset))
-                    .map(|audio_time| (audio_time - video_time) * 1000.0)
+                    .map(|audio_time| {
+                        let skew_ms = (audio_time - video_time) * 1000.0;
+                        MatchedOnsetPair::new(*video_time, *audio_time, skew_ms, max_pair_gap_s)
+                    })
             })
-            .filter(|skew_ms| skew_ms.abs() <= max_pair_gap_ms)
+            .filter(|pair| pair.skew_ms.abs() <= max_pair_gap_ms)
             .collect::<Vec<_>>();
-        if skews_ms.is_empty() {
+        if pairs.is_empty() {
             continue;
         }
 
         let mean_abs_skew_ms =
-            skews_ms.iter().map(|skew_ms| skew_ms.abs()).sum::<f64>() / skews_ms.len() as f64;
-        let startup_phase_anchor_error_ms = (skews_ms[0] - expected_start_skew_ms).abs();
+            pairs.iter().map(|pair| pair.skew_ms.abs()).sum::<f64>() / pairs.len() as f64;
+        let startup_phase_anchor_error_ms = (pairs[0].skew_ms - expected_start_skew_ms).abs();
         let startup_phase_anchor_consistent =
             startup_phase_anchor_error_ms <= startup_phase_anchor_tolerance_ms;
         match &best {
@@ -358,24 +396,24 @@ fn best_skews_for_index_offsets(
                 _,
             )) if (!startup_phase_anchor_consistent && *best_anchor_consistent)
                 || (startup_phase_anchor_consistent == *best_anchor_consistent
-                    && (skews_ms.len() < *best_count
-                        || (skews_ms.len() == *best_count
+                    && (pairs.len() < *best_count
+                        || (pairs.len() == *best_count
                             && (startup_phase_anchor_error_ms > *best_anchor_error_ms
                                 || (startup_phase_anchor_error_ms == *best_anchor_error_ms
                                     && mean_abs_skew_ms >= *best_mean_abs_skew_ms))))) => {}
             _ => {
                 best = Some((
                     startup_phase_anchor_consistent,
-                    skews_ms.len(),
+                    pairs.len(),
                     startup_phase_anchor_error_ms,
                     mean_abs_skew_ms,
-                    skews_ms,
+                    pairs,
                 ))
             }
         }
     }
 
-    best.map(|(_, _, _, _, skews)| skews).unwrap_or_default()
+    best.map(|(_, _, _, _, pairs)| pairs).unwrap_or_default()
 }
 
 pub(super) fn marker_onsets(segments: &[PulseSegment], pulse_width_s: f64) -> Vec<f64> {
@@ -392,11 +430,26 @@ pub(super) fn shortest_wrapped_difference(delta_s: f64, pulse_period_s: f64) -> 
     ((delta_s + half_period).rem_euclid(pulse_period_s)) - half_period
 }
 
-fn sync_report_from_skews(
+fn sync_report_from_pairs(
     video_onsets_s: &[f64],
     audio_onsets_s: &[f64],
-    skews_ms: Vec<f64>,
+    pairs: Vec<MatchedOnsetPair>,
 ) -> SyncAnalysisReport {
+    let paired_events = pairs
+        .iter()
+        .enumerate()
+        .map(|(event_id, pair)| SyncEventPair {
+            event_id,
+            video_time_s: pair.video_time_s,
+            audio_time_s: pair.audio_time_s,
+            skew_ms: pair.skew_ms,
+            confidence: pair.confidence,
+        })
+        .collect::<Vec<_>>();
+    let skews_ms = paired_events
+        .iter()
+        .map(|event| event.skew_ms)
+        .collect::<Vec<_>>();
     let mut sorted_skews = skews_ms.clone();
     sorted_skews.sort_by(|left, right| left.total_cmp(right));
     let first_skew_ms = *skews_ms.first().expect("paired skew list is not empty");
@@ -422,5 +475,6 @@ fn sync_report_from_skews(
         skews_ms,
         video_onsets_s: video_onsets_s.to_vec(),
         audio_onsets_s: audio_onsets_s.to_vec(),
+        paired_events,
     }
 }

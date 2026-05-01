@@ -8,6 +8,11 @@ const DEFAULT_MARKER_TICK_PERIOD: u32 = 5;
 const CALIBRATION_MIN_PAIRED_EVENTS: usize = 8;
 const CALIBRATION_MAX_DRIFT_MS: f64 = 40.0;
 const CALIBRATION_SETTLED_SKEW_MS: f64 = 5.0;
+const VERDICT_MIN_PAIRED_EVENTS: usize = 3;
+const VERDICT_PREFERRED_P95_ABS_SKEW_MS: f64 = 35.0;
+const VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS: f64 = 80.0;
+const VERDICT_GROSS_FAILURE_P95_ABS_SKEW_MS: f64 = 250.0;
+const VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS: f64 = 1_000.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SyncAnalysisReport {
@@ -23,6 +28,29 @@ pub struct SyncAnalysisReport {
     pub skews_ms: Vec<f64>,
     pub video_onsets_s: Vec<f64>,
     pub audio_onsets_s: Vec<f64>,
+    pub paired_events: Vec<SyncEventPair>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SyncEventPair {
+    pub event_id: usize,
+    pub video_time_s: f64,
+    pub audio_time_s: f64,
+    pub skew_ms: f64,
+    pub confidence: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SyncAnalysisVerdict {
+    pub status: String,
+    pub passed: bool,
+    pub p95_abs_skew_ms: f64,
+    pub max_abs_skew_ms: f64,
+    pub preferred_p95_abs_skew_ms: f64,
+    pub acceptable_p95_abs_skew_ms: f64,
+    pub gross_failure_p95_abs_skew_ms: f64,
+    pub catastrophic_max_abs_skew_ms: f64,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -34,6 +62,88 @@ pub struct SyncCalibrationRecommendation {
 }
 
 impl SyncAnalysisReport {
+    #[must_use]
+    pub fn verdict(&self) -> SyncAnalysisVerdict {
+        let p95_abs_skew_ms = percentile_abs(&self.skews_ms, 0.95);
+        let base = SyncAnalysisVerdict {
+            status: String::new(),
+            passed: false,
+            p95_abs_skew_ms,
+            max_abs_skew_ms: self.max_abs_skew_ms,
+            preferred_p95_abs_skew_ms: VERDICT_PREFERRED_P95_ABS_SKEW_MS,
+            acceptable_p95_abs_skew_ms: VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS,
+            gross_failure_p95_abs_skew_ms: VERDICT_GROSS_FAILURE_P95_ABS_SKEW_MS,
+            catastrophic_max_abs_skew_ms: VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS,
+            reason: String::new(),
+        };
+
+        if self.paired_event_count < VERDICT_MIN_PAIRED_EVENTS {
+            return SyncAnalysisVerdict {
+                status: "insufficient_data".to_string(),
+                reason: format!(
+                    "need at least {VERDICT_MIN_PAIRED_EVENTS} paired events; saw {}",
+                    self.paired_event_count
+                ),
+                ..base
+            };
+        }
+
+        if self.max_abs_skew_ms >= VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS {
+            return SyncAnalysisVerdict {
+                status: "catastrophic_failure".to_string(),
+                reason: format!(
+                    "max skew {:.1} ms is at or above the {:.1} ms catastrophic boundary",
+                    self.max_abs_skew_ms, VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
+                ),
+                ..base
+            };
+        }
+
+        if p95_abs_skew_ms > VERDICT_GROSS_FAILURE_P95_ABS_SKEW_MS {
+            return SyncAnalysisVerdict {
+                status: "gross_failure".to_string(),
+                reason: format!(
+                    "p95 skew {:.1} ms exceeds the {:.1} ms gross-failure boundary",
+                    p95_abs_skew_ms, VERDICT_GROSS_FAILURE_P95_ABS_SKEW_MS
+                ),
+                ..base
+            };
+        }
+
+        if p95_abs_skew_ms <= VERDICT_PREFERRED_P95_ABS_SKEW_MS {
+            return SyncAnalysisVerdict {
+                status: "preferred".to_string(),
+                passed: true,
+                reason: format!(
+                    "p95 skew {:.1} ms is inside the preferred {:.1} ms band",
+                    p95_abs_skew_ms, VERDICT_PREFERRED_P95_ABS_SKEW_MS
+                ),
+                ..base
+            };
+        }
+
+        if p95_abs_skew_ms <= VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS {
+            return SyncAnalysisVerdict {
+                status: "acceptable".to_string(),
+                passed: true,
+                reason: format!(
+                    "p95 skew {:.1} ms is inside the acceptable {:.1} ms band",
+                    p95_abs_skew_ms, VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS
+                ),
+                ..base
+            };
+        }
+
+        SyncAnalysisVerdict {
+            status: "gross_failure".to_string(),
+            reason: format!(
+                "p95 skew {:.1} ms exceeds the {:.1} ms acceptable band",
+                p95_abs_skew_ms, VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS
+            ),
+            ..base
+        }
+    }
+
     #[must_use]
     pub fn calibration_recommendation(&self) -> SyncCalibrationRecommendation {
         if self.paired_event_count < CALIBRATION_MIN_PAIRED_EVENTS {
@@ -81,6 +191,19 @@ impl SyncAnalysisReport {
             note,
         }
     }
+}
+
+fn percentile_abs(values: &[f64], percentile: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+
+    let mut sorted = values.iter().copied().map(f64::abs).collect::<Vec<_>>();
+    sorted.sort_by(|left, right| left.total_cmp(right));
+    let index = ((sorted.len() as f64 * percentile).ceil() as usize)
+        .saturating_sub(1)
+        .min(sorted.len() - 1);
+    sorted[index]
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,6 +256,7 @@ mod tests {
             skews_ms: vec![20.0; 4],
             video_onsets_s: vec![],
             audio_onsets_s: vec![],
+            paired_events: vec![],
         };
 
         let recommendation = report.calibration_recommendation();
@@ -160,6 +284,7 @@ mod tests {
             skews_ms: vec![10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0],
             video_onsets_s: vec![],
             audio_onsets_s: vec![],
+            paired_events: vec![],
         };
 
         let recommendation = report.calibration_recommendation();
@@ -183,6 +308,7 @@ mod tests {
             skews_ms: vec![28.0, 30.0, 32.0],
             video_onsets_s: vec![],
             audio_onsets_s: vec![],
+            paired_events: vec![],
         };
 
         let recommendation = report.calibration_recommendation();
@@ -207,11 +333,58 @@ mod tests {
             skews_ms: vec![3.0, 4.0],
             video_onsets_s: vec![],
             audio_onsets_s: vec![],
+            paired_events: vec![],
         };
 
         let recommendation = report.calibration_recommendation();
         assert!(recommendation.ready);
         assert_eq!(recommendation.recommended_audio_offset_adjust_us, -4_000);
         assert!(recommendation.note.contains("already within the settled"));
+    }
+
+    #[test]
+    fn verdict_passes_preferred_skew_band() {
+        let report = SyncAnalysisReport {
+            video_event_count: 5,
+            audio_event_count: 5,
+            paired_event_count: 5,
+            first_skew_ms: 10.0,
+            last_skew_ms: 20.0,
+            mean_skew_ms: 15.0,
+            median_skew_ms: 15.0,
+            max_abs_skew_ms: 20.0,
+            drift_ms: 10.0,
+            skews_ms: vec![10.0, 12.0, 15.0, 18.0, 20.0],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let verdict = report.verdict();
+        assert!(verdict.passed);
+        assert_eq!(verdict.status, "preferred");
+    }
+
+    #[test]
+    fn verdict_flags_catastrophic_desync() {
+        let report = SyncAnalysisReport {
+            video_event_count: 5,
+            audio_event_count: 5,
+            paired_event_count: 5,
+            first_skew_ms: 8_000.0,
+            last_skew_ms: 8_000.0,
+            mean_skew_ms: 8_000.0,
+            median_skew_ms: 8_000.0,
+            max_abs_skew_ms: 8_000.0,
+            drift_ms: 0.0,
+            skews_ms: vec![8_000.0; 5],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let verdict = report.verdict();
+        assert!(!verdict.passed);
+        assert_eq!(verdict.status, "catastrophic_failure");
     }
 }

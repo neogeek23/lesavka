@@ -7,6 +7,7 @@
 
 const PERFORMANCE_GATE: &str = include_str!("../../scripts/ci/performance_gate.sh");
 const PLATFORM_GATE: &str = include_str!("../../scripts/ci/platform_quality_gate.sh");
+const MEDIA_GATE: &str = include_str!("../../scripts/ci/media_reliability_gate.sh");
 
 #[test]
 fn performance_gate_tracks_av_and_interaction_latency_contracts() {
@@ -39,4 +40,24 @@ fn platform_gate_runs_performance_before_media_reliability() {
         performance < media,
         "performance regressions should fail before broader media packaging checks"
     );
+}
+
+#[test]
+fn media_reliability_gate_reports_direct_sync_probe_evidence() {
+    for expected in [
+        "LESAVKA_SYNC_PROBE_REPORT_JSON",
+        "LESAVKA_SYNC_PROBE_REPORT_DIR",
+        "LESAVKA_REQUIRE_SYNC_PROBE",
+        "direct_upstream_av_sync_probe",
+        "check=\"sync_probe\"",
+        "lesavka_sync_probe_skew_ms",
+        "lesavka_sync_probe_events_total",
+        "lesavka_sync_probe_verdict_info",
+        "gate-status.txt",
+    ] {
+        assert!(
+            MEDIA_GATE.contains(expected),
+            "media reliability gate should include {expected}"
+        );
+    }
 }
