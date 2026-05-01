@@ -87,6 +87,14 @@ impl UpstreamMediaRuntime {
             }
         }
     }
+
+    fn positive_audio_delay_allowance_us(&self) -> u64 {
+        let camera_offset_us = self.camera_playout_offset_us.load(Ordering::Relaxed);
+        let microphone_offset_us = self.microphone_playout_offset_us.load(Ordering::Relaxed);
+        microphone_offset_us
+            .saturating_sub(camera_offset_us)
+            .max(0) as u64
+    }
 }
 
 include!("upstream_media_runtime/lease_lifecycle.rs");
@@ -132,6 +140,7 @@ impl UpstreamMediaRuntime {
         let slack_us = upstream_pairing_master_slack()
             .as_micros()
             .min(u64::MAX as u128) as u64;
+        let audio_delay_allowance_us = self.positive_audio_delay_allowance_us();
         loop {
             let notified = self.audio_progress_notify.notified();
             {
@@ -143,7 +152,10 @@ impl UpstreamMediaRuntime {
                     return true;
                 }
                 if state.last_audio_local_pts_us.is_some_and(|audio_pts_us| {
-                    audio_pts_us.saturating_add(slack_us) >= video_local_pts_us
+                    audio_pts_us
+                        .saturating_add(slack_us)
+                        .saturating_add(audio_delay_allowance_us)
+                        >= video_local_pts_us
                 }) {
                     return true;
                 }

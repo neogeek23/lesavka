@@ -1,4 +1,4 @@
-use super::{UpstreamMediaRuntime, play};
+use super::{UpstreamMediaRuntime, play, runtime_without_offsets};
 use serial_test::serial;
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,7 +6,7 @@ use std::time::Duration;
 #[tokio::test(flavor = "current_thread")]
 #[serial(upstream_media_runtime)]
 async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
-    let runtime = Arc::new(UpstreamMediaRuntime::new());
+    let runtime = Arc::new(runtime_without_offsets());
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
@@ -34,8 +34,36 @@ async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial(upstream_media_runtime)]
-async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
+async fn wait_for_audio_master_allows_configured_positive_audio_delay() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
+    runtime.set_playout_offsets(0, 720_000);
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let _audio_first = play(runtime.plan_audio_pts(1_000_000));
+    let _video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+    let delayed_video = play(runtime.plan_video_pts(1_700_000, 16_666));
+
+    assert_eq!(delayed_video.local_pts_us, 700_000);
+    assert!(
+        runtime
+            .wait_for_audio_master(
+                delayed_video.local_pts_us,
+                tokio::time::Instant::now() + Duration::from_millis(5)
+            )
+            .await,
+        "a positive audio playout offset should not freeze UVC video while the audio sink sleeps"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
+async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
+    let runtime = Arc::new(runtime_without_offsets());
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
 
