@@ -179,3 +179,44 @@ Context: the mirrored browser probe finally reproduced the real failure class on
   - 0.16.25 removed the client mic backlog but exposed a stable hardware/browser path delta: p95 `557.3 ms`, median `-540.5 ms`, drift `+9.0 ms`, and fresh mic delivery ages around `2-10 ms`. Patch 0.16.26 raises the MJPEG/UVC factory audio delay to `+1260 ms` and expands the calibration clamp so this stable offset can actually be corrected instead of rejected.
 - [ ] Re-run the mirrored browser probe after the pre-start false-positive fix.
 - [ ] Run Google Meet manual validation.
+
+## 0.17.0 Tyrannical Upstream Playout Checklist
+
+Context: 0.16.x proved that queue tweaks and static calibration cannot guarantee lip sync. 0.17.0 changes the upstream contract: the server planner is authoritative, audio is the master, video follows by timestamp or freezes, and freshness wins over smooth-but-wrong playback.
+
+### Hard Product Invariants
+- [x] No normal live upstream playout may be more than 1000 ms behind the freshest known client capture frontier.
+- [x] Video may not advance outside the audio playhead sync budget.
+- [x] Audio should be continuous when possible, but stale audio must be dropped/skipped rather than drained.
+- [x] Missing or late video should freeze/stutter instead of pulling audio backward.
+- [x] Startup may be ugly, but must either enter fresh synced live mode or declare failure within 60 seconds.
+- [x] Healing may be visible, but must prevent persistent seconds-scale skew.
+- [x] Calibration may fine-tune sub-frame offsets only; it must not be required to rescue seconds-scale desync.
+
+- [x] Bump Lesavka to 0.17.0 because this is a media-contract change, not a patch tune.
+- [x] Add planner policy config: max live lag, max skew, startup timeout, target playout delay, and healing cooldown.
+- [x] Reset 0.17 defaults so shipped audio/video offsets do not intentionally exceed the freshness budget.
+- [x] Track latest camera/audio input timestamps in the server planner.
+- [x] Track actual planned/emitted audio and video playheads.
+- [x] Enforce audio as master: stale audio is dropped/skipped; it does not drain backlog.
+- [x] Enforce video follower behavior: frames ahead of audio wait; frames too far behind audio are dropped so the previous frame freezes.
+- [x] Re-anchor continuously when the live playhead falls outside the freshness budget, not only once at startup.
+- [x] Keep startup paired-only by default and fail visibly after the startup timeout.
+- [x] Add planner phases and counters to diagnostics/logs: acquiring, syncing, live, healing, failed; stale drops, skew drops, freshness heals, video freezes.
+- [x] Keep UVC/UAC sinks as dumb consumers of planner-approved packets.
+- [x] Update tests to prove stale media cannot be emitted and video cannot outrun/lag audio beyond policy.
+- [x] Update manual/probe diagnostics so 0.17 reports the planner state being tested.
+
+### Validation Targets Before Human Test
+- [x] Unit tests for startup pairing, stale audio drop, stale video drop, reanchor, startup timeout, audio-master/video-follower rules.
+- [x] Contract tests for installer defaults and version reporting.
+- [x] `cargo check -p lesavka_client -p lesavka_server --bins`.
+- [x] Focused `lesavka_testing` media/runtime contracts.
+- [ ] Only after all of the above, run the mirrored browser probe.
+
+### Progress Log
+- 2026-05-01: Added 0.17 planner defaults (`350ms` target playout, `1000ms` max live lag, `60000ms` startup timeout, `80000us` pair slack), reset MJPEG audio factory offset to `0`, and migrated old `-45ms`, `+720ms`, and `+1260ms` untouched baselines.
+- 2026-05-01: Server planner now tracks latest input frontier, presented audio/video playheads, phase, stale drops, skew drops, reanchors, startup timeouts, and freezes.
+- 2026-05-01: Runtime tests green for stale audio drop, stale video drop, audio-master/video-follower freeze, repeated reanchor, paired startup timeout, and planner snapshot basics: `cargo test -p lesavka_server upstream_media_runtime::tests -- --nocapture`.
+- 2026-05-01: Added `GetUpstreamSync` RPC, `lesavka-relayctl upstream-sync`, launcher diagnostics text, and mirrored-probe before/after planner snapshots so 0.17 probe runs report the exact planner state under test.
+- 2026-05-01: Validation green: `cargo test -p lesavka_server --lib --bins`, `cargo test -p lesavka_testing`, `cargo test -p lesavka_client --bins --lib`, and targeted installer/RPC/layout contracts.

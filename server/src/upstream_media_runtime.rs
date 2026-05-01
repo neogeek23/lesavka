@@ -12,13 +12,15 @@ mod state;
 mod types;
 
 use config::{
-    apply_playout_offset, upstream_camera_startup_grace_us, upstream_pairing_master_slack,
-    upstream_playout_delay, upstream_playout_offset_us, upstream_reanchor_late_threshold,
-    upstream_reanchor_window_us, upstream_require_paired_startup, upstream_timing_trace_enabled,
+    apply_playout_offset, upstream_camera_startup_grace_us, upstream_max_live_lag,
+    upstream_pairing_master_slack, upstream_playout_delay, upstream_playout_offset_us,
+    upstream_reanchor_late_threshold, upstream_require_paired_startup, upstream_startup_timeout,
+    upstream_timing_trace_enabled,
 };
-use state::UpstreamClockState;
+use state::{UpstreamClockState, UpstreamSyncPhase};
 pub use types::{
-    PlannedUpstreamPacket, UpstreamMediaKind, UpstreamPlanDecision, UpstreamStreamLease,
+    PlannedUpstreamPacket, UpstreamMediaKind, UpstreamPlanDecision, UpstreamPlannerSnapshot,
+    UpstreamStreamLease,
 };
 
 /// Coordinate upstream stream ownership and keep audio/video on one timeline.
@@ -92,6 +94,79 @@ impl UpstreamMediaRuntime {
         let camera_offset_us = self.camera_playout_offset_us.load(Ordering::Relaxed);
         let microphone_offset_us = self.microphone_playout_offset_us.load(Ordering::Relaxed);
         microphone_offset_us.saturating_sub(camera_offset_us).max(0) as u64
+    }
+
+    /// Mark one audio chunk as actually handed to the UAC sink.
+    pub fn mark_audio_presented(&self, local_pts_us: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        state.last_audio_presented_pts_us = Some(local_pts_us);
+        if state.phase != UpstreamSyncPhase::Failed {
+            state.phase = UpstreamSyncPhase::Live;
+            state.last_reason = "audio-master playhead flowing".to_string();
+        }
+    }
+
+    /// Mark one video frame as actually handed to the UVC/HDMI sink.
+    pub fn mark_video_presented(&self, local_pts_us: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        state.last_video_presented_pts_us = Some(local_pts_us);
+        if state.phase != UpstreamSyncPhase::Failed {
+            state.phase = UpstreamSyncPhase::Live;
+            state.last_reason = "video follower emitted a synced frame".to_string();
+        }
+    }
+
+    /// Record that video intentionally froze instead of showing an out-of-sync frame.
+    pub fn record_video_freeze(&self, reason: impl Into<String>) {
+        let mut state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        state.video_freezes = state.video_freezes.saturating_add(1);
+        if state.phase != UpstreamSyncPhase::Failed {
+            state.phase = UpstreamSyncPhase::Healing;
+        }
+        state.last_reason = reason.into();
+    }
+
+    /// Return current planner facts for diagnostics and probe artifacts.
+    #[must_use]
+    pub fn snapshot(&self) -> UpstreamPlannerSnapshot {
+        let state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        let live_lag_ms = live_lag_us(&state).map(us_to_ms);
+        let planner_skew_ms = match (
+            state.last_audio_presented_pts_us,
+            state.last_video_presented_pts_us,
+        ) {
+            (Some(audio), Some(video)) => Some((audio as i128 - video as i128) as f64 / 1000.0),
+            _ => None,
+        };
+        UpstreamPlannerSnapshot {
+            session_id: state.session_id,
+            phase: state.phase.as_str(),
+            latest_camera_remote_pts_us: state.latest_camera_remote_pts_us,
+            latest_microphone_remote_pts_us: state.latest_microphone_remote_pts_us,
+            last_video_presented_pts_us: state.last_video_presented_pts_us,
+            last_audio_presented_pts_us: state.last_audio_presented_pts_us,
+            live_lag_ms,
+            planner_skew_ms,
+            stale_audio_drops: state.stale_audio_drops,
+            stale_video_drops: state.stale_video_drops,
+            skew_video_drops: state.skew_video_drops,
+            freshness_reanchors: state.freshness_reanchors,
+            startup_timeouts: state.startup_timeouts,
+            video_freezes: state.video_freezes,
+            last_reason: state.last_reason.clone(),
+        }
     }
 }
 
@@ -189,6 +264,7 @@ impl UpstreamMediaRuntime {
                 state.microphone_packet_count
             }
         };
+        update_latest_remote_pts(&mut state, kind, remote_pts_us);
         let mut first_remote_for_kind = match kind {
             UpstreamMediaKind::Camera => {
                 let first_slot = &mut state.first_camera_remote_pts_us;
@@ -215,8 +291,20 @@ impl UpstreamMediaRuntime {
             .pairing_anchor_deadline
             .get_or_insert_with(|| now + upstream_playout_delay());
         let playout_delay = upstream_playout_delay();
+        let max_live_lag = upstream_max_live_lag();
 
         if state.session_base_remote_pts_us.is_none() {
+            if state.session_started_at.is_some_and(|started_at| {
+                now.saturating_duration_since(started_at) > upstream_startup_timeout()
+            }) {
+                state.phase = UpstreamSyncPhase::Failed;
+                state.startup_timeouts = state.startup_timeouts.saturating_add(1);
+                state.last_reason =
+                    "paired upstream startup did not converge before timeout".to_string();
+                return UpstreamPlanDecision::StartupFailed(
+                    "paired upstream startup did not converge before timeout",
+                );
+            }
             if state.first_camera_remote_pts_us.is_some()
                 && state.first_microphone_remote_pts_us.is_some()
                 && state.camera_startup_ready
@@ -230,6 +318,8 @@ impl UpstreamMediaRuntime {
                 let overlap_epoch = now + playout_delay;
                 state.playout_epoch = Some(overlap_epoch);
                 state.pairing_anchor_deadline = Some(overlap_epoch);
+                state.phase = UpstreamSyncPhase::Syncing;
+                state.last_reason = "fresh audio/video overlap anchor established".to_string();
                 if !state.startup_anchor_logged {
                     let startup_delta_us =
                         first_camera_remote_pts_us as i128 - first_microphone_remote_pts_us as i128;
@@ -246,6 +336,8 @@ impl UpstreamMediaRuntime {
                 }
                 self.pairing_state_notify.notify_waiters();
             } else if now < pairing_deadline {
+                state.phase = UpstreamSyncPhase::Acquiring;
+                state.last_reason = "awaiting both upstream media streams".to_string();
                 if upstream_timing_trace_enabled()
                     && (packet_count <= 10 || packet_count.is_multiple_of(300))
                 {
@@ -260,6 +352,8 @@ impl UpstreamMediaRuntime {
                 }
                 return UpstreamPlanDecision::AwaitingPair;
             } else if state.first_camera_remote_pts_us.is_some() && !state.camera_startup_ready {
+                state.phase = UpstreamSyncPhase::Syncing;
+                state.last_reason = "camera startup warm-up is still in progress".to_string();
                 if upstream_timing_trace_enabled()
                     && (packet_count <= 10 || packet_count.is_multiple_of(300))
                 {
@@ -290,6 +384,8 @@ impl UpstreamMediaRuntime {
                         "upstream media pairing window expired; holding one-sided stream for synced startup"
                     );
                 }
+                state.phase = UpstreamSyncPhase::Syncing;
+                state.last_reason = "holding one-sided stream for synced startup".to_string();
                 return UpstreamPlanDecision::AwaitingPair;
             } else {
                 let single_stream_base_remote_pts_us = match kind {
@@ -331,6 +427,23 @@ impl UpstreamMediaRuntime {
             return UpstreamPlanDecision::DropBeforeOverlap;
         }
 
+        let source_lag = source_lag_for_kind(&state, kind, remote_pts_us);
+        if source_lag > max_live_lag {
+            match kind {
+                UpstreamMediaKind::Camera => {
+                    state.stale_video_drops = state.stale_video_drops.saturating_add(1);
+                    state.video_freezes = state.video_freezes.saturating_add(1);
+                    state.last_reason = "dropped stale video beyond max live lag".to_string();
+                }
+                UpstreamMediaKind::Microphone => {
+                    state.stale_audio_drops = state.stale_audio_drops.saturating_add(1);
+                    state.last_reason = "dropped stale audio beyond max live lag".to_string();
+                }
+            }
+            state.phase = UpstreamSyncPhase::Healing;
+            return UpstreamPlanDecision::DropStale("packet exceeded max live lag");
+        }
+
         let mut local_pts_us = remote_pts_us.saturating_sub(session_base_remote_pts_us);
         let last_slot = match kind {
             UpstreamMediaKind::Camera => &mut state.last_video_local_pts_us,
@@ -342,27 +455,41 @@ impl UpstreamMediaRuntime {
             local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
         }
         *last_slot = Some(local_pts_us);
+        if kind == UpstreamMediaKind::Camera
+            && state.last_audio_local_pts_us.is_some_and(|audio_pts_us| {
+                video_is_too_far_behind_audio(local_pts_us, audio_pts_us)
+            })
+        {
+            state.skew_video_drops = state.skew_video_drops.saturating_add(1);
+            state.video_freezes = state.video_freezes.saturating_add(1);
+            state.phase = UpstreamSyncPhase::Healing;
+            state.last_reason =
+                "dropped video frame that was too far behind the audio master".to_string();
+            return UpstreamPlanDecision::DropStale("video frame was too far behind audio master");
+        }
         let epoch = *state.playout_epoch.get_or_insert(pairing_deadline);
         let sink_offset_us = self.playout_offset_us(kind);
-        let playout_delay = upstream_playout_delay();
+        let playout_delay = upstream_playout_delay().min(max_live_lag);
         let mut due_at =
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
         let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
-        let reanchor_window_us = upstream_reanchor_window_us(playout_delay);
-        if !state.catastrophic_reanchor_done
-            && local_pts_us <= reanchor_window_us
-            && late_by > reanchor_threshold
-        {
+        let max_future_wait = max_live_lag.saturating_sub(source_lag);
+        let due_future_wait = due_at.saturating_duration_since(now);
+        if late_by > reanchor_threshold || due_future_wait > max_future_wait {
             let old_late_by = late_by;
-            let desired_due_at = now + playout_delay;
+            let old_future_wait = due_future_wait;
+            let desired_delay = playout_delay.min(max_future_wait);
+            let desired_due_at = now + desired_delay;
             let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
             let recovered_epoch = unoffset_due_at
                 .checked_sub(Duration::from_micros(local_pts_us))
                 .unwrap_or(unoffset_due_at);
             state.playout_epoch = Some(recovered_epoch);
             state.pairing_anchor_deadline = Some(desired_due_at);
-            state.catastrophic_reanchor_done = true;
+            state.freshness_reanchors = state.freshness_reanchors.saturating_add(1);
+            state.phase = UpstreamSyncPhase::Healing;
+            state.last_reason = "reanchored upstream playhead to preserve freshness".to_string();
             due_at = apply_playout_offset(
                 recovered_epoch + Duration::from_micros(local_pts_us),
                 sink_offset_us,
@@ -375,10 +502,32 @@ impl UpstreamMediaRuntime {
                 local_pts_us,
                 remote_pts_us,
                 old_late_by_ms = old_late_by.as_millis(),
+                old_future_wait_ms = old_future_wait.as_millis(),
                 recovery_buffer_ms = playout_delay.as_millis(),
                 reanchor_threshold_ms = reanchor_threshold.as_millis(),
-                "upstream media playout epoch reanchored after catastrophic lateness"
+                max_live_lag_ms = max_live_lag.as_millis(),
+                source_lag_ms = source_lag.as_millis(),
+                "upstream media playhead reanchored to preserve freshness"
             );
+        }
+        let predicted_lag_at_playout =
+            source_lag.saturating_add(due_at.saturating_duration_since(now));
+        if predicted_lag_at_playout > max_live_lag {
+            match kind {
+                UpstreamMediaKind::Camera => {
+                    state.stale_video_drops = state.stale_video_drops.saturating_add(1);
+                    state.video_freezes = state.video_freezes.saturating_add(1);
+                    state.last_reason =
+                        "dropped video that would exceed max live lag at playout".to_string();
+                }
+                UpstreamMediaKind::Microphone => {
+                    state.stale_audio_drops = state.stale_audio_drops.saturating_add(1);
+                    state.last_reason =
+                        "dropped audio that would exceed max live lag at playout".to_string();
+                }
+            }
+            state.phase = UpstreamSyncPhase::Healing;
+            return UpstreamPlanDecision::DropStale("packet would exceed max live lag at playout");
         }
         if upstream_timing_trace_enabled()
             && (packet_count <= 10 || packet_count.is_multiple_of(300))
@@ -397,6 +546,7 @@ impl UpstreamMediaRuntime {
                 playout_delay_us,
                 sink_offset_us,
                 late_by_us,
+                source_lag_us = source_lag.as_micros(),
                 "upstream media rebase sample"
             );
         }
@@ -407,8 +557,52 @@ impl UpstreamMediaRuntime {
             local_pts_us,
             due_at,
             late_by,
+            source_lag,
         })
     }
+}
+
+fn update_latest_remote_pts(
+    state: &mut UpstreamClockState,
+    kind: UpstreamMediaKind,
+    remote_pts_us: u64,
+) {
+    let slot = match kind {
+        UpstreamMediaKind::Camera => &mut state.latest_camera_remote_pts_us,
+        UpstreamMediaKind::Microphone => &mut state.latest_microphone_remote_pts_us,
+    };
+    *slot = Some((*slot).unwrap_or(remote_pts_us).max(remote_pts_us));
+}
+
+fn source_lag_for_kind(
+    state: &UpstreamClockState,
+    kind: UpstreamMediaKind,
+    remote_pts_us: u64,
+) -> Duration {
+    let latest = match kind {
+        UpstreamMediaKind::Camera => state.latest_camera_remote_pts_us,
+        UpstreamMediaKind::Microphone => state.latest_microphone_remote_pts_us,
+    }
+    .unwrap_or(remote_pts_us);
+    Duration::from_micros(latest.saturating_sub(remote_pts_us))
+}
+
+fn video_is_too_far_behind_audio(video_pts_us: u64, audio_pts_us: u64) -> bool {
+    let slack_us = upstream_pairing_master_slack()
+        .as_micros()
+        .min(u64::MAX as u128) as u64;
+    video_pts_us.saturating_add(slack_us) < audio_pts_us
+}
+
+fn live_lag_us(state: &UpstreamClockState) -> Option<u64> {
+    let latest_audio = state.latest_microphone_remote_pts_us?;
+    let audio_playhead = state.last_audio_presented_pts_us?;
+    let base = state.session_base_remote_pts_us?;
+    Some(latest_audio.saturating_sub(base.saturating_add(audio_playhead)))
+}
+
+fn us_to_ms(value: u64) -> f64 {
+    value as f64 / 1000.0
 }
 
 fn refresh_unpaired_pairing_anchor(

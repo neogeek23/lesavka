@@ -346,16 +346,91 @@ impl Default for CalibrationStatus {
         Self {
             available: false,
             profile: "mjpeg".to_string(),
-            factory_audio_offset_us: 1_260_000,
+            factory_audio_offset_us: 0,
             factory_video_offset_us: 0,
-            default_audio_offset_us: 1_260_000,
+            default_audio_offset_us: 0,
             default_video_offset_us: 0,
-            active_audio_offset_us: 1_260_000,
+            active_audio_offset_us: 0,
             active_video_offset_us: 0,
             source: "unknown".to_string(),
             confidence: "unknown".to_string(),
             updated_at: String::new(),
             detail: "calibration status unavailable".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpstreamSyncStatus {
+    pub available: bool,
+    pub session_id: u64,
+    pub phase: String,
+    pub latest_camera_remote_pts_us: Option<u64>,
+    pub latest_microphone_remote_pts_us: Option<u64>,
+    pub last_video_presented_pts_us: Option<u64>,
+    pub last_audio_presented_pts_us: Option<u64>,
+    pub live_lag_ms: Option<f32>,
+    pub planner_skew_ms: Option<f32>,
+    pub stale_audio_drops: u64,
+    pub stale_video_drops: u64,
+    pub skew_video_drops: u64,
+    pub freshness_reanchors: u64,
+    pub startup_timeouts: u64,
+    pub video_freezes: u64,
+    pub detail: String,
+}
+
+impl UpstreamSyncStatus {
+    #[must_use]
+    pub fn from_proto(reply: lesavka_common::lesavka::UpstreamSyncState) -> Self {
+        Self {
+            available: true,
+            session_id: reply.session_id,
+            phase: reply.phase,
+            latest_camera_remote_pts_us: reply.latest_camera_remote_pts_us,
+            latest_microphone_remote_pts_us: reply.latest_microphone_remote_pts_us,
+            last_video_presented_pts_us: reply.last_video_presented_pts_us,
+            last_audio_presented_pts_us: reply.last_audio_presented_pts_us,
+            live_lag_ms: reply.live_lag_ms,
+            planner_skew_ms: reply.planner_skew_ms,
+            stale_audio_drops: reply.stale_audio_drops,
+            stale_video_drops: reply.stale_video_drops,
+            skew_video_drops: reply.skew_video_drops,
+            freshness_reanchors: reply.freshness_reanchors,
+            startup_timeouts: reply.startup_timeouts,
+            video_freezes: reply.video_freezes,
+            detail: reply.last_reason,
+        }
+    }
+
+    #[must_use]
+    pub fn unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            detail: detail.into(),
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for UpstreamSyncStatus {
+    fn default() -> Self {
+        Self {
+            available: false,
+            session_id: 0,
+            phase: "unknown".to_string(),
+            latest_camera_remote_pts_us: None,
+            latest_microphone_remote_pts_us: None,
+            last_video_presented_pts_us: None,
+            last_audio_presented_pts_us: None,
+            live_lag_ms: None,
+            planner_skew_ms: None,
+            stale_audio_drops: 0,
+            stale_video_drops: 0,
+            skew_video_drops: 0,
+            freshness_reanchors: 0,
+            startup_timeouts: 0,
+            video_freezes: 0,
+            detail: "upstream sync planner unavailable".to_string(),
         }
     }
 }
@@ -415,6 +490,7 @@ pub struct LauncherState {
     pub swap_key_binding_token: u64,
     pub capture_power: CapturePowerStatus,
     pub calibration: CalibrationStatus,
+    pub upstream_sync: UpstreamSyncStatus,
     pub remote_active: bool,
     pub notes: Vec<String>,
 }
@@ -449,6 +525,7 @@ impl Default for LauncherState {
             swap_key_binding_token: 0,
             capture_power: CapturePowerStatus::default(),
             calibration: CalibrationStatus::default(),
+            upstream_sync: UpstreamSyncStatus::default(),
             remote_active: false,
             notes: Vec::new(),
         }

@@ -453,4 +453,7 @@ impl LauncherState {
         self.calibration = calibration;
     }
 
+    pub fn set_upstream_sync(&mut self, upstream_sync: UpstreamSyncStatus) {
+        self.upstream_sync = upstream_sync;
+    }
 }

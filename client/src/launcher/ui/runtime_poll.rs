@@ -13,14 +13,17 @@
                     Rc::new(RefCell::new(path_marker(focus_signal_path.as_path())));
                 let power_request_in_flight = Rc::clone(&power_request_in_flight);
                 let calibration_request_in_flight = Rc::clone(&calibration_request_in_flight);
+                let upstream_sync_request_in_flight = Rc::clone(&upstream_sync_request_in_flight);
                 let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
                 let preview = preview.clone();
                 let power_tx = power_tx.clone();
                 let calibration_tx = calibration_tx.clone();
+                let upstream_sync_tx = upstream_sync_tx.clone();
                 let caps_tx = caps_tx.clone();
                 let caps_request_in_flight = Rc::clone(&caps_request_in_flight);
                 let diagnostics_network = Rc::clone(&diagnostics_network);
                 let diagnostics_process = Rc::clone(&diagnostics_process);
+                let next_upstream_sync_probe = Rc::clone(&next_upstream_sync_probe);
                 let next_diagnostics_probe = Rc::clone(&next_diagnostics_probe);
                 let next_diagnostics_sample = Rc::clone(&next_diagnostics_sample);
                 let preview_session_active = Rc::clone(&preview_session_active);
@@ -76,6 +79,11 @@
                             calibration_tx.clone(),
                             server_addr.clone(),
                             Duration::from_millis(350),
+                        );
+                        request_upstream_sync_refresh(
+                            upstream_sync_tx.clone(),
+                            server_addr.clone(),
+                            Duration::from_millis(450),
                         );
                         request_capture_power_refresh(
                             power_tx.clone(),
@@ -155,6 +163,11 @@
                                     calibration_tx.clone(),
                                     server_addr.clone(),
                                     Duration::from_millis(300),
+                                );
+                                request_upstream_sync_refresh(
+                                    upstream_sync_tx.clone(),
+                                    server_addr.clone(),
+                                    Duration::from_millis(400),
                                 );
                                 request_capture_power_refresh(
                                     power_tx.clone(),
@@ -302,6 +315,26 @@
                         }
                     }
 
+                    while let Ok(message) = upstream_sync_rx.try_recv() {
+                        upstream_sync_request_in_flight.set(false);
+                        match message {
+                            UpstreamSyncMessage::Refresh(Ok(upstream_sync)) => {
+                                let mut state = state.borrow_mut();
+                                state.set_server_available(true);
+                                state.set_upstream_sync(upstream_sync);
+                            }
+                            UpstreamSyncMessage::Refresh(Err(err)) => {
+                                let relay_live = child_proc.borrow().is_some()
+                                    || state.borrow().remote_active;
+                                let mut state = state.borrow_mut();
+                                if relay_live {
+                                    state.set_server_available(true);
+                                }
+                                state.set_upstream_sync(unavailable_upstream_sync(err));
+                            }
+                        }
+                    }
+
                     while let Ok(message) = caps_rx.try_recv() {
                         caps_request_in_flight.set(false);
                         match message {
@@ -391,6 +424,21 @@
                             Duration::ZERO,
                         );
                         next_calibration_probe.set(now + Duration::from_secs(2));
+                    }
+
+                    if now >= next_upstream_sync_probe.get()
+                        && !upstream_sync_request_in_flight.get()
+                        && (child_running || state.borrow().server_available)
+                    {
+                        upstream_sync_request_in_flight.set(true);
+                        let server_addr =
+                            selected_server_addr(&server_entry, server_addr_fallback.as_ref());
+                        request_upstream_sync_refresh(
+                            upstream_sync_tx.clone(),
+                            server_addr,
+                            Duration::ZERO,
+                        );
+                        next_upstream_sync_probe.set(now + Duration::from_secs(2));
                     }
 
                     if now >= next_diagnostics_probe.get() && !caps_request_in_flight.get() {

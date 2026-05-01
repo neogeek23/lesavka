@@ -21,6 +21,7 @@ enum CommandKind {
     RecoverUac,
     RecoverUvc,
     ResetUsb,
+    UpstreamSync,
 }
 
 impl CommandKind {
@@ -36,6 +37,7 @@ impl CommandKind {
             "recover-uac" => Some(Self::RecoverUac),
             "recover-uvc" => Some(Self::RecoverUvc),
             "reset-usb" | "hard-reset-usb" => Some(Self::ResetUsb),
+            "upstream-sync" | "sync" => Some(Self::UpstreamSync),
             _ => None,
         }
     }
@@ -54,7 +56,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
 }
 
 fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -117,7 +119,8 @@ fn capture_power_request(command: CommandKind) -> Option<SetCapturePowerRequest>
         | CommandKind::RecoverUsb
         | CommandKind::RecoverUac
         | CommandKind::RecoverUvc
-        | CommandKind::ResetUsb => return None,
+        | CommandKind::ResetUsb
+        | CommandKind::UpstreamSync => return None,
         CommandKind::Auto => (false, CapturePowerCommand::Auto),
         CommandKind::On => (true, CapturePowerCommand::ForceOn),
         CommandKind::Off => (false, CapturePowerCommand::ForceOff),
@@ -186,6 +189,32 @@ fn print_versions(server_addr: &str, caps: &HandshakeSet) {
     println!("server_camera_codec={}", caps.camera_codec);
 }
 
+fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {
+    println!("planner_session_id={}", state.session_id);
+    println!("planner_phase={}", state.phase);
+    println!(
+        "planner_live_lag_ms={}",
+        state
+            .live_lag_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_skew_ms={}",
+        state
+            .planner_skew_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!("planner_stale_audio_drops={}", state.stale_audio_drops);
+    println!("planner_stale_video_drops={}", state.stale_video_drops);
+    println!("planner_skew_video_drops={}", state.skew_video_drops);
+    println!("planner_freshness_reanchors={}", state.freshness_reanchors);
+    println!("planner_startup_timeouts={}", state.startup_timeouts);
+    println!("planner_video_freezes={}", state.video_freezes);
+    println!("planner_detail={}", state.last_reason);
+}
+
 #[cfg(not(coverage))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -215,7 +244,8 @@ async fn main() -> Result<()> {
             | CommandKind::RecoverUsb
             | CommandKind::RecoverUac
             | CommandKind::RecoverUvc
-            | CommandKind::ResetUsb => unreachable!(),
+            | CommandKind::ResetUsb
+            | CommandKind::UpstreamSync => unreachable!(),
         };
         let reply = client
             .set_capture_power(Request::new(request))
@@ -268,6 +298,15 @@ async fn main() -> Result<()> {
             println!("ok={}", reply.ok);
             return Ok(());
         }
+        CommandKind::UpstreamSync => {
+            let reply = client
+                .get_upstream_sync(Request::new(Empty {}))
+                .await
+                .context("querying upstream sync planner state")?
+                .into_inner();
+            print_upstream_sync(reply);
+            return Ok(());
+        }
         CommandKind::Version | CommandKind::Auto | CommandKind::On | CommandKind::Off => {
             unreachable!()
         }
@@ -297,6 +336,11 @@ mod tests {
         assert_eq!(CommandKind::parse("get"), Some(CommandKind::Status));
         assert_eq!(CommandKind::parse("version"), Some(CommandKind::Version));
         assert_eq!(CommandKind::parse("versions"), Some(CommandKind::Version));
+        assert_eq!(
+            CommandKind::parse("upstream-sync"),
+            Some(CommandKind::UpstreamSync)
+        );
+        assert_eq!(CommandKind::parse("sync"), Some(CommandKind::UpstreamSync));
         assert_eq!(CommandKind::parse("force-on"), Some(CommandKind::On));
         assert_eq!(CommandKind::parse("force-off"), Some(CommandKind::Off));
         assert_eq!(
@@ -328,9 +372,9 @@ mod tests {
     #[test]
     fn parse_args_accepts_server_and_command() {
         let config =
-            parse_args_from(["--server", " http://lab:50051 ", "reset-usb"]).expect("config");
+            parse_args_from(["--server", " http://lab:50051 ", "upstream-sync"]).expect("config");
         assert_eq!(config.server, "http://lab:50051");
-        assert_eq!(config.command, CommandKind::ResetUsb);
+        assert_eq!(config.command, CommandKind::UpstreamSync);
     }
 
     #[test]
@@ -391,6 +435,7 @@ mod tests {
         assert!(capture_power_request(CommandKind::RecoverUac).is_none());
         assert!(capture_power_request(CommandKind::RecoverUvc).is_none());
         assert!(capture_power_request(CommandKind::ResetUsb).is_none());
+        assert!(capture_power_request(CommandKind::UpstreamSync).is_none());
     }
 
     #[test]

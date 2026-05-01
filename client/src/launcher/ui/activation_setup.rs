@@ -112,6 +112,9 @@
             let (calibration_tx, calibration_rx) =
                 std::sync::mpsc::channel::<CalibrationMessage>();
             let calibration_request_in_flight = Rc::new(Cell::new(false));
+            let (upstream_sync_tx, upstream_sync_rx) =
+                std::sync::mpsc::channel::<UpstreamSyncMessage>();
+            let upstream_sync_request_in_flight = Rc::new(Cell::new(false));
             let (relay_tx, relay_rx) = std::sync::mpsc::channel::<RelayMessage>();
             let relay_request_in_flight = Rc::new(Cell::new(false));
             let (caps_tx, caps_rx) = std::sync::mpsc::channel::<CapsMessage>();
@@ -122,6 +125,8 @@
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(500)));
             let next_calibration_probe =
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(650)));
+            let next_upstream_sync_probe =
+                Rc::new(Cell::new(Instant::now() + Duration::from_millis(750)));
             let next_diagnostics_probe =
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(250)));
             let next_diagnostics_sample =
@@ -157,6 +162,9 @@
         calibration_tx,
         calibration_rx,
         calibration_request_in_flight,
+        upstream_sync_tx,
+        upstream_sync_rx,
+        upstream_sync_request_in_flight,
         relay_tx,
         relay_rx,
         relay_request_in_flight,
@@ -167,6 +175,7 @@
         diagnostics_process,
         next_power_probe,
         next_calibration_probe,
+        next_upstream_sync_probe,
         next_diagnostics_probe,
         next_diagnostics_sample,
         preview_session_active,

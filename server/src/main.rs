@@ -20,7 +20,7 @@ use tracing::{debug, error, info, warn};
 use lesavka_common::lesavka::{
     AudioPacket, CalibrationRequest, CalibrationState, CapturePowerCommand, CapturePowerState,
     Empty, KeyboardReport, MonitorRequest, MouseReport, PasteReply, PasteRequest, ResetUsbReply,
-    SetCapturePowerRequest, VideoPacket,
+    SetCapturePowerRequest, UpstreamSyncState, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 

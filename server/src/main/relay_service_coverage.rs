@@ -154,6 +154,12 @@ impl Relay for Handler {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
                         continue;
                     }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(_) => {
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed(_) => {
+                        break;
+                    }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
                 if plan.late_by > stale_drop_budget {
@@ -168,6 +174,7 @@ impl Relay for Handler {
                 }
                 pkt.pts = plan.local_pts_us;
                 sink.push(&pkt);
+                upstream_media_rt.mark_audio_presented(pkt.pts);
             }
             sink.finish();
             upstream_media_rt.close_microphone(lease.generation);
@@ -233,12 +240,19 @@ impl Relay for Handler {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
                         continue;
                     }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(_) => {
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed(_) => {
+                        break;
+                    }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
                 if !upstream_media_rt
                     .wait_for_audio_master(plan.local_pts_us, plan.due_at)
                     .await
                 {
+                    upstream_media_rt.record_video_freeze("coverage video froze awaiting audio master");
                     continue;
                 }
                 if plan.late_by > stale_drop_budget {
@@ -254,7 +268,9 @@ impl Relay for Handler {
                     continue;
                 }
                 pkt.pts = plan.local_pts_us;
+                let presented_pts = pkt.pts;
                 relay.feed(pkt);
+                upstream_media_rt.mark_video_presented(presented_pts);
             }
             upstream_media_rt.close_camera(upstream_lease.generation);
             tx.send(Ok(Empty {})).await.ok();
@@ -335,5 +351,12 @@ impl Relay for Handler {
         req: Request<CalibrationRequest>,
     ) -> Result<Response<CalibrationState>, Status> {
         self.calibrate_reply(req).await
+    }
+
+    async fn get_upstream_sync(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<UpstreamSyncState>, Status> {
+        self.get_upstream_sync_reply().await
     }
 }

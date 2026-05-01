@@ -180,6 +180,22 @@ fn request_calibration_refresh(
 }
 
 #[cfg(not(coverage))]
+/// Refresh authoritative upstream sync planner state in the background.
+fn request_upstream_sync_refresh(
+    upstream_sync_tx: std::sync::mpsc::Sender<UpstreamSyncMessage>,
+    server_addr: String,
+    delay: Duration,
+) {
+    std::thread::spawn(move || {
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        let result = fetch_upstream_sync(&server_addr).map_err(|err| err.to_string());
+        let _ = upstream_sync_tx.send(UpstreamSyncMessage::Refresh(result));
+    });
+}
+
+#[cfg(not(coverage))]
 fn request_calibration_command<F>(
     calibration_tx: std::sync::mpsc::Sender<CalibrationMessage>,
     server_addr: String,
@@ -231,6 +247,11 @@ fn unavailable_capture_power(detail: String) -> CapturePowerStatus {
 #[cfg(not(coverage))]
 fn unavailable_calibration(detail: String) -> CalibrationStatus {
     CalibrationStatus::unavailable(detail)
+}
+
+#[cfg(not(coverage))]
+fn unavailable_upstream_sync(detail: String) -> UpstreamSyncStatus {
+    UpstreamSyncStatus::unavailable(detail)
 }
 
 #[cfg(not(coverage))]

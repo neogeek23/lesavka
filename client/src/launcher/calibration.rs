@@ -4,7 +4,7 @@ use lesavka_common::lesavka::{
 };
 use tonic::{Request, transport::Channel};
 
-use super::state::CalibrationStatus;
+use super::state::{CalibrationStatus, UpstreamSyncStatus};
 use crate::relay_transport;
 
 pub fn fetch_calibration(server_addr: &str) -> Result<CalibrationStatus> {
@@ -16,6 +16,18 @@ pub fn fetch_calibration(server_addr: &str) -> Result<CalibrationStatus> {
             .context("querying upstream A/V calibration")?
             .into_inner();
         Ok(CalibrationStatus::from_proto(reply))
+    })
+}
+
+pub fn fetch_upstream_sync(server_addr: &str) -> Result<UpstreamSyncStatus> {
+    with_runtime(async move {
+        let mut client = connect(server_addr).await?;
+        let reply = client
+            .get_upstream_sync(Request::new(Empty {}))
+            .await
+            .context("querying upstream A/V planner state")?
+            .into_inner();
+        Ok(UpstreamSyncStatus::from_proto(reply))
     })
 }
 

@@ -6,7 +6,7 @@ use futures::stream;
 use lesavka_common::lesavka::{
     AudioPacket, CalibrationRequest, CalibrationState, CapturePowerState, Empty, KeyboardReport,
     MonitorRequest, MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest,
-    VideoPacket,
+    UpstreamSyncState, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 use serial_test::serial;
@@ -157,6 +157,13 @@ impl Relay for UtilityRelay {
         _request: Request<CalibrationRequest>,
     ) -> Result<Response<CalibrationState>, Status> {
         Ok(Response::new(CalibrationState::default()))
+    }
+
+    async fn get_upstream_sync(
+        &self,
+        _request: Request<Empty>,
+    ) -> Result<Response<UpstreamSyncState>, Status> {
+        Ok(Response::new(UpstreamSyncState::default()))
     }
 }
 

@@ -89,6 +89,24 @@ message CalibrationRequest {
   string note = 6;
 }
 
+message UpstreamSyncState {
+  uint64 session_id = 1;
+  string phase = 2;
+  optional uint64 latest_camera_remote_pts_us = 3;
+  optional uint64 latest_microphone_remote_pts_us = 4;
+  optional uint64 last_video_presented_pts_us = 5;
+  optional uint64 last_audio_presented_pts_us = 6;
+  optional float live_lag_ms = 7;
+  optional float planner_skew_ms = 8;
+  uint64 stale_audio_drops = 9;
+  uint64 stale_video_drops = 10;
+  uint64 skew_video_drops = 11;
+  uint64 freshness_reanchors = 12;
+  uint64 startup_timeouts = 13;
+  uint64 video_freezes = 14;
+  string last_reason = 15;
+}
+
 message HandshakeSet  {
   bool camera = 1;
   bool microphone = 2;
@@ -122,6 +140,7 @@ service Relay {
   rpc SetCapturePower  (SetCapturePowerRequest)  returns (CapturePowerState);
   rpc GetCalibration   (Empty)                   returns (CalibrationState);
   rpc Calibrate        (CalibrationRequest)       returns (CalibrationState);
+  rpc GetUpstreamSync  (Empty)                   returns (UpstreamSyncState);
 }
 
 service Handshake {

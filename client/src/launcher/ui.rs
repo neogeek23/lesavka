@@ -3,8 +3,8 @@ use anyhow::Result;
 #[cfg(not(coverage))]
 use {
     super::calibration::{
-        blind_calibration_estimate, fetch_calibration, nudge_audio_calibration,
-        restore_default_calibration, restore_factory_calibration,
+        blind_calibration_estimate, fetch_calibration, fetch_upstream_sync,
+        nudge_audio_calibration, restore_default_calibration, restore_factory_calibration,
     },
     super::clipboard::send_clipboard_text_to_remote,
     super::device_test::{DeviceTestController, DeviceTestKind},
@@ -20,7 +20,7 @@ use {
     super::state::{
         BreakoutSizePreset, CalibrationStatus, CapturePowerStatus, CaptureSizePreset,
         DisplaySurface, FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
-        MAX_MIC_GAIN_PERCENT,
+        MAX_MIC_GAIN_PERCENT, UpstreamSyncStatus,
     },
     super::ui_components::{
         ConsoleLogLevel, build_launcher_view, sync_camera_quality_combo, sync_input_device_combo,
@@ -144,6 +144,9 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 calibration_tx,
                 calibration_rx,
                 calibration_request_in_flight,
+                upstream_sync_tx,
+                upstream_sync_rx,
+                upstream_sync_request_in_flight,
                 relay_tx,
                 relay_rx,
                 relay_request_in_flight,
@@ -154,6 +157,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 diagnostics_process,
                 next_power_probe,
                 next_calibration_probe,
+                next_upstream_sync_probe,
                 next_diagnostics_probe,
                 next_diagnostics_sample,
                 preview_session_active,

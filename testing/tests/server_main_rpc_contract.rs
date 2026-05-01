@@ -467,7 +467,7 @@ mod server_main_rpc {
                     .expect("initial calibration")
                     .into_inner();
                 assert_eq!(initial.profile, "mjpeg");
-                assert_eq!(initial.active_audio_offset_us, 1_260_000);
+                assert_eq!(initial.active_audio_offset_us, 0);
 
                 let adjusted = rt
                     .block_on(async {
@@ -486,7 +486,7 @@ mod server_main_rpc {
                     .expect("calibrate")
                     .into_inner();
                 assert_eq!(adjusted.source, "blind");
-                assert_eq!(adjusted.active_audio_offset_us, -35_000);
+                assert_eq!(adjusted.active_audio_offset_us, 10_000);
                 assert_eq!(adjusted.active_video_offset_us, 2_000);
                 assert!(
                     std::fs::read_to_string(calibration_path)
@@ -495,5 +495,28 @@ mod server_main_rpc {
                 );
             },
         );
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn upstream_sync_rpc_surfaces_planner_snapshot() {
+        let (_dir, handler) = build_handler_for_tests();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+
+        let lease_camera = handler.upstream_media_rt.activate_camera();
+        let lease_microphone = handler.upstream_media_rt.activate_microphone();
+        assert_eq!(lease_camera.session_id, lease_microphone.session_id);
+
+        let initial = rt
+            .block_on(async {
+                handler
+                    .get_upstream_sync(tonic::Request::new(Empty {}))
+                    .await
+            })
+            .expect("planner sync state")
+            .into_inner();
+        assert_eq!(initial.phase, "acquiring");
+        assert_eq!(initial.session_id, lease_camera.session_id);
     }
 }

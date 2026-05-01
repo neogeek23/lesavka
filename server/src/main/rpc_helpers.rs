@@ -164,4 +164,25 @@ impl Handler {
             .map(Response::new)
             .map_err(|e| Status::internal(format!("{e:#}")))
     }
+
+    async fn get_upstream_sync_reply(&self) -> Result<Response<UpstreamSyncState>, Status> {
+        let snapshot = self.upstream_media_rt.snapshot();
+        Ok(Response::new(UpstreamSyncState {
+            session_id: snapshot.session_id,
+            phase: snapshot.phase.to_string(),
+            latest_camera_remote_pts_us: snapshot.latest_camera_remote_pts_us,
+            latest_microphone_remote_pts_us: snapshot.latest_microphone_remote_pts_us,
+            last_video_presented_pts_us: snapshot.last_video_presented_pts_us,
+            last_audio_presented_pts_us: snapshot.last_audio_presented_pts_us,
+            live_lag_ms: snapshot.live_lag_ms.map(|value| value as f32),
+            planner_skew_ms: snapshot.planner_skew_ms.map(|value| value as f32),
+            stale_audio_drops: snapshot.stale_audio_drops,
+            stale_video_drops: snapshot.stale_video_drops,
+            skew_video_drops: snapshot.skew_video_drops,
+            freshness_reanchors: snapshot.freshness_reanchors,
+            startup_timeouts: snapshot.startup_timeouts,
+            video_freezes: snapshot.video_freezes,
+            last_reason: snapshot.last_reason,
+        }))
+    }
 }

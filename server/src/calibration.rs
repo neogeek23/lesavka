@@ -9,13 +9,14 @@ use lesavka_common::lesavka::{
 
 use crate::upstream_media_runtime::UpstreamMediaRuntime;
 
-pub const FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 1_260_000;
+pub const FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 0;
 pub const FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 0;
 const LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = -45_000;
 const PREVIOUS_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 720_000;
+const PREVIOUS_TUNED_MJPEG_AUDIO_OFFSET_US: i64 = 1_260_000;
 const PROFILE: &str = "mjpeg";
 const FACTORY_CONFIDENCE: &str = "factory";
-const OFFSET_LIMIT_US: i64 = 1_500_000;
+const OFFSET_LIMIT_US: i64 = 500_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CalibrationSnapshot {
@@ -237,10 +238,17 @@ fn parse_snapshot(raw: &str) -> CalibrationSnapshot {
 fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapshot {
     let source_allows_migration = matches!(state.source.as_str(), "factory" | "env");
     let confidence_allows_migration = matches!(state.confidence.as_str(), "factory" | "configured");
-    let untouched_legacy_audio = matches!(
+    let clamped_previous_baseline = state.default_audio_offset_us == OFFSET_LIMIT_US
+        && state
+            .detail
+            .contains("loaded upstream A/V calibration defaults");
+    let untouched_legacy_audio = (matches!(
         state.default_audio_offset_us,
-        LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US | PREVIOUS_FACTORY_MJPEG_AUDIO_OFFSET_US
-    ) && state.active_audio_offset_us == state.default_audio_offset_us;
+        LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US
+            | PREVIOUS_FACTORY_MJPEG_AUDIO_OFFSET_US
+            | PREVIOUS_TUNED_MJPEG_AUDIO_OFFSET_US
+    ) || clamped_previous_baseline)
+        && state.active_audio_offset_us == state.default_audio_offset_us;
     let untouched_legacy_video = state.default_video_offset_us == FACTORY_MJPEG_VIDEO_OFFSET_US
         && state.active_video_offset_us == FACTORY_MJPEG_VIDEO_OFFSET_US;
     if state.profile == PROFILE
@@ -321,7 +329,7 @@ mod tests {
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.default_audio_offset_us, 1_260_000);
+                assert_eq!(state.default_audio_offset_us, 0);
                 assert_eq!(state.active_video_offset_us, 0);
                 assert_eq!(state.source, "factory");
             },
@@ -345,10 +353,10 @@ mod tests {
                     note: String::new(),
                 })
                 .expect("manual adjust applies");
-            assert_eq!(state.active_audio_offset_us, 1_255_000);
-            assert_eq!(runtime.playout_offsets(), (0, 1_255_000));
+            assert_eq!(state.active_audio_offset_us, -5_000);
+            assert_eq!(runtime.playout_offsets(), (0, -5_000));
             let raw = std::fs::read_to_string(file.path()).expect("persisted calibration");
-            assert!(raw.contains("active_audio_offset_us=1255000"));
+            assert!(raw.contains("active_audio_offset_us=-5000"));
         });
     }
 
@@ -371,7 +379,7 @@ mod tests {
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.default_audio_offset_us, -1_500_000);
+                assert_eq!(state.default_audio_offset_us, -500_000);
                 assert_eq!(state.default_video_offset_us, 12_345);
                 assert_eq!(state.source, "env");
                 assert_eq!(state.confidence, "configured");
@@ -399,7 +407,7 @@ mod tests {
                 );
                 assert_eq!(state.default_audio_offset_us, FACTORY_MJPEG_AUDIO_OFFSET_US);
                 assert_eq!(state.default_video_offset_us, 2_500);
-                assert_eq!(state.active_audio_offset_us, -1_500_000);
+                assert_eq!(state.active_audio_offset_us, -500_000);
                 assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
                 assert_eq!(state.source, "saved");
                 assert_eq!(state.confidence, FACTORY_CONFIDENCE);
@@ -429,10 +437,10 @@ mod tests {
             let runtime = Arc::new(UpstreamMediaRuntime::new());
             let store = CalibrationStore::load(runtime.clone());
             let state = store.current();
-            assert_eq!(state.active_audio_offset_us, 1_260_000);
-            assert_eq!(state.default_audio_offset_us, 1_260_000);
+            assert_eq!(state.active_audio_offset_us, 0);
+            assert_eq!(state.default_audio_offset_us, 0);
             assert_eq!(state.source, "factory");
-            assert_eq!(runtime.playout_offsets(), (0, 1_260_000));
+            assert_eq!(runtime.playout_offsets(), (0, 0));
             assert!(state.detail.contains("migrated legacy MJPEG"));
         });
     }
@@ -459,11 +467,11 @@ mod tests {
             let runtime = Arc::new(UpstreamMediaRuntime::new());
             let store = CalibrationStore::load(runtime.clone());
             let state = store.current();
-            assert_eq!(state.active_audio_offset_us, 1_260_000);
-            assert_eq!(state.default_audio_offset_us, 1_260_000);
+            assert_eq!(state.active_audio_offset_us, 0);
+            assert_eq!(state.default_audio_offset_us, 0);
             assert_eq!(state.source, "factory");
-            assert_eq!(runtime.playout_offsets(), (0, 1_260_000));
-            assert!(state.detail.contains("from +720.0ms to +1260.0ms"));
+            assert_eq!(runtime.playout_offsets(), (0, 0));
+            assert!(state.detail.contains("to +0.0ms"));
         });
     }
 
@@ -519,7 +527,7 @@ mod tests {
                     .expect("blind estimate");
                 assert_eq!(blind.source, "blind");
                 assert!(blind.detail.contains("delivery skew 44.0ms"));
-                assert_eq!(runtime.playout_offsets(), (-2_000, 1_265_000));
+                assert_eq!(runtime.playout_offsets(), (-2_000, 5_000));
 
                 let manual = store
                     .apply(CalibrationRequest {
@@ -531,7 +539,7 @@ mod tests {
                         note: String::new(),
                     })
                     .expect("manual clamp");
-                assert_eq!(manual.active_audio_offset_us, 1_500_000);
+                assert_eq!(manual.active_audio_offset_us, 500_000);
 
                 let saved = store
                     .apply(CalibrationRequest {

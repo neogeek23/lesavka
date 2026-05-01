@@ -175,6 +175,15 @@ impl Relay for ProbeRelay {
         self.get_calibration(Request::new(lesavka_common::lesavka::Empty {}))
             .await
     }
+
+    async fn get_upstream_sync(
+        &self,
+        _request: Request<lesavka_common::lesavka::Empty>,
+    ) -> Result<Response<lesavka_common::lesavka::UpstreamSyncState>, Status> {
+        Ok(Response::new(
+            lesavka_common::lesavka::UpstreamSyncState::default(),
+        ))
+    }
 }
 
 #[test]

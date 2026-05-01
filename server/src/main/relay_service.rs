@@ -198,11 +198,40 @@ impl Relay for Handler {
                 };
                 let plan = match upstream_media_rt.plan_audio_pts(pkt.pts) {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => {
+                        if inbound_closed {
+                            tracing::debug!(
+                                rpc_id,
+                                session_id = lease.session_id,
+                                pts = pkt.pts,
+                                "🎤 dropping trailing upstream audio because no paired video arrived before stream close"
+                            );
+                            continue;
+                        }
                         pending.push_front(pkt);
                         continue;
                     }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
                         continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(reason) => {
+                        tracing::warn!(
+                            rpc_id,
+                            session_id = lease.session_id,
+                            pts = pkt.pts,
+                            reason,
+                            "🎤 upstream audio packet dropped by authoritative freshness planner"
+                        );
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed(reason) => {
+                        tracing::error!(
+                            rpc_id,
+                            session_id = lease.session_id,
+                            reason,
+                            "🎤 upstream audio startup failed"
+                        );
+                        cleanup.mark_aborted();
+                        break;
                     }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
@@ -236,6 +265,7 @@ impl Relay for Handler {
                     tracing::info!(rpc_id, "🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
                 }
                 sink.push(&pkt);
+                upstream_media_rt.mark_audio_presented(pkt.pts);
             }
             sink.finish(); // flush on EOS
             let _ = tx.send(Ok(Empty {})).await;
@@ -362,12 +392,37 @@ impl Relay for Handler {
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
                         continue;
                     }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(reason) => {
+                        tracing::warn!(
+                            rpc_id,
+                            session_id = upstream_lease.session_id,
+                            camera_session_id,
+                            pts = pkt.pts,
+                            reason,
+                            "🎥 upstream video frame dropped by authoritative freshness planner"
+                        );
+                        continue;
+                    }
+                    lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed(reason) => {
+                        tracing::error!(
+                            rpc_id,
+                            session_id = upstream_lease.session_id,
+                            camera_session_id,
+                            reason,
+                            "🎥 upstream video startup failed"
+                        );
+                        cleanup.mark_aborted();
+                        break;
+                    }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
                 if !upstream_media_rt
                     .wait_for_audio_master(plan.local_pts_us, plan.due_at)
                     .await
                 {
+                    upstream_media_rt.record_video_freeze(
+                        "video froze because audio master did not reach the frame timestamp",
+                    );
                     tracing::warn!(
                         rpc_id,
                         session_id = upstream_lease.session_id,
@@ -433,7 +488,9 @@ impl Relay for Handler {
                 }
                 pkt.pts = plan.local_pts_us;
                 startup_video_settled = true;
+                let presented_pts = pkt.pts;
                 relay.feed(pkt); // ← all logging inside video.rs
+                upstream_media_rt.mark_video_presented(presented_pts);
             }
             tx.send(Ok(Empty {})).await.ok();
             Ok::<(), Status>(())
@@ -502,6 +559,13 @@ impl Relay for Handler {
         req: Request<CalibrationRequest>,
     ) -> Result<Response<CalibrationState>, Status> {
         self.calibrate_reply(req).await
+    }
+
+    async fn get_upstream_sync(
+        &self,
+        _req: Request<Empty>,
+    ) -> Result<Response<UpstreamSyncState>, Status> {
+        self.get_upstream_sync_reply().await
     }
 }
 

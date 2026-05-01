@@ -141,6 +141,41 @@ impl SnapshotReport {
             self.upstream_microphone.latest_enqueue_age_ms,
             self.upstream_microphone.latest_delivery_age_ms
         );
+        let _ = writeln!(text, "server upstream planner");
+        let _ = writeln!(
+            text,
+            "  status: {} | phase={} | session={}",
+            if self.planner_available {
+                "available"
+            } else {
+                "unavailable"
+            },
+            self.planner_phase,
+            self.planner_session_id
+        );
+        let live_lag = self
+            .planner_live_lag_ms
+            .map(|value| format!("{value:.1}ms"))
+            .unwrap_or_else(|| "pending".to_string());
+        let planner_skew = self
+            .planner_skew_ms
+            .map(|value| format!("{value:+.1}ms audio-video"))
+            .unwrap_or_else(|| "pending".to_string());
+        let _ = writeln!(
+            text,
+            "  live lag: {live_lag} | planner skew: {planner_skew}"
+        );
+        let _ = writeln!(
+            text,
+            "  drops/heals: stale_audio={} stale_video={} skew_video={} reanchors={} freezes={} startup_timeouts={}",
+            self.planner_stale_audio_drops,
+            self.planner_stale_video_drops,
+            self.planner_skew_video_drops,
+            self.planner_freshness_reanchors,
+            self.planner_video_freezes,
+            self.planner_startup_timeouts
+        );
+        let _ = writeln!(text, "  detail: {}", self.planner_detail);
         let _ = writeln!(text, "calibration");
         let _ = writeln!(
             text,

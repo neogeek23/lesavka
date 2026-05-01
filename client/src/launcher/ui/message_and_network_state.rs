@@ -11,6 +11,11 @@ enum CalibrationMessage {
 }
 
 #[cfg(not(coverage))]
+enum UpstreamSyncMessage {
+    Refresh(std::result::Result<UpstreamSyncStatus, String>),
+}
+
+#[cfg(not(coverage))]
 enum RelayMessage {
     Spawned(std::result::Result<RelayChild, String>),
 }

@@ -28,6 +28,9 @@ pub struct PlannedUpstreamPacket {
     pub due_at: Instant,
     /// How late the packet already is when planned, if any.
     pub late_by: Duration,
+    /// How far this packet's capture time trails the freshest relevant input
+    /// frontier known to the planner.
+    pub source_lag: Duration,
 }
 
 /// Result of asking the shared upstream runtime how to handle one packet.
@@ -39,6 +42,31 @@ pub enum UpstreamPlanDecision {
     /// Discard the packet because it belongs before the shared overlapping A/V
     /// session base and would only reintroduce startup skew.
     DropBeforeOverlap,
+    /// Discard a packet that would violate the live freshness or A/V skew
+    /// contract.
+    DropStale(&'static str),
+    /// Stop the stream because paired startup never converged.
+    StartupFailed(&'static str),
     /// Present the packet at the planned wall-clock deadline.
     Play(PlannedUpstreamPacket),
+}
+
+/// Snapshot of the authoritative upstream sync planner.
+#[derive(Clone, Debug)]
+pub struct UpstreamPlannerSnapshot {
+    pub session_id: u64,
+    pub phase: &'static str,
+    pub latest_camera_remote_pts_us: Option<u64>,
+    pub latest_microphone_remote_pts_us: Option<u64>,
+    pub last_video_presented_pts_us: Option<u64>,
+    pub last_audio_presented_pts_us: Option<u64>,
+    pub live_lag_ms: Option<f64>,
+    pub planner_skew_ms: Option<f64>,
+    pub stale_audio_drops: u64,
+    pub stale_video_drops: u64,
+    pub skew_video_drops: u64,
+    pub freshness_reanchors: u64,
+    pub startup_timeouts: u64,
+    pub video_freezes: u64,
+    pub last_reason: String,
 }

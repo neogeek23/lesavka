@@ -21,8 +21,24 @@ pub(super) fn upstream_playout_delay() -> Duration {
     let delay_ms = std::env::var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(1_000);
+        .unwrap_or(350);
     Duration::from_millis(delay_ms)
+}
+
+pub(super) fn upstream_max_live_lag() -> Duration {
+    let lag_ms = std::env::var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(1_000);
+    Duration::from_millis(lag_ms.max(1))
+}
+
+pub(super) fn upstream_startup_timeout() -> Duration {
+    let timeout_ms = std::env::var("LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(60_000);
+    Duration::from_millis(timeout_ms.max(1))
 }
 
 pub(super) fn upstream_require_paired_startup() -> bool {
@@ -45,10 +61,8 @@ pub(super) fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
     };
     let default_offset_us = match kind {
         UpstreamMediaKind::Camera => FACTORY_MJPEG_VIDEO_OFFSET_US,
-        // Hardware sync probes on the MJPEG UVC path show the UAC leg arriving
-        // about 80ms after video when using the older +35ms default. Bias the
-        // server playout earlier so the shipped default lands in the preferred
-        // lip-sync band instead of hovering at the guardrail.
+        // 0.17 keeps shipped offsets small: the planner owns freshness and
+        // pairing, while calibration only handles sub-frame trim.
         UpstreamMediaKind::Microphone => FACTORY_MJPEG_AUDIO_OFFSET_US,
     };
     std::env::var(name)
@@ -61,7 +75,7 @@ pub(super) fn upstream_pairing_master_slack() -> Duration {
     let slack_us = std::env::var("LESAVKA_UPSTREAM_PAIR_SLACK_US")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(20_000);
+        .unwrap_or(80_000);
     Duration::from_micros(slack_us)
 }
 
@@ -75,7 +89,7 @@ pub(super) fn upstream_reanchor_late_threshold(playout_delay: Duration) -> Durat
 
     let default_ms = (playout_delay.as_millis().min(u64::MAX as u128) as u64)
         .saturating_div(2)
-        .max(250);
+        .max(100);
     Duration::from_millis(default_ms)
 }
 
@@ -85,10 +99,6 @@ pub(super) fn upstream_camera_startup_grace_us() -> u64 {
         .and_then(|value| value.trim().parse::<u64>().ok())
         .unwrap_or(if cfg!(test) { 0 } else { 250 })
         .saturating_mul(1_000)
-}
-
-pub(super) fn upstream_reanchor_window_us(playout_delay: Duration) -> u64 {
-    playout_delay.as_micros().min(u64::MAX as u128) as u64
 }
 
 pub(super) fn apply_playout_offset(base: Instant, offset_us: i64) -> Instant {

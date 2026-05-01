@@ -333,9 +333,12 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(true);"));
     assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
-    assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button(\"USB\""));
-    assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button(\"UAC\""));
-    assert!(UI_LAYOUT_SRC.contains("let uvc_recover_button = rail_button(\"UVC\""));
+    assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("\"USB\","));
+    assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("\"UAC\","));
+    assert!(UI_LAYOUT_SRC.contains("let uvc_recover_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("\"UVC\","));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&usb_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uac_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uvc_recover_button);"));

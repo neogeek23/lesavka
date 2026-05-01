@@ -208,7 +208,7 @@ fn overlap_anchor_gets_a_fresh_playout_budget_when_pairing_finishes_late() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn catastrophic_lateness_reanchors_only_once_per_session() {
+fn catastrophic_lateness_reanchors_repeatedly_to_preserve_freshness() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
             let runtime = UpstreamMediaRuntime::new();
@@ -226,12 +226,18 @@ fn catastrophic_lateness_reanchors_only_once_per_session() {
             std::thread::sleep(Duration::from_millis(30));
             let first_recovered = play(runtime.plan_audio_pts(1_000_000));
             assert!(first_recovered.due_at > tokio::time::Instant::now());
+            assert!(first_recovered.late_by <= Duration::from_millis(1));
 
             std::thread::sleep(Duration::from_millis(30));
-            let second_late = play(runtime.plan_audio_pts(1_000_001));
+            let second_recovered = play(runtime.plan_audio_pts(1_000_001));
+            assert!(second_recovered.due_at > tokio::time::Instant::now());
             assert!(
-                second_late.late_by > Duration::from_millis(5),
-                "session should not keep extending itself with repeated reanchors"
+                second_recovered.late_by <= Duration::from_millis(1),
+                "0.17 planner must keep healing instead of preserving stale timing"
+            );
+            assert!(
+                runtime.snapshot().freshness_reanchors >= 2,
+                "repeated freshness reanchors should be counted for diagnostics"
             );
         });
     });
@@ -239,7 +245,7 @@ fn catastrophic_lateness_reanchors_only_once_per_session() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn catastrophic_lateness_does_not_reanchor_once_the_session_is_well_past_startup() {
+fn catastrophic_lateness_reanchors_even_after_startup_window() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("20"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", Some("5"), || {
             let runtime = UpstreamMediaRuntime::new();
@@ -258,15 +264,150 @@ fn catastrophic_lateness_does_not_reanchor_once_the_session_is_well_past_startup
             let late_audio = play(runtime.plan_audio_pts(1_100_000));
             assert_eq!(late_audio.local_pts_us, 100_000);
             assert!(
-                late_audio.late_by > Duration::from_millis(5),
-                "late packet should remain late instead of reanchoring the shared epoch mid-session"
+                late_audio.late_by <= Duration::from_millis(1),
+                "0.17 planner should heal mid-session lateness instead of preserving drift"
             );
             assert!(
-                late_audio.due_at <= tokio::time::Instant::now(),
-                "mid-session lateness should no longer push due_at back into the future"
+                late_audio.due_at > tokio::time::Instant::now(),
+                "mid-session freshness healing should push due_at back into the live budget"
             );
+            assert!(runtime.snapshot().freshness_reanchors >= 1);
         });
     });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn stale_audio_behind_the_freshest_audio_frontier_is_dropped() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("50"), || {
+            let runtime = runtime_without_offsets();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let _audio = play(runtime.plan_audio_pts(1_000_000));
+            let _video = play(runtime.plan_video_pts(1_000_000, 16_666));
+            let _fresh_audio = play(runtime.plan_audio_pts(2_000_000));
+
+            assert!(matches!(
+                runtime.plan_audio_pts(1_900_000),
+                super::UpstreamPlanDecision::DropStale("packet exceeded max live lag")
+            ));
+            assert_eq!(runtime.snapshot().stale_audio_drops, 1);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn stale_video_behind_the_freshest_video_frontier_is_dropped() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("50"), || {
+            let runtime = runtime_without_offsets();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let _audio = play(runtime.plan_audio_pts(1_000_000));
+            let _video = play(runtime.plan_video_pts(1_000_000, 16_666));
+            let _fresh_video = play(runtime.plan_video_pts(2_000_000, 16_666));
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_900_000, 16_666),
+                super::UpstreamPlanDecision::DropStale("packet exceeded max live lag")
+            ));
+            let snapshot = runtime.snapshot();
+            assert_eq!(snapshot.stale_video_drops, 1);
+            assert_eq!(snapshot.video_freezes, 1);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn video_too_far_behind_audio_master_is_dropped_and_counted_as_freeze() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_PAIR_SLACK_US", Some("50000"), || {
+            let runtime = runtime_without_offsets();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let _audio = play(runtime.plan_audio_pts(1_000_000));
+            let _video = play(runtime.plan_video_pts(1_000_000, 16_666));
+            let _audio_master = play(runtime.plan_audio_pts(1_200_000));
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_100_000, 16_666),
+                super::UpstreamPlanDecision::DropStale(
+                    "video frame was too far behind audio master"
+                )
+            ));
+            let snapshot = runtime.snapshot();
+            assert_eq!(snapshot.skew_video_drops, 1);
+            assert_eq!(snapshot.video_freezes, 1);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn paired_startup_times_out_instead_of_waiting_forever() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS", Some("1"), || {
+            let runtime = UpstreamMediaRuntime::new();
+            runtime.set_playout_offsets(0, 0);
+            let _camera = runtime.activate_camera();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            std::thread::sleep(Duration::from_millis(3));
+            assert!(matches!(
+                runtime.plan_video_pts(1_016_666, 16_666),
+                super::UpstreamPlanDecision::StartupFailed(
+                    "paired upstream startup did not converge before timeout"
+                )
+            ));
+            let snapshot = runtime.snapshot();
+            assert_eq!(snapshot.phase, "failed");
+            assert_eq!(snapshot.startup_timeouts, 1);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn planner_snapshot_tracks_presented_playheads_and_skew() {
+    let runtime = runtime_without_offsets();
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let audio = play(runtime.plan_audio_pts(1_000_000));
+    let video = play(runtime.plan_video_pts(1_000_000, 16_666));
+    runtime.mark_audio_presented(audio.local_pts_us);
+    runtime.mark_video_presented(video.local_pts_us);
+
+    let snapshot = runtime.snapshot();
+    assert_eq!(snapshot.phase, "live");
+    assert_eq!(snapshot.last_audio_presented_pts_us, Some(0));
+    assert_eq!(snapshot.last_video_presented_pts_us, Some(0));
+    assert_eq!(snapshot.planner_skew_ms, Some(0.0));
 }
 
 #[test]

@@ -4,13 +4,40 @@ use std::time::Duration;
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn upstream_playout_delay_defaults_to_one_second_and_accepts_overrides() {
+fn upstream_playout_delay_defaults_to_freshness_budget_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", || {
-        assert_eq!(super::upstream_playout_delay(), Duration::from_secs(1));
+        assert_eq!(super::upstream_playout_delay(), Duration::from_millis(350));
     });
 
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("250"), || {
         assert_eq!(super::upstream_playout_delay(), Duration::from_millis(250));
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn upstream_max_live_lag_defaults_to_one_second_and_accepts_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", || {
+        assert_eq!(super::upstream_max_live_lag(), Duration::from_secs(1));
+    });
+
+    temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("750"), || {
+        assert_eq!(super::upstream_max_live_lag(), Duration::from_millis(750));
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn upstream_startup_timeout_defaults_to_one_minute_and_accepts_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS", || {
+        assert_eq!(super::upstream_startup_timeout(), Duration::from_secs(60));
+    });
+
+    temp_env::with_var("LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS", Some("2500"), || {
+        assert_eq!(
+            super::upstream_startup_timeout(),
+            Duration::from_millis(2500)
+        );
     });
 }
 
@@ -43,7 +70,7 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
         temp_env::with_var_unset("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", || {
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Microphone),
-                1_260_000
+                0
             );
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Camera),
@@ -76,11 +103,11 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn upstream_pairing_master_slack_defaults_to_twenty_ms_and_accepts_overrides() {
+fn upstream_pairing_master_slack_defaults_to_eighty_ms_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_PAIR_SLACK_US", || {
         assert_eq!(
             super::upstream_pairing_master_slack(),
-            Duration::from_micros(20_000)
+            Duration::from_micros(80_000)
         );
     });
 
@@ -102,7 +129,7 @@ fn upstream_reanchor_late_threshold_defaults_to_half_the_buffer_and_accepts_over
         );
         assert_eq!(
             super::upstream_reanchor_late_threshold(Duration::from_millis(100)),
-            Duration::from_millis(250)
+            Duration::from_millis(100)
         );
     });
 

@@ -55,8 +55,14 @@ impl UpstreamMediaRuntime {
         if starting_new_session {
             state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
             reset_timing_anchors(&mut state);
+            state.session_started_at = Some(tokio::time::Instant::now());
+            state.phase = UpstreamSyncPhase::Acquiring;
+            state.last_reason = "new upstream session acquiring media".to_string();
         } else if reset_on_replace && replacing_existing_owner {
             reset_timing_anchors(&mut state);
+            state.session_started_at = Some(tokio::time::Instant::now());
+            state.phase = UpstreamSyncPhase::Acquiring;
+            state.last_reason = "upstream stream replacement reset media anchors".to_string();
         }
         match kind {
             UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
@@ -138,16 +144,28 @@ impl UpstreamMediaRuntime {
 }
 
 fn reset_timing_anchors(state: &mut UpstreamClockState) {
+    state.session_started_at = None;
     state.first_camera_remote_pts_us = None;
     state.first_microphone_remote_pts_us = None;
+    state.latest_camera_remote_pts_us = None;
+    state.latest_microphone_remote_pts_us = None;
     state.camera_startup_ready = false;
     state.session_base_remote_pts_us = None;
     state.last_video_local_pts_us = None;
     state.last_audio_local_pts_us = None;
+    state.last_video_presented_pts_us = None;
+    state.last_audio_presented_pts_us = None;
     state.camera_packet_count = 0;
     state.microphone_packet_count = 0;
     state.startup_anchor_logged = false;
     state.playout_epoch = None;
     state.pairing_anchor_deadline = None;
-    state.catastrophic_reanchor_done = false;
+    state.freshness_reanchors = 0;
+    state.stale_audio_drops = 0;
+    state.stale_video_drops = 0;
+    state.skew_video_drops = 0;
+    state.startup_timeouts = 0;
+    state.video_freezes = 0;
+    state.phase = UpstreamSyncPhase::Acquiring;
+    state.last_reason = "timing anchors reset".to_string();
 }

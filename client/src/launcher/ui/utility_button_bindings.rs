@@ -406,7 +406,7 @@
         let widgets = widgets.clone();
         widgets.calibration_rig_button.connect_clicked(move |_| {
             widgets.status_label.set_text(
-                "Rig calibration wizard is queued for the 0.16.0 test-equipment phase; for now the manual Tethys sync battery remains the measured-default path.",
+                "Rig calibration wizard is queued for lab tooling; for now the mirrored Tethys sync probe remains the measured-default path.",
             );
         });
     }
