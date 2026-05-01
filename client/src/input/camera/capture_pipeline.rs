@@ -22,7 +22,8 @@ impl CameraCapture {
                 true,
             ),
             Some(fragment) => {
-                let dev = Self::find_device(fragment).unwrap_or_else(|| "/dev/video0".into());
+                let dev = Self::find_device(fragment)
+                    .with_context(|| format!("requested camera '{fragment}' was not found"))?;
                 (format!("v4l2src device={dev} do-timestamp=true"), dev, true)
             }
             None => {

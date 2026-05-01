@@ -129,6 +129,31 @@ mod camera_include_contract {
     }
 
     #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn find_device_normalizes_spaces_underscores_and_case() {
+        let dir = tempdir().expect("tempdir");
+        let by_id = dir.path().join("by-id");
+        std::fs::create_dir_all(&by_id).expect("create by-id");
+        symlink(
+            "../video42",
+            by_id.join("usb-046d_Logitech_BRIO-video-index0"),
+        )
+        .expect("create camera symlink");
+
+        with_var(
+            "LESAVKA_CAM_BY_ID_DIR",
+            Some(by_id.to_string_lossy().to_string()),
+            || {
+                with_var("LESAVKA_CAM_DEV_ROOT", Some("/dev".to_string()), || {
+                    let found = CameraCapture::find_device("Logitech BRIO");
+                    assert_eq!(found.as_deref(), Some("/dev/video42"));
+                });
+            },
+        );
+    }
+
+    #[test]
     #[serial]
     fn find_device_honors_override_roots_and_handles_non_capture_targets() {
         let dir = tempdir().expect("tempdir");

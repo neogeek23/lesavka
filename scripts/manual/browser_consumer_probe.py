@@ -293,8 +293,9 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-class ReusableTcpServer(socketserver.TCPServer):
+class ReusableTcpServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
 
 def main() -> None:

@@ -128,7 +128,12 @@ while true; do
 done
 
 echo "==> triggering browser recording"
-ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl -fsS -X POST http://127.0.0.1:${BROWSER_PORT}/start >/dev/null"
+if ! ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl --max-time 10 -fsS -X POST http://127.0.0.1:${BROWSER_PORT}/start >/dev/null"; then
+  status_json=$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_STATUS}' && cat '${REMOTE_STATUS}'" || true)
+  echo "browser consumer start request failed or timed out" >&2
+  [[ -n "${status_json:-}" ]] && echo "last status: ${status_json}" >&2
+  exit 1
+fi
 
 sleep 1
 
