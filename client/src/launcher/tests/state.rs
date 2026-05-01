@@ -405,7 +405,7 @@ fn capture_power_status_updates_snapshot_state() {
 fn calibration_status_tracks_proto_unavailable_and_status_line() {
     let mut state = LauncherState::new();
     assert!(!state.calibration.available);
-    assert_eq!(state.calibration.active_audio_offset_us, -45_000);
+    assert_eq!(state.calibration.active_audio_offset_us, 720_000);
 
     let unavailable = CalibrationStatus::unavailable("server unreachable");
     assert!(!unavailable.available);
@@ -414,7 +414,7 @@ fn calibration_status_tracks_proto_unavailable_and_status_line() {
     state.set_calibration(CalibrationStatus::from_proto(
         lesavka_common::lesavka::CalibrationState {
             profile: "mjpeg".to_string(),
-            factory_audio_offset_us: -45_000,
+            factory_audio_offset_us: 720_000,
             factory_video_offset_us: 0,
             default_audio_offset_us: -40_000,
             default_video_offset_us: 1_000,
@@ -429,7 +429,7 @@ fn calibration_status_tracks_proto_unavailable_and_status_line() {
 
     assert!(state.calibration.available);
     assert_eq!(state.calibration.profile, "mjpeg");
-    assert_eq!(state.calibration.factory_audio_offset_us, -45_000);
+    assert_eq!(state.calibration.factory_audio_offset_us, 720_000);
     assert_eq!(state.calibration.factory_video_offset_us, 0);
     assert_eq!(state.calibration.default_audio_offset_us, -40_000);
     assert_eq!(state.calibration.default_video_offset_us, 1_000);

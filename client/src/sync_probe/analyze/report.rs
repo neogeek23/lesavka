@@ -7,6 +7,7 @@ const DEFAULT_PULSE_WIDTH_S: f64 = 0.12;
 const DEFAULT_MARKER_TICK_PERIOD: u32 = 5;
 const CALIBRATION_MIN_PAIRED_EVENTS: usize = 8;
 const CALIBRATION_MAX_DRIFT_MS: f64 = 40.0;
+const CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS: f64 = 250.0;
 const CALIBRATION_SETTLED_SKEW_MS: f64 = 5.0;
 const VERDICT_MIN_PAIRED_EVENTS: usize = 3;
 const VERDICT_PREFERRED_P95_ABS_SKEW_MS: f64 = 35.0;
@@ -160,18 +161,6 @@ impl SyncAnalysisReport {
 
     #[must_use]
     pub fn calibration_recommendation(&self) -> SyncCalibrationRecommendation {
-        if self.activity_start_delta_ms.abs() >= VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS {
-            return SyncCalibrationRecommendation {
-                ready: false,
-                recommended_audio_offset_adjust_us: 0,
-                recommended_video_offset_adjust_us: 0,
-                note: format!(
-                    "activity start delta {:+.1} ms exceeds the {:.1} ms calibration-safe band",
-                    self.activity_start_delta_ms, VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS
-                ),
-            };
-        }
-
         if self.paired_event_count < CALIBRATION_MIN_PAIRED_EVENTS {
             return SyncCalibrationRecommendation {
                 ready: false,
@@ -192,6 +181,22 @@ impl SyncAnalysisReport {
                 note: format!(
                     "drift {:.1} ms exceeds the {:.1} ms calibration limit",
                     self.drift_ms, CALIBRATION_MAX_DRIFT_MS
+                ),
+            };
+        }
+
+        let start_median_disagreement_ms = self.activity_start_delta_ms - self.median_skew_ms;
+        if start_median_disagreement_ms.abs() > CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS {
+            return SyncCalibrationRecommendation {
+                ready: false,
+                recommended_audio_offset_adjust_us: 0,
+                recommended_video_offset_adjust_us: 0,
+                note: format!(
+                    "activity start delta {:+.1} ms disagrees with median skew {:+.1} ms by {:.1} ms, above the {:.1} ms calibration-safe band",
+                    self.activity_start_delta_ms,
+                    self.median_skew_ms,
+                    start_median_disagreement_ms.abs(),
+                    CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS
                 ),
             };
         }
@@ -354,6 +359,59 @@ mod tests {
         assert_eq!(recommendation.recommended_audio_offset_adjust_us, -30_000);
         assert_eq!(recommendation.recommended_video_offset_adjust_us, 30_000);
         assert!(recommendation.note.contains("move median skew"));
+    }
+
+    #[test]
+    fn calibration_recommendation_accepts_large_stable_measured_offsets() {
+        let report = SyncAnalysisReport {
+            video_event_count: 16,
+            audio_event_count: 16,
+            paired_event_count: 16,
+            activity_start_delta_ms: -766.4,
+            raw_first_video_activity_s: 7.491,
+            raw_first_audio_activity_s: 6.725,
+            first_skew_ms: -766.4,
+            last_skew_ms: -769.2,
+            mean_skew_ms: -756.0,
+            median_skew_ms: -766.4,
+            max_abs_skew_ms: 775.7,
+            drift_ms: -2.8,
+            skews_ms: vec![-766.4; 16],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let recommendation = report.calibration_recommendation();
+        assert!(recommendation.ready);
+        assert_eq!(recommendation.recommended_audio_offset_adjust_us, 766_400);
+        assert!(recommendation.note.contains("move median skew"));
+    }
+
+    #[test]
+    fn calibration_recommendation_rejects_start_delta_that_disagrees_with_pairs() {
+        let report = SyncAnalysisReport {
+            video_event_count: 16,
+            audio_event_count: 16,
+            paired_event_count: 16,
+            activity_start_delta_ms: 6_735.0,
+            raw_first_video_activity_s: 0.0,
+            raw_first_audio_activity_s: 6.735,
+            first_skew_ms: -90.0,
+            last_skew_ms: -100.0,
+            mean_skew_ms: -95.0,
+            median_skew_ms: -99.0,
+            max_abs_skew_ms: 120.0,
+            drift_ms: -10.0,
+            skews_ms: vec![-99.0; 16],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let recommendation = report.calibration_recommendation();
+        assert!(!recommendation.ready);
+        assert!(recommendation.note.contains("disagrees with median skew"));
     }
 
     #[test]

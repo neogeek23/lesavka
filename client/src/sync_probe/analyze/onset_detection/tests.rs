@@ -101,6 +101,11 @@ fn detect_color_coded_video_segments_ignores_generic_bright_changes() {
                 g: 230,
                 b: 118,
             },
+            60..=63 => VideoColorFrame {
+                r: 137,
+                g: 133,
+                b: 101,
+            },
             _ => VideoColorFrame { r: 0, g: 0, b: 0 },
         })
         .collect::<Vec<_>>();
@@ -125,6 +130,21 @@ fn detect_audio_segments_keeps_regular_and_marker_durations_distinct() {
     let segments = detect_audio_segments(&samples, 48_000, 5).expect("audio segments");
     assert_eq!(segments.len(), 2);
     assert!(segments[1].duration_s > segments[0].duration_s);
+}
+
+#[test]
+fn detect_audio_segments_merges_short_internal_dropouts_inside_one_pulse() {
+    let mut samples = vec![0i16; 48_000];
+    for sample in samples.iter_mut().skip(4_800).take(5_760) {
+        *sample = 18_000;
+    }
+    for sample in samples.iter_mut().skip(7_200).take(1_920) {
+        *sample = 0;
+    }
+
+    let segments = detect_audio_segments(&samples, 48_000, 5).expect("audio segments");
+    assert_eq!(segments.len(), 1);
+    assert!(segments[0].duration_s > 0.11);
 }
 
 #[test]
@@ -328,6 +348,67 @@ fn correlate_segments_preserves_whole_period_delay_evidence() {
         "unexpected verdict reason: {}",
         verdict.reason
     );
+}
+
+#[test]
+fn correlate_coded_segments_preserves_raw_activity_before_cadence_cleanup() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 1, 3, 2, 4];
+    let video = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(8.3 + tick as f64, *code))
+        .collect::<Vec<_>>();
+    let audio = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(6.7 + tick as f64, *code))
+        .collect::<Vec<_>>();
+
+    let report =
+        correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.5).expect("coded report");
+    assert!(report.activity_start_delta_ms < -1_000.0);
+    assert_eq!(report.verdict().status, "catastrophic_failure");
+}
+
+#[test]
+fn correlate_coded_segments_reports_large_but_decodable_skew() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 1, 3, 2, 4, 1, 1, 3, 1, 4, 2];
+    let video = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64, *code))
+        .collect::<Vec<_>>();
+    let audio = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64 - 0.75, *code))
+        .collect::<Vec<_>>();
+
+    let report =
+        correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.5).expect("coded report");
+
+    assert_eq!(report.paired_event_count, codes.len());
+    assert!((report.activity_start_delta_ms + 750.0).abs() < 1.0);
+    assert!(report.max_abs_skew_ms > 700.0);
+    assert_eq!(report.verdict().status, "gross_failure");
 }
 
 #[test]

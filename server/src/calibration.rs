@@ -9,11 +9,12 @@ use lesavka_common::lesavka::{
 
 use crate::upstream_media_runtime::UpstreamMediaRuntime;
 
-pub const FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = -45_000;
+pub const FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 720_000;
 pub const FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 0;
+const LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = -45_000;
 const PROFILE: &str = "mjpeg";
 const FACTORY_CONFIDENCE: &str = "factory";
-const OFFSET_LIMIT_US: i64 = 500_000;
+const OFFSET_LIMIT_US: i64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CalibrationSnapshot {
@@ -42,7 +43,7 @@ impl CalibrationStore {
         let path = calibration_path();
         let state = std::fs::read_to_string(&path)
             .ok()
-            .map(|raw| parse_snapshot(&raw))
+            .map(|raw| migrate_legacy_snapshot(parse_snapshot(&raw)))
             .unwrap_or_else(snapshot_from_env);
         runtime.set_playout_offsets(state.active_video_offset_us, state.active_audio_offset_us);
         Self {
@@ -232,6 +233,34 @@ fn parse_snapshot(raw: &str) -> CalibrationSnapshot {
     }
 }
 
+fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapshot {
+    let source_allows_migration = matches!(state.source.as_str(), "factory" | "env");
+    let confidence_allows_migration = matches!(state.confidence.as_str(), "factory" | "configured");
+    let untouched_legacy_audio = state.default_audio_offset_us
+        == LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US
+        && state.active_audio_offset_us == LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US;
+    let untouched_legacy_video = state.default_video_offset_us == FACTORY_MJPEG_VIDEO_OFFSET_US
+        && state.active_video_offset_us == FACTORY_MJPEG_VIDEO_OFFSET_US;
+    if state.profile == PROFILE
+        && source_allows_migration
+        && confidence_allows_migration
+        && untouched_legacy_audio
+        && untouched_legacy_video
+    {
+        state.default_audio_offset_us = FACTORY_MJPEG_AUDIO_OFFSET_US;
+        state.active_audio_offset_us = FACTORY_MJPEG_AUDIO_OFFSET_US;
+        state.source = "factory".to_string();
+        state.confidence = FACTORY_CONFIDENCE.to_string();
+        state.detail = format!(
+            "migrated legacy MJPEG upstream A/V baseline from {:+.1}ms to {:+.1}ms",
+            LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US as f64 / 1000.0,
+            FACTORY_MJPEG_AUDIO_OFFSET_US as f64 / 1000.0
+        );
+        touch(&mut state);
+    }
+    state
+}
+
 fn persist_snapshot(path: &PathBuf, state: &CalibrationSnapshot) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -289,7 +318,7 @@ mod tests {
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.default_audio_offset_us, -45_000);
+                assert_eq!(state.default_audio_offset_us, 720_000);
                 assert_eq!(state.active_video_offset_us, 0);
                 assert_eq!(state.source, "factory");
             },
@@ -313,10 +342,10 @@ mod tests {
                     note: String::new(),
                 })
                 .expect("manual adjust applies");
-            assert_eq!(state.active_audio_offset_us, -50_000);
-            assert_eq!(runtime.playout_offsets(), (0, -50_000));
+            assert_eq!(state.active_audio_offset_us, 715_000);
+            assert_eq!(runtime.playout_offsets(), (0, 715_000));
             let raw = std::fs::read_to_string(file.path()).expect("persisted calibration");
-            assert!(raw.contains("active_audio_offset_us=-50000"));
+            assert!(raw.contains("active_audio_offset_us=715000"));
         });
     }
 
@@ -334,12 +363,12 @@ mod tests {
     fn snapshot_from_env_uses_configured_offsets_and_clamps_extremes() {
         temp_env::with_vars(
             [
-                ("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", Some("-999999")),
+                ("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", Some("-9999999")),
                 ("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", Some("12345")),
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.default_audio_offset_us, -500_000);
+                assert_eq!(state.default_audio_offset_us, -1_000_000);
                 assert_eq!(state.default_video_offset_us, 12_345);
                 assert_eq!(state.source, "env");
                 assert_eq!(state.confidence, "configured");
@@ -360,19 +389,77 @@ mod tests {
                     profile="mjpeg"
                     default_audio_offset_us=bad
                     default_video_offset_us=2500
-                    active_audio_offset_us=-600000
+                    active_audio_offset_us=-1600000
                     source="saved"
                     detail="loaded \"quoted\" value"
                     "#,
                 );
                 assert_eq!(state.default_audio_offset_us, FACTORY_MJPEG_AUDIO_OFFSET_US);
                 assert_eq!(state.default_video_offset_us, 2_500);
-                assert_eq!(state.active_audio_offset_us, -500_000);
+                assert_eq!(state.active_audio_offset_us, -1_000_000);
                 assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
                 assert_eq!(state.source, "saved");
                 assert_eq!(state.confidence, FACTORY_CONFIDENCE);
             },
         );
+    }
+
+    #[test]
+    fn load_migrates_untouched_legacy_factory_mjpeg_baseline() {
+        let file = NamedTempFile::new().expect("temp calibration file");
+        std::fs::write(
+            file.path(),
+            r#"
+            profile="mjpeg"
+            default_audio_offset_us=-45000
+            default_video_offset_us=0
+            active_audio_offset_us=-45000
+            active_video_offset_us=0
+            source="env"
+            confidence="configured"
+            detail="loaded upstream A/V calibration defaults"
+            "#,
+        )
+        .expect("legacy calibration seed");
+        let path = file.path().to_string_lossy().to_string();
+        temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime.clone());
+            let state = store.current();
+            assert_eq!(state.active_audio_offset_us, 720_000);
+            assert_eq!(state.default_audio_offset_us, 720_000);
+            assert_eq!(state.source, "factory");
+            assert_eq!(runtime.playout_offsets(), (0, 720_000));
+            assert!(state.detail.contains("migrated legacy MJPEG"));
+        });
+    }
+
+    #[test]
+    fn load_keeps_manual_legacy_sized_calibration() {
+        let file = NamedTempFile::new().expect("temp calibration file");
+        std::fs::write(
+            file.path(),
+            r#"
+            profile="mjpeg"
+            default_audio_offset_us=-45000
+            default_video_offset_us=0
+            active_audio_offset_us=-45000
+            active_video_offset_us=0
+            source="manual"
+            confidence="manual"
+            detail="operator-set"
+            "#,
+        )
+        .expect("manual calibration seed");
+        let path = file.path().to_string_lossy().to_string();
+        temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime.clone());
+            let state = store.current();
+            assert_eq!(state.active_audio_offset_us, -45_000);
+            assert_eq!(state.source, "manual");
+            assert_eq!(runtime.playout_offsets(), (0, -45_000));
+        });
     }
 
     #[test]
@@ -399,7 +486,7 @@ mod tests {
                     .expect("blind estimate");
                 assert_eq!(blind.source, "blind");
                 assert!(blind.detail.contains("delivery skew 44.0ms"));
-                assert_eq!(runtime.playout_offsets(), (-2_000, -40_000));
+                assert_eq!(runtime.playout_offsets(), (-2_000, 725_000));
 
                 let manual = store
                     .apply(CalibrationRequest {
@@ -411,7 +498,7 @@ mod tests {
                         note: String::new(),
                     })
                     .expect("manual clamp");
-                assert_eq!(manual.active_audio_offset_us, 500_000);
+                assert_eq!(manual.active_audio_offset_us, 1_000_000);
 
                 let saved = store
                     .apply(CalibrationRequest {

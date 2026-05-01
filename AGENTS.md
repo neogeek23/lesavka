@@ -118,6 +118,10 @@ Context: the mirrored browser probe finally reproduced the real failure class on
 - [x] Replace generic light/dark mirrored flashes with color-coded event IDs.
 - [x] Make mirrored audio pulses unique by the same event ID via pulse width plus tone frequency.
 - [x] Teach the analyzer to decode mirrored video event IDs from color, not grayscale brightness.
+- [x] Tighten real-camera color matching after 0.16.18 accepted washed-out brown/gray remnants as red/yellow events.
+- [x] Preserve raw activity-start timing before cadence cleanup in coded reports.
+- [x] Merge short audio envelope dropouts inside one coded pulse so a single tone burst cannot become two fake events.
+- [x] Add diagnostic coded-pair correlation so stable large skew reports as measured failure instead of `not enough pairs`.
 - [ ] Keep the mirrored browser probe as the release/blocking upstream A/V gate.
 - [ ] Keep the old raw-device probe as a lower-level diagnostic only.
 
@@ -133,6 +137,9 @@ Context: the mirrored browser probe finally reproduced the real failure class on
 ### Phase 2: Bound UAC Freshness
 - [x] Configure UAC `appsrc` as non-blocking and bounded.
 - [x] Log and drop UAC appsrc push failures instead of treating enqueue as guaranteed playback.
+- [x] Raise calibration offset limits to cover one-second healing without rejecting measured probe corrections.
+- [x] Update the MJPEG/UVC factory audio baseline from `-45ms` to `+720ms` based on the first trustworthy mirrored browser probe artifact.
+- [x] Migrate untouched legacy `-45ms` factory/env calibration files on load so old installs actually receive the new baseline.
 - [ ] Flush/stop UAC cleanly on session close, replacement, and recovery.
 - [x] Add tests or contract coverage for bounded UAC settings where practical.
 
@@ -155,5 +162,7 @@ Context: the mirrored browser probe finally reproduced the real failure class on
 - [x] Bump version for the fix release.
 - [x] Run the mirrored browser probe on installed client/server.
   - 0.16.17 still failed: reported `activity_start_delta_ms=+6735.0`, but `raw_first_video_activity_s=0.000` exposed a probe false-positive from the pre-start screen. Paired pulses still showed real steady-state skew (`p95=411.8 ms`, `median=-99.0 ms`), so the product remains unfixed.
+  - 0.16.18 captured real colored/audio-coded events but the analyzer still bailed with `need at least 3 matching coded pulse pairs; saw 1`. Replaying that artifact after analyzer hardening now reports `gross_failure`: 16/16 coded pairs, p95 `775.7 ms`, activity start `-766.4 ms`, and drift `-2.8 ms`; the failure is stable audio-ahead/video-late skew, not random detector noise.
+  - 0.16.19 changes the shipped MJPEG/UVC audio playout baseline to `+720ms`; the next mirrored browser probe should move the measured median from about `-766ms` toward roughly `-46ms` before fine calibration.
 - [ ] Re-run the mirrored browser probe after the pre-start false-positive fix.
 - [ ] Run Google Meet manual validation.

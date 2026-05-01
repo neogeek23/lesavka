@@ -13,6 +13,7 @@ const MARKER_WIDTH_MULTIPLIER: f64 = 1.5;
 const PHASE_TOLERANCE_WIDTH_MULTIPLIER: f64 = 2.5;
 const STARTUP_PHASE_ANCHOR_TOLERANCE_FRACTION: f64 = 1.0 / 3.0;
 const MIN_CODED_PAIRS: usize = 3;
+const DIAGNOSTIC_CODED_MAX_PAIR_GAP_S: f64 = 30.0;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn correlate_onsets(
@@ -108,6 +109,17 @@ pub(crate) fn correlate_segments(
         bail!("max pair gap must stay positive");
     }
 
+    let raw_first_video_activity_s = video_segments
+        .first()
+        .expect("validated video segment list is not empty")
+        .start_s;
+    let raw_first_audio_activity_s = audio_segments
+        .first()
+        .expect("validated audio segment list is not empty")
+        .start_s;
+    let activity_start_delta_ms =
+        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
+
     let phase_tolerance_s = segment_phase_tolerance(pulse_period_s, pulse_width_s, max_pair_gap_s);
     let video_segments =
         collapse_segments_by_phase(video_segments, pulse_period_s, phase_tolerance_s);
@@ -129,10 +141,6 @@ pub(crate) fn correlate_segments(
         bail!("audio onset list is empty");
     }
 
-    let raw_first_video_activity_s = video_onsets_s[0];
-    let raw_first_audio_activity_s = audio_onsets_s[0];
-    let activity_start_delta_ms =
-        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
@@ -209,6 +217,17 @@ pub(crate) fn correlate_coded_segments(
         bail!("max pair gap must stay positive");
     }
 
+    let raw_first_video_activity_s = video_segments
+        .first()
+        .expect("validated video segment list is not empty")
+        .start_s;
+    let raw_first_audio_activity_s = audio_segments
+        .first()
+        .expect("validated audio segment list is not empty")
+        .start_s;
+    let activity_start_delta_ms =
+        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
+
     let phase_tolerance_s = segment_phase_tolerance(pulse_period_s, pulse_width_s, max_pair_gap_s);
     let video_segments =
         collapse_segments_by_phase(video_segments, pulse_period_s, phase_tolerance_s);
@@ -229,10 +248,20 @@ pub(crate) fn correlate_coded_segments(
         .iter()
         .map(|segment| segment.start_s)
         .collect::<Vec<_>>();
-    let raw_first_video_activity_s = video_onsets_s[0];
-    let raw_first_audio_activity_s = audio_onsets_s[0];
-    let activity_start_delta_ms =
-        (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
+    let full_video_onsets_s = video_onsets_s.clone();
+    let full_audio_onsets_s = audio_onsets_s.clone();
+    let full_video_indexed = index_coded_segments_by_spacing(
+        &video_segments,
+        pulse_period_s,
+        pulse_width_s,
+        event_width_codes,
+    );
+    let full_audio_indexed = index_coded_segments_by_spacing(
+        &audio_segments,
+        pulse_period_s,
+        pulse_width_s,
+        event_width_codes,
+    );
     let (_, _, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let filtered_video_segments = filter_segments_to_window(&video_segments, common_window);
@@ -272,6 +301,24 @@ pub(crate) fn correlate_coded_segments(
     );
 
     if pairs.len() < MIN_CODED_PAIRS {
+        let diagnostic_pairs = diagnostic_coded_pairs_for_index_offsets(
+            &full_video_indexed,
+            &full_audio_indexed,
+            &candidate_coded_index_offsets(&full_video_indexed, &full_audio_indexed),
+            DIAGNOSTIC_CODED_MAX_PAIR_GAP_S,
+            activity_start_delta_ms,
+        );
+        if diagnostic_pairs.len() >= MIN_CODED_PAIRS {
+            return Ok(sync_report_from_pairs(
+                &full_video_onsets_s,
+                &full_audio_onsets_s,
+                activity_start_delta_ms,
+                raw_first_video_activity_s,
+                raw_first_audio_activity_s,
+                diagnostic_pairs,
+            ));
+        }
+
         if activity_start_delta_ms.abs() >= 1_000.0 {
             return correlate_segments(
                 &video_segments,
@@ -283,7 +330,7 @@ pub(crate) fn correlate_coded_segments(
             );
         }
         bail!(
-            "need at least {MIN_CODED_PAIRS} matching coded pulse pairs; saw {}",
+            "need at least {MIN_CODED_PAIRS} matching coded pulse pairs; saw {}; raw activity delta was {activity_start_delta_ms:+.1} ms (video={raw_first_video_activity_s:.3}s audio={raw_first_audio_activity_s:.3}s)",
             pairs.len()
         );
     }
@@ -719,6 +766,51 @@ fn best_coded_pairs_for_index_offsets(
     }
 
     best.map(|(_, _, _, _, pairs)| pairs).unwrap_or_default()
+}
+
+fn diagnostic_coded_pairs_for_index_offsets(
+    video_indexed: &BTreeMap<i64, CodedPulseSegment>,
+    audio_indexed: &BTreeMap<i64, CodedPulseSegment>,
+    offset_candidates: &[i64],
+    max_pair_gap_s: f64,
+    expected_start_skew_ms: f64,
+) -> Vec<MatchedOnsetPair> {
+    let max_pair_gap_ms = max_pair_gap_s * 1000.0;
+    let mut best: Option<(f64, usize, f64, Vec<MatchedOnsetPair>)> = None;
+
+    for offset in offset_candidates.iter().copied() {
+        let pairs = video_indexed
+            .iter()
+            .filter_map(|(pulse_index, video)| {
+                audio_indexed
+                    .get(&(pulse_index + offset))
+                    .filter(|audio| audio.code == video.code)
+                    .map(|audio| {
+                        let skew_ms = (audio.start_s - video.start_s) * 1000.0;
+                        MatchedOnsetPair::new(video.start_s, audio.start_s, skew_ms, max_pair_gap_s)
+                    })
+            })
+            .filter(|pair| pair.skew_ms.abs() <= max_pair_gap_ms)
+            .collect::<Vec<_>>();
+        if pairs.is_empty() {
+            continue;
+        }
+
+        let anchor_error_ms = (pairs[0].skew_ms - expected_start_skew_ms).abs();
+        let mean_abs_skew_ms =
+            pairs.iter().map(|pair| pair.skew_ms.abs()).sum::<f64>() / pairs.len() as f64;
+        match &best {
+            Some((best_anchor_error_ms, best_count, best_mean_abs_skew_ms, _))
+                if anchor_error_ms > *best_anchor_error_ms
+                    || (anchor_error_ms == *best_anchor_error_ms
+                        && (pairs.len() < *best_count
+                            || (pairs.len() == *best_count
+                                && mean_abs_skew_ms >= *best_mean_abs_skew_ms))) => {}
+            _ => best = Some((anchor_error_ms, pairs.len(), mean_abs_skew_ms, pairs)),
+        }
+    }
+
+    best.map(|(_, _, _, pairs)| pairs).unwrap_or_default()
 }
 
 pub(super) fn marker_onsets(segments: &[PulseSegment], pulse_width_s: f64) -> Vec<f64> {

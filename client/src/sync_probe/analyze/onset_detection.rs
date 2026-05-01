@@ -15,7 +15,8 @@ const MAX_VIDEO_ACTIVE_FRAME_FRACTION: f64 = 0.35;
 const MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER: f64 = 1.5;
 const MIN_COLOR_PULSE_SATURATION: u8 = 36;
 const MIN_COLOR_PULSE_VALUE: u8 = 70;
-const MAX_COLOR_DISTANCE_SQUARED: u32 = 42_000;
+const MAX_COLOR_DISTANCE_SQUARED: u32 = 24_000;
+const MAX_AUDIO_PULSE_INTERNAL_GAP_S: f64 = 0.09;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct VideoColorFrame {
@@ -189,6 +190,20 @@ pub(crate) fn detect_color_coded_video_segments(
     }
 
     Ok(segments)
+}
+
+fn merge_nearby_audio_segments(segments: Vec<PulseSegment>) -> Vec<PulseSegment> {
+    let mut merged = Vec::<PulseSegment>::new();
+    for segment in segments {
+        match merged.last_mut() {
+            Some(prior) if segment.start_s - prior.end_s <= MAX_AUDIO_PULSE_INTERNAL_GAP_S => {
+                prior.end_s = segment.end_s;
+                prior.duration_s = prior.end_s - prior.start_s;
+            }
+            _ => merged.push(segment),
+        }
+    }
+    merged
 }
 
 fn push_color_segment(
@@ -370,7 +385,7 @@ pub(crate) fn detect_audio_segments(
         ));
     }
 
-    Ok(segments)
+    Ok(merge_nearby_audio_segments(segments))
 }
 
 pub(super) fn edge_midpoint(previous_s: f64, current_s: f64) -> f64 {
