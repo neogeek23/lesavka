@@ -13,6 +13,9 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." >/dev/null 2>&1 && pwd)"
 TETHYS_HOST=${TETHYS_HOST:-tethys}
 LESAVKA_SERVER_ADDR=${LESAVKA_SERVER_ADDR:-https://38.28.125.112:50051}
 PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-15}
+BROWSER_RECORD_SECONDS=${BROWSER_RECORD_SECONDS:-${PROBE_DURATION_SECONDS}}
+BROWSER_SYNC_DRIVER_COMMAND=${BROWSER_SYNC_DRIVER_COMMAND:-}
+SYNC_ANALYZE_EVENT_WIDTH_CODES=${SYNC_ANALYZE_EVENT_WIDTH_CODES:-}
 BROWSER_PORT=${BROWSER_PORT:-18443}
 REMOTE_SCRIPT=${REMOTE_SCRIPT:-/tmp/lesavka-browser-consumer-probe.py}
 REMOTE_CAPTURE=${REMOTE_CAPTURE:-/tmp/lesavka-browser-av-sync.webm}
@@ -38,7 +41,7 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${REMOTE_CAPTURE}" \
   "${REMOTE_STATUS}" \
   "${REMOTE_PROFILE_DIR}" \
-  "${PROBE_DURATION_SECONDS}" \
+  "${BROWSER_RECORD_SECONDS}" \
   "${BROWSER_PORT}" \
   "${DISPLAY_ENV}" \
   "${REMOTE_RUNTIME_DIR}" <<'REMOTE_SETUP'
@@ -129,16 +132,21 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl -fsS -X POST http://127.0.0.1:${BROWSER_P
 
 sleep 1
 
-echo "==> running local Lesavka sync probe against ${LESAVKA_SERVER_ADDR}"
-(
-  cd "${REPO_ROOT}"
-  cargo run -p lesavka_client --bin lesavka-sync-probe -- \
-    --server "${LESAVKA_SERVER_ADDR}" \
-    --duration-seconds "${PROBE_DURATION_SECONDS}"
-)
+if [[ -n "${BROWSER_SYNC_DRIVER_COMMAND}" ]]; then
+  echo "==> running custom browser sync driver"
+  bash -lc "${BROWSER_SYNC_DRIVER_COMMAND}"
+else
+  echo "==> running local Lesavka sync probe against ${LESAVKA_SERVER_ADDR}"
+  (
+    cd "${REPO_ROOT}"
+    cargo run -p lesavka_client --bin lesavka-sync-probe -- \
+      --server "${LESAVKA_SERVER_ADDR}" \
+      --duration-seconds "${PROBE_DURATION_SECONDS}"
+  )
+fi
 
 echo "==> waiting for browser recording upload"
-dealine_upload=$(( $(date +%s) + PROBE_DURATION_SECONDS + 60 ))
+deadline_upload=$(( $(date +%s) + PROBE_DURATION_SECONDS + 60 ))
 while true; do
   status_json=$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_STATUS}' && cat '${REMOTE_STATUS}'" || true)
   if [[ -n "${status_json}" ]]; then
@@ -148,7 +156,7 @@ while true; do
       break
     fi
   fi
-  if (( $(date +%s) >= dealine_upload )); then
+  if (( $(date +%s) >= deadline_upload )); then
     echo "browser recording was not uploaded before timeout" >&2
     [[ -n "${status_json:-}" ]] && echo "last status: ${status_json}" >&2
     exit 1
@@ -161,11 +169,15 @@ echo "==> fetching capture back to ${LOCAL_CAPTURE}"
 scp ${SSH_OPTS} "${TETHYS_HOST}:${REMOTE_CAPTURE}" "${LOCAL_CAPTURE}"
 
 echo "==> analyzing browser capture"
+analyze_args=(--report-dir "${LOCAL_REPORT_DIR}")
+if [[ -n "${SYNC_ANALYZE_EVENT_WIDTH_CODES}" ]]; then
+  analyze_args+=(--event-width-codes "${SYNC_ANALYZE_EVENT_WIDTH_CODES}")
+fi
+analyze_args+=("${LOCAL_CAPTURE}")
 (
   cd "${REPO_ROOT}"
   cargo run -p lesavka_client --bin lesavka-sync-analyze -- \
-    --report-dir "${LOCAL_REPORT_DIR}" \
-    "${LOCAL_CAPTURE}"
+    "${analyze_args[@]}"
 )
 
 echo "==> done"

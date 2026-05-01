@@ -23,7 +23,7 @@ struct SyncAnalyzeOutput<'a> {
 #[cfg(not(coverage))]
 fn main() -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
-    let report = analyze_capture(&args.capture_path, &SyncAnalysisOptions::default())
+    let report = analyze_capture(&args.capture_path, &args.options)
         .with_context(|| format!("analyzing sync capture {}", args.capture_path.display()))?;
     let calibration = report.calibration_recommendation();
     let verdict = report.verdict();
@@ -51,11 +51,12 @@ fn main() -> Result<()> {
 }
 
 #[cfg(any(not(coverage), test))]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 struct AnalyzeArgs {
     capture_path: PathBuf,
     emit_json: bool,
     report_dir: Option<PathBuf>,
+    options: SyncAnalysisOptions,
 }
 
 #[cfg(any(not(coverage), test))]
@@ -66,13 +67,16 @@ where
 {
     let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
     if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: lesavka-sync-analyze <capture.mkv> [--json] [--report-dir <dir>]");
+        println!(
+            "Usage: lesavka-sync-analyze <capture.mkv> [--json] [--report-dir <dir>] [--event-width-codes 1,2,1,3]"
+        );
         std::process::exit(0);
     }
 
     let mut emit_json = false;
     let mut report_dir = None::<PathBuf>;
     let mut capture_path = None::<PathBuf>;
+    let mut options = SyncAnalysisOptions::default();
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         if arg == "--json" {
@@ -93,6 +97,20 @@ where
             report_dir = Some(PathBuf::from(dir));
             continue;
         }
+        if arg == "--event-width-codes" {
+            let Some(raw_codes) = iter.next() else {
+                bail!("--event-width-codes requires a comma-separated list");
+            };
+            options.event_width_codes = parse_event_width_codes(&raw_codes)?;
+            continue;
+        }
+        if let Some(raw_codes) = arg.strip_prefix("--event-width-codes=") {
+            if raw_codes.is_empty() {
+                bail!("--event-width-codes requires a comma-separated list");
+            }
+            options.event_width_codes = parse_event_width_codes(raw_codes)?;
+            continue;
+        }
         if capture_path.is_some() {
             bail!("unexpected extra argument `{arg}`");
         }
@@ -104,7 +122,32 @@ where
         capture_path,
         emit_json,
         report_dir,
+        options,
     })
+}
+
+#[cfg(any(not(coverage), test))]
+fn parse_event_width_codes(raw: &str) -> Result<Vec<u32>> {
+    let codes = raw
+        .split(',')
+        .filter_map(|part| {
+            let trimmed = part.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .map(|part| {
+            let code = part
+                .parse::<u32>()
+                .with_context(|| format!("parsing event width code `{part}`"))?;
+            if code == 0 {
+                bail!("event width codes must be positive");
+            }
+            Ok(code)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if codes.is_empty() {
+        bail!("event width code list must not be empty");
+    }
+    Ok(codes)
 }
 
 #[cfg(not(coverage))]
@@ -214,8 +257,16 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_accepts_event_width_codes() {
+        let args = parse_args(["capture.mkv", "--event-width-codes", "1,2,1,3"]).expect("args");
+        assert_eq!(args.options.event_width_codes, vec![1, 2, 1, 3]);
+    }
+
+    #[test]
     fn parse_args_rejects_extra_positional_arguments() {
         assert!(parse_args(["one.mkv", "two.mkv"]).is_err());
+        assert!(parse_args(["one.mkv", "--event-width-codes", ""]).is_err());
+        assert!(parse_args(["one.mkv", "--event-width-codes", "0"]).is_err());
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub(super) use collapse::collapse_segments_by_phase;
 const MARKER_WIDTH_MULTIPLIER: f64 = 1.5;
 const PHASE_TOLERANCE_WIDTH_MULTIPLIER: f64 = 2.5;
 const STARTUP_PHASE_ANCHOR_TOLERANCE_FRACTION: f64 = 1.0 / 3.0;
+const MIN_CODED_PAIRS: usize = 3;
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn correlate_onsets(
@@ -174,6 +175,122 @@ pub(crate) fn correlate_segments(
     ))
 }
 
+pub(crate) fn correlate_coded_segments(
+    video_segments: &[PulseSegment],
+    audio_segments: &[PulseSegment],
+    pulse_period_s: f64,
+    pulse_width_s: f64,
+    event_width_codes: &[u32],
+    max_pair_gap_s: f64,
+) -> Result<SyncAnalysisReport> {
+    if event_width_codes.is_empty() {
+        bail!("event width code sequence must not be empty");
+    }
+    if event_width_codes.iter().any(|code| *code == 0) {
+        bail!("event width codes must stay positive");
+    }
+    if pulse_period_s <= 0.0 {
+        bail!("pulse period must stay positive");
+    }
+    if pulse_width_s <= 0.0 {
+        bail!("pulse width must stay positive");
+    }
+    if max_pair_gap_s <= 0.0 {
+        bail!("max pair gap must stay positive");
+    }
+
+    let phase_tolerance_s = segment_phase_tolerance(pulse_period_s, pulse_width_s, max_pair_gap_s);
+    let video_segments =
+        collapse_segments_by_phase(video_segments, pulse_period_s, phase_tolerance_s);
+    let audio_segments =
+        collapse_segments_by_phase(audio_segments, pulse_period_s, phase_tolerance_s);
+    if video_segments.is_empty() {
+        bail!("video onset list is empty");
+    }
+    if audio_segments.is_empty() {
+        bail!("audio onset list is empty");
+    }
+
+    let video_onsets_s = video_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    let audio_onsets_s = audio_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    let activity_start_delta_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
+    let (_, _, common_window) =
+        trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
+    let filtered_video_segments = filter_segments_to_window(&video_segments, common_window);
+    let filtered_audio_segments = filter_segments_to_window(&audio_segments, common_window);
+    if filtered_video_segments.is_empty() || filtered_audio_segments.is_empty() {
+        return correlate_segments(
+            &video_segments,
+            &audio_segments,
+            pulse_period_s,
+            pulse_width_s,
+            1,
+            max_pair_gap_s,
+        );
+    }
+
+    let expected_start_skew_ms =
+        (filtered_audio_segments[0].start_s - filtered_video_segments[0].start_s) * 1000.0;
+    let video_indexed = index_coded_segments_by_spacing(
+        &filtered_video_segments,
+        pulse_period_s,
+        pulse_width_s,
+        event_width_codes,
+    );
+    let audio_indexed = index_coded_segments_by_spacing(
+        &filtered_audio_segments,
+        pulse_period_s,
+        pulse_width_s,
+        event_width_codes,
+    );
+    let offset_candidates = candidate_coded_index_offsets(&video_indexed, &audio_indexed);
+    let pairs = best_coded_pairs_for_index_offsets(
+        &video_indexed,
+        &audio_indexed,
+        &offset_candidates,
+        max_pair_gap_s,
+        expected_start_skew_ms,
+    );
+
+    if pairs.len() < MIN_CODED_PAIRS {
+        if activity_start_delta_ms.abs() >= 1_000.0 {
+            return correlate_segments(
+                &video_segments,
+                &audio_segments,
+                pulse_period_s,
+                pulse_width_s,
+                1,
+                max_pair_gap_s,
+            );
+        }
+        bail!(
+            "need at least {MIN_CODED_PAIRS} matching coded pulse pairs; saw {}",
+            pairs.len()
+        );
+    }
+
+    let video_onsets_s = filtered_video_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    let audio_onsets_s = filtered_audio_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    Ok(sync_report_from_pairs(
+        &video_onsets_s,
+        &audio_onsets_s,
+        activity_start_delta_ms,
+        pairs,
+    ))
+}
+
 #[derive(Clone, Copy)]
 struct CommonActivityWindow {
     start_s: f64,
@@ -231,6 +348,19 @@ fn trim_onsets_to_common_activity_window<'a>(
     )
 }
 
+fn filter_segments_to_window(
+    segments: &[PulseSegment],
+    common_window: CommonActivityWindow,
+) -> Vec<PulseSegment> {
+    segments
+        .iter()
+        .copied()
+        .filter(|segment| {
+            segment.start_s >= common_window.start_s && segment.start_s <= common_window.end_s
+        })
+        .collect()
+}
+
 fn segment_phase_tolerance(pulse_period_s: f64, pulse_width_s: f64, max_pair_gap_s: f64) -> f64 {
     (pulse_width_s * PHASE_TOLERANCE_WIDTH_MULTIPLIER)
         .max(max_pair_gap_s.min(pulse_period_s / 3.0))
@@ -270,6 +400,70 @@ pub(super) fn index_onsets_by_spacing(onsets_s: &[f64], pulse_period_s: f64) -> 
     indexed
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CodedPulseSegment {
+    start_s: f64,
+    code: u32,
+}
+
+fn index_coded_segments_by_spacing(
+    segments: &[PulseSegment],
+    pulse_period_s: f64,
+    pulse_width_s: f64,
+    event_width_codes: &[u32],
+) -> BTreeMap<i64, CodedPulseSegment> {
+    let mut indexed = BTreeMap::new();
+    let Some(first_segment) = segments.first().copied() else {
+        return indexed;
+    };
+
+    let mut pulse_index = 0_i64;
+    let mut previous_start = first_segment.start_s;
+    indexed.insert(
+        pulse_index,
+        CodedPulseSegment {
+            start_s: first_segment.start_s,
+            code: nearest_event_width_code(
+                first_segment.duration_s,
+                pulse_width_s,
+                event_width_codes,
+            ),
+        },
+    );
+    for segment in segments.iter().copied().skip(1) {
+        let pulse_steps = ((segment.start_s - previous_start) / pulse_period_s)
+            .round()
+            .max(1.0) as i64;
+        pulse_index += pulse_steps;
+        indexed.insert(
+            pulse_index,
+            CodedPulseSegment {
+                start_s: segment.start_s,
+                code: nearest_event_width_code(
+                    segment.duration_s,
+                    pulse_width_s,
+                    event_width_codes,
+                ),
+            },
+        );
+        previous_start = segment.start_s;
+    }
+    indexed
+}
+
+fn nearest_event_width_code(duration_s: f64, pulse_width_s: f64, event_width_codes: &[u32]) -> u32 {
+    let ratio = duration_s / pulse_width_s.max(f64::EPSILON);
+    event_width_codes
+        .iter()
+        .copied()
+        .min_by(|left, right| {
+            let left_error = (ratio - f64::from(*left)).abs();
+            let right_error = (ratio - f64::from(*right)).abs();
+            left_error.total_cmp(&right_error)
+        })
+        .unwrap_or(1)
+}
+
 pub(super) fn candidate_index_offsets(
     video_indexed: &BTreeMap<i64, f64>,
     audio_indexed: &BTreeMap<i64, f64>,
@@ -294,6 +488,34 @@ pub(super) fn candidate_index_offsets(
         .keys()
         .next_back()
         .expect("non-empty indexed audio onset map has a last key");
+
+    (audio_min - video_max..=audio_max - video_min).collect()
+}
+
+fn candidate_coded_index_offsets(
+    video_indexed: &BTreeMap<i64, CodedPulseSegment>,
+    audio_indexed: &BTreeMap<i64, CodedPulseSegment>,
+) -> Vec<i64> {
+    if video_indexed.is_empty() || audio_indexed.is_empty() {
+        return Vec::new();
+    }
+
+    let video_min = *video_indexed
+        .keys()
+        .next()
+        .expect("non-empty indexed video map has a first key");
+    let video_max = *video_indexed
+        .keys()
+        .next_back()
+        .expect("non-empty indexed video map has a last key");
+    let audio_min = *audio_indexed
+        .keys()
+        .next()
+        .expect("non-empty indexed audio map has a first key");
+    let audio_max = *audio_indexed
+        .keys()
+        .next_back()
+        .expect("non-empty indexed audio map has a last key");
 
     (audio_min - video_max..=audio_max - video_min).collect()
 }
@@ -378,6 +600,70 @@ fn best_pairs_for_index_offsets(
                     .map(|audio_time| {
                         let skew_ms = (audio_time - video_time) * 1000.0;
                         MatchedOnsetPair::new(*video_time, *audio_time, skew_ms, max_pair_gap_s)
+                    })
+            })
+            .filter(|pair| pair.skew_ms.abs() <= max_pair_gap_ms)
+            .collect::<Vec<_>>();
+        if pairs.is_empty() {
+            continue;
+        }
+
+        let mean_abs_skew_ms =
+            pairs.iter().map(|pair| pair.skew_ms.abs()).sum::<f64>() / pairs.len() as f64;
+        let startup_phase_anchor_error_ms = (pairs[0].skew_ms - expected_start_skew_ms).abs();
+        let startup_phase_anchor_consistent =
+            startup_phase_anchor_error_ms <= startup_phase_anchor_tolerance_ms;
+        match &best {
+            Some((
+                best_anchor_consistent,
+                best_count,
+                best_anchor_error_ms,
+                best_mean_abs_skew_ms,
+                _,
+            )) if (!startup_phase_anchor_consistent && *best_anchor_consistent)
+                || (startup_phase_anchor_consistent == *best_anchor_consistent
+                    && (pairs.len() < *best_count
+                        || (pairs.len() == *best_count
+                            && (startup_phase_anchor_error_ms > *best_anchor_error_ms
+                                || (startup_phase_anchor_error_ms == *best_anchor_error_ms
+                                    && mean_abs_skew_ms >= *best_mean_abs_skew_ms))))) => {}
+            _ => {
+                best = Some((
+                    startup_phase_anchor_consistent,
+                    pairs.len(),
+                    startup_phase_anchor_error_ms,
+                    mean_abs_skew_ms,
+                    pairs,
+                ))
+            }
+        }
+    }
+
+    best.map(|(_, _, _, _, pairs)| pairs).unwrap_or_default()
+}
+
+fn best_coded_pairs_for_index_offsets(
+    video_indexed: &BTreeMap<i64, CodedPulseSegment>,
+    audio_indexed: &BTreeMap<i64, CodedPulseSegment>,
+    offset_candidates: &[i64],
+    max_pair_gap_s: f64,
+    expected_start_skew_ms: f64,
+) -> Vec<MatchedOnsetPair> {
+    let max_pair_gap_ms = max_pair_gap_s * 1000.0;
+    let startup_phase_anchor_tolerance_ms =
+        max_pair_gap_ms * STARTUP_PHASE_ANCHOR_TOLERANCE_FRACTION;
+    let mut best: Option<(bool, usize, f64, f64, Vec<MatchedOnsetPair>)> = None;
+
+    for offset in offset_candidates.iter().copied() {
+        let pairs = video_indexed
+            .iter()
+            .filter_map(|(pulse_index, video)| {
+                audio_indexed
+                    .get(&(pulse_index + offset))
+                    .filter(|audio| audio.code == video.code)
+                    .map(|audio| {
+                        let skew_ms = (audio.start_s - video.start_s) * 1000.0;
+                        MatchedOnsetPair::new(video.start_s, audio.start_s, skew_ms, max_pair_gap_s)
                     })
             })
             .filter(|pair| pair.skew_ms.abs() <= max_pair_gap_ms)

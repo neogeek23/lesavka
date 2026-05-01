@@ -11,7 +11,8 @@ use std::path::Path;
 
 use media_extract::{extract_audio_samples, extract_video_brightness, extract_video_timestamps};
 use onset_detection::{
-    DEFAULT_AUDIO_SAMPLE_RATE_HZ, correlate_segments, detect_audio_segments, detect_video_segments,
+    DEFAULT_AUDIO_SAMPLE_RATE_HZ, correlate_coded_segments, correlate_segments,
+    detect_audio_segments, detect_video_segments,
 };
 
 pub use onset_detection::{detect_audio_onsets, detect_video_onsets};
@@ -38,14 +39,25 @@ pub fn analyze_capture(
         options.audio_window_ms,
     )?;
 
-    correlate_segments(
-        &video_segments,
-        &audio_segments,
-        options.pulse_period_s,
-        options.pulse_width_s,
-        options.marker_tick_period,
-        options.max_pair_gap_s,
-    )
+    if options.event_width_codes.is_empty() {
+        correlate_segments(
+            &video_segments,
+            &audio_segments,
+            options.pulse_period_s,
+            options.pulse_width_s,
+            options.marker_tick_period,
+            options.max_pair_gap_s,
+        )
+    } else {
+        correlate_coded_segments(
+            &video_segments,
+            &audio_segments,
+            options.pulse_period_s,
+            options.pulse_width_s,
+            &options.event_width_codes,
+            options.max_pair_gap_s,
+        )
+    }
 }
 
 fn reconcile_video_timestamps(timestamps: Vec<f64>, frame_count: usize) -> Result<Vec<f64>> {

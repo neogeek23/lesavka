@@ -293,6 +293,10 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class ReusableTcpServer(socketserver.TCPServer):
+    allow_reuse_address = True
+
+
 def main() -> None:
     args = parse_args()
     state = ProbeState(Path(args.output), Path(args.status), args.duration_seconds)
@@ -301,7 +305,7 @@ def main() -> None:
         pass
 
     Handler.state = state
-    with socketserver.TCPServer((args.host, args.port), Handler) as httpd:
+    with ReusableTcpServer((args.host, args.port), Handler) as httpd:
         httpd.serve_forever()
 
 

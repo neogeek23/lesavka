@@ -4,7 +4,7 @@ mod correlation;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use correlation::correlate_segments;
+pub(crate) use correlation::{correlate_coded_segments, correlate_segments};
 
 pub(super) const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
 // Real HDMI/capture paths can preserve pulse shape while compressing its absolute

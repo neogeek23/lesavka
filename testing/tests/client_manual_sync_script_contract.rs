@@ -6,6 +6,11 @@
 //! port is not exposed on the public SSH endpoint.
 
 const SYNC_SCRIPT: &str = include_str!("../../scripts/manual/run_upstream_av_sync.sh");
+const BROWSER_SYNC_SCRIPT: &str =
+    include_str!("../../scripts/manual/run_upstream_browser_av_sync.sh");
+const MIRRORED_SYNC_SCRIPT: &str =
+    include_str!("../../scripts/manual/run_upstream_mirrored_av_sync.sh");
+const LOCAL_STIMULUS: &str = include_str!("../../scripts/manual/local_av_stimulus.py");
 
 #[test]
 fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
@@ -54,4 +59,66 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         ),
         "auto server resolution should not guess a public gRPC host when SSH is already required"
     );
+}
+
+#[test]
+fn browser_sync_script_can_delegate_to_a_real_path_driver() {
+    for expected in [
+        "BROWSER_RECORD_SECONDS=${BROWSER_RECORD_SECONDS:-${PROBE_DURATION_SECONDS}}",
+        "BROWSER_SYNC_DRIVER_COMMAND=${BROWSER_SYNC_DRIVER_COMMAND:-}",
+        "SYNC_ANALYZE_EVENT_WIDTH_CODES=${SYNC_ANALYZE_EVENT_WIDTH_CODES:-}",
+        "==> running custom browser sync driver",
+        "bash -lc \"${BROWSER_SYNC_DRIVER_COMMAND}\"",
+        "--event-width-codes",
+        "--report-dir \"${LOCAL_REPORT_DIR}\"",
+    ] {
+        assert!(
+            BROWSER_SYNC_SCRIPT.contains(expected),
+            "browser sync script should contain {expected}"
+        );
+    }
+}
+
+#[test]
+fn mirrored_sync_script_uses_real_client_capture_path() {
+    for expected in [
+        "local_av_stimulus.py",
+        "lesavka-client",
+        "LESAVKA_HEADLESS=1",
+        "LESAVKA_MEDIA_CONTROL=\"${MEDIA_CONTROL}\"",
+        "--no-launcher --server \"${RESOLVED_LESAVKA_SERVER_ADDR}\"",
+        "BROWSER_SYNC_DRIVER_COMMAND=\"${driver_command}\"",
+        "SYNC_ANALYZE_EVENT_WIDTH_CODES=\"${PROBE_EVENT_WIDTH_CODES}\"",
+        "run_upstream_browser_av_sync.sh",
+        "Point the real webcam at the stimulus window",
+    ] {
+        assert!(
+            MIRRORED_SYNC_SCRIPT.contains(expected),
+            "mirrored sync script should contain {expected}"
+        );
+    }
+    assert!(
+        !MIRRORED_SYNC_SCRIPT.contains("lesavka-sync-probe"),
+        "mirrored sync must not use the synthetic direct sender"
+    );
+}
+
+#[test]
+fn local_stimulus_matches_sync_analyzer_pulse_contract() {
+    for expected in [
+        "--warmup-seconds",
+        "--pulse-period-ms",
+        "--pulse-width-ms",
+        "--marker-tick-period",
+        "--event-width-codes",
+        "event_width_codes",
+        "widthCode",
+        "oscillator.frequency.value = 880",
+        "Point the real webcam at this window",
+    ] {
+        assert!(
+            LOCAL_STIMULUS.contains(expected),
+            "local stimulus should contain {expected}"
+        );
+    }
 }

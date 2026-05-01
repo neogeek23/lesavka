@@ -237,6 +237,7 @@ pub struct SyncAnalysisOptions {
     pub pulse_period_s: f64,
     pub pulse_width_s: f64,
     pub marker_tick_period: u32,
+    pub event_width_codes: Vec<u32>,
 }
 
 impl Default for SyncAnalysisOptions {
@@ -247,6 +248,7 @@ impl Default for SyncAnalysisOptions {
             pulse_period_s: DEFAULT_PULSE_PERIOD_S,
             pulse_width_s: DEFAULT_PULSE_WIDTH_S,
             marker_tick_period: DEFAULT_MARKER_TICK_PERIOD,
+            event_width_codes: Vec::new(),
         }
     }
 }
@@ -263,6 +265,7 @@ mod tests {
         assert!((options.pulse_period_s - 1.0).abs() < f64::EPSILON);
         assert!((options.pulse_width_s - 0.12).abs() < f64::EPSILON);
         assert_eq!(options.marker_tick_period, 5);
+        assert!(options.event_width_codes.is_empty());
     }
 
     #[test]

@@ -3,8 +3,8 @@ use super::correlation::{
     index_onsets_by_spacing, marker_index_offsets, marker_onsets, shortest_wrapped_difference,
 };
 use super::{
-    PulseSegment, correlate_segments, detect_audio_onsets, detect_audio_segments,
-    detect_video_onsets, detect_video_segments, median,
+    PulseSegment, correlate_coded_segments, correlate_segments, detect_audio_onsets,
+    detect_audio_segments, detect_video_onsets, detect_video_segments, median,
 };
 use crate::sync_probe::analyze::report::SyncAnalysisReport;
 use std::collections::BTreeMap;
@@ -270,6 +270,64 @@ fn correlate_segments_preserves_whole_period_delay_evidence() {
         "unexpected verdict reason: {}",
         verdict.reason
     );
+}
+
+#[test]
+fn correlate_coded_segments_matches_preserved_event_width_codes() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 1, 3, 2, 4, 1, 1];
+    let video = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64, *code))
+        .collect::<Vec<_>>();
+    let audio = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64 + 0.045, *code))
+        .collect::<Vec<_>>();
+
+    let report =
+        correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.2).expect("coded report");
+
+    assert_eq!(report.paired_event_count, codes.len());
+    assert!((report.median_skew_ms - 45.0).abs() < 1.0);
+    assert!(report.max_abs_skew_ms < 50.0);
+}
+
+#[test]
+fn correlate_coded_segments_rejects_nearby_wrong_width_codes() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 1, 3, 2, 4];
+    let video = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64, *code))
+        .collect::<Vec<_>>();
+    let shifted_audio_codes = [3, 1, 4, 1, 2, 1];
+    let audio = shifted_audio_codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64 + 0.02, *code))
+        .collect::<Vec<_>>();
+
+    assert!(correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.2).is_err());
 }
 
 fn assert_sync_report_shape(report: &SyncAnalysisReport, paired_events: usize) {
