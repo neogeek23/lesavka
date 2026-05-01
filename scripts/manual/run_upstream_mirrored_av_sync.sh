@@ -100,6 +100,41 @@ sys.exit(1)
 PY
 }
 
+wait_for_stimulus_page_ready() {
+  local timeout_seconds=$1
+  local deadline=$(( $(date +%s) + timeout_seconds ))
+  local status_json=""
+  until status_json="$(curl -fsS "http://127.0.0.1:${STIMULUS_PORT}/status" 2>/dev/null)"; do
+    if (( $(date +%s) >= deadline )); then
+      echo "Timed out waiting for local stimulus status endpoint" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+  while true; do
+    if STATUS_JSON="${status_json}" python3 - <<'PY'
+import json
+import os
+import sys
+
+status = json.loads(os.environ["STATUS_JSON"])
+sys.exit(0 if status.get("ready") and status.get("page_message") != "booting" else 1)
+PY
+    then
+      return 0
+    fi
+    if (( $(date +%s) >= deadline )); then
+      echo "local stimulus page did not become ready before timeout" >&2
+      echo "last stimulus status: ${status_json}" >&2
+      echo "stimulus server log: ${ARTIFACT_DIR}/stimulus-server.log" >&2
+      echo "stimulus browser log: ${ARTIFACT_DIR}/stimulus-browser.log" >&2
+      return 1
+    fi
+    sleep 0.5
+    status_json="$(curl -fsS "http://127.0.0.1:${STIMULUS_PORT}/status" 2>/dev/null || true)"
+  done
+}
+
 start_server_tunnel_if_needed() {
   if [[ "${LESAVKA_SERVER_ADDR}" != "auto" ]]; then
     RESOLVED_LESAVKA_SERVER_ADDR="${LESAVKA_SERVER_ADDR}"
@@ -150,6 +185,7 @@ PREFS
     "http://127.0.0.1:${STIMULUS_PORT}/" \
     >"${ARTIFACT_DIR}/stimulus-browser.log" 2>&1 &
   STIMULUS_BROWSER_PID=$!
+  wait_for_stimulus_page_ready 15
 
   echo "==> position check"
   echo "    Point the real webcam at the stimulus window and keep the selected microphone hearing the tone."

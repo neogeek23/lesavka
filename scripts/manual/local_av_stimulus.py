@@ -192,8 +192,10 @@ async function pollCommand() {
 }
 setInterval(pollCommand, 200);
 setInterval(() => postJson('/status', { ready: true, page_message: running ? 'running heartbeat' : 'ready heartbeat' }), 1000);
-postJson('/status', { ready: true, page_message: 'page ready' });
-setStatus('ready\nPoint the real webcam at this window.\nKeep speakers audible to the selected microphone.');
+void postJson('/status', { ready: true, page_message: 'page ready' });
+setStatus(`ready
+Point the real webcam at this window.
+Keep speakers audible to the selected microphone.`);
 </script>
 </body>
 </html>"""

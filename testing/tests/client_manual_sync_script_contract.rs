@@ -90,6 +90,7 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "BROWSER_SYNC_DRIVER_COMMAND=\"${driver_command}\"",
         "SYNC_ANALYZE_EVENT_WIDTH_CODES=\"${PROBE_EVENT_WIDTH_CODES}\"",
         "run_upstream_browser_av_sync.sh",
+        "wait_for_stimulus_page_ready 15",
         "Point the real webcam at the stimulus window",
     ] {
         assert!(
@@ -114,6 +115,7 @@ fn local_stimulus_matches_sync_analyzer_pulse_contract() {
         "event_width_codes",
         "widthCode",
         "oscillator.frequency.value = 880",
+        "setStatus(`ready",
         "Point the real webcam at this window",
     ] {
         assert!(
