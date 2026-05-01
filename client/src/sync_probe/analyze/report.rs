@@ -191,7 +191,7 @@ impl SyncAnalysisReport {
         }
 
         let start_median_disagreement_ms = self.activity_start_pair_disagreement_ms();
-        if !self.coded_events
+        if self.raw_activity_start_is_verdict_relevant()
             && start_median_disagreement_ms.abs() > CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS
         {
             return SyncCalibrationRecommendation {
@@ -242,19 +242,28 @@ impl SyncAnalysisReport {
             <= RAW_ACTIVITY_CONFIRMS_PAIR_MAX_DISAGREEMENT_MS
     }
 
-    fn raw_activity_start_is_verdict_relevant(&self) -> bool {
-        !self.coded_events || self.raw_activity_start_confirms_pairs()
+    pub fn raw_activity_start_is_verdict_relevant(&self) -> bool {
+        if self.raw_activity_start_confirms_pairs() {
+            return true;
+        }
+        if self.coded_events || self.paired_event_count < VERDICT_MIN_PAIRED_EVENTS {
+            return false;
+        }
+        // Cadence-only pairing can alias by a whole pulse period and look
+        // deceptively good. Use raw activity as a guard only when paired
+        // evidence otherwise appears passable; if paired pulses already fail,
+        // report that direct failure instead of promoting a noisy raw edge.
+        percentile_abs(&self.skews_ms, 0.95) <= VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS
     }
 
     fn raw_activity_note(&self) -> String {
-        if !self.coded_events
-            || self.activity_start_delta_ms.abs() < VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
-            || self.raw_activity_start_confirms_pairs()
+        if self.activity_start_delta_ms.abs() < VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
+            || self.raw_activity_start_is_verdict_relevant()
         {
             String::new()
         } else {
             format!(
-                "; raw activity start delta {:+.1} ms is reported separately because it disagrees with coded pairs by {:.1} ms",
+                "; raw activity start delta {:+.1} ms is reported separately because it disagrees with paired pulses by {:.1} ms",
                 self.activity_start_delta_ms,
                 self.activity_start_pair_disagreement_ms().abs()
             )
@@ -262,11 +271,11 @@ impl SyncAnalysisReport {
     }
 
     fn raw_activity_calibration_note(&self) -> String {
-        if !self.coded_events || self.raw_activity_start_confirms_pairs() {
+        if self.raw_activity_start_is_verdict_relevant() {
             String::new()
         } else {
             format!(
-                "; raw activity start delta {:+.1} ms is not used for calibration because coded pairs disagree by {:.1} ms",
+                "; raw activity start delta {:+.1} ms is not used for calibration because paired pulses disagree by {:.1} ms",
                 self.activity_start_delta_ms,
                 self.activity_start_pair_disagreement_ms().abs()
             )
@@ -443,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn calibration_recommendation_rejects_start_delta_that_disagrees_with_pairs() {
+    fn calibration_recommendation_uses_pairs_when_raw_activity_disagrees() {
         let report = SyncAnalysisReport {
             video_event_count: 16,
             audio_event_count: 16,
@@ -465,8 +474,9 @@ mod tests {
         };
 
         let recommendation = report.calibration_recommendation();
-        assert!(!recommendation.ready);
-        assert!(recommendation.note.contains("disagrees with median skew"));
+        assert!(recommendation.ready);
+        assert_eq!(recommendation.recommended_audio_offset_adjust_us, 99_000);
+        assert!(recommendation.note.contains("paired pulses disagree"));
     }
 
     #[test]
@@ -494,7 +504,7 @@ mod tests {
         let recommendation = report.calibration_recommendation();
         assert!(recommendation.ready);
         assert_eq!(recommendation.recommended_audio_offset_adjust_us, 188_400);
-        assert!(recommendation.note.contains("coded pairs disagree"));
+        assert!(recommendation.note.contains("paired pulses disagree"));
     }
 
     #[test]
@@ -589,13 +599,13 @@ mod tests {
             activity_start_delta_ms: 20_000.0,
             raw_first_video_activity_s: 0.0,
             raw_first_audio_activity_s: 0.0,
-            first_skew_ms: 0.0,
-            last_skew_ms: 0.0,
-            mean_skew_ms: 0.0,
-            median_skew_ms: 0.0,
-            max_abs_skew_ms: 0.0,
+            first_skew_ms: 900.0,
+            last_skew_ms: 900.0,
+            mean_skew_ms: 19_900.0,
+            median_skew_ms: 19_900.0,
+            max_abs_skew_ms: 900.0,
             drift_ms: 0.0,
-            skews_ms: vec![0.0; 20],
+            skews_ms: vec![900.0; 20],
             video_onsets_s: vec![],
             audio_onsets_s: vec![],
             paired_events: vec![],

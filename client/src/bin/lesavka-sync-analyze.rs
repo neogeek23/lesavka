@@ -169,12 +169,11 @@ fn format_human_report(
         .unwrap_or(0.0);
     let unpaired_video = format_onset_list(&unpaired_video_onsets(report));
     let unpaired_audio = format_onset_list(&unpaired_audio_onsets(report));
-    let raw_activity_handling =
-        if report.coded_events && !report.raw_activity_start_confirms_pairs() {
-            "reported only; ignored for verdict/calibration because it disagrees with coded pairs"
-        } else {
-            "used as verdict evidence"
-        };
+    let raw_activity_handling = if report.raw_activity_start_is_verdict_relevant() {
+        "used as verdict evidence"
+    } else {
+        "reported only; ignored for verdict/calibration because it disagrees with paired pulses"
+    };
     format!(
         "\
 A/V sync report for {capture}
