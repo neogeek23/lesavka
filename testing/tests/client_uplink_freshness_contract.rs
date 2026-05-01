@@ -82,7 +82,7 @@ fn microphone_uplink_queue_freshness_budget_stays_within_live_audio_window() {
         max_age_ms <= 400,
         "AUDIO_UPLINK_QUEUE max_age is {max_age_ms}ms; keep it <= 400ms for live calls"
     );
-    assert_queue_policy(block, "AUDIO_UPLINK_QUEUE", "DrainOldest");
+    assert_queue_policy(block, "AUDIO_UPLINK_QUEUE", "LatestOnly");
 }
 
 #[test]
@@ -104,4 +104,15 @@ fn sync_probe_video_queue_uses_same_freshness_budget() {
         "PROBE_VIDEO_QUEUE max_age is {max_age_ms}ms; keep probe and runtime freshness policies aligned"
     );
     assert_queue_policy(block, "PROBE_VIDEO_QUEUE", "LatestOnly");
+}
+
+#[test]
+fn sync_probe_audio_queue_uses_live_latest_only_policy() {
+    let block = queue_block(SYNC_PROBE_CAPTURE_SRC, "PROBE_AUDIO_QUEUE");
+    let max_age_ms = parse_queue_max_age_ms(block, "PROBE_AUDIO_QUEUE");
+    assert!(
+        max_age_ms <= 400,
+        "PROBE_AUDIO_QUEUE max_age is {max_age_ms}ms; keep probe audio from preserving stale timing anchors"
+    );
+    assert_queue_policy(block, "PROBE_AUDIO_QUEUE", "LatestOnly");
 }
