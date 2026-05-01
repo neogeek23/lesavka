@@ -18,6 +18,18 @@ pub struct FreshQueueConfig {
     pub capacity: usize,
     /// Maximum packet age tolerated before the packet is considered stale.
     pub max_age: Duration,
+    /// Whether the consumer should drain old-but-fresh packets or skip straight
+    /// to the newest packet when backlog appears.
+    pub policy: FreshQueuePolicy,
+}
+
+/// Queue delivery policy for live media.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FreshQueuePolicy {
+    /// Preserve packet continuity while still enforcing max age.
+    DrainOldest,
+    /// Drop superseded packets and deliver the newest fresh packet.
+    LatestOnly,
 }
 
 /// Statistics returned after pushing one packet into the bounded queue.
@@ -34,9 +46,9 @@ pub struct QueuePushStats {
 pub struct QueuePop<T> {
     /// Fresh packet ready to send, if any.
     pub packet: Option<T>,
-    /// Queue depth after removing stale packets and the returned packet.
+    /// Queue depth after removing stale/superseded packets and the returned packet.
     pub queue_depth: usize,
-    /// Number of stale packets discarded before a fresh packet was found.
+    /// Number of stale or superseded packets discarded before a fresh packet was found.
     pub dropped_stale: u64,
     /// Fresh packet age at the moment it left the queue.
     pub delivery_age: Duration,
@@ -135,6 +147,12 @@ impl<T> FreshPacketQueue<T> {
         loop {
             let wait_for_more = {
                 let mut state = self.inner.lock().expect("fresh queue mutex poisoned");
+                if self.config.policy == FreshQueuePolicy::LatestOnly {
+                    while state.queue.len() > 1 {
+                        let _ = state.queue.pop_front();
+                        dropped_stale = dropped_stale.saturating_add(1);
+                    }
+                }
                 while let Some(front) = state.queue.pop_front() {
                     let delivery_age = front.age_at_enqueue + front.queued_at.elapsed();
                     if delivery_age > self.config.max_age {
@@ -174,6 +192,7 @@ mod tests {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
             max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::DrainOldest,
         });
 
         let first = queue.push(1_u8, Duration::ZERO);
@@ -195,6 +214,7 @@ mod tests {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 3,
             max_age: Duration::from_millis(60),
+            policy: FreshQueuePolicy::DrainOldest,
         });
 
         let _ = queue.push(1_u8, Duration::from_millis(40));
@@ -212,6 +232,7 @@ mod tests {
         let queue = FreshPacketQueue::<u8>::new(FreshQueueConfig {
             capacity: 1,
             max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::DrainOldest,
         });
 
         queue.close();
@@ -225,6 +246,7 @@ mod tests {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
             max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::DrainOldest,
         });
         let cloned = queue.clone();
 
@@ -240,6 +262,7 @@ mod tests {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
             max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::DrainOldest,
         });
 
         queue.close();
@@ -256,6 +279,7 @@ mod tests {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
             max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::DrainOldest,
         });
         let waiter = queue.clone();
 
@@ -274,6 +298,7 @@ mod tests {
         let queue = FreshPacketQueue::<u8>::new(FreshQueueConfig {
             capacity: 2,
             max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::DrainOldest,
         });
         let waiter = queue.clone();
 
@@ -284,5 +309,24 @@ mod tests {
         let popped = task.await.expect("waiter task");
         assert!(popped.closed);
         assert!(popped.packet.is_none());
+    }
+
+    #[tokio::test]
+    async fn latest_only_policy_returns_newest_packet_and_drops_superseded_backlog() {
+        let queue = FreshPacketQueue::new(FreshQueueConfig {
+            capacity: 4,
+            max_age: Duration::from_secs(1),
+            policy: FreshQueuePolicy::LatestOnly,
+        });
+
+        let _ = queue.push(1_u8, Duration::from_millis(250));
+        let _ = queue.push(2_u8, Duration::from_millis(150));
+        let _ = queue.push(3_u8, Duration::from_millis(20));
+
+        let popped = queue.pop_fresh().await;
+        assert_eq!(popped.packet, Some(3));
+        assert_eq!(popped.dropped_stale, 2);
+        assert_eq!(popped.queue_depth, 0);
+        assert!(popped.delivery_age < Duration::from_millis(100));
     }
 }

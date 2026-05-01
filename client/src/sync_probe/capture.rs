@@ -45,12 +45,14 @@ pub use runtime::SyncProbeCapture;
 const PROBE_VIDEO_QUEUE: FreshQueueConfig = FreshQueueConfig {
     capacity: 32,
     max_age: Duration::from_millis(350),
+    policy: crate::uplink_fresh_queue::FreshQueuePolicy::LatestOnly,
 };
 
 #[cfg(any(not(coverage), test))]
 const PROBE_AUDIO_QUEUE: FreshQueueConfig = FreshQueueConfig {
     capacity: 32,
     max_age: Duration::from_millis(400),
+    policy: crate::uplink_fresh_queue::FreshQueuePolicy::DrainOldest,
 };
 
 #[cfg(any(not(coverage), test))]

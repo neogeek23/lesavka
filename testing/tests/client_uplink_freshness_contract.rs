@@ -55,6 +55,14 @@ fn parse_queue_max_age_ms(block: &str, queue_const: &str) -> u64 {
     panic!("missing max_age for {queue_const}");
 }
 
+fn assert_queue_policy(block: &str, queue_const: &str, policy: &str) {
+    let expected = format!("policy: crate::uplink_fresh_queue::FreshQueuePolicy::{policy}");
+    assert!(
+        block.contains(&expected),
+        "{queue_const} should use {policy} policy to preserve the intended live-media behavior"
+    );
+}
+
 #[test]
 fn camera_uplink_queue_freshness_budget_stays_within_lipsync_window() {
     let block = queue_block(UPLINK_MEDIA_SRC, "VIDEO_UPLINK_QUEUE");
@@ -63,6 +71,7 @@ fn camera_uplink_queue_freshness_budget_stays_within_lipsync_window() {
         max_age_ms <= 350,
         "VIDEO_UPLINK_QUEUE max_age is {max_age_ms}ms; keep it <= 350ms to prevent ~1s video drift"
     );
+    assert_queue_policy(block, "VIDEO_UPLINK_QUEUE", "LatestOnly");
 }
 
 #[test]
@@ -73,6 +82,7 @@ fn microphone_uplink_queue_freshness_budget_stays_within_live_audio_window() {
         max_age_ms <= 400,
         "AUDIO_UPLINK_QUEUE max_age is {max_age_ms}ms; keep it <= 400ms for live calls"
     );
+    assert_queue_policy(block, "AUDIO_UPLINK_QUEUE", "DrainOldest");
 }
 
 #[test]
@@ -93,4 +103,5 @@ fn sync_probe_video_queue_uses_same_freshness_budget() {
         max_age_ms <= 350,
         "PROBE_VIDEO_QUEUE max_age is {max_age_ms}ms; keep probe and runtime freshness policies aligned"
     );
+    assert_queue_policy(block, "PROBE_VIDEO_QUEUE", "LatestOnly");
 }

@@ -17,6 +17,7 @@ impl SyncProbeCapture {
             crate::uplink_fresh_queue::FreshQueueConfig {
                 capacity: 1,
                 max_age: std::time::Duration::from_millis(1),
+                policy: crate::uplink_fresh_queue::FreshQueuePolicy::LatestOnly,
             },
         )
     }
@@ -28,6 +29,7 @@ impl SyncProbeCapture {
             crate::uplink_fresh_queue::FreshQueueConfig {
                 capacity: 1,
                 max_age: std::time::Duration::from_millis(1),
+                policy: crate::uplink_fresh_queue::FreshQueuePolicy::DrainOldest,
             },
         )
     }

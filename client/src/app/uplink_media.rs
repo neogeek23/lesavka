@@ -253,6 +253,7 @@ const VIDEO_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
     crate::uplink_fresh_queue::FreshQueueConfig {
         capacity: 32,
         max_age: Duration::from_millis(350),
+        policy: crate::uplink_fresh_queue::FreshQueuePolicy::LatestOnly,
     };
 
 #[cfg(not(coverage))]
@@ -260,6 +261,7 @@ const AUDIO_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
     crate::uplink_fresh_queue::FreshQueueConfig {
         capacity: 16,
         max_age: Duration::from_millis(400),
+        policy: crate::uplink_fresh_queue::FreshQueuePolicy::DrainOldest,
     };
 
 #[cfg(not(coverage))]
