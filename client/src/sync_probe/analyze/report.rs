@@ -19,6 +19,7 @@ pub struct SyncAnalysisReport {
     pub video_event_count: usize,
     pub audio_event_count: usize,
     pub paired_event_count: usize,
+    pub activity_start_delta_ms: f64,
     pub first_skew_ms: f64,
     pub last_skew_ms: f64,
     pub mean_skew_ms: f64,
@@ -76,6 +77,17 @@ impl SyncAnalysisReport {
             catastrophic_max_abs_skew_ms: VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS,
             reason: String::new(),
         };
+
+        if self.activity_start_delta_ms.abs() >= VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS {
+            return SyncAnalysisVerdict {
+                status: "catastrophic_failure".to_string(),
+                reason: format!(
+                    "audio/video activity starts are separated by {:+.1} ms, at or above the {:.1} ms catastrophic boundary",
+                    self.activity_start_delta_ms, VERDICT_CATASTROPHIC_MAX_ABS_SKEW_MS
+                ),
+                ..base
+            };
+        }
 
         if self.paired_event_count < VERDICT_MIN_PAIRED_EVENTS {
             return SyncAnalysisVerdict {
@@ -146,6 +158,18 @@ impl SyncAnalysisReport {
 
     #[must_use]
     pub fn calibration_recommendation(&self) -> SyncCalibrationRecommendation {
+        if self.activity_start_delta_ms.abs() >= VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS {
+            return SyncCalibrationRecommendation {
+                ready: false,
+                recommended_audio_offset_adjust_us: 0,
+                recommended_video_offset_adjust_us: 0,
+                note: format!(
+                    "activity start delta {:+.1} ms exceeds the {:.1} ms calibration-safe band",
+                    self.activity_start_delta_ms, VERDICT_ACCEPTABLE_P95_ABS_SKEW_MS
+                ),
+            };
+        }
+
         if self.paired_event_count < CALIBRATION_MIN_PAIRED_EVENTS {
             return SyncCalibrationRecommendation {
                 ready: false,
@@ -247,6 +271,7 @@ mod tests {
             video_event_count: 4,
             audio_event_count: 4,
             paired_event_count: 4,
+            activity_start_delta_ms: 0.0,
             first_skew_ms: 20.0,
             last_skew_ms: 20.0,
             mean_skew_ms: 20.0,
@@ -275,6 +300,7 @@ mod tests {
             video_event_count: 12,
             audio_event_count: 12,
             paired_event_count: 12,
+            activity_start_delta_ms: 0.0,
             first_skew_ms: 10.0,
             last_skew_ms: 70.0,
             mean_skew_ms: 40.0,
@@ -299,6 +325,7 @@ mod tests {
             video_event_count: 14,
             audio_event_count: 14,
             paired_event_count: 12,
+            activity_start_delta_ms: 0.0,
             first_skew_ms: 28.0,
             last_skew_ms: 32.0,
             mean_skew_ms: 30.0,
@@ -324,6 +351,7 @@ mod tests {
             video_event_count: 14,
             audio_event_count: 14,
             paired_event_count: 12,
+            activity_start_delta_ms: 0.0,
             first_skew_ms: 3.0,
             last_skew_ms: 4.0,
             mean_skew_ms: 3.5,
@@ -348,6 +376,7 @@ mod tests {
             video_event_count: 5,
             audio_event_count: 5,
             paired_event_count: 5,
+            activity_start_delta_ms: 0.0,
             first_skew_ms: 10.0,
             last_skew_ms: 20.0,
             mean_skew_ms: 15.0,
@@ -371,6 +400,7 @@ mod tests {
             video_event_count: 5,
             audio_event_count: 5,
             paired_event_count: 5,
+            activity_start_delta_ms: 0.0,
             first_skew_ms: 8_000.0,
             last_skew_ms: 8_000.0,
             mean_skew_ms: 8_000.0,
@@ -386,5 +416,30 @@ mod tests {
         let verdict = report.verdict();
         assert!(!verdict.passed);
         assert_eq!(verdict.status, "catastrophic_failure");
+    }
+
+    #[test]
+    fn verdict_flags_catastrophic_activity_start_delta() {
+        let report = SyncAnalysisReport {
+            video_event_count: 20,
+            audio_event_count: 20,
+            paired_event_count: 20,
+            activity_start_delta_ms: 20_000.0,
+            first_skew_ms: 0.0,
+            last_skew_ms: 0.0,
+            mean_skew_ms: 0.0,
+            median_skew_ms: 0.0,
+            max_abs_skew_ms: 0.0,
+            drift_ms: 0.0,
+            skews_ms: vec![0.0; 20],
+            video_onsets_s: vec![],
+            audio_onsets_s: vec![],
+            paired_events: vec![],
+        };
+
+        let verdict = report.verdict();
+        assert!(!verdict.passed);
+        assert_eq!(verdict.status, "catastrophic_failure");
+        assert!(verdict.reason.contains("activity starts"));
     }
 }

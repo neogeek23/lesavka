@@ -234,6 +234,44 @@ fn correlate_segments_validate_inputs_and_support_single_pulse_fallback() {
     assert!(correlate_segments(&video, &audio, 1.0, 0.1, 3, 0.05).is_err());
 }
 
+#[test]
+fn correlate_segments_preserves_whole_period_delay_evidence() {
+    fn segment(start_s: f64, duration_s: f64) -> PulseSegment {
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let video = (0..30)
+        .map(|tick| segment(f64::from(tick), if tick % 5 == 0 { 0.24 } else { 0.12 }))
+        .collect::<Vec<_>>();
+    let audio = (0..30)
+        .map(|tick| {
+            segment(
+                f64::from(tick) + 20.0,
+                if tick % 5 == 0 { 0.24 } else { 0.12 },
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let report = correlate_segments(&video, &audio, 1.0, 0.12, 5, 0.5).expect("correlated report");
+
+    assert_eq!(report.activity_start_delta_ms, 20_000.0);
+    assert!(
+        report.max_abs_skew_ms < 1.0,
+        "cadence aliasing still creates apparently good pairs"
+    );
+    let verdict = report.verdict();
+    assert_eq!(verdict.status, "catastrophic_failure");
+    assert!(
+        verdict.reason.contains("activity starts"),
+        "unexpected verdict reason: {}",
+        verdict.reason
+    );
+}
+
 fn assert_sync_report_shape(report: &SyncAnalysisReport, paired_events: usize) {
     assert_eq!(report.video_event_count, paired_events);
     assert_eq!(report.audio_event_count, paired_events);

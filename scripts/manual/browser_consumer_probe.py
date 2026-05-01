@@ -177,7 +177,10 @@ async function initStream() {{
     await postJson('/status', {{ page_message: 'permission granted' }});
     const devices = await navigator.mediaDevices.enumerateDevices();
     await postJson('/status', {{ page_message: 'devices enumerated', devices: devices.map(fmtDevice) }});
-    const videoIn = devices.find(d => d.kind === 'videoinput' && /UGREEN/i.test(d.label)) || devices.find(d => d.kind === 'videoinput');
+    const videoIn =
+      devices.find(d => d.kind === 'videoinput' && /(Lesavka Composite|Multifunction Composite Gadget)/i.test(d.label)) ||
+      devices.find(d => d.kind === 'videoinput' && /UGREEN/i.test(d.label)) ||
+      devices.find(d => d.kind === 'videoinput');
     const audioIn = devices.find(d => d.kind === 'audioinput' && /(Multifunction Composite Gadget|Lesavka Composite)/i.test(d.label)) || devices.find(d => d.kind === 'audioinput');
     stream = await navigator.mediaDevices.getUserMedia({{
       video: videoIn ? {{ deviceId: {{ exact: videoIn.deviceId }} }} : true,

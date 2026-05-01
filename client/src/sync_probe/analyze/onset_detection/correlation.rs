@@ -33,6 +33,7 @@ pub(super) fn correlate_onsets(
         bail!("pulse period must stay positive");
     }
 
+    let activity_start_delta_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(video_onsets_s, audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
@@ -69,6 +70,7 @@ pub(super) fn correlate_onsets(
     Ok(sync_report_from_pairs(
         common_window.filter_onsets(video_onsets_s),
         common_window.filter_onsets(audio_onsets_s),
+        activity_start_delta_ms,
         pairs,
     ))
 }
@@ -121,6 +123,7 @@ pub(crate) fn correlate_segments(
         bail!("audio onset list is empty");
     }
 
+    let activity_start_delta_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
@@ -166,6 +169,7 @@ pub(crate) fn correlate_segments(
     Ok(sync_report_from_pairs(
         video_onsets_s,
         audio_onsets_s,
+        activity_start_delta_ms,
         pairs,
     ))
 }
@@ -433,6 +437,7 @@ pub(super) fn shortest_wrapped_difference(delta_s: f64, pulse_period_s: f64) -> 
 fn sync_report_from_pairs(
     video_onsets_s: &[f64],
     audio_onsets_s: &[f64],
+    activity_start_delta_ms: f64,
     pairs: Vec<MatchedOnsetPair>,
 ) -> SyncAnalysisReport {
     let paired_events = pairs
@@ -466,6 +471,7 @@ fn sync_report_from_pairs(
         video_event_count: video_onsets_s.len(),
         audio_event_count: audio_onsets_s.len(),
         paired_event_count: skews_ms.len(),
+        activity_start_delta_ms,
         first_skew_ms,
         last_skew_ms,
         mean_skew_ms,

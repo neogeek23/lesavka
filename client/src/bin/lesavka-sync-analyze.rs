@@ -123,6 +123,7 @@ A/V sync report for {capture}
 - video onsets: {video_events}
 - audio onsets: {audio_events}
 - paired pulses: {paired_events}
+- activity start delta: {activity_start_delta:+.1} ms (audio after video is positive)
 - first skew: {first_skew:+.1} ms (audio after video is positive)
 - last skew: {last_skew:+.1} ms
 - mean skew: {mean_skew:+.1} ms
@@ -142,6 +143,7 @@ A/V sync report for {capture}
         video_events = report.video_event_count,
         audio_events = report.audio_event_count,
         paired_events = report.paired_event_count,
+        activity_start_delta = report.activity_start_delta_ms,
         first_skew = report.first_skew_ms,
         last_skew = report.last_skew_ms,
         mean_skew = report.mean_skew_ms,

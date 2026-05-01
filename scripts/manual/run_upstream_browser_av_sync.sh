@@ -29,6 +29,7 @@ READY_TIMEOUT_SECONDS=${READY_TIMEOUT_SECONDS:-120}
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 LOCAL_CAPTURE="${LOCAL_OUTPUT_DIR}/lesavka-browser-av-sync-${STAMP}.webm"
+LOCAL_REPORT_DIR="${LOCAL_OUTPUT_DIR}/lesavka-browser-av-sync-${STAMP}"
 
 scp ${SSH_OPTS} "${REPO_ROOT}/scripts/manual/browser_consumer_probe.py" "${TETHYS_HOST}:${REMOTE_SCRIPT}"
 
@@ -162,8 +163,11 @@ scp ${SSH_OPTS} "${TETHYS_HOST}:${REMOTE_CAPTURE}" "${LOCAL_CAPTURE}"
 echo "==> analyzing browser capture"
 (
   cd "${REPO_ROOT}"
-  cargo run -p lesavka_client --bin lesavka-sync-analyze -- "${LOCAL_CAPTURE}"
+  cargo run -p lesavka_client --bin lesavka-sync-analyze -- \
+    --report-dir "${LOCAL_REPORT_DIR}" \
+    "${LOCAL_CAPTURE}"
 )
 
 echo "==> done"
 echo "capture: ${LOCAL_CAPTURE}"
+echo "report_dir: ${LOCAL_REPORT_DIR}"

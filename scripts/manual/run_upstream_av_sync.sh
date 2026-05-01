@@ -887,6 +887,7 @@ lines = [
     f"- video onsets: {report['video_event_count']}",
     f"- audio onsets: {report['audio_event_count']}",
     f"- paired pulses: {report['paired_event_count']}",
+    f"- activity start delta: {report.get('activity_start_delta_ms', 0.0):+.1f} ms (audio after video is positive)",
     f"- first skew: {report['first_skew_ms']:+.1f} ms (audio after video is positive)",
     f"- last skew: {report['last_skew_ms']:+.1f} ms",
     f"- mean skew: {report['mean_skew_ms']:+.1f} ms",
