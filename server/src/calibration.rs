@@ -245,7 +245,8 @@ fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapsho
             .contains("loaded upstream A/V calibration defaults");
     let untouched_legacy_audio = (matches!(
         state.default_audio_offset_us,
-        LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US
+        FACTORY_MJPEG_AUDIO_OFFSET_US
+            | LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US
             | PREVIOUS_FACTORY_MJPEG_AUDIO_OFFSET_US
             | PREVIOUS_TUNED_MJPEG_AUDIO_OFFSET_US
     ) || clamped_previous_baseline)
@@ -483,6 +484,37 @@ mod tests {
             assert_eq!(state.source, "factory");
             assert_eq!(runtime.playout_offsets(), (350_000, 0));
             assert!(state.detail.contains("to audio +0.0ms/video +350.0ms"));
+        });
+    }
+
+    #[test]
+    fn load_migrates_early_zero_video_factory_mjpeg_baseline() {
+        let file = NamedTempFile::new().expect("temp calibration file");
+        std::fs::write(
+            file.path(),
+            r#"
+            profile="mjpeg"
+            default_audio_offset_us=0
+            default_video_offset_us=0
+            active_audio_offset_us=0
+            active_video_offset_us=0
+            source="factory"
+            confidence="factory"
+            detail="loaded upstream A/V calibration defaults"
+            "#,
+        )
+        .expect("early zero calibration seed");
+        let path = file.path().to_string_lossy().to_string();
+        temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime.clone());
+            let state = store.current();
+            assert_eq!(state.active_audio_offset_us, 0);
+            assert_eq!(state.default_audio_offset_us, 0);
+            assert_eq!(state.active_video_offset_us, 350_000);
+            assert_eq!(state.default_video_offset_us, 350_000);
+            assert_eq!(state.source, "factory");
+            assert_eq!(runtime.playout_offsets(), (350_000, 0));
         });
     }
 
