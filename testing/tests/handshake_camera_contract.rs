@@ -141,6 +141,7 @@ impl Handshake for SparseHandshakeSvc {
             eye_width: 0,
             eye_height: 0,
             eye_fps: 0,
+            server_revision: String::new(),
         }))
     }
 }

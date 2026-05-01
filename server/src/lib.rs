@@ -1,8 +1,8 @@
 // server/src/lib.rs
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const BUILD_ID: &str = env!("LESAVKA_GIT_SHA");
-pub const FULL_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+", env!("LESAVKA_GIT_SHA"));
+pub const REVISION: &str = env!("LESAVKA_GIT_SHA");
+pub const BUILD_ID: &str = REVISION;
 
 pub mod audio;
 pub mod calibration;

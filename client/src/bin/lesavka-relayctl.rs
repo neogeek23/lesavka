@@ -181,10 +181,16 @@ fn print_versions(server_addr: &str, caps: &HandshakeSet) {
     } else {
         caps.server_version.as_str()
     };
+    let server_revision = if caps.server_revision.is_empty() {
+        "unknown"
+    } else {
+        caps.server_revision.as_str()
+    };
     println!("client_version={}", lesavka_client::VERSION);
-    println!("client_full_version={}", lesavka_client::FULL_VERSION);
+    println!("client_revision={}", lesavka_client::REVISION);
     println!("server_addr={server_addr}");
     println!("server_version={server_version}");
+    println!("server_revision={server_revision}");
     println!("server_camera_output={}", caps.camera_output);
     println!("server_camera_codec={}", caps.camera_codec);
 }

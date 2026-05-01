@@ -60,4 +60,17 @@ mod relayctl_binary {
             detail: "ok".to_string(),
         });
     }
+
+    #[test]
+    fn version_output_keeps_release_version_and_revision_separate() {
+        let source = include_str!(env!("LESAVKA_CLIENT_RELAYCTL_BIN_SRC"));
+        assert!(source.contains("client_version="));
+        assert!(source.contains("client_revision="));
+        assert!(source.contains("server_version="));
+        assert!(source.contains("server_revision="));
+        assert!(
+            !source.contains("client_full_version="),
+            "release version output must not append the git revision to semver"
+        );
+    }
 }

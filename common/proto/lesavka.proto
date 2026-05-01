@@ -119,6 +119,7 @@ message HandshakeSet  {
   uint32 eye_height = 9;
   uint32 eye_fps = 10;
   string server_version = 11;
+  string server_revision = 12;
 }
 
 message Empty          {}

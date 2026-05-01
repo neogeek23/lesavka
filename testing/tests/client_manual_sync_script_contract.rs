@@ -50,7 +50,10 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "==> Lesavka versions under test",
         "lesavka-relayctl",
         "--bin lesavka-relayctl",
+        "client_revision=",
         "server_version=",
+        "server_revision=",
+        "combined version+revision",
     ] {
         assert!(
             SYNC_SCRIPT.contains(expected),
@@ -99,7 +102,10 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "==> Lesavka versions under test",
         "lesavka-relayctl",
         "--bin lesavka-relayctl",
+        "client_revision=",
         "server_version=",
+        "server_revision=",
+        "combined version+revision",
     ] {
         assert!(
             MIRRORED_SYNC_SCRIPT.contains(expected),

@@ -211,8 +211,23 @@ print_lesavka_versions() {
     echo "${version_output}" >&2
     return 1
   fi
+  if grep -q "^client_full_version=" <<<"${version_output}"; then
+    echo "Lesavka version query reported a combined version+revision; refusing ambiguous probe attribution" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  if ! grep -q "^client_revision=" <<<"${version_output}"; then
+    echo "Lesavka version query did not report client_revision=; refusing to run an unattributed probe" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
   if ! grep -q "^server_version=" <<<"${version_output}"; then
     echo "Lesavka version query did not report server_version=; refusing to run an unattributed probe" >&2
+    echo "${version_output}" >&2
+    return 1
+  fi
+  if ! grep -q "^server_revision=" <<<"${version_output}"; then
+    echo "Lesavka version query did not report server_revision=; refusing to run an unattributed probe" >&2
     echo "${version_output}" >&2
     return 1
   fi
