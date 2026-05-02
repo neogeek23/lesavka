@@ -70,7 +70,6 @@ impl LesavkaClientApp {
     #[cfg(not(coverage))]
     async fn audio_loop(
         ep: Channel,
-        out: AudioOut,
         media_controls: crate::live_media_control::LiveMediaControls,
     ) {
         let mut consecutive_source_failures = 0_u32;
@@ -92,6 +91,24 @@ impl LesavkaClientApp {
                 paused = false;
                 delay = Duration::from_secs(1);
             }
+            let audio_sink_choice = media_controls.refresh().audio_sink;
+            let active_sink = audio_sink_choice.resolve(None);
+            let out = match audio_sink_choice {
+                crate::live_media_control::MediaDeviceChoice::Auto => AudioOut::new_default_sink(),
+                crate::live_media_control::MediaDeviceChoice::Inherit => AudioOut::new(),
+                crate::live_media_control::MediaDeviceChoice::Selected(ref sink) => {
+                    AudioOut::new_with_sink(Some(sink))
+                }
+            };
+            let out = match out {
+                Ok(out) => out,
+                Err(err) => {
+                    audio_failure_log.record("sink", &err.to_string());
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            };
             let mut cli = RelayClient::new(ep.clone());
             let req = MonitorRequest {
                 id: 0,
@@ -108,8 +125,18 @@ impl LesavkaClientApp {
                     let mut warned_no_packets = false;
                     delay = Duration::from_secs(1);
                     loop {
-                        if !media_controls.refresh().audio {
+                        let state = media_controls.refresh();
+                        if !state.audio {
                             tracing::info!("🔇 remote audio soft-paused; closing capture stream");
+                            break;
+                        }
+                        let desired_sink = state.audio_sink.resolve(None);
+                        if desired_sink != active_sink {
+                            tracing::info!(
+                                from = active_sink.as_deref().unwrap_or("auto"),
+                                to = desired_sink.as_deref().unwrap_or("auto"),
+                                "🔊 speaker sink changed; restarting live audio output pipeline"
+                            );
                             break;
                         }
                         match tokio::time::timeout(

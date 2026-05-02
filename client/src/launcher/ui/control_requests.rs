@@ -136,6 +136,31 @@ fn apply_media_control_change(
 }
 
 #[cfg(not(coverage))]
+/// Apply a live media device-selection change by asking the relay child to rebuild that pipeline.
+fn apply_live_media_device_change(
+    state_snapshot: &LauncherState,
+    widgets: &super::ui_components::LauncherWidgets,
+    child_proc: &Rc<RefCell<Option<RelayChild>>>,
+    feed_label: &str,
+) {
+    let relay_live = child_proc
+        .try_borrow()
+        .map(|child| child.is_some())
+        .unwrap_or(false);
+    if relay_live {
+        let path = media_control_path();
+        match write_media_control_request(&path, state_snapshot) {
+            Ok(()) => widgets.status_label.set_text(&format!(
+                "{feed_label} selection applied to the live relay; the stream is restarting."
+            )),
+            Err(err) => widgets.status_label.set_text(&format!(
+                "{feed_label} selection is staged for the next relay launch, but live device control could not be written: {err}"
+            )),
+        }
+    }
+}
+
+#[cfg(not(coverage))]
 /// Refresh relay capture-power state in the background so GTK stays responsive.
 fn request_capture_power_refresh(
     power_tx: std::sync::mpsc::Sender<PowerMessage>,

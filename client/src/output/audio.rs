@@ -35,8 +35,23 @@ struct AudioTimeline {
 
 impl AudioOut {
     pub fn new() -> anyhow::Result<Self> {
+        Self::new_with_sink_and_env(None, true)
+    }
+
+    pub fn new_with_sink(sink_override: Option<&str>) -> anyhow::Result<Self> {
+        Self::new_with_sink_and_env(sink_override, true)
+    }
+
+    pub fn new_default_sink() -> anyhow::Result<Self> {
+        Self::new_with_sink_and_env(None, false)
+    }
+
+    fn new_with_sink_and_env(
+        sink_override: Option<&str>,
+        allow_env_sink: bool,
+    ) -> anyhow::Result<Self> {
         gst::init().context("initialising GStreamer")?;
-        let sink = pick_sink_element()?;
+        let sink = pick_sink_element(sink_override, allow_env_sink)?;
         let tee_dump = std::env::var("LESAVKA_TAP_AUDIO")
             .ok()
             .as_deref()
@@ -261,8 +276,13 @@ impl Drop for AudioOut {
 }
 
 #[cfg(not(coverage))]
-fn pick_sink_element() -> Result<String> {
-    if let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
+fn pick_sink_element(sink_override: Option<&str>, allow_env_sink: bool) -> Result<String> {
+    if let Some(s) = sink_override.filter(|value| !value.trim().is_empty()) {
+        let sink = normalize_sink_override(s);
+        info!("💪 sink overridden via live media control={s} -> {sink}");
+        return Ok(sink);
+    }
+    if allow_env_sink && let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
         let sink = normalize_sink_override(&s);
         info!(
             "💪 sink overridden via LESAVKA_AUDIO_SINK={} -> {}",
@@ -280,8 +300,11 @@ fn pick_sink_element() -> Result<String> {
 }
 
 #[cfg(coverage)]
-fn pick_sink_element() -> Result<String> {
-    if let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
+fn pick_sink_element(sink_override: Option<&str>, allow_env_sink: bool) -> Result<String> {
+    if let Some(s) = sink_override.filter(|value| !value.trim().is_empty()) {
+        return Ok(normalize_sink_override(s));
+    }
+    if allow_env_sink && let Ok(s) = std::env::var("LESAVKA_AUDIO_SINK") {
         return Ok(normalize_sink_override(&s));
     }
     if let Some((n, _)) = list_pw_sinks().first() {

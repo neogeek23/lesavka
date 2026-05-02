@@ -12,8 +12,11 @@
                         .select_microphone(selected_combo_value(&microphone_combo_read));
                     let relay_live = child_proc.borrow().is_some();
                     if relay_live {
-                        widgets.status_label.set_text(
-                            "Microphone selection staged for the next relay launch. Use the Mic toggle to soft-pause or resume the current live feed.",
+                        apply_live_media_device_change(
+                            &state.borrow(),
+                            &widgets,
+                            &child_proc,
+                            "Microphone",
                         );
                     } else if tests.borrow_mut().is_running(DeviceTestKind::Microphone) {
                         widgets.status_label.set_text(
@@ -41,8 +44,11 @@
                         tests.borrow_mut().is_running(DeviceTestKind::Microphone);
                     let relay_live = child_proc.borrow().is_some();
                     if relay_live {
-                        widgets.status_label.set_text(
-                            "Speaker selection staged for the next relay launch. Speaker gain still applies live.",
+                        apply_live_media_device_change(
+                            &state.borrow(),
+                            &widgets,
+                            &child_proc,
+                            "Speaker",
                         );
                     } else if speaker_running || microphone_running {
                         widgets.status_label.set_text(

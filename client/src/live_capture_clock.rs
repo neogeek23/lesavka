@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 static CAPTURE_ORIGIN: OnceLock<Instant> = OnceLock::new();
 const DEFAULT_SOURCE_LAG_CAP_MS: u64 = 250;
+const DEFAULT_SOURCE_LEAD_CAP_MS: u64 = 80;
 
 fn origin() -> Instant {
     *CAPTURE_ORIGIN.get_or_init(Instant::now)
@@ -71,6 +72,22 @@ pub fn upstream_source_lag_cap() -> Duration {
         .unwrap_or_else(|| Duration::from_millis(DEFAULT_SOURCE_LAG_CAP_MS))
 }
 
+/// Cap how far source-derived packet timestamps may lead the live capture clock.
+///
+/// Inputs: none.
+/// Outputs: the maximum tolerated future lead for source-based packet PTS.
+/// Why: live sources can flush a burst of future-stamped buffers; if those
+/// future timestamps escape, the server freezes media waiting for local backlog.
+#[must_use]
+pub fn upstream_source_lead_cap() -> Duration {
+    std::env::var("LESAVKA_UPSTREAM_SOURCE_LEAD_CAP_MS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(DEFAULT_SOURCE_LEAD_CAP_MS))
+}
+
 #[derive(Debug, Default)]
 struct SourcePtsRebaserState {
     source_base_us: Option<u64>,
@@ -102,11 +119,13 @@ pub struct RebasedSourcePts {
     pub capture_base_us: Option<u64>,
     pub used_source_pts: bool,
     pub lag_clamped: bool,
+    pub lead_clamped: bool,
 }
 
 #[derive(Debug, Default)]
 struct DurationPacedSourcePtsState {
     next_packet_pts_us: Option<u64>,
+    last_packet_pts_us: Option<u64>,
 }
 
 /// Rebase encoded packet timing by anchoring once, then pacing by duration.
@@ -162,6 +181,7 @@ impl SourcePtsRebaser {
         let mut packet_pts_us = capture_now_us;
         let mut used_source_pts = false;
         let mut lag_clamped = false;
+        let mut lead_clamped = false;
 
         if let Some(source_pts_us) = source_pts_us {
             let source_base_us = *state.source_base_us.get_or_insert(source_pts_us);
@@ -178,6 +198,14 @@ impl SourcePtsRebaser {
             if packet_pts_us < lag_floor_us {
                 packet_pts_us = lag_floor_us;
                 lag_clamped = true;
+            }
+            let lead_ceiling_us =
+                capture_now_us.saturating_add(
+                    upstream_source_lead_cap().as_micros().min(u64::MAX as u128) as u64,
+                );
+            if packet_pts_us > lead_ceiling_us {
+                packet_pts_us = lead_ceiling_us;
+                lead_clamped = true;
             }
         }
 
@@ -196,6 +224,7 @@ impl SourcePtsRebaser {
             capture_base_us: state.capture_base_us,
             used_source_pts,
             lag_clamped,
+            lead_clamped,
         }
     }
 }
@@ -232,6 +261,19 @@ impl DurationPacedSourcePtsRebaser {
             packet_pts_us = lag_floor_us;
             rebased.lag_clamped = true;
         }
+        let lead_ceiling_us = rebased
+            .capture_now_us
+            .saturating_add(upstream_source_lead_cap().as_micros().min(u64::MAX as u128) as u64);
+        if packet_pts_us > lead_ceiling_us {
+            packet_pts_us = lead_ceiling_us;
+            rebased.lead_clamped = true;
+        }
+        if let Some(last_packet_pts_us) = state.last_packet_pts_us
+            && packet_pts_us <= last_packet_pts_us
+        {
+            packet_pts_us = last_packet_pts_us.saturating_add(1);
+        }
+        state.last_packet_pts_us = Some(packet_pts_us);
         state.next_packet_pts_us = Some(packet_pts_us.saturating_add(step_us));
         rebased.packet_pts_us = packet_pts_us;
         rebased
@@ -242,7 +284,7 @@ impl DurationPacedSourcePtsRebaser {
 mod tests {
     use super::{
         DurationPacedSourcePtsRebaser, SourcePtsRebaser, capture_pts_us, packet_age,
-        upstream_source_lag_cap, upstream_timing_trace_enabled,
+        upstream_source_lag_cap, upstream_source_lead_cap, upstream_timing_trace_enabled,
     };
     use serial_test::serial;
     use std::time::Duration;
@@ -306,6 +348,8 @@ mod tests {
         assert!(second.packet_pts_us > first.packet_pts_us);
         assert!(!first.lag_clamped);
         assert!(!second.lag_clamped);
+        assert!(!first.lead_clamped);
+        assert!(!second.lead_clamped);
     }
 
     #[test]
@@ -321,6 +365,23 @@ mod tests {
         assert!(second.lag_clamped);
         assert!(second.capture_now_us >= second.packet_pts_us);
         assert!(second.capture_now_us - second.packet_pts_us <= 2_500);
+    }
+
+    #[test]
+    #[serial]
+    fn source_pts_rebaser_clamps_source_lead_when_it_runs_too_far_ahead() {
+        temp_env::with_var("LESAVKA_UPSTREAM_SOURCE_LEAD_CAP_MS", Some("5"), || {
+            let rebased = SourcePtsRebaser::default();
+            let _first =
+                rebased.rebase_with_lag_cap(Some(1_000_000), 1, Some(Duration::from_millis(250)));
+            let second =
+                rebased.rebase_with_lag_cap(Some(2_000_000), 1, Some(Duration::from_millis(250)));
+
+            assert!(second.used_source_pts);
+            assert!(second.lead_clamped);
+            assert!(second.packet_pts_us >= second.capture_now_us);
+            assert!(second.packet_pts_us <= second.capture_now_us + 5_500);
+        });
     }
 
     #[test]
@@ -375,6 +436,18 @@ mod tests {
 
     #[test]
     #[serial]
+    fn upstream_source_lead_cap_defaults_and_accepts_override() {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_SOURCE_LEAD_CAP_MS", || {
+            assert_eq!(upstream_source_lead_cap(), Duration::from_millis(80));
+        });
+
+        temp_env::with_var("LESAVKA_UPSTREAM_SOURCE_LEAD_CAP_MS", Some("35"), || {
+            assert_eq!(upstream_source_lead_cap(), Duration::from_millis(35));
+        });
+    }
+
+    #[test]
+    #[serial]
     fn duration_paced_rebaser_advances_by_packet_duration_when_source_pts_stretch() {
         let rebased = DurationPacedSourcePtsRebaser::default();
         let first =
@@ -401,5 +474,25 @@ mod tests {
             second.packet_pts_us.saturating_add(2_500) >= second.capture_now_us,
             "duration-paced packet pts should never trail live capture by more than the lag cap"
         );
+    }
+
+    #[test]
+    #[serial]
+    fn duration_paced_rebaser_clamps_when_duration_pacing_runs_future() {
+        temp_env::with_var("LESAVKA_UPSTREAM_SOURCE_LEAD_CAP_MS", Some("15"), || {
+            let rebased = DurationPacedSourcePtsRebaser::default();
+            let mut last =
+                rebased.rebase_with_packet_duration(Some(0), 50_000, Duration::from_millis(250));
+            for packet_index in 1..12 {
+                last = rebased.rebase_with_packet_duration(
+                    Some(packet_index * 50_000),
+                    50_000,
+                    Duration::from_millis(250),
+                );
+            }
+
+            assert!(last.lead_clamped);
+            assert!(last.packet_pts_us <= last.capture_now_us + 16_000);
+        });
     }
 }

@@ -10,7 +10,7 @@ bench                   = false
 
 [package]
 name                    = "lesavka_server"
-version                 = "0.17.6"
+version                 = "0.17.7"
 edition                 = "2024"
 autobins                = false
 

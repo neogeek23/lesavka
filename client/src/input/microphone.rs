@@ -48,11 +48,31 @@ pub struct MicrophoneCapture {
 
 impl MicrophoneCapture {
     pub fn new() -> Result<Self> {
+        Self::new_with_source_and_env(None, true)
+    }
+
+    pub fn new_with_source(source_override: Option<&str>) -> Result<Self> {
+        Self::new_with_source_and_env(source_override, true)
+    }
+
+    pub fn new_default_source() -> Result<Self> {
+        Self::new_with_source_and_env(None, false)
+    }
+
+    fn new_with_source_and_env(
+        source_override: Option<&str>,
+        allow_env_source: bool,
+    ) -> Result<Self> {
         gst::init().ok(); // idempotent
 
         /* preferred path: pipewiresrc; fallback: pulsesrc ----------------*/
-        let source_desc = match std::env::var("LESAVKA_MIC_SOURCE") {
-            Ok(s) if !s.is_empty() => match Self::resolve_source_desc(&s) {
+        let selected_source = source_override.map(str::to_string).or_else(|| {
+            allow_env_source
+                .then(|| std::env::var("LESAVKA_MIC_SOURCE").ok())
+                .flatten()
+        });
+        let source_desc = match selected_source {
+            Some(s) if !s.is_empty() => match Self::resolve_source_desc(&s) {
                 Some(desc) => desc,
                 None => {
                     warn!("🎤 requested mic '{s}' not found; using default");
@@ -166,6 +186,7 @@ impl MicrophoneCapture {
                                 timing.capture_now_us as i128 - timing.packet_pts_us as i128,
                             used_source_pts = timing.used_source_pts,
                             lag_clamped = timing.lag_clamped,
+                            lead_clamped = timing.lead_clamped,
                             bytes = map.len(),
                             packet_duration_us,
                             split_packets = packet_count,

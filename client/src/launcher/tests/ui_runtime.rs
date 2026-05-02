@@ -569,12 +569,22 @@ fn write_media_control_request_formats_soft_pause_state() {
     state.set_camera_channel_enabled(true);
     state.set_microphone_channel_enabled(false);
     state.set_audio_channel_enabled(true);
+    state.select_camera(Some("Logitech BRIO".to_string()));
+    state.select_camera_quality(Some(CameraMode::new(1280, 720, 30)));
+    state.select_microphone(Some(
+        "alsa_input.usb-Neat Microphones Bumblebee".to_string(),
+    ));
+    state.select_speaker(Some("bluez_output.80_C3_BA_76_26_AB.1".to_string()));
 
     write_media_control_request(&path, &state).expect("write media control");
     let raw = std::fs::read_to_string(path).expect("read media control");
     assert!(raw.contains("camera=1"), "{raw}");
     assert!(raw.contains("microphone=0"), "{raw}");
     assert!(raw.contains("audio=1"), "{raw}");
+    assert!(raw.contains("camera_source=b64:"), "{raw}");
+    assert!(raw.contains("camera_profile=b64:"), "{raw}");
+    assert!(raw.contains("microphone_source=b64:"), "{raw}");
+    assert!(raw.contains("audio_sink=b64:"), "{raw}");
 }
 
 #[gtk::test]

@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const DEFAULT_SOURCE_LAG_CAP_MS: u64 = 250;
+const DEFAULT_SOURCE_LEAD_CAP_MS: u64 = 80;
 
 fn capture_clock_origin() -> &'static Instant {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -46,6 +47,15 @@ pub fn upstream_source_lag_cap() -> Duration {
         .unwrap_or_else(|| Duration::from_millis(DEFAULT_SOURCE_LAG_CAP_MS))
 }
 
+pub fn upstream_source_lead_cap() -> Duration {
+    std::env::var("LESAVKA_UPSTREAM_SOURCE_LEAD_CAP_MS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(DEFAULT_SOURCE_LEAD_CAP_MS))
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RebasedSourcePts {
     pub packet_pts_us: u64,
@@ -55,6 +65,7 @@ pub struct RebasedSourcePts {
     pub capture_base_us: Option<u64>,
     pub used_source_pts: bool,
     pub lag_clamped: bool,
+    pub lead_clamped: bool,
 }
 
 #[derive(Debug, Default)]
@@ -72,6 +83,7 @@ pub struct SourcePtsRebaser {
 #[derive(Debug, Default)]
 struct DurationPacedSourcePtsState {
     next_packet_pts_us: Option<u64>,
+    last_packet_pts_us: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -99,6 +111,7 @@ impl SourcePtsRebaser {
         let mut packet_pts_us = capture_now_us;
         let mut used_source_pts = false;
         let mut lag_clamped = false;
+        let mut lead_clamped = false;
 
         if let Some(source_pts_us) = source_pts_us {
             let source_base_us = *state.source_base_us.get_or_insert(source_pts_us);
@@ -114,6 +127,15 @@ impl SourcePtsRebaser {
             if packet_pts_us < lag_floor_us {
                 packet_pts_us = lag_floor_us;
                 lag_clamped = true;
+            }
+            let lead_ceiling_us = capture_now_us.saturating_add(
+                upstream_source_lead_cap()
+                    .as_micros()
+                    .min(u64::MAX as u128) as u64,
+            );
+            if packet_pts_us > lead_ceiling_us {
+                packet_pts_us = lead_ceiling_us;
+                lead_clamped = true;
             }
         }
 
@@ -132,6 +154,7 @@ impl SourcePtsRebaser {
             capture_base_us: state.capture_base_us,
             used_source_pts,
             lag_clamped,
+            lead_clamped,
         }
     }
 }
@@ -159,6 +182,21 @@ impl DurationPacedSourcePtsRebaser {
             packet_pts_us = lag_floor_us;
             rebased.lag_clamped = true;
         }
+        let lead_ceiling_us = rebased.capture_now_us.saturating_add(
+            upstream_source_lead_cap()
+                .as_micros()
+                .min(u64::MAX as u128) as u64,
+        );
+        if packet_pts_us > lead_ceiling_us {
+            packet_pts_us = lead_ceiling_us;
+            rebased.lead_clamped = true;
+        }
+        if let Some(last_packet_pts_us) = state.last_packet_pts_us
+            && packet_pts_us <= last_packet_pts_us
+        {
+            packet_pts_us = last_packet_pts_us.saturating_add(1);
+        }
+        state.last_packet_pts_us = Some(packet_pts_us);
         state.next_packet_pts_us = Some(packet_pts_us.saturating_add(step_us));
         rebased.packet_pts_us = packet_pts_us;
         rebased

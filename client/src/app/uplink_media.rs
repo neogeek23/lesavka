@@ -3,7 +3,7 @@ impl LesavkaClientApp {
     #[cfg(not(coverage))]
     async fn voice_loop(
         ep: Channel,
-        mic: Arc<MicrophoneCapture>,
+        initial_source: Option<String>,
         telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
         media_controls: crate::live_media_control::LiveMediaControls,
     ) {
@@ -11,6 +11,48 @@ impl LesavkaClientApp {
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
 
         loop {
+            let state = media_controls.refresh();
+            if !state.microphone {
+                telemetry.record_enabled(false);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            let microphone_source_choice = state.microphone_source.clone();
+            let active_source = microphone_source_choice.resolve(initial_source.as_deref());
+            let use_default_source = matches!(
+                microphone_source_choice,
+                crate::live_media_control::MediaDeviceChoice::Auto
+            ) && active_source.is_none();
+            let setup_source = active_source.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                if use_default_source {
+                    MicrophoneCapture::new_default_source()
+                } else {
+                    MicrophoneCapture::new_with_source(setup_source.as_deref())
+                }
+            })
+            .await;
+            let mic = match result {
+                Ok(Ok(mic)) => Arc::new(mic),
+                Ok(Err(err)) => {
+                    telemetry.record_disconnect(format!("microphone uplink setup failed: {err:#}"));
+                    warn!(
+                        "🎤 microphone uplink setup failed for {:?}: {err:#}",
+                        active_source.as_deref().unwrap_or("auto")
+                    );
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                Err(err) => {
+                    telemetry.record_disconnect(format!("microphone uplink setup task failed: {err}"));
+                    warn!("🎤 microphone uplink setup task failed before StreamMicrophone could start: {err}");
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            };
+
             telemetry.record_reconnect_attempt();
             let mut cli = RelayClient::new(ep.clone());
             let queue = crate::uplink_fresh_queue::FreshPacketQueue::new(AUDIO_UPLINK_QUEUE);
@@ -55,10 +97,24 @@ impl LesavkaClientApp {
                     let queue_thread = queue.clone();
                     let drop_log_thread = Arc::clone(&drop_log);
                     let media_controls_thread = media_controls.clone();
+                    let initial_source_thread = initial_source.clone();
+                    let active_source_thread = active_source.clone();
                     let mic_worker = std::thread::spawn(move || {
                         let mut paused = false;
                         while stop_rx.try_recv().is_err() {
-                            if !media_controls_thread.refresh().microphone {
+                            let state = media_controls_thread.refresh();
+                            let desired_source = state
+                                .microphone_source
+                                .resolve(initial_source_thread.as_deref());
+                            if desired_source != active_source_thread {
+                                tracing::info!(
+                                    from = active_source_thread.as_deref().unwrap_or("auto"),
+                                    to = desired_source.as_deref().unwrap_or("auto"),
+                                    "🎤 microphone source changed; restarting live uplink pipeline"
+                                );
+                                break;
+                            }
+                            if !state.microphone {
                                 if !paused {
                                     telemetry_thread.record_enabled(false);
                                     tracing::info!("🎤 microphone uplink soft-paused");
@@ -123,13 +179,56 @@ impl LesavkaClientApp {
     #[cfg(not(coverage))]
     async fn cam_loop(
         ep: Channel,
-        cam: Arc<CameraCapture>,
+        initial_source: Option<String>,
+        initial_profile: Option<String>,
+        camera_cfg: Option<crate::input::camera::CameraConfig>,
         telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
         media_controls: crate::live_media_control::LiveMediaControls,
     ) {
         let mut delay = Duration::from_secs(1);
 
         loop {
+            let state = media_controls.refresh();
+            if !state.camera {
+                telemetry.record_enabled(false);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+            let active_source = state.camera_source.resolve(initial_source.as_deref());
+            let active_profile = state.camera_profile.resolve(initial_profile.as_deref());
+            let capture_profile = active_profile
+                .as_deref()
+                .and_then(parse_camera_profile_id);
+            let setup_source = active_source.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                CameraCapture::new_with_capture_profile(
+                    setup_source.as_deref(),
+                    camera_cfg,
+                    capture_profile,
+                )
+            })
+            .await;
+            let cam = match result {
+                Ok(Ok(cam)) => Arc::new(cam),
+                Ok(Err(err)) => {
+                    telemetry.record_disconnect(format!("webcam uplink setup failed: {err:#}"));
+                    warn!(
+                        "📸 webcam uplink setup failed for {:?}: {err:#}",
+                        active_source.as_deref().unwrap_or("auto")
+                    );
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                Err(err) => {
+                    telemetry.record_disconnect(format!("webcam uplink setup task failed: {err}"));
+                    warn!("📸 webcam uplink setup task failed before StreamCamera could start: {err}");
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            };
+
             telemetry.record_reconnect_attempt();
             let mut cli = RelayClient::new(ep.clone());
             let queue = crate::uplink_fresh_queue::FreshPacketQueue::new(VIDEO_UPLINK_QUEUE);
@@ -173,19 +272,66 @@ impl LesavkaClientApp {
                         let queue = queue.clone();
                         let drop_log = Arc::clone(&drop_log);
                         let media_controls = media_controls.clone();
+                        let initial_source_thread = initial_source.clone();
+                        let active_source_thread = active_source.clone();
+                        let initial_profile_thread = initial_profile.clone();
+                        let active_profile_thread = active_profile.clone();
                         move || loop {
                             if stop_rx.try_recv().is_ok() {
                                 break;
                             }
-                            if !media_controls.refresh().camera {
+                            let state = media_controls.refresh();
+                            let desired_source =
+                                state.camera_source.resolve(initial_source_thread.as_deref());
+                            let desired_profile =
+                                state.camera_profile.resolve(initial_profile_thread.as_deref());
+                            if desired_source != active_source_thread
+                                || desired_profile != active_profile_thread
+                            {
+                                tracing::info!(
+                                    from = active_source_thread.as_deref().unwrap_or("auto"),
+                                    to = desired_source.as_deref().unwrap_or("auto"),
+                                    "📸 webcam source changed; restarting live uplink pipeline"
+                                );
+                                break;
+                            }
+                            if !state.camera {
                                 telemetry.record_enabled(false);
                                 tracing::info!("📸 webcam uplink soft-paused");
-                                while stop_rx.try_recv().is_err()
-                                    && !media_controls.refresh().camera
-                                {
+                                while stop_rx.try_recv().is_err() {
+                                    let state = media_controls.refresh();
+                                    let desired_source =
+                                        state.camera_source.resolve(initial_source_thread.as_deref());
+                                    let desired_profile = state
+                                        .camera_profile
+                                        .resolve(initial_profile_thread.as_deref());
+                                    if desired_source != active_source_thread
+                                        || desired_profile != active_profile_thread
+                                    {
+                                        break;
+                                    }
+                                    if state.camera {
+                                        break;
+                                    }
                                     std::thread::sleep(Duration::from_millis(25));
                                 }
                                 if stop_rx.try_recv().is_ok() {
+                                    break;
+                                }
+                                let state = media_controls.refresh();
+                                let desired_source =
+                                    state.camera_source.resolve(initial_source_thread.as_deref());
+                                let desired_profile = state
+                                    .camera_profile
+                                    .resolve(initial_profile_thread.as_deref());
+                                if desired_source != active_source_thread
+                                    || desired_profile != active_profile_thread
+                                {
+                                    tracing::info!(
+                                        from = active_source_thread.as_deref().unwrap_or("auto"),
+                                        to = desired_source.as_deref().unwrap_or("auto"),
+                                        "📸 webcam source changed while paused; restarting live uplink pipeline"
+                                    );
                                     break;
                                 }
                                 telemetry.record_enabled(true);
@@ -246,6 +392,24 @@ impl LesavkaClientApp {
             tokio::time::sleep(delay).await;
         }
     }
+}
+
+#[cfg(not(coverage))]
+fn initial_camera_profile_id_from_env() -> Option<String> {
+    let width = std::env::var("LESAVKA_CAM_WIDTH").ok()?;
+    let height = std::env::var("LESAVKA_CAM_HEIGHT").ok()?;
+    let fps = std::env::var("LESAVKA_CAM_FPS").ok()?;
+    Some(format!("{width}x{height}@{fps}"))
+}
+
+#[cfg(not(coverage))]
+fn parse_camera_profile_id(raw: &str) -> Option<(u32, u32, u32)> {
+    let (size, fps) = raw.split_once('@')?;
+    let (width, height) = size.split_once('x')?;
+    let width = width.parse().ok()?;
+    let height = height.parse().ok()?;
+    let fps = fps.parse().ok()?;
+    (width > 0 && height > 0 && fps > 0).then_some((width, height, fps))
 }
 
 #[cfg(not(coverage))]

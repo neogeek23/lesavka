@@ -31,8 +31,11 @@
                             .status_label
                             .set_text(&format!("Camera quality update failed: {err}"));
                     } else if child_proc.borrow().is_some() {
-                        widgets.status_label.set_text(
-                            "Camera selection staged for the next relay launch. Use the Camera toggle to soft-pause or resume the current live feed.",
+                        apply_live_media_device_change(
+                            &state.borrow(),
+                            &widgets,
+                            &child_proc,
+                            "Camera",
                         );
                     } else if preview_was_running {
                         widgets.status_label.set_text(&format!(
@@ -73,8 +76,11 @@
                             .status_label
                             .set_text(&format!("Camera quality update failed: {err}"));
                     } else if child_proc.borrow().is_some() {
-                        widgets.status_label.set_text(
-                            "Camera quality staged for the next relay launch. The live feed keeps its current capture pipeline.",
+                        apply_live_media_device_change(
+                            &state.borrow(),
+                            &widgets,
+                            &child_proc,
+                            "Camera quality",
                         );
                     } else if preview_was_running {
                         widgets.status_label.set_text(&format!(

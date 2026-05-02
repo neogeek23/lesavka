@@ -1,5 +1,13 @@
 impl CameraCapture {
     pub fn new(device_fragment: Option<&str>, cfg: Option<CameraConfig>) -> anyhow::Result<Self> {
+        Self::new_with_capture_profile(device_fragment, cfg, None)
+    }
+
+    pub fn new_with_capture_profile(
+        device_fragment: Option<&str>,
+        cfg: Option<CameraConfig>,
+        capture_profile_override: Option<(u32, u32, u32)>,
+    ) -> anyhow::Result<Self> {
         gst::init().ok();
 
         // Select source: V4L2 device or test pattern
@@ -41,7 +49,7 @@ impl CameraCapture {
             |cfg| matches!(cfg.codec, CameraCodec::Mjpeg),
         );
         let jpeg_quality = env_u32("LESAVKA_CAM_JPEG_QUALITY", 85).clamp(1, 100);
-        let capture_profile = resolved_capture_profile(cfg);
+        let capture_profile = capture_profile_override.unwrap_or_else(|| resolved_capture_profile(cfg));
         let (capture_width, capture_height, capture_fps) = capture_profile;
         let (width, height, fps) = resolved_output_profile(cfg, capture_profile);
         let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps);
@@ -323,13 +331,14 @@ fn log_camera_timing_sample(
             source_pts_us = timing.source_pts_us.unwrap_or_default(),
             source_base_us = timing.source_base_us.unwrap_or_default(),
             capture_base_us = timing.capture_base_us.unwrap_or_default(),
-            capture_now_us = timing.capture_now_us,
-            packet_pts_us = timing.packet_pts_us,
-            pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
-            used_source_pts = timing.used_source_pts,
-            lag_clamped = timing.lag_clamped,
-            bytes,
-            "📸 upstream webcam timing sample"
-        );
-    }
+        capture_now_us = timing.capture_now_us,
+        packet_pts_us = timing.packet_pts_us,
+        pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
+        used_source_pts = timing.used_source_pts,
+        lag_clamped = timing.lag_clamped,
+        lead_clamped = timing.lead_clamped,
+        bytes,
+        "📸 upstream webcam timing sample"
+    );
+}
 }
