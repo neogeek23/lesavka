@@ -136,6 +136,8 @@ message UpstreamSyncState {
   optional float microphone_sink_late_ms = 31;
   optional float camera_sink_late_p95_ms = 32;
   optional float microphone_sink_late_p95_ms = 33;
+  uint64 client_timing_window_samples = 34;
+  uint64 sink_handoff_window_samples = 35;
 }
 
 message HandshakeSet  {

@@ -398,6 +398,14 @@ fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {
             .map(|value| format!("{value:.1}"))
             .unwrap_or_else(|| "pending".to_string())
     );
+    println!(
+        "planner_client_timing_window_samples={}",
+        state.client_timing_window_samples
+    );
+    println!(
+        "planner_sink_handoff_window_samples={}",
+        state.sink_handoff_window_samples
+    );
     println!("planner_detail={}", state.last_reason);
 }
 

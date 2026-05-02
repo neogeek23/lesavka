@@ -100,4 +100,6 @@ pub struct UpstreamPlannerSnapshot {
     pub microphone_sink_late_ms: Option<f64>,
     pub camera_sink_late_p95_ms: Option<f64>,
     pub microphone_sink_late_p95_ms: Option<f64>,
+    pub client_timing_window_samples: u64,
+    pub sink_handoff_window_samples: u64,
 }

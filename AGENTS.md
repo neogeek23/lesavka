@@ -525,3 +525,17 @@ measurement gaps before tuning any new healing controller.
 - [x] Include rolling blind metrics in mirrored-probe CSV/JSONL summaries and blind targets.
 - [x] Add planner tests for rolling timing windows and sink handoff timing.
 - [ ] Use the next mirrored run only for correlation/tuning: decide whether the controller should adjust playout delay, offset, or drop/freeze policy from these blind metrics.
+
+## 0.17.27 Runtime Blind Healing Checklist
+
+Context: if client/server-only timing is stable enough, Lesavka should make
+small runtime corrections without waiting for the external probe. The probe
+remains the truth judge and root-cause localizer, not the production dependency.
+
+- [x] Add a server-owned blind healer loop enabled by default with `LESAVKA_UPSTREAM_BLIND_HEAL=0` escape hatch.
+- [x] Gate blind healing on rolling sample counts plus client-send, server-receive, queue-age, sink-late, and sink-handoff p95 limits.
+- [x] Apply bounded transient offset nudges from sink handoff skew without saving them as site defaults.
+- [x] Expose sample counts in `upstream-sync` and mirrored probe artifacts so failed runs can separate "insufficient evidence" from real timing failure.
+- [x] Emit `root-cause-summary.json` from mirrored probe runs to classify failing layers instead of eyeballing raw metrics.
+- [x] Add unit tests for apply/refuse/target behavior in the blind healer.
+- [ ] Next run should identify the failing layer if confirmation still fails: client capture/uplink, network/server receive, server planner, server sink handoff, or external USB/browser/probe boundary.

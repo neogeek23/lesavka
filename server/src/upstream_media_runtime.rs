@@ -256,6 +256,8 @@ impl UpstreamMediaRuntime {
                 .map(presentation_late_ms),
             camera_sink_late_p95_ms: state.camera_sink_late_window_ms.p95(),
             microphone_sink_late_p95_ms: state.microphone_sink_late_window_ms.p95(),
+            client_timing_window_samples: state.client_capture_skew_window_ms.len() as u64,
+            sink_handoff_window_samples: state.sink_handoff_skew_window_ms.len() as u64,
         }
     }
 }

@@ -150,6 +150,36 @@ impl CalibrationStore {
         persist_snapshot(&self.path, &state)?;
         Ok(state.to_proto())
     }
+
+    pub fn apply_transient_blind_estimate(
+        &self,
+        audio_delta_us: i64,
+        video_delta_us: i64,
+        observed_delivery_skew_ms: f32,
+        observed_enqueue_skew_ms: f32,
+        note: impl Into<String>,
+    ) -> ProtoCalibrationState {
+        let mut state = self.state.lock().expect("calibration mutex poisoned");
+        state.active_audio_offset_us =
+            clamp_offset(state.active_audio_offset_us.saturating_add(audio_delta_us));
+        state.active_video_offset_us =
+            clamp_offset(state.active_video_offset_us.saturating_add(video_delta_us));
+        state.source = "blind".to_string();
+        state.confidence = "runtime-estimated".to_string();
+        let note = note.into();
+        state.detail = if note.trim().is_empty() {
+            format!(
+                "transient blind estimate from relay telemetry: delivery skew {:.1}ms, enqueue skew {:.1}ms",
+                observed_delivery_skew_ms, observed_enqueue_skew_ms
+            )
+        } else {
+            note
+        };
+        touch(&mut state);
+        self.runtime
+            .set_playout_offsets(state.active_video_offset_us, state.active_audio_offset_us);
+        state.to_proto()
+    }
 }
 
 impl CalibrationSnapshot {
@@ -733,6 +763,38 @@ mod tests {
                 assert!(raw.contains("confidence="));
                 assert!(raw.contains("detail="));
                 assert_eq!(escape_value("a\\b\"c"), "a\\\\b\\\"c");
+            },
+        );
+    }
+
+    #[test]
+    fn transient_blind_estimate_updates_runtime_without_persisting_active_file_state() {
+        let dir = tempfile::tempdir().expect("calibration dir");
+        let path = dir.path().join("calibration.toml");
+        let path_string = path.to_string_lossy().to_string();
+        temp_env::with_var(
+            "LESAVKA_CALIBRATION_PATH",
+            Some(path_string.as_str()),
+            || {
+                let runtime = Arc::new(UpstreamMediaRuntime::new());
+                let store = CalibrationStore::load(runtime.clone());
+                let before_raw = std::fs::read_to_string(&path).ok();
+
+                let state = store.apply_transient_blind_estimate(
+                    0,
+                    -12_000,
+                    48.0,
+                    7.0,
+                    "runtime blind healer nudge",
+                );
+
+                assert_eq!(state.source, "blind");
+                assert_eq!(state.confidence, "runtime-estimated");
+                assert_eq!(
+                    runtime.playout_offsets(),
+                    (FACTORY_MJPEG_VIDEO_OFFSET_US - 12_000, 0)
+                );
+                assert_eq!(std::fs::read_to_string(&path).ok(), before_raw);
             },
         );
     }

@@ -47,6 +47,11 @@ impl Handler {
 
         let upstream_media_rt = Arc::new(UpstreamMediaRuntime::new());
         let calibration = Arc::new(CalibrationStore::load(upstream_media_rt.clone()));
+        #[cfg(not(coverage))]
+        lesavka_server::blind_healer::spawn_blind_healer(
+            upstream_media_rt.clone(),
+            calibration.clone(),
+        );
 
         Ok(Self {
             kb: Arc::new(Mutex::new(kb)),

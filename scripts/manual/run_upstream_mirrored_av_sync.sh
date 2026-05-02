@@ -733,6 +733,7 @@ summarize_adaptive_probe_metrics() {
   python3 - "${ARTIFACT_DIR}" "${LESAVKA_SYNC_TOTAL_SEGMENTS}" "${LESAVKA_SYNC_CALIBRATION_SEGMENTS}" <<'PY'
 import csv
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -788,8 +789,204 @@ def range_for(rows, key):
     }
 
 
+def is_number(value):
+    return isinstance(value, (int, float)) and math.isfinite(float(value))
+
+
+def abs_exceeds(row, key, threshold):
+    value = row.get(key)
+    return is_number(value) and abs(float(value)) > threshold
+
+
+def over(row, key, threshold):
+    value = row.get(key)
+    return is_number(value) and float(value) > threshold
+
+
+def under(row, key, threshold):
+    value = row.get(key)
+    return not is_number(value) or float(value) < threshold
+
+
+def add_finding(findings, layer, severity, signal, detail, next_step):
+    findings.append({
+        "layer": layer,
+        "severity": severity,
+        "signal": signal,
+        "detail": detail,
+        "next_step": next_step,
+    })
+
+
+def diagnose_segment(row):
+    findings = []
+    paired = row.get("probe_paired_pulses")
+    status = row.get("probe_status", "missing")
+    reason = row.get("analysis_failure_reason") or row.get("calibration_note") or row.get("decision_note") or ""
+    if row.get("probe_passed"):
+        add_finding(
+            findings,
+            "none",
+            "info",
+            "probe_passed",
+            "The external probe judged this segment inside the acceptable sync band.",
+            "Use this segment as a candidate blind target only if confirmation also passes.",
+        )
+        return findings
+
+    if "video did not contain any recognizable color-coded sync pulses" in reason:
+        add_finding(
+            findings,
+            "probe_video",
+            "blocker",
+            "no_video_sync_pulses",
+            "The analyzer could not see the visual sync code in the browser capture.",
+            "Fix camera framing/focus/exposure or stimulus visibility before treating sync numbers as real.",
+        )
+    elif isinstance(paired, int) and paired < 3:
+        add_finding(
+            findings,
+            "probe_pairing",
+            "blocker",
+            "too_few_matching_pairs",
+            f"The analyzer saw only {paired} matching pulse pairs, below the minimum verdict floor.",
+            "Treat this as insufficient probe evidence unless raw activity and server blind metrics agree.",
+        )
+    elif isinstance(paired, int) and paired < 8:
+        add_finding(
+            findings,
+            "probe_pairing",
+            "warning",
+            "low_pair_count",
+            f"The analyzer saw {paired} paired pulses, enough for a verdict but below calibration-ready quality.",
+            "Use the result for direction, not persistence; improve audio/visual pulse detection if this repeats.",
+        )
+
+    if under(row, "planner_client_timing_window_samples_after", 30):
+        add_finding(
+            findings,
+            "server_evidence",
+            "blocker",
+            "client_timing_window_underfilled",
+            "The server did not collect enough client timing sidecar samples for blind diagnosis.",
+            "Keep the sender connected longer or investigate missing timing metadata before calibration.",
+        )
+    if under(row, "planner_sink_handoff_window_samples_after", 30):
+        add_finding(
+            findings,
+            "server_evidence",
+            "blocker",
+            "sink_handoff_window_underfilled",
+            "The server did not collect enough audio/video sink handoff samples for blind diagnosis.",
+            "Keep the mirrored run alive longer or check whether one sink is not presenting steadily.",
+        )
+    if over(row, "planner_client_send_abs_skew_p95_ms_after", 250):
+        add_finding(
+            findings,
+            "client_uplink",
+            "blocker",
+            "client_send_skew_p95_high",
+            "Client-side audio/video send timing is already unstable before the server receives it.",
+            "Look at capture queues, encode pressure, USB device behavior, and client CPU scheduling.",
+        )
+    if over(row, "planner_camera_client_queue_age_p95_ms_after", 150) or over(row, "planner_microphone_client_queue_age_p95_ms_after", 150):
+        add_finding(
+            findings,
+            "client_uplink",
+            "blocker",
+            "client_queue_age_p95_high",
+            "One or both client capture queues are aging packets before send.",
+            "Prefer dropping stale packets or lowering capture/encode pressure instead of adding offset.",
+        )
+    if over(row, "planner_server_receive_abs_skew_p95_ms_after", 250):
+        add_finding(
+            findings,
+            "network_receive",
+            "blocker",
+            "server_receive_skew_p95_high",
+            "Audio/video timing becomes unstable between client send and server receive.",
+            "Treat this as network/gRPC receive jitter; heal freshness with drop/reanchor policy, not static calibration.",
+        )
+    if over(row, "planner_camera_sink_late_p95_ms_after", 120) or over(row, "planner_microphone_sink_late_p95_ms_after", 120):
+        add_finding(
+            findings,
+            "server_sink_scheduler",
+            "blocker",
+            "sink_late_p95_high",
+            "Packets are reaching the server but one sink is missing its due time.",
+            "Tune server scheduler/sink handoff and avoid trusting offset-only fixes until lateness falls.",
+        )
+    if over(row, "planner_sink_handoff_abs_skew_p95_ms_after", 250):
+        add_finding(
+            findings,
+            "server_sink_handoff",
+            "blocker",
+            "sink_handoff_skew_p95_high",
+            "Server sink handoff timing is too jittery for a stable blind correction.",
+            "First reduce handoff jitter; the blind healer should refuse large p95 instability.",
+        )
+
+    required_blind_keys = [
+        "planner_client_timing_window_samples_after",
+        "planner_sink_handoff_window_samples_after",
+        "planner_client_send_abs_skew_p95_ms_after",
+        "planner_server_receive_abs_skew_p95_ms_after",
+        "planner_camera_client_queue_age_p95_ms_after",
+        "planner_microphone_client_queue_age_p95_ms_after",
+        "planner_camera_sink_late_p95_ms_after",
+        "planner_microphone_sink_late_p95_ms_after",
+        "planner_sink_handoff_abs_skew_p95_ms_after",
+    ]
+    stable_blind_metrics = (
+        all(is_number(row.get(key)) for key in required_blind_keys)
+        and not under(row, "planner_client_timing_window_samples_after", 30)
+        and not under(row, "planner_sink_handoff_window_samples_after", 30)
+        and not over(row, "planner_client_send_abs_skew_p95_ms_after", 250)
+        and not over(row, "planner_server_receive_abs_skew_p95_ms_after", 250)
+        and not over(row, "planner_camera_client_queue_age_p95_ms_after", 150)
+        and not over(row, "planner_microphone_client_queue_age_p95_ms_after", 150)
+        and not over(row, "planner_camera_sink_late_p95_ms_after", 120)
+        and not over(row, "planner_microphone_sink_late_p95_ms_after", 120)
+        and not over(row, "planner_sink_handoff_abs_skew_p95_ms_after", 250)
+    )
+    if stable_blind_metrics and abs_exceeds(row, "planner_sink_handoff_skew_ms_after", 35):
+        add_finding(
+            findings,
+            "server_calibration",
+            "warning",
+            "stable_sink_handoff_offset",
+            "Blind metrics are stable enough and show a consistent server-side handoff offset.",
+            "The runtime blind healer should make bounded transient nudges from this signal.",
+        )
+    if stable_blind_metrics and over(row, "probe_p95_abs_skew_ms", 80):
+        add_finding(
+            findings,
+            "external_boundary",
+            "warning",
+            "probe_fails_while_blind_metrics_stable",
+            "Client/server timing looks stable but the browser probe still sees skew.",
+            "Investigate USB gadget output, browser capture, physical mic/camera setup, or probe detector limits.",
+        )
+    if not findings:
+        add_finding(
+            findings,
+            "unknown",
+            "warning",
+            status,
+            "The segment failed, but no single client/server metric crossed the current diagnostic thresholds.",
+            "Compare per-pulse events and raise timing trace if this pattern repeats.",
+        )
+    return findings
+
+
+def primary_finding(findings):
+    severity_rank = {"blocker": 0, "warning": 1, "info": 2}
+    return sorted(findings, key=lambda item: severity_rank.get(item.get("severity"), 9))[0]
+
+
 rows = []
 event_rows = []
+diagnoses = []
 for segment in range(1, segment_count + 1):
     segment_dir = root / f"segment-{segment}"
     report_path = latest_report(segment_dir)
@@ -872,11 +1069,27 @@ for segment in range(1, segment_count + 1):
         "planner_microphone_sink_late_ms_after": as_float(planner_after.get("planner_microphone_sink_late_ms")),
         "planner_camera_sink_late_p95_ms_after": as_float(planner_after.get("planner_camera_sink_late_p95_ms")),
         "planner_microphone_sink_late_p95_ms_after": as_float(planner_after.get("planner_microphone_sink_late_p95_ms")),
+        "planner_client_timing_window_samples_after": as_float(planner_after.get("planner_client_timing_window_samples")),
+        "planner_sink_handoff_window_samples_after": as_float(planner_after.get("planner_sink_handoff_window_samples")),
         "active_audio_offset_us_before": as_float(calibration_before.get("calibration_active_audio_offset_us")),
         "active_audio_offset_us_after": as_float(calibration_after.get("calibration_active_audio_offset_us")),
         "active_video_offset_us_before": as_float(calibration_before.get("calibration_active_video_offset_us")),
         "active_video_offset_us_after": as_float(calibration_after.get("calibration_active_video_offset_us")),
     }
+    findings = diagnose_segment(row)
+    primary = primary_finding(findings)
+    row["diagnostic_layer"] = primary.get("layer", "")
+    row["diagnostic_severity"] = primary.get("severity", "")
+    row["diagnostic_signal"] = primary.get("signal", "")
+    row["diagnostic_detail"] = primary.get("detail", "")
+    diagnoses.append({
+        "segment": segment,
+        "segment_phase": phase,
+        "probe_status": row["probe_status"],
+        "probe_passed": row["probe_passed"],
+        "primary": primary,
+        "findings": findings,
+    })
     rows.append(row)
 
     for event in report.get("paired_events", []):
@@ -961,6 +1174,8 @@ if target_source_rows:
         "planner_microphone_sink_late_ms_after": range_for(target_source_rows, "planner_microphone_sink_late_ms_after"),
         "planner_camera_sink_late_p95_ms_after": range_for(target_source_rows, "planner_camera_sink_late_p95_ms_after"),
         "planner_microphone_sink_late_p95_ms_after": range_for(target_source_rows, "planner_microphone_sink_late_p95_ms_after"),
+        "planner_client_timing_window_samples_after": range_for(target_source_rows, "planner_client_timing_window_samples_after"),
+        "planner_sink_handoff_window_samples_after": range_for(target_source_rows, "planner_sink_handoff_window_samples_after"),
         "active_audio_offset_us_after": range_for(target_source_rows, "active_audio_offset_us_after"),
         "active_video_offset_us_after": range_for(target_source_rows, "active_video_offset_us_after"),
         "probe_p95_abs_skew_ms": range_for(target_source_rows, "probe_p95_abs_skew_ms"),
@@ -1017,6 +1232,55 @@ else:
     }
 confirmation_path.write_text(json.dumps(confirmation, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
+root_cause_path = root / "root-cause-summary.json"
+severity_rank = {"blocker": 0, "warning": 1, "info": 2}
+if confirmation_rows:
+    diagnostic_source_segments = {row["segment"] for row in confirmation_rows}
+    diagnostic_source = "confirmation segments"
+else:
+    diagnostic_source_segments = {row["segment"] for row in rows}
+    diagnostic_source = "all segments"
+source_diagnoses = [
+    diagnosis
+    for diagnosis in diagnoses
+    if diagnosis.get("segment") in diagnostic_source_segments
+]
+if not source_diagnoses:
+    source_diagnoses = diagnoses
+primary_diagnosis = None
+if source_diagnoses:
+    primary_diagnosis = sorted(
+        source_diagnoses,
+        key=lambda diagnosis: severity_rank.get(
+            diagnosis.get("primary", {}).get("severity"),
+            9,
+        ),
+    )[0].get("primary")
+root_cause = {
+    "ready": bool(source_diagnoses),
+    "source": diagnostic_source,
+    "primary": primary_diagnosis or {
+        "layer": "missing",
+        "severity": "blocker",
+        "signal": "no_segments",
+        "detail": "No segment diagnostics were available.",
+        "next_step": "Inspect run logs before trusting this artifact.",
+    },
+    "thresholds": {
+        "min_client_timing_window_samples": 30,
+        "min_sink_handoff_window_samples": 30,
+        "max_client_send_abs_skew_p95_ms": 250,
+        "max_server_receive_abs_skew_p95_ms": 250,
+        "max_client_queue_age_p95_ms": 150,
+        "max_sink_late_p95_ms": 120,
+        "max_sink_handoff_abs_skew_p95_ms": 250,
+        "stable_sink_handoff_deadband_ms": 35,
+        "acceptable_probe_p95_abs_skew_ms": 80,
+    },
+    "segment_diagnoses": diagnoses,
+}
+root_cause_path.write_text(json.dumps(root_cause, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
 print(f"   ↪ segment_metrics_csv={csv_path}")
 print(f"   ↪ segment_metrics_jsonl={jsonl_path}")
 print(f"   ↪ segment_events_csv={events_csv_path}")
@@ -1025,6 +1289,10 @@ print(f"   ↪ blind_targets_json={target_path}")
 print(f"   ↪ blind_targets_ready={str(bool(target.get('ready'))).lower()}")
 print(f"   ↪ confirmation_summary_json={confirmation_path}")
 print(f"   ↪ confirmation_passed={str(bool(confirmation.get('passed'))).lower()}")
+print(f"   ↪ root_cause_summary_json={root_cause_path}")
+print(f"   ↪ root_cause_layer={root_cause.get('primary', {}).get('layer')}")
+print(f"   ↪ root_cause_signal={root_cause.get('primary', {}).get('signal')}")
+print(f"   ↪ root_cause_detail={root_cause.get('primary', {}).get('detail')}")
 PY
 }
 

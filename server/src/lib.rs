@@ -5,6 +5,7 @@ pub const REVISION: &str = env!("LESAVKA_GIT_SHA");
 pub const BUILD_ID: &str = REVISION;
 
 pub mod audio;
+pub mod blind_healer;
 pub mod calibration;
 pub mod camera;
 pub mod camera_runtime;

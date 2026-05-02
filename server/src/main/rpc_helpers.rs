@@ -227,6 +227,8 @@ impl Handler {
             microphone_sink_late_p95_ms: snapshot
                 .microphone_sink_late_p95_ms
                 .map(|value| value as f32),
+            client_timing_window_samples: snapshot.client_timing_window_samples,
+            sink_handoff_window_samples: snapshot.sink_handoff_window_samples,
         }))
     }
 }

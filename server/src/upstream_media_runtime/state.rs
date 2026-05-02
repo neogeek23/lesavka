@@ -38,6 +38,10 @@ impl UpstreamScalarWindow {
     pub fn p95(&self) -> Option<f64> {
         percentile(self.values.iter().copied(), 0.95)
     }
+
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
 }
 
 fn percentile(values: impl Iterator<Item = f64>, quantile: f64) -> Option<f64> {
