@@ -495,3 +495,19 @@ guess.
 - [ ] Use the next run to decide whether bad p95 is caused by low-confidence analyzer pairings, camera/mic capture instability, or server planner/output jitter.
 - [ ] Add stage-local timing evidence for stimulus schedule, client capture onsets, server output timing, and browser/device capture if the event table still cannot isolate the source.
 - [ ] Only save calibration defaults after a confirmation segment passes.
+
+## 0.17.25 Client/Server Timing Sidecar Checklist
+
+Context: the probe should remain an external truth check, not a runtime dependency.
+Production sync needs client/server-only timing evidence that can predict and heal jitter before
+browser/probe validation. Attach timing metadata to media packets first; add a separate timing RPC
+only if packet-attached metadata cannot explain the next failure.
+
+- [x] Add client send/capture/queue timing metadata to upstream camera packets.
+- [x] Add client send/capture/queue timing metadata to upstream microphone packets.
+- [x] Record the latest packet timing samples on the server when media packets arrive.
+- [x] Expose blind client/server timing metrics through `GetUpstreamSync` and `lesavka-relayctl upstream-sync`.
+- [x] Include those timing metrics in segmented mirrored-probe summaries.
+- [x] Add planner tests covering client capture skew, client send skew, server receive skew, and queue ages.
+- [ ] Use the next mirrored run to compare browser p95/drift against client capture/send skew and server receive skew.
+- [ ] If client/server timing is stable while browser p95 still fails, instrument UVC/UAC sink emission timing next.

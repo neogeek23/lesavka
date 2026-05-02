@@ -19,8 +19,8 @@ use config::{
 };
 use state::{UpstreamClockState, UpstreamSyncPhase};
 pub use types::{
-    PlannedUpstreamPacket, UpstreamMediaKind, UpstreamPlanDecision, UpstreamPlannerSnapshot,
-    UpstreamStreamLease,
+    PlannedUpstreamPacket, UpstreamClientTiming, UpstreamMediaKind, UpstreamPlanDecision,
+    UpstreamPlannerSnapshot, UpstreamStreamLease,
 };
 
 /// Coordinate upstream stream ownership and keep audio/video on one timeline.
@@ -123,6 +123,24 @@ impl UpstreamMediaRuntime {
         self.audio_progress_notify.notify_waiters();
     }
 
+    /// Record client-side timing facts for one packet as it arrives at the server.
+    pub fn record_client_timing(&self, kind: UpstreamMediaKind, timing: UpstreamClientTiming) {
+        let mut state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        let sample = state::UpstreamTimingSample {
+            capture_pts_us: timing.capture_pts_us,
+            send_pts_us: timing.send_pts_us,
+            queue_age_ms: timing.queue_age_ms,
+            received_at: Instant::now(),
+        };
+        match kind {
+            UpstreamMediaKind::Camera => state.latest_camera_timing = Some(sample),
+            UpstreamMediaKind::Microphone => state.latest_microphone_timing = Some(sample),
+        }
+    }
+
     /// Mark one video frame as actually handed to the UVC/HDMI sink.
     pub fn mark_video_presented(&self, local_pts_us: u64) {
         let mut state = self
@@ -164,6 +182,24 @@ impl UpstreamMediaRuntime {
             (Some(audio), Some(video)) => Some((audio as i128 - video as i128) as f64 / 1000.0),
             _ => None,
         };
+        let now = Instant::now();
+        let client_capture_skew_ms = skew_ms_from_samples(
+            state.latest_camera_timing,
+            state.latest_microphone_timing,
+            |sample| sample.capture_pts_us,
+        );
+        let client_send_skew_ms = skew_ms_from_samples(
+            state.latest_camera_timing,
+            state.latest_microphone_timing,
+            |sample| sample.send_pts_us,
+        );
+        let server_receive_skew_ms =
+            match (state.latest_camera_timing, state.latest_microphone_timing) {
+                (Some(camera), Some(microphone)) => Some(
+                    instant_delta_us(camera.received_at, microphone.received_at) as f64 / 1000.0,
+                ),
+                _ => None,
+            };
         UpstreamPlannerSnapshot {
             session_id: state.session_id,
             phase: state.phase.as_str(),
@@ -180,6 +216,25 @@ impl UpstreamMediaRuntime {
             startup_timeouts: state.startup_timeouts,
             video_freezes: state.video_freezes,
             last_reason: state.last_reason.clone(),
+            client_capture_skew_ms,
+            client_send_skew_ms,
+            server_receive_skew_ms,
+            camera_client_queue_age_ms: state
+                .latest_camera_timing
+                .map(|sample| f64::from(sample.queue_age_ms)),
+            microphone_client_queue_age_ms: state
+                .latest_microphone_timing
+                .map(|sample| f64::from(sample.queue_age_ms)),
+            camera_server_receive_age_ms: state.latest_camera_timing.map(|sample| {
+                now.saturating_duration_since(sample.received_at)
+                    .as_secs_f64()
+                    * 1000.0
+            }),
+            microphone_server_receive_age_ms: state.latest_microphone_timing.map(|sample| {
+                now.saturating_duration_since(sample.received_at)
+                    .as_secs_f64()
+                    * 1000.0
+            }),
         }
     }
 }
@@ -635,6 +690,27 @@ fn live_lag_us(state: &UpstreamClockState) -> Option<u64> {
 
 fn us_to_ms(value: u64) -> f64 {
     value as f64 / 1000.0
+}
+
+fn skew_ms_from_samples(
+    camera: Option<state::UpstreamTimingSample>,
+    microphone: Option<state::UpstreamTimingSample>,
+    value: impl Fn(state::UpstreamTimingSample) -> u64,
+) -> Option<f64> {
+    match (camera, microphone) {
+        (Some(camera), Some(microphone)) => {
+            Some((value(camera) as i128 - value(microphone) as i128) as f64 / 1000.0)
+        }
+        _ => None,
+    }
+}
+
+fn instant_delta_us(left: Instant, right: Instant) -> i128 {
+    if left >= right {
+        left.saturating_duration_since(right).as_micros() as i128
+    } else {
+        -(right.saturating_duration_since(left).as_micros() as i128)
+    }
 }
 
 fn refresh_unpaired_pairing_anchor(

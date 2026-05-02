@@ -299,6 +299,7 @@ fn spawn_audio_thread(
                 id: 0,
                 pts: timing.packet_pts_us,
                 data: chunk,
+                ..Default::default()
             };
             let _ = queue.push(packet, Duration::ZERO);
             chunk_index = chunk_index.saturating_add(1);

@@ -183,6 +183,21 @@ impl Handler {
             startup_timeouts: snapshot.startup_timeouts,
             video_freezes: snapshot.video_freezes,
             last_reason: snapshot.last_reason,
+            client_capture_skew_ms: snapshot.client_capture_skew_ms.map(|value| value as f32),
+            client_send_skew_ms: snapshot.client_send_skew_ms.map(|value| value as f32),
+            server_receive_skew_ms: snapshot.server_receive_skew_ms.map(|value| value as f32),
+            camera_client_queue_age_ms: snapshot
+                .camera_client_queue_age_ms
+                .map(|value| value as f32),
+            microphone_client_queue_age_ms: snapshot
+                .microphone_client_queue_age_ms
+                .map(|value| value as f32),
+            camera_server_receive_age_ms: snapshot
+                .camera_server_receive_age_ms
+                .map(|value| value as f32),
+            microphone_server_receive_age_ms: snapshot
+                .microphone_server_receive_age_ms
+                .map(|value| value as f32),
         }))
     }
 }

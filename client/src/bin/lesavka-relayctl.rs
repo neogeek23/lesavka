@@ -272,6 +272,55 @@ fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {
     println!("planner_freshness_reanchors={}", state.freshness_reanchors);
     println!("planner_startup_timeouts={}", state.startup_timeouts);
     println!("planner_video_freezes={}", state.video_freezes);
+    println!(
+        "planner_client_capture_skew_ms={}",
+        state
+            .client_capture_skew_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_client_send_skew_ms={}",
+        state
+            .client_send_skew_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_server_receive_skew_ms={}",
+        state
+            .server_receive_skew_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_camera_client_queue_age_ms={}",
+        state
+            .camera_client_queue_age_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_microphone_client_queue_age_ms={}",
+        state
+            .microphone_client_queue_age_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_camera_server_receive_age_ms={}",
+        state
+            .camera_server_receive_age_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_microphone_server_receive_age_ms={}",
+        state
+            .microphone_server_receive_age_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
     println!("planner_detail={}", state.last_reason);
 }
 

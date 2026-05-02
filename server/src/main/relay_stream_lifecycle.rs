@@ -40,6 +40,48 @@ fn retain_freshest_audio_packet(
 }
 
 #[cfg(not(coverage))]
+/// Extract client-side timing facts from an upstream microphone packet.
+fn audio_client_timing(pkt: &AudioPacket) -> UpstreamClientTiming {
+    let capture_pts_us = if pkt.client_capture_pts_us == 0 {
+        pkt.pts
+    } else {
+        pkt.client_capture_pts_us
+    };
+    let send_pts_us = if pkt.client_send_pts_us == 0 {
+        capture_pts_us
+    } else {
+        pkt.client_send_pts_us
+    };
+    UpstreamClientTiming {
+        capture_pts_us,
+        send_pts_us,
+        queue_depth: pkt.client_queue_depth,
+        queue_age_ms: pkt.client_queue_age_ms,
+    }
+}
+
+#[cfg(not(coverage))]
+/// Extract client-side timing facts from an upstream camera packet.
+fn video_client_timing(pkt: &VideoPacket) -> UpstreamClientTiming {
+    let capture_pts_us = if pkt.client_capture_pts_us == 0 {
+        pkt.pts
+    } else {
+        pkt.client_capture_pts_us
+    };
+    let send_pts_us = if pkt.client_send_pts_us == 0 {
+        capture_pts_us
+    } else {
+        pkt.client_send_pts_us
+    };
+    UpstreamClientTiming {
+        capture_pts_us,
+        send_pts_us,
+        queue_depth: pkt.client_queue_depth,
+        queue_age_ms: pkt.client_queue_age_ms,
+    }
+}
+
+#[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug)]
 enum UpstreamStreamCleanupKind {
     Microphone,

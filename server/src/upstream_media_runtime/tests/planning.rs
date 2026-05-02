@@ -477,6 +477,52 @@ fn planner_snapshot_tracks_presented_playheads_and_skew() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn planner_snapshot_tracks_client_timing_sidecar_metrics() {
+    let runtime = runtime_without_offsets();
+
+    runtime.record_client_timing(
+        super::UpstreamMediaKind::Camera,
+        super::UpstreamClientTiming {
+            capture_pts_us: 1_060_000,
+            send_pts_us: 1_080_000,
+            queue_depth: 2,
+            queue_age_ms: 20,
+        },
+    );
+    std::thread::sleep(Duration::from_millis(2));
+    runtime.record_client_timing(
+        super::UpstreamMediaKind::Microphone,
+        super::UpstreamClientTiming {
+            capture_pts_us: 1_000_000,
+            send_pts_us: 1_030_000,
+            queue_depth: 3,
+            queue_age_ms: 30,
+        },
+    );
+
+    let snapshot = runtime.snapshot();
+
+    assert_eq!(snapshot.client_capture_skew_ms, Some(60.0));
+    assert_eq!(snapshot.client_send_skew_ms, Some(50.0));
+    assert_eq!(snapshot.camera_client_queue_age_ms, Some(20.0));
+    assert_eq!(snapshot.microphone_client_queue_age_ms, Some(30.0));
+    assert!(
+        snapshot
+            .server_receive_skew_ms
+            .is_some_and(|skew| skew < 0.0),
+        "camera was received before microphone, so camera-minus-mic receive skew should be negative"
+    );
+    assert!(
+        snapshot
+            .camera_server_receive_age_ms
+            .zip(snapshot.microphone_server_receive_age_ms)
+            .is_some_and(|(camera_age, microphone_age)| camera_age >= microphone_age),
+        "the earlier camera receive sample should be at least as old as the later mic sample"
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn default_runtime_covers_video_map_play_path() {
     let runtime = UpstreamMediaRuntime::default();
     let _camera = runtime.activate_camera();

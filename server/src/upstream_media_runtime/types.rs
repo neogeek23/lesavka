@@ -10,6 +10,19 @@ pub enum UpstreamMediaKind {
     Microphone,
 }
 
+/// Client-supplied timing facts attached to one upstream media packet.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct UpstreamClientTiming {
+    /// Packet capture timestamp on the shared client media clock.
+    pub capture_pts_us: u64,
+    /// Client media-clock timestamp when the packet left the uplink queue.
+    pub send_pts_us: u64,
+    /// Uplink queue depth observed as the packet was sent.
+    pub queue_depth: u32,
+    /// Packet age observed as the packet was sent.
+    pub queue_age_ms: u32,
+}
+
 /// Lease returned when one upstream media stream becomes the active owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UpstreamStreamLease {
@@ -69,4 +82,11 @@ pub struct UpstreamPlannerSnapshot {
     pub startup_timeouts: u64,
     pub video_freezes: u64,
     pub last_reason: String,
+    pub client_capture_skew_ms: Option<f64>,
+    pub client_send_skew_ms: Option<f64>,
+    pub server_receive_skew_ms: Option<f64>,
+    pub camera_client_queue_age_ms: Option<f64>,
+    pub microphone_client_queue_age_ms: Option<f64>,
+    pub camera_server_receive_age_ms: Option<f64>,
+    pub microphone_server_receive_age_ms: Option<f64>,
 }

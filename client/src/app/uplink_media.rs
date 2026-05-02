@@ -84,10 +84,15 @@ impl LesavkaClientApp {
                             duration_ms(next.delivery_age),
                         );
                     }
-                    if let Some(packet) = next.packet {
+                    if let Some(mut packet) = next.packet {
                         telemetry_stream.record_streamed(
                             queue_depth_u32(next.queue_depth),
                             duration_ms(next.delivery_age),
+                        );
+                        attach_audio_timing_metadata(
+                            &mut packet,
+                            next.queue_depth,
+                            next.delivery_age,
                         );
                         yield packet;
                         continue;
@@ -265,10 +270,15 @@ impl LesavkaClientApp {
                             duration_ms(next.delivery_age),
                         );
                     }
-                    if let Some(packet) = next.packet {
+                    if let Some(mut packet) = next.packet {
                         telemetry_stream.record_streamed(
                             queue_depth_u32(next.queue_depth),
                             duration_ms(next.delivery_age),
+                        );
+                        attach_video_timing_metadata(
+                            &mut packet,
+                            next.queue_depth,
+                            next.delivery_age,
                         );
                         yield packet;
                         continue;
@@ -483,6 +493,39 @@ fn queue_depth_u32(depth: usize) -> u32 {
 #[cfg(not(coverage))]
 fn duration_ms(duration: Duration) -> f32 {
     duration.as_secs_f32() * 1_000.0
+}
+
+#[cfg(not(coverage))]
+fn duration_ms_u32(duration: Duration) -> u32 {
+    duration.as_millis().min(u128::from(u32::MAX)) as u32
+}
+
+#[cfg(not(coverage))]
+fn attach_audio_timing_metadata(
+    packet: &mut AudioPacket,
+    queue_depth: usize,
+    delivery_age: Duration,
+) {
+    static AUDIO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    packet.seq = AUDIO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+    packet.client_capture_pts_us = packet.pts;
+    packet.client_send_pts_us = crate::live_capture_clock::capture_pts_us();
+    packet.client_queue_depth = queue_depth_u32(queue_depth);
+    packet.client_queue_age_ms = duration_ms_u32(delivery_age);
+}
+
+#[cfg(not(coverage))]
+fn attach_video_timing_metadata(
+    packet: &mut VideoPacket,
+    queue_depth: usize,
+    delivery_age: Duration,
+) {
+    static VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    packet.seq = VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+    packet.client_capture_pts_us = packet.pts;
+    packet.client_send_pts_us = crate::live_capture_clock::capture_pts_us();
+    packet.client_queue_depth = queue_depth_u32(queue_depth);
+    packet.client_queue_age_ms = duration_ms_u32(delivery_age);
 }
 
 #[cfg(not(coverage))]

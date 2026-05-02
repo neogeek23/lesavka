@@ -64,6 +64,7 @@ async fn coverage_stub_exposes_live_video_and_audio_queues() {
             id: 0,
             pts: 2,
             data: vec![4, 5, 6],
+            ..Default::default()
         },
         Duration::ZERO,
     );

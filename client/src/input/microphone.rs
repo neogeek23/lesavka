@@ -399,6 +399,7 @@ fn split_audio_sample(base_pts_us: u64, data: &[u8], target_bytes: usize) -> Vec
             id: 0,
             pts: base_pts_us.saturating_add(pcm_payload_duration_us(offset)),
             data: data[offset..end].to_vec(),
+            ..Default::default()
         });
         offset = end;
     }

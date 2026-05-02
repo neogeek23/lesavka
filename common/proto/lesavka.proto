@@ -26,8 +26,21 @@ message VideoPacket    {
   uint32 server_queue_peak = 10;
   string server_encoder_label = 11;
   uint32 server_process_cpu_tenths = 12;
+  uint64 client_capture_pts_us = 13;
+  uint64 client_send_pts_us = 14;
+  uint32 client_queue_depth = 15;
+  uint32 client_queue_age_ms = 16;
 }
-message AudioPacket    { uint32 id = 1; uint64 pts = 2; bytes data = 3; }
+message AudioPacket    {
+  uint32 id = 1;
+  uint64 pts = 2;
+  bytes data = 3;
+  uint64 seq = 4;
+  uint64 client_capture_pts_us = 5;
+  uint64 client_send_pts_us = 6;
+  uint32 client_queue_depth = 7;
+  uint32 client_queue_age_ms = 8;
+}
 
 message ResetUsbReply  { bool ok = 1; } // true = success
 
@@ -105,6 +118,13 @@ message UpstreamSyncState {
   uint64 startup_timeouts = 13;
   uint64 video_freezes = 14;
   string last_reason = 15;
+  optional float client_capture_skew_ms = 16;
+  optional float client_send_skew_ms = 17;
+  optional float server_receive_skew_ms = 18;
+  optional float camera_client_queue_age_ms = 19;
+  optional float microphone_client_queue_age_ms = 20;
+  optional float camera_server_receive_age_ms = 21;
+  optional float microphone_server_receive_age_ms = 22;
 }
 
 message HandshakeSet  {

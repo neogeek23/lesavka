@@ -165,6 +165,10 @@ impl Relay for Handler {
                     if let Some(next_packet) = next_packet {
                         match next_packet.transpose() {
                             Ok(Some(pkt)) => {
+                                upstream_media_rt.record_client_timing(
+                                    UpstreamMediaKind::Microphone,
+                                    audio_client_timing(&pkt),
+                                );
                                 pending.push_back(pkt);
                                 let coalesced = retain_freshest_audio_packet(&mut pending);
                                 if coalesced > 0 {
@@ -253,6 +257,10 @@ impl Relay for Handler {
                         next_packet = inbound.next(), if !inbound_closed => {
                             match next_packet.transpose() {
                                 Ok(Some(next_pkt)) => {
+                                    upstream_media_rt.record_client_timing(
+                                        UpstreamMediaKind::Microphone,
+                                        audio_client_timing(&next_pkt),
+                                    );
                                     pending.push_back(next_pkt);
                                     let coalesced = retain_freshest_audio_packet(&mut pending);
                                     if coalesced > 0 {
@@ -373,6 +381,10 @@ impl Relay for Handler {
                     if let Some(next_packet) = next_packet {
                         match next_packet.transpose() {
                             Ok(Some(pkt)) => {
+                                upstream_media_rt.record_client_timing(
+                                    UpstreamMediaKind::Camera,
+                                    video_client_timing(&pkt),
+                                );
                                 pending.push_back(pkt);
                                 let coalesced = retain_freshest_video_packet(&mut pending);
                                 if coalesced > 0 {

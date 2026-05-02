@@ -371,6 +371,7 @@ pub async fn eye_ball_with_request(
                     server_encoder_label: server_encoder_label_for_cb.clone(),
                     server_process_cpu_tenths: server_process_cpu_tenths_for_cb
                         .load(Ordering::Relaxed),
+                    ..Default::default()
                 };
                 match tx.try_send(Ok(pkt)) {
                     Ok(_) => {

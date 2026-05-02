@@ -1,5 +1,13 @@
 use tokio::time::Instant;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct UpstreamTimingSample {
+    pub capture_pts_us: u64,
+    pub send_pts_us: u64,
+    pub queue_age_ms: u32,
+    pub received_at: Instant,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpstreamSyncPhase {
     Acquiring,
@@ -50,6 +58,8 @@ pub(super) struct UpstreamClockState {
     pub startup_timeouts: u64,
     pub video_freezes: u64,
     pub last_reason: String,
+    pub latest_camera_timing: Option<UpstreamTimingSample>,
+    pub latest_microphone_timing: Option<UpstreamTimingSample>,
 }
 
 impl Default for UpstreamSyncPhase {

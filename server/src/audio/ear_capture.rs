@@ -210,6 +210,7 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
                             id,
                             pts: pts_us,
                             data: map.as_slice().to_vec(),
+                            ..Default::default()
                         }))
                         .is_err()
                     {

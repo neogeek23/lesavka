@@ -166,6 +166,8 @@ fn reset_timing_anchors(state: &mut UpstreamClockState) {
     state.skew_video_drops = 0;
     state.startup_timeouts = 0;
     state.video_freezes = 0;
+    state.latest_camera_timing = None;
+    state.latest_microphone_timing = None;
     state.phase = UpstreamSyncPhase::Acquiring;
     state.last_reason = "timing anchors reset".to_string();
 }
