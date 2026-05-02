@@ -428,4 +428,4 @@ judge whether the correction helped.
 - [x] Record decision mode and provisional recommendations in segment metrics.
 - [x] Update manual probe contract tests for provisional calibration controls and output.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
-- [ ] Push clean semver `0.17.20` for installed client/server testing.
+- [x] Push clean semver `0.17.20` for installed client/server testing.
