@@ -50,9 +50,9 @@ const PROBE_VIDEO_QUEUE: FreshQueueConfig = FreshQueueConfig {
 
 #[cfg(any(not(coverage), test))]
 const PROBE_AUDIO_QUEUE: FreshQueueConfig = FreshQueueConfig {
-    capacity: 32,
+    capacity: 64,
     max_age: Duration::from_millis(400),
-    policy: crate::uplink_fresh_queue::FreshQueuePolicy::LatestOnly,
+    policy: crate::uplink_fresh_queue::FreshQueuePolicy::DrainOldest,
 };
 
 #[cfg(any(not(coverage), test))]

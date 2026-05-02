@@ -286,3 +286,15 @@ Context: 0.17.10 installed cleanly on both ends (`4bb0f4a`) and produced a high-
 - [x] Update operational docs and installer contract tests for the new baseline.
 - [x] Run focused calibration, installer, and runtime checks.
 - [x] Push clean semver `0.17.11` for installed client/server testing.
+
+## 0.17.12 Sync-Only Audio Marker Continuity Checklist
+
+Context: 0.17.11 installed cleanly on both ends (`092c03a`) and fixed the constant browser-visible offset: raw activity start was `-17.0ms`, median coded skew was `+13.1ms`, and no server planner freeze/drop counters moved. The run still failed because only 5 coded pairs were usable and the last two had weak confidence (`0.58`, `0.33`) while the client log showed repeated microphone stale/superseded drops. The remaining sync blocker is audio-marker continuity, not another constant offset.
+
+- [x] Keep 0.17.12 scoped to sync establishment; do not change video freshness or server freshness ceilings.
+- [x] Stop using latest-only policy for microphone uplink packets; preserve oldest fresh audio chunks so speech/pulses stay continuous.
+- [x] Keep microphone queue age bounded at `400ms` so continuity does not become unbounded backlog.
+- [x] Apply the same bounded audio-continuity policy to the synthetic sync-probe audio queue.
+- [x] Update contract tests to encode the new audio continuity policy.
+- [x] Run focused client queue/probe contracts and package checks.
+- [ ] Push clean semver `0.17.12` for installed client/server testing.
