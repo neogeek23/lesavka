@@ -15,7 +15,7 @@ async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
         super::UpstreamPlanDecision::AwaitingPair
     ));
     let audio_first = play(runtime.plan_audio_pts(1_000_000));
-    runtime.mark_audio_presented(audio_first.local_pts_us);
+    runtime.mark_audio_presented(audio_first.local_pts_us, audio_first.due_at);
     let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
 
     let waiter = tokio::spawn({
@@ -29,7 +29,7 @@ async fn wait_for_audio_master_releases_video_once_audio_catches_up() {
 
     tokio::time::sleep(Duration::from_millis(5)).await;
     let audio_next = play(runtime.plan_audio_pts(1_010_000));
-    runtime.mark_audio_presented(audio_next.local_pts_us);
+    runtime.mark_audio_presented(audio_next.local_pts_us, audio_next.due_at);
 
     assert!(waiter.await.expect("audio master waiter should finish"));
 }
@@ -47,7 +47,7 @@ async fn wait_for_audio_master_allows_configured_positive_audio_delay() {
         super::UpstreamPlanDecision::AwaitingPair
     ));
     let audio_first = play(runtime.plan_audio_pts(1_000_000));
-    runtime.mark_audio_presented(audio_first.local_pts_us);
+    runtime.mark_audio_presented(audio_first.local_pts_us, audio_first.due_at);
     let _video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
     let delayed_video = play(runtime.plan_video_pts(1_700_000, 16_666));
 
@@ -75,7 +75,7 @@ async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
         super::UpstreamPlanDecision::AwaitingPair
     ));
     let audio_first = play(runtime.plan_audio_pts(1_000_000));
-    runtime.mark_audio_presented(audio_first.local_pts_us);
+    runtime.mark_audio_presented(audio_first.local_pts_us, audio_first.due_at);
     let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
 
     let due_at = tokio::time::Instant::now() + Duration::from_millis(20);
@@ -98,7 +98,7 @@ async fn wait_for_audio_master_keeps_video_waiting_through_sync_grace() {
         super::UpstreamPlanDecision::AwaitingPair
     ));
     let audio_first = play(runtime.plan_audio_pts(1_000_000));
-    runtime.mark_audio_presented(audio_first.local_pts_us);
+    runtime.mark_audio_presented(audio_first.local_pts_us, audio_first.due_at);
     let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
 
     let waiter = tokio::spawn({
@@ -117,7 +117,7 @@ async fn wait_for_audio_master_keeps_video_waiting_through_sync_grace() {
 
     tokio::time::sleep(Duration::from_millis(5)).await;
     let audio_next = play(runtime.plan_audio_pts(1_120_000));
-    runtime.mark_audio_presented(audio_next.local_pts_us);
+    runtime.mark_audio_presented(audio_next.local_pts_us, audio_next.due_at);
 
     assert!(
         waiter

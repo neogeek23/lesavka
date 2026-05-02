@@ -345,7 +345,7 @@ fn video_too_far_behind_audio_master_is_dropped_and_counted_as_freeze() {
             ));
             let audio = play(runtime.plan_audio_pts(1_000_000));
             let _video = play(runtime.plan_video_pts(1_000_000, 16_666));
-            runtime.mark_audio_presented(audio.local_pts_us);
+            runtime.mark_audio_presented(audio.local_pts_us, audio.due_at);
             let audio_master = play(runtime.plan_audio_pts(1_200_000));
 
             assert!(
@@ -355,7 +355,7 @@ fn video_too_far_behind_audio_master_is_dropped_and_counted_as_freeze() {
                 ),
                 "future planned audio alone must not freeze video before UAC presentation"
             );
-            runtime.mark_audio_presented(audio_master.local_pts_us);
+            runtime.mark_audio_presented(audio_master.local_pts_us, audio_master.due_at);
 
             assert!(matches!(
                 runtime.plan_video_pts(1_116_666, 16_666),
@@ -465,14 +465,52 @@ fn planner_snapshot_tracks_presented_playheads_and_skew() {
     ));
     let audio = play(runtime.plan_audio_pts(1_000_000));
     let video = play(runtime.plan_video_pts(1_000_000, 16_666));
-    runtime.mark_audio_presented(audio.local_pts_us);
-    runtime.mark_video_presented(video.local_pts_us);
+    runtime.mark_audio_presented(audio.local_pts_us, audio.due_at);
+    runtime.mark_video_presented(video.local_pts_us, video.due_at);
 
     let snapshot = runtime.snapshot();
     assert_eq!(snapshot.phase, "live");
     assert_eq!(snapshot.last_audio_presented_pts_us, Some(0));
     assert_eq!(snapshot.last_video_presented_pts_us, Some(0));
     assert_eq!(snapshot.planner_skew_ms, Some(0.0));
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn planner_snapshot_tracks_sink_handoff_timing_windows() {
+    let runtime = runtime_without_offsets();
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+    let due_at = tokio::time::Instant::now()
+        .checked_sub(Duration::from_millis(5))
+        .unwrap_or_else(tokio::time::Instant::now);
+
+    runtime.mark_audio_presented(123_000, due_at);
+    std::thread::sleep(Duration::from_millis(1));
+    runtime.mark_video_presented(123_000, due_at);
+
+    let snapshot = runtime.snapshot();
+
+    assert!(
+        snapshot.sink_handoff_skew_ms.is_some_and(|skew| skew > 0.0),
+        "video was handed to its sink after audio"
+    );
+    assert!(
+        snapshot
+            .sink_handoff_abs_skew_p95_ms
+            .is_some_and(|skew| skew > 0.0),
+        "the rolling handoff window should include the audio/video handoff gap"
+    );
+    assert!(
+        snapshot.camera_sink_late_ms.is_some_and(|late| late > 0.0),
+        "handoff after due_at should be reported as positive lateness"
+    );
+    assert!(
+        snapshot
+            .microphone_sink_late_p95_ms
+            .is_some_and(|late| late > 0.0),
+        "audio sink lateness should be retained in the rolling window"
+    );
 }
 
 #[test]
@@ -504,13 +542,23 @@ fn planner_snapshot_tracks_client_timing_sidecar_metrics() {
 
     assert_eq!(snapshot.client_capture_skew_ms, Some(60.0));
     assert_eq!(snapshot.client_send_skew_ms, Some(50.0));
+    assert_eq!(snapshot.client_capture_abs_skew_p95_ms, Some(60.0));
+    assert_eq!(snapshot.client_send_abs_skew_p95_ms, Some(50.0));
     assert_eq!(snapshot.camera_client_queue_age_ms, Some(20.0));
     assert_eq!(snapshot.microphone_client_queue_age_ms, Some(30.0));
+    assert_eq!(snapshot.camera_client_queue_age_p95_ms, Some(20.0));
+    assert_eq!(snapshot.microphone_client_queue_age_p95_ms, Some(30.0));
     assert!(
         snapshot
             .server_receive_skew_ms
             .is_some_and(|skew| skew < 0.0),
         "camera was received before microphone, so camera-minus-mic receive skew should be negative"
+    );
+    assert!(
+        snapshot
+            .server_receive_abs_skew_p95_ms
+            .is_some_and(|skew| skew > 0.0),
+        "server receive jitter should be retained as an absolute p95"
     );
     assert!(
         snapshot

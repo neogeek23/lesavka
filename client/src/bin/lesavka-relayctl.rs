@@ -321,6 +321,83 @@ fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {
             .map(|value| format!("{value:.1}"))
             .unwrap_or_else(|| "pending".to_string())
     );
+    println!(
+        "planner_client_capture_abs_skew_p95_ms={}",
+        state
+            .client_capture_abs_skew_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_client_send_abs_skew_p95_ms={}",
+        state
+            .client_send_abs_skew_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_server_receive_abs_skew_p95_ms={}",
+        state
+            .server_receive_abs_skew_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_camera_client_queue_age_p95_ms={}",
+        state
+            .camera_client_queue_age_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_microphone_client_queue_age_p95_ms={}",
+        state
+            .microphone_client_queue_age_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_sink_handoff_skew_ms={}",
+        state
+            .sink_handoff_skew_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_sink_handoff_abs_skew_p95_ms={}",
+        state
+            .sink_handoff_abs_skew_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_camera_sink_late_ms={}",
+        state
+            .camera_sink_late_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_microphone_sink_late_ms={}",
+        state
+            .microphone_sink_late_ms
+            .map(|value| format!("{value:+.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_camera_sink_late_p95_ms={}",
+        state
+            .camera_sink_late_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_microphone_sink_late_p95_ms={}",
+        state
+            .microphone_sink_late_p95_ms
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_else(|| "pending".to_string())
+    );
     println!("planner_detail={}", state.last_reason);
 }
 

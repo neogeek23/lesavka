@@ -175,7 +175,7 @@ impl Relay for Handler {
                 }
                 pkt.pts = plan.local_pts_us;
                 sink.push(&pkt);
-                upstream_media_rt.mark_audio_presented(pkt.pts);
+                upstream_media_rt.mark_audio_presented(pkt.pts, plan.due_at);
             }
             sink.finish();
             upstream_media_rt.close_microphone(lease.generation);
@@ -264,7 +264,7 @@ impl Relay for Handler {
                 pkt.pts = plan.local_pts_us;
                 let presented_pts = pkt.pts;
                 relay.feed(pkt);
-                upstream_media_rt.mark_video_presented(presented_pts);
+                upstream_media_rt.mark_video_presented(presented_pts, plan.due_at);
             }
             upstream_media_rt.close_camera(upstream_lease.generation);
             tx.send(Ok(Empty {})).await.ok();

@@ -125,6 +125,17 @@ message UpstreamSyncState {
   optional float microphone_client_queue_age_ms = 20;
   optional float camera_server_receive_age_ms = 21;
   optional float microphone_server_receive_age_ms = 22;
+  optional float client_capture_abs_skew_p95_ms = 23;
+  optional float client_send_abs_skew_p95_ms = 24;
+  optional float server_receive_abs_skew_p95_ms = 25;
+  optional float camera_client_queue_age_p95_ms = 26;
+  optional float microphone_client_queue_age_p95_ms = 27;
+  optional float sink_handoff_skew_ms = 28;
+  optional float sink_handoff_abs_skew_p95_ms = 29;
+  optional float camera_sink_late_ms = 30;
+  optional float microphone_sink_late_ms = 31;
+  optional float camera_sink_late_p95_ms = 32;
+  optional float microphone_sink_late_p95_ms = 33;
 }
 
 message HandshakeSet  {

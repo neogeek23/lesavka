@@ -198,6 +198,35 @@ impl Handler {
             microphone_server_receive_age_ms: snapshot
                 .microphone_server_receive_age_ms
                 .map(|value| value as f32),
+            client_capture_abs_skew_p95_ms: snapshot
+                .client_capture_abs_skew_p95_ms
+                .map(|value| value as f32),
+            client_send_abs_skew_p95_ms: snapshot
+                .client_send_abs_skew_p95_ms
+                .map(|value| value as f32),
+            server_receive_abs_skew_p95_ms: snapshot
+                .server_receive_abs_skew_p95_ms
+                .map(|value| value as f32),
+            camera_client_queue_age_p95_ms: snapshot
+                .camera_client_queue_age_p95_ms
+                .map(|value| value as f32),
+            microphone_client_queue_age_p95_ms: snapshot
+                .microphone_client_queue_age_p95_ms
+                .map(|value| value as f32),
+            sink_handoff_skew_ms: snapshot.sink_handoff_skew_ms.map(|value| value as f32),
+            sink_handoff_abs_skew_p95_ms: snapshot
+                .sink_handoff_abs_skew_p95_ms
+                .map(|value| value as f32),
+            camera_sink_late_ms: snapshot.camera_sink_late_ms.map(|value| value as f32),
+            microphone_sink_late_ms: snapshot
+                .microphone_sink_late_ms
+                .map(|value| value as f32),
+            camera_sink_late_p95_ms: snapshot
+                .camera_sink_late_p95_ms
+                .map(|value| value as f32),
+            microphone_sink_late_p95_ms: snapshot
+                .microphone_sink_late_p95_ms
+                .map(|value| value as f32),
         }))
     }
 }

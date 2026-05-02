@@ -510,4 +510,18 @@ only if packet-attached metadata cannot explain the next failure.
 - [x] Include those timing metrics in segmented mirrored-probe summaries.
 - [x] Add planner tests covering client capture skew, client send skew, server receive skew, and queue ages.
 - [ ] Use the next mirrored run to compare browser p95/drift against client capture/send skew and server receive skew.
-- [ ] If client/server timing is stable while browser p95 still fails, instrument UVC/UAC sink emission timing next.
+- [x] Instrument UVC/UAC/HDMI sink handoff timing before waiting for another run.
+
+## 0.17.26 Blind Timing Window And Sink Handoff Checklist
+
+Context: the next probe should not be required to discover that the server is
+blind between "packet arrived" and "packet handed to UAC/UVC/HDMI". Close
+measurement gaps before tuning any new healing controller.
+
+- [x] Retain rolling client capture/send skew windows inside the server.
+- [x] Retain rolling server receive skew and client queue age windows.
+- [x] Record audio/video sink handoff instants and schedule lateness at the server boundary.
+- [x] Expose sink handoff skew, sink lateness, and rolling p95 timing metrics through `GetUpstreamSync`.
+- [x] Include rolling blind metrics in mirrored-probe CSV/JSONL summaries and blind targets.
+- [x] Add planner tests for rolling timing windows and sink handoff timing.
+- [ ] Use the next mirrored run only for correlation/tuning: decide whether the controller should adjust playout delay, offset, or drop/freeze policy from these blind metrics.

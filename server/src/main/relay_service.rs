@@ -305,7 +305,7 @@ impl Relay for Handler {
                     tracing::info!(rpc_id, "🎤⬇ srv  pkt#{n}  {} bytes", pkt.data.len());
                 }
                 sink.push(&pkt);
-                upstream_media_rt.mark_audio_presented(pkt.pts);
+                upstream_media_rt.mark_audio_presented(pkt.pts, plan.due_at);
             }
             sink.finish(); // flush on EOS
             let _ = tx.send(Ok(Empty {})).await;
@@ -519,7 +519,7 @@ impl Relay for Handler {
                 startup_video_settled = true;
                 let presented_pts = pkt.pts;
                 relay.feed(pkt); // ← all logging inside video.rs
-                upstream_media_rt.mark_video_presented(presented_pts);
+                upstream_media_rt.mark_video_presented(presented_pts, plan.due_at);
             }
             tx.send(Ok(Empty {})).await.ok();
             Ok::<(), Status>(())

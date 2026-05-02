@@ -110,11 +110,17 @@ impl UpstreamMediaRuntime {
     }
 
     /// Mark one audio chunk as actually handed to the UAC sink.
-    pub fn mark_audio_presented(&self, local_pts_us: u64) {
+    pub fn mark_audio_presented(&self, local_pts_us: u64, due_at: Instant) {
         let mut state = self
             .state
             .lock()
             .expect("upstream media state mutex poisoned");
+        record_presentation_sample(
+            &mut state,
+            UpstreamMediaKind::Microphone,
+            local_pts_us,
+            due_at,
+        );
         state.last_audio_presented_pts_us = Some(local_pts_us);
         if state.phase != UpstreamSyncPhase::Failed {
             state.phase = UpstreamSyncPhase::Live;
@@ -139,14 +145,16 @@ impl UpstreamMediaRuntime {
             UpstreamMediaKind::Camera => state.latest_camera_timing = Some(sample),
             UpstreamMediaKind::Microphone => state.latest_microphone_timing = Some(sample),
         }
+        record_client_timing_windows(&mut state);
     }
 
     /// Mark one video frame as actually handed to the UVC/HDMI sink.
-    pub fn mark_video_presented(&self, local_pts_us: u64) {
+    pub fn mark_video_presented(&self, local_pts_us: u64, due_at: Instant) {
         let mut state = self
             .state
             .lock()
             .expect("upstream media state mutex poisoned");
+        record_presentation_sample(&mut state, UpstreamMediaKind::Camera, local_pts_us, due_at);
         state.last_video_presented_pts_us = Some(local_pts_us);
         if state.phase != UpstreamSyncPhase::Failed {
             state.phase = UpstreamSyncPhase::Live;
@@ -235,6 +243,19 @@ impl UpstreamMediaRuntime {
                     .as_secs_f64()
                     * 1000.0
             }),
+            client_capture_abs_skew_p95_ms: state.client_capture_skew_window_ms.p95_abs(),
+            client_send_abs_skew_p95_ms: state.client_send_skew_window_ms.p95_abs(),
+            server_receive_abs_skew_p95_ms: state.server_receive_skew_window_ms.p95_abs(),
+            camera_client_queue_age_p95_ms: state.camera_client_queue_age_window_ms.p95(),
+            microphone_client_queue_age_p95_ms: state.microphone_client_queue_age_window_ms.p95(),
+            sink_handoff_skew_ms: latest_sink_handoff_skew_ms(&state),
+            sink_handoff_abs_skew_p95_ms: state.sink_handoff_skew_window_ms.p95_abs(),
+            camera_sink_late_ms: state.latest_camera_presentation.map(presentation_late_ms),
+            microphone_sink_late_ms: state
+                .latest_microphone_presentation
+                .map(presentation_late_ms),
+            camera_sink_late_p95_ms: state.camera_sink_late_window_ms.p95(),
+            microphone_sink_late_p95_ms: state.microphone_sink_late_window_ms.p95(),
         }
     }
 }
@@ -711,6 +732,75 @@ fn instant_delta_us(left: Instant, right: Instant) -> i128 {
     } else {
         -(right.saturating_duration_since(left).as_micros() as i128)
     }
+}
+
+fn record_client_timing_windows(state: &mut UpstreamClockState) {
+    let (Some(camera), Some(microphone)) =
+        (state.latest_camera_timing, state.latest_microphone_timing)
+    else {
+        return;
+    };
+    state
+        .client_capture_skew_window_ms
+        .push((camera.capture_pts_us as i128 - microphone.capture_pts_us as i128) as f64 / 1000.0);
+    state
+        .client_send_skew_window_ms
+        .push((camera.send_pts_us as i128 - microphone.send_pts_us as i128) as f64 / 1000.0);
+    state
+        .server_receive_skew_window_ms
+        .push(instant_delta_us(camera.received_at, microphone.received_at) as f64 / 1000.0);
+    state
+        .camera_client_queue_age_window_ms
+        .push(f64::from(camera.queue_age_ms));
+    state
+        .microphone_client_queue_age_window_ms
+        .push(f64::from(microphone.queue_age_ms));
+}
+
+fn record_presentation_sample(
+    state: &mut UpstreamClockState,
+    kind: UpstreamMediaKind,
+    local_pts_us: u64,
+    due_at: Instant,
+) {
+    let sample = state::UpstreamPresentationSample {
+        local_pts_us,
+        due_at,
+        handed_at: Instant::now(),
+    };
+    let late_ms = presentation_late_ms(sample).max(0.0);
+    match kind {
+        UpstreamMediaKind::Camera => {
+            state.latest_camera_presentation = Some(sample);
+            state.camera_sink_late_window_ms.push(late_ms);
+        }
+        UpstreamMediaKind::Microphone => {
+            state.latest_microphone_presentation = Some(sample);
+            state.microphone_sink_late_window_ms.push(late_ms);
+        }
+    }
+    if let Some(skew_ms) = latest_sink_handoff_skew_ms(state) {
+        state.sink_handoff_skew_window_ms.push(skew_ms);
+    }
+}
+
+fn latest_sink_handoff_skew_ms(state: &UpstreamClockState) -> Option<f64> {
+    let (Some(camera), Some(microphone)) = (
+        state.latest_camera_presentation,
+        state.latest_microphone_presentation,
+    ) else {
+        return None;
+    };
+    let local_pts_delta_ms =
+        (camera.local_pts_us as i128 - microphone.local_pts_us as i128).abs() as f64 / 1000.0;
+    if local_pts_delta_ms > 250.0 {
+        return None;
+    }
+    Some(instant_delta_us(camera.handed_at, microphone.handed_at) as f64 / 1000.0)
+}
+
+fn presentation_late_ms(sample: state::UpstreamPresentationSample) -> f64 {
+    instant_delta_us(sample.handed_at, sample.due_at) as f64 / 1000.0
 }
 
 fn refresh_unpaired_pairing_anchor(
