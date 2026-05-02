@@ -330,3 +330,17 @@ Context: 0.17.13 adds safe measured calibration apply/refuse plumbing, but it is
 - [x] Update manual probe contract tests for segmented live calibration mode.
 - [x] Run focused script/CLI checks and package checks.
 - [x] Push clean semver `0.17.14` for installed client/server testing.
+
+## 0.17.15 Adaptive Probe Metrics and Blind Target Checklist
+
+Context: 0.17.14 can keep one Lesavka session alive across multiple measured segments, but we still need the probe to teach Lesavka what "good" looks like from server-only telemetry. 0.17.15 turns segmented runs into an adaptive calibration dataset: every segment gets probe truth, planner state, and calibration state joined into artifacts that can drive blind calibration/healing targets when Tethys/browser probe access is not available.
+
+- [x] Keep 0.17.15 scoped to probe intelligence and metrics correlation; do not change media playout policy.
+- [x] Add adaptive calibration ergonomics for longer near-continuous runs without changing the default one-segment probe.
+- [x] Write per-run segment metrics as CSV and JSONL, joining analyzer verdicts with planner/calibration before/after snapshots.
+- [x] Emit a blind-target candidate JSON from segments whose probe verdict passes, including server-visible planner lag/skew ranges.
+- [x] Record when no segment is probe-good enough so blind-target generation refuses instead of inventing targets.
+- [x] Keep calibration mutation gated by the existing ready/refuse logic and `LESAVKA_SYNC_APPLY_CALIBRATION=1`.
+- [x] Update manual probe contract tests for the adaptive artifacts and controls.
+- [x] Run focused script checks and package checks.
+- [ ] Push clean semver `0.17.15` for installed client/server testing.
