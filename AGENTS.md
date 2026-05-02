@@ -594,5 +594,21 @@ camera playout loop woke up after waiting for the audio master.
 - [x] Keep polling and timing inbound camera packets while video waits for its due time.
 - [x] Coalesce pending video to the freshest packet during those waits so the server does not build a stale video backlog.
 - [x] Add regression coverage that video timing is recorded at enqueue/drain time before scheduler waits.
-- [ ] Re-run the probe-calibrate-confirm flow; `planner_server_receive_abs_skew_p95_ms` should fall if this was the receive-side scheduling leak.
+- [x] Re-run the probe-calibrate-confirm flow; `planner_server_receive_abs_skew_p95_ms` should fall if this was the receive-side scheduling leak.
 - [ ] If receive p95 remains high after this, inspect actual gRPC/HTTP2 stream delivery and OS/network scheduling rather than static calibration.
+
+## 0.17.32 Blind Heal Opt-In And Stability Checklist
+
+Context: the 0.17.31 mirrored run confirmed the receive-side drain worked: client send and server
+receive p95 both stayed near 50ms. The run still failed as probe pairing, and the server-side blind
+healer silently changed calibration during the probe run because it was enabled by default and allowed
+sink handoff p95 near 240ms.
+
+- [x] Treat the 0.17.31 run as confirmation that the server receive scheduling leak is fixed.
+- [x] Default runtime blind healing to disabled so probe-calibration runs cannot be contaminated by hidden server nudges.
+- [x] Require explicit server-side `LESAVKA_UPSTREAM_BLIND_HEAL=1` before blind healing mutates transient calibration.
+- [x] Tighten the blind-heal sink handoff p95 gate from 250ms to 120ms before applying runtime nudges.
+- [x] Align mirrored-run root-cause summaries with the stricter sink handoff stability threshold.
+- [x] Add regression coverage for default-disabled blind healing and noisy sink-handoff refusal.
+- [ ] Re-run the normal probe-calibrate-confirm flow; `calibration_source` should remain non-blind unless the server was explicitly started with blind healing.
+- [ ] If the probe still produces only one or two visual events while blind metrics stay stable, move the next fix to stimulus/browser/probe detection instead of transport timing.

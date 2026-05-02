@@ -186,7 +186,7 @@ impl BlindHealConfig {
     #[cfg(not(coverage))]
     fn from_env() -> Self {
         Self {
-            enabled: env_bool("LESAVKA_UPSTREAM_BLIND_HEAL", true),
+            enabled: env_bool("LESAVKA_UPSTREAM_BLIND_HEAL", false),
             target: match std::env::var("LESAVKA_UPSTREAM_BLIND_HEAL_TARGET")
                 .unwrap_or_else(|_| "video".to_string())
                 .trim()
@@ -200,7 +200,7 @@ impl BlindHealConfig {
             deadband_ms: env_f64("LESAVKA_UPSTREAM_BLIND_HEAL_DEADBAND_MS", 35.0),
             max_handoff_abs_p95_ms: env_f64(
                 "LESAVKA_UPSTREAM_BLIND_HEAL_MAX_HANDOFF_P95_MS",
-                250.0,
+                120.0,
             ),
             max_client_send_abs_p95_ms: env_f64(
                 "LESAVKA_UPSTREAM_BLIND_HEAL_MAX_CLIENT_SEND_P95_MS",
@@ -278,6 +278,7 @@ fn env_f64(name: &str, default: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serial_test::serial;
 
     fn config() -> BlindHealConfig {
         BlindHealConfig {
@@ -285,7 +286,7 @@ mod tests {
             target: BlindHealTarget::Video,
             min_samples: 30,
             deadband_ms: 35.0,
-            max_handoff_abs_p95_ms: 250.0,
+            max_handoff_abs_p95_ms: 120.0,
             max_client_send_abs_p95_ms: 250.0,
             max_server_receive_abs_p95_ms: 250.0,
             max_queue_age_p95_ms: 150.0,
@@ -337,6 +338,22 @@ mod tests {
         }
     }
 
+    #[cfg(not(coverage))]
+    #[test]
+    #[serial]
+    fn blind_healer_env_defaults_disabled_and_accepts_opt_in() {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_BLIND_HEAL", || {
+            assert!(
+                !BlindHealConfig::from_env().enabled,
+                "blind healing must not mutate calibration unless the server opted in"
+            );
+        });
+
+        temp_env::with_var("LESAVKA_UPSTREAM_BLIND_HEAL", Some("1"), || {
+            assert!(BlindHealConfig::from_env().enabled);
+        });
+    }
+
     #[test]
     fn blind_healer_nudges_video_opposite_sink_handoff_skew() {
         let decision = evaluate_blind_heal_snapshot(&snapshot(), config());
@@ -366,6 +383,13 @@ mod tests {
         assert_eq!(
             evaluate_blind_heal_snapshot(&noisy_network, config()),
             BlindHealDecision::Wait("server-receive-p95-unstable")
+        );
+
+        let mut noisy_handoff = snapshot();
+        noisy_handoff.sink_handoff_abs_skew_p95_ms = Some(241.0);
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&noisy_handoff, config()),
+            BlindHealDecision::Wait("sink-handoff-p95-unstable")
         );
     }
 

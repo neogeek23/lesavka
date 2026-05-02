@@ -200,6 +200,7 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "provisional calibration not saved",
         "calibration apply refused: ${calibration_decision_note}",
         "calibrate \"${calibration_apply_audio_delta_us}\" \"${calibration_apply_video_delta_us}\"",
+        "LESAVKA_UPSTREAM_BLIND_HEAL is server-side",
         "calibration-save-default",
         "print_upstream_sync_state \"after mirrored run\"",
         "print_upstream_calibration_state \"after mirrored run\"",

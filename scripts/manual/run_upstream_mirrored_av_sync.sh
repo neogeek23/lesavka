@@ -95,6 +95,10 @@ export LESAVKA_SYNC_CONFIRM_AFTER_CALIBRATION
 export LESAVKA_SYNC_CONFIRMATION_SEGMENTS
 export LESAVKA_SYNC_REQUIRE_CONFIRMATION_PASS
 
+if [[ "${LESAVKA_UPSTREAM_BLIND_HEAL:-0}" == "1" && "${LESAVKA_SERVER_ADDR}" == "auto" ]]; then
+  echo "==> note: LESAVKA_UPSTREAM_BLIND_HEAL is server-side; set it where lesavka-server runs to enable blind healing"
+fi
+
 cleanup() {
   set +e
   [[ -n "${CLIENT_PID}" ]] && kill "${CLIENT_PID}" >/dev/null 2>&1
@@ -926,7 +930,7 @@ def diagnose_segment(row):
             "Packets are reaching the server but one sink is missing its due time.",
             "Tune server scheduler/sink handoff and avoid trusting offset-only fixes until lateness falls.",
         )
-    if over(row, "planner_sink_handoff_abs_skew_p95_ms_after", 250):
+    if over(row, "planner_sink_handoff_abs_skew_p95_ms_after", 120):
         add_finding(
             findings,
             "server_sink_handoff",
@@ -957,7 +961,7 @@ def diagnose_segment(row):
         and not over(row, "planner_microphone_client_queue_age_p95_ms_after", 150)
         and not over(row, "planner_camera_sink_late_p95_ms_after", 120)
         and not over(row, "planner_microphone_sink_late_p95_ms_after", 120)
-        and not over(row, "planner_sink_handoff_abs_skew_p95_ms_after", 250)
+        and not over(row, "planner_sink_handoff_abs_skew_p95_ms_after", 120)
     )
     if stable_blind_metrics and abs_exceeds(row, "planner_sink_handoff_skew_ms_after", 35):
         add_finding(
@@ -1302,7 +1306,7 @@ root_cause = {
         "max_server_receive_abs_skew_p95_ms": 250,
         "max_client_queue_age_p95_ms": 150,
         "max_sink_late_p95_ms": 120,
-        "max_sink_handoff_abs_skew_p95_ms": 250,
+        "max_sink_handoff_abs_skew_p95_ms": 120,
         "stable_sink_handoff_deadband_ms": 35,
         "acceptable_probe_p95_abs_skew_ms": 80,
     },
