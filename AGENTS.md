@@ -297,4 +297,4 @@ Context: 0.17.11 installed cleanly on both ends (`092c03a`) and fixed the consta
 - [x] Apply the same bounded audio-continuity policy to the synthetic sync-probe audio queue.
 - [x] Update contract tests to encode the new audio continuity policy.
 - [x] Run focused client queue/probe contracts and package checks.
-- [ ] Push clean semver `0.17.12` for installed client/server testing.
+- [x] Push clean semver `0.17.12` for installed client/server testing.
