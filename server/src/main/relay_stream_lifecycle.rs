@@ -23,6 +23,31 @@ fn retain_freshest_video_packet(
 }
 
 #[cfg(not(coverage))]
+fn enqueue_pending_upstream_video_packet(
+    runtime: &UpstreamMediaRuntime,
+    pending: &mut std::collections::VecDeque<VideoPacket>,
+    pkt: VideoPacket,
+    rpc_id: u64,
+    session_id: u64,
+    camera_session_id: u64,
+    context: &'static str,
+) {
+    runtime.record_client_timing(UpstreamMediaKind::Camera, video_client_timing(&pkt));
+    pending.push_back(pkt);
+    let coalesced = retain_freshest_video_packet(pending);
+    if coalesced > 0 {
+        tracing::debug!(
+            rpc_id,
+            session_id,
+            camera_session_id,
+            dropped = coalesced,
+            context,
+            "🎥 coalesced stale upstream video backlog down to the freshest frame"
+        );
+    }
+}
+
+#[cfg(not(coverage))]
 const AUDIO_PENDING_LIVE_WINDOW_PACKETS: usize = 8;
 
 #[cfg(not(coverage))]

@@ -3,7 +3,9 @@
 mod tests {
     use super::{UpstreamStreamCleanup, retain_freshest_audio_packet, retain_freshest_video_packet};
     use lesavka_common::lesavka::{AudioPacket, VideoPacket};
-    use lesavka_server::upstream_media_runtime::UpstreamMediaRuntime;
+    use lesavka_server::upstream_media_runtime::{
+        UpstreamMediaKind, UpstreamMediaRuntime, UpstreamClientTiming,
+    };
     use std::sync::Arc;
 
     #[test]
@@ -45,6 +47,51 @@ mod tests {
         assert_eq!(pending.len(), 8);
         assert_eq!(pending.front().map(|pkt| pkt.pts), Some(200));
         assert_eq!(pending.back().map(|pkt| pkt.pts), Some(900));
+    }
+
+    #[test]
+    fn enqueue_pending_upstream_video_packet_records_timing_before_scheduler_waits() {
+        let runtime = UpstreamMediaRuntime::new();
+        let mut pending = std::collections::VecDeque::from(vec![VideoPacket {
+            pts: 10,
+            client_capture_pts_us: 10,
+            client_send_pts_us: 10,
+            ..Default::default()
+        }]);
+
+        runtime.record_client_timing(
+            UpstreamMediaKind::Microphone,
+            UpstreamClientTiming {
+                capture_pts_us: 20,
+                send_pts_us: 20,
+                queue_depth: 0,
+                queue_age_ms: 0,
+            },
+        );
+
+        super::enqueue_pending_upstream_video_packet(
+            &runtime,
+            &mut pending,
+            VideoPacket {
+                pts: 20,
+                client_capture_pts_us: 20,
+                client_send_pts_us: 20,
+                ..Default::default()
+            },
+            1,
+            2,
+            3,
+            "test",
+        );
+
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending.front().map(|pkt| pkt.pts), Some(20));
+        let snapshot = runtime.snapshot();
+        assert_eq!(snapshot.client_timing_window_samples, 1);
+        assert!(
+            snapshot.server_receive_abs_skew_p95_ms.unwrap_or(f64::INFINITY) < 50.0,
+            "video timing should be recorded as the packet is enqueued, not after playout waits"
+        );
     }
 
     #[test]

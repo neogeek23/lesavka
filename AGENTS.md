@@ -581,3 +581,18 @@ pairing collapses.
 - [x] Update manual probe contract coverage for the safer defaults and refusal reason.
 - [ ] Re-run the probe-calibrate-confirm flow; analyzer failures should diagnose but not mutate calibration unless raw fallback is explicitly enabled and has enough coded support.
 - [ ] If client send/capture p95 stays low and server receive p95 stays high, localize the transport/server-receive timing layer next.
+
+## 0.17.31 Server Receive Timing Drain Checklist
+
+Context: the 0.17.30 mirrored run kept calibration stable and proved the client enqueue-side timing
+fix held: client capture/send p95 stayed in single-digit milliseconds after startup. The remaining
+blind blocker moved to server receive timing, where video packets were only timestamped when the
+camera playout loop woke up after waiting for the audio master.
+
+- [x] Treat the 0.17.30 run as confirmation that raw-failure calibration no longer whipsaws offsets.
+- [x] Keep polling and timing inbound camera packets while video waits for the audio master.
+- [x] Keep polling and timing inbound camera packets while video waits for its due time.
+- [x] Coalesce pending video to the freshest packet during those waits so the server does not build a stale video backlog.
+- [x] Add regression coverage that video timing is recorded at enqueue/drain time before scheduler waits.
+- [ ] Re-run the probe-calibrate-confirm flow; `planner_server_receive_abs_skew_p95_ms` should fall if this was the receive-side scheduling leak.
+- [ ] If receive p95 remains high after this, inspect actual gRPC/HTTP2 stream delivery and OS/network scheduling rather than static calibration.

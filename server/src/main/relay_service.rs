@@ -360,7 +360,7 @@ impl Relay for Handler {
             let mut inbound_closed = false;
             let stale_drop_budget = upstream_stale_drop_budget();
             let mut startup_video_settled = false;
-            loop {
+            'camera_loop: loop {
                 if !camera_rt.is_active(camera_session_id)
                     || !upstream_media_rt.is_camera_active(upstream_lease.generation)
                 {
@@ -381,21 +381,15 @@ impl Relay for Handler {
                     if let Some(next_packet) = next_packet {
                         match next_packet.transpose() {
                             Ok(Some(pkt)) => {
-                                upstream_media_rt.record_client_timing(
-                                    UpstreamMediaKind::Camera,
-                                    video_client_timing(&pkt),
+                                enqueue_pending_upstream_video_packet(
+                                    &upstream_media_rt,
+                                    &mut pending,
+                                    pkt,
+                                    rpc_id,
+                                    upstream_lease.session_id,
+                                    camera_session_id,
+                                    "poll",
                                 );
-                                pending.push_back(pkt);
-                                let coalesced = retain_freshest_video_packet(&mut pending);
-                                if coalesced > 0 {
-                                    tracing::debug!(
-                                        rpc_id,
-                                        session_id = upstream_lease.session_id,
-                                        camera_session_id,
-                                        dropped = coalesced,
-                                        "🎥 coalesced stale upstream video backlog down to the freshest frame"
-                                    );
-                                }
                             }
                             Ok(None) => inbound_closed = true,
                             Err(err) => {
@@ -406,7 +400,7 @@ impl Relay for Handler {
                                     camera_session_id,
                                     "🎥 stream_camera inbound error before clean EOF: {err}"
                                 );
-                                break;
+                                break 'camera_loop;
                             }
                         }
                     }
@@ -460,10 +454,41 @@ impl Relay for Handler {
                     }
                     lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                 };
-                if !upstream_media_rt
-                    .wait_for_audio_master(plan.local_pts_us, plan.due_at)
-                    .await
-                {
+                let mut audio_master_wait = std::pin::pin!(
+                    upstream_media_rt.wait_for_audio_master(plan.local_pts_us, plan.due_at)
+                );
+                let audio_master_ready = loop {
+                    tokio::select! {
+                        ready = &mut audio_master_wait => break ready,
+                        next_packet = s.next(), if !inbound_closed => {
+                            match next_packet.transpose() {
+                                Ok(Some(next_pkt)) => {
+                                    enqueue_pending_upstream_video_packet(
+                                        &upstream_media_rt,
+                                        &mut pending,
+                                        next_pkt,
+                                        rpc_id,
+                                        upstream_lease.session_id,
+                                        camera_session_id,
+                                        "audio-master-wait",
+                                    );
+                                }
+                                Ok(None) => inbound_closed = true,
+                                Err(err) => {
+                                    cleanup.mark_aborted();
+                                    warn!(
+                                        rpc_id,
+                                        session_id = upstream_lease.session_id,
+                                        camera_session_id,
+                                        "🎥 stream_camera inbound error while waiting for audio master: {err}"
+                                    );
+                                    break 'camera_loop;
+                                }
+                            }
+                        }
+                    }
+                };
+                if !audio_master_ready {
                     upstream_media_rt.record_video_freeze(
                         "video froze because audio master did not reach the frame timestamp",
                     );
@@ -501,7 +526,39 @@ impl Relay for Handler {
                     }
                     continue;
                 }
-                tokio::time::sleep_until(plan.due_at).await;
+                let sleep_until_due = tokio::time::sleep_until(plan.due_at);
+                tokio::pin!(sleep_until_due);
+                loop {
+                    tokio::select! {
+                        _ = &mut sleep_until_due => break,
+                        next_packet = s.next(), if !inbound_closed => {
+                            match next_packet.transpose() {
+                                Ok(Some(next_pkt)) => {
+                                    enqueue_pending_upstream_video_packet(
+                                        &upstream_media_rt,
+                                        &mut pending,
+                                        next_pkt,
+                                        rpc_id,
+                                        upstream_lease.session_id,
+                                        camera_session_id,
+                                        "due-wait",
+                                    );
+                                }
+                                Ok(None) => inbound_closed = true,
+                                Err(err) => {
+                                    cleanup.mark_aborted();
+                                    warn!(
+                                        rpc_id,
+                                        session_id = upstream_lease.session_id,
+                                        camera_session_id,
+                                        "🎥 stream_camera inbound error while waiting for frame due time: {err}"
+                                    );
+                                    break 'camera_loop;
+                                }
+                            }
+                        }
+                    }
+                }
                 let actual_late_by = tokio::time::Instant::now()
                     .checked_duration_since(plan.due_at)
                     .unwrap_or_default();
