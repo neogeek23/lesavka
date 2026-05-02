@@ -360,3 +360,18 @@ Context: 0.17.15 proved the adaptive/live-edit loop is structurally useful, but 
 - [x] Update manual probe contract tests for continuous browser session behavior.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.16` for installed client/server testing.
+
+## 0.17.17 Adaptive Segment Failure Continuation Checklist
+
+Context: 0.17.16 successfully installed and token-verified the first browser capture, but the adaptive run still aborted at segment 1 because `lesavka-sync-analyze` could not form coded pairs (`saw 0`) even though raw activity was nearly synced (`-32.2ms`). That prevented segments 2-4 from exercising the same long-lived Tethys browser session. 0.17.17 keeps adaptive data gathering alive across analyzer-only failures and preserves the failure evidence for summaries.
+
+- [x] Keep 0.17.17 scoped to probe/tooling reliability; do not change media playout policy.
+- [x] Add `BROWSER_ANALYSIS_REQUIRED` so browser captures can keep artifacts even when analyzer exits nonzero.
+- [x] In adaptive mirrored mode, treat analyzer-only failures as nonfatal segment evidence.
+- [x] Preserve analyzer failure reason, raw activity delta, and log path as structured segment artifacts.
+- [x] Continue to abort on browser startup, recording, upload, or capture fetch failures.
+- [x] Include analyzer failure artifacts in segment CSV/JSONL summaries.
+- [x] Keep calibration apply impossible without a real analyzer `report.json` and `calibration.ready=true`.
+- [x] Update manual probe contract tests for analyzer-failure continuation.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [ ] Push clean semver `0.17.17` for installed client/server testing.

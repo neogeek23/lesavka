@@ -30,6 +30,7 @@ LESAVKA_SYNC_SAVE_CALIBRATION=${LESAVKA_SYNC_SAVE_CALIBRATION:-0}
 LESAVKA_SYNC_CALIBRATION_TARGET=${LESAVKA_SYNC_CALIBRATION_TARGET:-video}
 LESAVKA_SYNC_CALIBRATION_SEGMENTS=${LESAVKA_SYNC_CALIBRATION_SEGMENTS:-1}
 LESAVKA_SYNC_CONTINUOUS_BROWSER=${LESAVKA_SYNC_CONTINUOUS_BROWSER:-${LESAVKA_SYNC_ADAPTIVE_CALIBRATION}}
+LESAVKA_SYNC_CONTINUE_ON_ANALYSIS_FAILURE=${LESAVKA_SYNC_CONTINUE_ON_ANALYSIS_FAILURE:-${LESAVKA_SYNC_ADAPTIVE_CALIBRATION}}
 LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS=${LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS:-3}
 STIMULUS_PORT=${STIMULUS_PORT:-18444}
 STIMULUS_SETTLE_SECONDS=${STIMULUS_SETTLE_SECONDS:-10}
@@ -444,16 +445,22 @@ run_browser_capture_with_real_driver() {
   local wait_seconds=$((PROBE_DURATION_SECONDS + 2))
   local driver_command="curl -fsS -X POST http://127.0.0.1:${STIMULUS_PORT}/start >/dev/null; sleep ${wait_seconds}"
   local reuse_browser_session=0
+  local analysis_required=1
   if [[ "${LESAVKA_SYNC_CONTINUOUS_BROWSER}" == "1" && "${segment_index}" != "1" ]]; then
     reuse_browser_session=1
+  fi
+  if [[ "${LESAVKA_SYNC_CONTINUE_ON_ANALYSIS_FAILURE}" == "1" ]]; then
+    analysis_required=0
   fi
   mkdir -p "${segment_output_dir}"
   echo "==> starting Tethys browser consumer and mirrored driver (${segment_label})"
   echo "   ↪ browser_consumer_reuse_session=${reuse_browser_session}"
+  echo "   ↪ browser_analysis_required=${analysis_required}"
   BROWSER_RECORD_SECONDS="${record_seconds}" \
   PROBE_DURATION_SECONDS="${PROBE_DURATION_SECONDS}" \
   BROWSER_SYNC_DRIVER_COMMAND="${driver_command}" \
   BROWSER_CONSUMER_REUSE_SESSION="${reuse_browser_session}" \
+  BROWSER_ANALYSIS_REQUIRED="${analysis_required}" \
   SYNC_ANALYZE_EVENT_WIDTH_CODES="${PROBE_EVENT_WIDTH_CODES}" \
   LOCAL_OUTPUT_DIR="${segment_output_dir}" \
   LESAVKA_SERVER_ADDR="${RESOLVED_LESAVKA_SERVER_ADDR}" \
@@ -520,6 +527,13 @@ def latest_report(segment_dir):
     return max(reports, key=lambda path: path.stat().st_mtime)
 
 
+def latest_analysis_failure(segment_dir):
+    failures = list(segment_dir.glob("*/analysis-failure.json"))
+    if not failures:
+        return None
+    return max(failures, key=lambda path: path.stat().st_mtime)
+
+
 def as_float(value):
     if value is None or value in {"", "pending"}:
         return None
@@ -551,6 +565,10 @@ for segment in range(1, segment_count + 1):
         report = json.loads(report_path.read_text(encoding="utf-8"))
         verdict = report.get("verdict", {})
         calibration = report.get("calibration", {})
+    failure_path = latest_analysis_failure(segment_dir)
+    failure = {}
+    if failure_path is not None:
+        failure = json.loads(failure_path.read_text(encoding="utf-8"))
 
     planner_before = read_env(segment_dir / "planner-before.env")
     planner_after = read_env(segment_dir / "planner-after.env")
@@ -561,15 +579,19 @@ for segment in range(1, segment_count + 1):
     row = {
         "segment": segment,
         "report_json": str(report_path) if report_path else "",
-        "probe_status": verdict.get("status", "missing"),
+        "analysis_failure_json": str(failure_path) if failure_path else "",
+        "analysis_failure_reason": failure.get("reason", ""),
+        "probe_status": verdict.get("status", failure.get("status", "missing")),
         "probe_passed": bool(verdict.get("passed", False)),
         "probe_p95_abs_skew_ms": as_float(str(verdict.get("p95_abs_skew_ms", ""))),
         "probe_max_abs_skew_ms": as_float(str(verdict.get("max_abs_skew_ms", ""))),
         "probe_median_skew_ms": as_float(str(report.get("median_skew_ms", ""))),
         "probe_mean_skew_ms": as_float(str(report.get("mean_skew_ms", ""))),
         "probe_drift_ms": as_float(str(report.get("drift_ms", ""))),
-        "probe_paired_pulses": report.get("paired_event_count", 0),
-        "probe_activity_start_delta_ms": as_float(str(report.get("activity_start_delta_ms", ""))),
+        "probe_paired_pulses": report.get("paired_event_count", failure.get("paired_pulses", 0)),
+        "probe_activity_start_delta_ms": as_float(str(report.get("activity_start_delta_ms", failure.get("raw_activity_delta_ms", "")))),
+        "analysis_raw_first_video_activity_s": as_float(str(failure.get("raw_first_video_activity_s", ""))),
+        "analysis_raw_first_audio_activity_s": as_float(str(failure.get("raw_first_audio_activity_s", ""))),
         "calibration_ready": bool(calibration.get("ready", False)),
         "calibration_note": calibration.get("note", ""),
         "decision_video_delta_us": as_float(decision.get("calibration_apply_video_delta_us")),

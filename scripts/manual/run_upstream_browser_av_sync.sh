@@ -16,6 +16,7 @@ PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-15}
 BROWSER_RECORD_SECONDS=${BROWSER_RECORD_SECONDS:-${PROBE_DURATION_SECONDS}}
 BROWSER_SYNC_DRIVER_COMMAND=${BROWSER_SYNC_DRIVER_COMMAND:-}
 BROWSER_CONSUMER_REUSE_SESSION=${BROWSER_CONSUMER_REUSE_SESSION:-0}
+BROWSER_ANALYSIS_REQUIRED=${BROWSER_ANALYSIS_REQUIRED:-1}
 SYNC_ANALYZE_EVENT_WIDTH_CODES=${SYNC_ANALYZE_EVENT_WIDTH_CODES:-}
 BROWSER_PORT=${BROWSER_PORT:-18443}
 REMOTE_SCRIPT=${REMOTE_SCRIPT:-/tmp/lesavka-browser-consumer-probe.py}
@@ -222,16 +223,70 @@ if ((fetch_status != 0)); then
 fi
 
 echo "==> analyzing browser capture"
+mkdir -p "${LOCAL_REPORT_DIR}"
 analyze_args=(--report-dir "${LOCAL_REPORT_DIR}")
 if [[ -n "${SYNC_ANALYZE_EVENT_WIDTH_CODES}" ]]; then
   analyze_args+=(--event-width-codes "${SYNC_ANALYZE_EVENT_WIDTH_CODES}")
 fi
 analyze_args+=("${LOCAL_CAPTURE}")
+analysis_log="${LOCAL_REPORT_DIR}/analyze.log"
+analysis_status=0
 (
   cd "${REPO_ROOT}"
   cargo run -p lesavka_client --bin lesavka-sync-analyze -- \
     "${analyze_args[@]}"
+) 2>&1 | tee "${analysis_log}" || analysis_status=$?
+if (( analysis_status != 0 )); then
+  python3 - "${analysis_log}" "${analysis_status}" "${LOCAL_REPORT_DIR}/analysis-failure.json" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+log_path = Path(sys.argv[1])
+status = int(sys.argv[2])
+output_path = Path(sys.argv[3])
+text = log_path.read_text(encoding="utf-8", errors="replace")
+reason = ""
+lines = text.splitlines()
+for index, line in enumerate(lines):
+    if "Caused by:" in line:
+        for candidate in lines[index + 1:]:
+            candidate = candidate.strip()
+            if candidate:
+                reason = candidate
+                break
+if not reason:
+    reason = lines[-1].strip() if lines else "analyzer failed"
+
+raw_match = re.search(
+    r"raw activity delta was ([+-]?[0-9]+(?:\\.[0-9]+)?) ms "
+    r"\\(video=([0-9]+(?:\\.[0-9]+)?)s audio=([0-9]+(?:\\.[0-9]+)?)s\\)",
+    text,
 )
+paired_match = re.search(r"saw ([0-9]+)", reason)
+payload = {
+    "status": "analysis_error",
+    "exit_status": status,
+    "reason": reason,
+    "analyze_log": str(log_path),
+    "paired_pulses": int(paired_match.group(1)) if paired_match else 0,
+}
+if raw_match:
+    payload.update({
+        "raw_activity_delta_ms": float(raw_match.group(1)),
+        "raw_first_video_activity_s": float(raw_match.group(2)),
+        "raw_first_audio_activity_s": float(raw_match.group(3)),
+    })
+output_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PY
+  echo "==> analyzer failed for ${LOCAL_CAPTURE}"
+  echo "   ↪ analysis_failure_json=${LOCAL_REPORT_DIR}/analysis-failure.json"
+  if [[ "${BROWSER_ANALYSIS_REQUIRED}" == "1" ]]; then
+    exit "${analysis_status}"
+  fi
+  echo "   ↪ continuing because BROWSER_ANALYSIS_REQUIRED=${BROWSER_ANALYSIS_REQUIRED}"
+fi
 
 echo "==> done"
 echo "capture: ${LOCAL_CAPTURE}"
