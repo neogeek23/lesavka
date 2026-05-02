@@ -31,27 +31,20 @@ mod tests {
     }
 
     #[test]
-    fn retain_freshest_audio_packet_keeps_only_the_latest_chunk() {
-        let mut pending = std::collections::VecDeque::from(vec![
-            AudioPacket {
-                pts: 100,
+    fn retain_freshest_audio_packet_keeps_a_short_live_window() {
+        let mut pending = (0..10)
+            .map(|idx| AudioPacket {
+                pts: idx * 100,
                 ..Default::default()
-            },
-            AudioPacket {
-                pts: 200,
-                ..Default::default()
-            },
-            AudioPacket {
-                pts: 300,
-                ..Default::default()
-            },
-        ]);
+            })
+            .collect::<std::collections::VecDeque<_>>();
 
         let dropped = retain_freshest_audio_packet(&mut pending);
 
         assert_eq!(dropped, 2);
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending.front().map(|pkt| pkt.pts), Some(300));
+        assert_eq!(pending.len(), 8);
+        assert_eq!(pending.front().map(|pkt| pkt.pts), Some(200));
+        assert_eq!(pending.back().map(|pkt| pkt.pts), Some(900));
     }
 
     #[test]

@@ -313,6 +313,7 @@ JSON
             sink,
             level_tap_running: Some(std::sync::Arc::clone(&running)),
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
+            pending_packets: Default::default(),
         };
         assert!(
             cap.pull().is_none(),
@@ -436,6 +437,7 @@ JSON
             sink,
             level_tap_running: None,
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
+            pending_packets: Default::default(),
         };
         let first_pkt = cap.pull().expect("first audio packet");
         let second_pkt = cap.pull().expect("second audio packet");

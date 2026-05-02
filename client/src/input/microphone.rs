@@ -8,9 +8,10 @@ use shell_escape::unix::escape;
 #[cfg(not(coverage))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
+    collections::VecDeque,
     path::{Path as StdPath, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering as AtomicOrdering},
     },
     thread,
@@ -25,11 +26,13 @@ const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
 const MIC_PULSE_BUFFER_TIME_ENV: &str = "LESAVKA_MIC_PULSE_BUFFER_TIME_US";
 const MIC_PULSE_LATENCY_TIME_ENV: &str = "LESAVKA_MIC_PULSE_LATENCY_TIME_US";
+const MIC_PACKET_TARGET_DURATION_ENV: &str = "LESAVKA_MIC_PACKET_TARGET_US";
 const MIC_SAMPLE_RATE: u64 = 48_000;
 const MIC_CHANNELS: usize = 2;
 const MIC_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
 const DEFAULT_MIC_PULSE_BUFFER_TIME_US: u64 = 40_000;
 const DEFAULT_MIC_PULSE_LATENCY_TIME_US: u64 = 10_000;
+const DEFAULT_MIC_PACKET_TARGET_DURATION_US: u64 = 20_000;
 const MIC_MAIN_QUEUE_MAX_BUFFERS: u32 = 8;
 const MIC_MAIN_QUEUE_MAX_TIME_NS: u64 = 80_000_000;
 const MIC_APPSINK_MAX_BUFFERS: u32 = 8;
@@ -40,6 +43,7 @@ pub struct MicrophoneCapture {
     sink: gst_app::AppSink,
     level_tap_running: Option<Arc<AtomicBool>>,
     pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser,
+    pending_packets: Mutex<VecDeque<AudioPacket>>,
 }
 
 impl MicrophoneCapture {
@@ -119,11 +123,15 @@ impl MicrophoneCapture {
             sink,
             level_tap_running,
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
+            pending_packets: Mutex::default(),
         })
     }
 
     /// Blocking pull; call from an async wrapper
     pub fn pull(&self) -> Option<AudioPacket> {
+        if let Some(packet) = self.pending_packets.lock().ok()?.pop_front() {
+            return Some(packet);
+        }
         match self.sink.pull_sample() {
             Ok(sample) => {
                 let buf = sample.buffer().unwrap();
@@ -136,6 +144,10 @@ impl MicrophoneCapture {
                     crate::live_capture_clock::upstream_source_lag_cap(),
                 );
                 let pts = timing.packet_pts_us;
+                let target_bytes = mic_packet_target_bytes();
+                let mut packets = split_audio_sample(pts, map.as_slice(), target_bytes);
+                let packet_count = packets.len();
+                let first_packet = packets.pop_front();
                 #[cfg(not(coverage))]
                 {
                     static CNT: AtomicU64 = AtomicU64::new(0);
@@ -155,18 +167,26 @@ impl MicrophoneCapture {
                             used_source_pts = timing.used_source_pts,
                             lag_clamped = timing.lag_clamped,
                             bytes = map.len(),
+                            packet_duration_us,
+                            split_packets = packet_count,
+                            target_packet_bytes = target_bytes,
                             "🎤 upstream microphone timing sample"
                         );
                     }
                     if n < 10 || n.is_multiple_of(300) {
-                        trace!("🎤⇧ cli  pkt#{n}  {} bytes", map.len());
+                        trace!(
+                            "🎤⇧ cli sample#{n} {} bytes -> {} packet(s)",
+                            map.len(),
+                            packet_count
+                        );
                     }
                 }
-                Some(AudioPacket {
-                    id: 0,
-                    pts,
-                    data: map.as_slice().to_vec(),
-                })
+                if !packets.is_empty()
+                    && let Ok(mut pending) = self.pending_packets.lock()
+                {
+                    pending.extend(packets);
+                }
+                first_packet
             }
             Err(_) => None,
         }
@@ -330,6 +350,48 @@ fn pcm_payload_duration_us(bytes: usize) -> u64 {
     ((frames as u128 * 1_000_000u128) / MIC_SAMPLE_RATE as u128).min(u64::MAX as u128) as u64
 }
 
+fn split_audio_sample(base_pts_us: u64, data: &[u8], target_bytes: usize) -> VecDeque<AudioPacket> {
+    let frame_bytes = (MIC_CHANNELS * MIC_SAMPLE_BYTES).max(1);
+    let target_bytes = frame_aligned_packet_bytes(target_bytes.max(frame_bytes));
+    let mut packets = VecDeque::new();
+    let mut offset = 0usize;
+    while offset < data.len() {
+        let remaining = data.len() - offset;
+        let mut take = remaining.min(target_bytes);
+        if remaining > take {
+            take -= take % frame_bytes;
+            if take == 0 {
+                take = frame_bytes.min(remaining);
+            }
+        }
+        let end = offset.saturating_add(take).min(data.len());
+        if end == offset {
+            break;
+        }
+        packets.push_back(AudioPacket {
+            id: 0,
+            pts: base_pts_us.saturating_add(pcm_payload_duration_us(offset)),
+            data: data[offset..end].to_vec(),
+        });
+        offset = end;
+    }
+    packets
+}
+
+fn mic_packet_target_bytes() -> usize {
+    let frame_bytes = MIC_CHANNELS * MIC_SAMPLE_BYTES;
+    let target_us = mic_packet_target_duration_us().clamp(1_000, 100_000);
+    let frames = ((MIC_SAMPLE_RATE as u128 * target_us as u128) / 1_000_000u128)
+        .max(1)
+        .min(usize::MAX as u128) as usize;
+    frame_aligned_packet_bytes(frames.saturating_mul(frame_bytes))
+}
+
+fn frame_aligned_packet_bytes(bytes: usize) -> usize {
+    let frame_bytes = (MIC_CHANNELS * MIC_SAMPLE_BYTES).max(1);
+    ((bytes / frame_bytes).max(1)).saturating_mul(frame_bytes)
+}
+
 /// Rejects bogus capture timestamps before they can poison mic PTS rebasing.
 fn duration_matches_pcm_payload(reported_us: u64, payload_us: u64) -> bool {
     if reported_us == 0 {
@@ -351,6 +413,13 @@ fn mic_pulse_latency_time_us() -> u64 {
     positive_u64_env(
         MIC_PULSE_LATENCY_TIME_ENV,
         DEFAULT_MIC_PULSE_LATENCY_TIME_US,
+    )
+}
+
+fn mic_packet_target_duration_us() -> u64 {
+    positive_u64_env(
+        MIC_PACKET_TARGET_DURATION_ENV,
+        DEFAULT_MIC_PACKET_TARGET_DURATION_US,
     )
 }
 
@@ -464,7 +533,7 @@ impl Drop for MicrophoneCapture {
 mod tests {
     use super::{
         MIC_CHANNELS, MIC_SAMPLE_BYTES, MIC_SAMPLE_RATE, buffer_duration_us,
-        pcm_payload_duration_us,
+        mic_packet_target_bytes, pcm_payload_duration_us, split_audio_sample,
     };
     use gstreamer as gst;
 
@@ -507,5 +576,36 @@ mod tests {
         let buffer = buffer_with_duration(bytes, Some(gst::ClockTime::from_useconds(20_000)));
 
         assert_eq!(buffer_duration_us(buffer.as_ref(), bytes), 20_000);
+    }
+
+    #[test]
+    fn oversized_microphone_samples_split_into_live_sized_packets() {
+        let bytes_per_frame = MIC_CHANNELS * MIC_SAMPLE_BYTES;
+        let hundred_ms_bytes = (MIC_SAMPLE_RATE as usize / 10) * bytes_per_frame;
+        let data = vec![7_u8; hundred_ms_bytes];
+
+        let packets = split_audio_sample(1_000_000, &data, mic_packet_target_bytes());
+
+        assert_eq!(packets.len(), 5);
+        assert!(packets.iter().all(|packet| packet.id == 0));
+        assert!(packets.iter().all(|packet| packet.data.len() == 3_840));
+        assert_eq!(packets.front().map(|packet| packet.pts), Some(1_000_000));
+        assert_eq!(packets.get(1).map(|packet| packet.pts), Some(1_020_000));
+        assert_eq!(packets.back().map(|packet| packet.pts), Some(1_080_000));
+    }
+
+    #[test]
+    fn trailing_microphone_packet_keeps_remaining_bytes() {
+        let bytes_per_frame = MIC_CHANNELS * MIC_SAMPLE_BYTES;
+        let forty_five_ms_bytes = ((MIC_SAMPLE_RATE as usize * 45) / 1_000) * bytes_per_frame;
+        let data = vec![9_u8; forty_five_ms_bytes];
+
+        let packets = split_audio_sample(5_000, &data, mic_packet_target_bytes());
+
+        assert_eq!(packets.len(), 3);
+        assert_eq!(packets[0].data.len(), 3_840);
+        assert_eq!(packets[1].data.len(), 3_840);
+        assert_eq!(packets[2].data.len(), 960);
+        assert_eq!(packets[2].pts, 45_000);
     }
 }

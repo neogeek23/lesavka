@@ -23,17 +23,19 @@ fn retain_freshest_video_packet(
 }
 
 #[cfg(not(coverage))]
-/// Keeps only the newest microphone packet while startup pairing is healing.
+const AUDIO_PENDING_LIVE_WINDOW_PACKETS: usize = 8;
+
+#[cfg(not(coverage))]
+/// Keeps a tiny newest microphone window so playout can stay smooth without
+/// draining old audio.
 fn retain_freshest_audio_packet(
     pending: &mut std::collections::VecDeque<AudioPacket>,
 ) -> usize {
-    if pending.len() <= 1 {
+    if pending.len() <= AUDIO_PENDING_LIVE_WINDOW_PACKETS {
         return 0;
     }
-    let newest = pending.pop_back().expect("non-empty pending audio queue");
-    let dropped = pending.len();
-    pending.clear();
-    pending.push_back(newest);
+    let dropped = pending.len() - AUDIO_PENDING_LIVE_WINDOW_PACKETS;
+    pending.drain(..dropped);
     dropped
 }
 

@@ -269,6 +269,7 @@ start_real_lesavka_client() {
     LESAVKA_SERVER_ADDR="${RESOLVED_LESAVKA_SERVER_ADDR}" \
     LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
     LESAVKA_MEDIA_CONTROL="${MEDIA_CONTROL}" \
+    LESAVKA_UPSTREAM_TIMING_TRACE="${LESAVKA_UPSTREAM_TIMING_TRACE:-1}" \
     RUST_LOG="${RUST_LOG:-warn,lesavka_client::app=info,lesavka_client::input::camera=info,lesavka_client::input::microphone=info}" \
     "${REPO_ROOT}/target/debug/lesavka-client" --no-launcher --server "${RESOLVED_LESAVKA_SERVER_ADDR}"
   ) >"${CLIENT_LOG}" 2>&1 &
