@@ -479,3 +479,19 @@ low paired-pulse counts as product failure.
 - [x] Update manual probe contract coverage for the audio-gain control.
 - [x] Run focused analyzer/manual-probe tests and package checks.
 - [x] Push clean semver `0.17.23` for installed client/server testing.
+
+## 0.17.24 Probe Truthfulness And Localization Checklist
+
+Context: the 0.17.23 run proved adaptive calibration is now live-editing the server,
+but confirmation still failed. Segment 3 passed and triggered a provisional calibration
+nudge, while the confirmation segment failed with a near-centered median but high p95/drift.
+This means the fastest high-quality path is localization tooling, not another static offset
+guess.
+
+- [x] Treat the latest failure as timing instability/outlier drift until the probe proves otherwise.
+- [x] Fix analyzer-failure raw activity delta parsing so bounded raw-delta calibration can use the evidence it prints.
+- [x] Stop marking `blind-targets.json` ready from calibration-only passes when confirmation segments exist and fail.
+- [x] Emit combined `segment-events.csv` and `segment-events.jsonl` artifacts so each run exposes per-pulse skew and confidence across segments.
+- [ ] Use the next run to decide whether bad p95 is caused by low-confidence analyzer pairings, camera/mic capture instability, or server planner/output jitter.
+- [ ] Add stage-local timing evidence for stimulus schedule, client capture onsets, server output timing, and browser/device capture if the event table still cannot isolate the source.
+- [ ] Only save calibration defaults after a confirmation segment passes.

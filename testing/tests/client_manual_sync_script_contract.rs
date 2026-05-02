@@ -88,12 +88,18 @@ fn browser_sync_script_can_delegate_to_a_real_path_driver() {
         "for attempt in 1 2 3 4 5",
         "capture fetch attempt ${attempt} failed; retrying",
         "failed to fetch browser capture from ${TETHYS_HOST}:${REMOTE_CAPTURE}",
+        r"raw activity delta was ([+-]?[0-9]+(?:\.[0-9]+)?) ms ",
+        r"\(video=([0-9]+(?:\.[0-9]+)?)s audio=([0-9]+(?:\.[0-9]+)?)s\)",
     ] {
         assert!(
             BROWSER_SYNC_SCRIPT.contains(expected),
             "browser sync script should contain {expected}"
         );
     }
+    assert!(
+        !BROWSER_SYNC_SCRIPT.contains(r"(?:\\.[0-9]+)?"),
+        "browser sync raw-delta parser should not require a literal backslash before decimals"
+    );
 }
 
 #[test]
@@ -162,6 +168,8 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "calibration-decision.env",
         "segment-metrics.csv",
         "segment-metrics.jsonl",
+        "segment-events.csv",
+        "segment-events.jsonl",
         "confirmation-summary.json",
         "confirmation_passed",
         "check_confirmation_result",
@@ -170,6 +178,8 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "probe_activity_start_delta_ms",
         "blind-targets.json",
         "no segment produced a passing probe verdict; refusing to invent blind targets",
+        "confirmation did not pass; refusing to promote calibration-only segments to blind targets",
+        "candidate_good_calibration_segments",
         "decision_mode",
         "decision_provisional_video_recommendation_us",
         "planner_live_lag_ms_after",

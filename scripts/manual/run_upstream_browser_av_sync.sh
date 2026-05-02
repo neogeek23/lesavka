@@ -260,8 +260,8 @@ if not reason:
     reason = lines[-1].strip() if lines else "analyzer failed"
 
 raw_match = re.search(
-    r"raw activity delta was ([+-]?[0-9]+(?:\\.[0-9]+)?) ms "
-    r"\\(video=([0-9]+(?:\\.[0-9]+)?)s audio=([0-9]+(?:\\.[0-9]+)?)s\\)",
+    r"raw activity delta was ([+-]?[0-9]+(?:\.[0-9]+)?) ms "
+    r"\(video=([0-9]+(?:\.[0-9]+)?)s audio=([0-9]+(?:\.[0-9]+)?)s\)",
     text,
 )
 paired_match = re.search(r"saw ([0-9]+)", reason)

@@ -789,6 +789,7 @@ def range_for(rows, key):
 
 
 rows = []
+event_rows = []
 for segment in range(1, segment_count + 1):
     segment_dir = root / f"segment-{segment}"
     report_path = latest_report(segment_dir)
@@ -857,6 +858,21 @@ for segment in range(1, segment_count + 1):
     }
     rows.append(row)
 
+    for event in report.get("paired_events", []):
+        if not isinstance(event, dict):
+            continue
+        event_rows.append({
+            "segment": segment,
+            "segment_phase": phase,
+            "probe_status": row["probe_status"],
+            "probe_passed": row["probe_passed"],
+            "event_id": event.get("event_id"),
+            "video_time_s": as_float(str(event.get("video_time_s", ""))),
+            "audio_time_s": as_float(str(event.get("audio_time_s", ""))),
+            "skew_ms": as_float(str(event.get("skew_ms", ""))),
+            "confidence": as_float(str(event.get("confidence", ""))),
+        })
+
 csv_path = root / "segment-metrics.csv"
 jsonl_path = root / "segment-metrics.jsonl"
 fieldnames = list(rows[0].keys()) if rows else ["segment"]
@@ -868,21 +884,50 @@ with jsonl_path.open("w", encoding="utf-8") as handle:
     for row in rows:
         handle.write(json.dumps(row, sort_keys=True) + "\n")
 
+events_csv_path = root / "segment-events.csv"
+events_jsonl_path = root / "segment-events.jsonl"
+event_fieldnames = list(event_rows[0].keys()) if event_rows else [
+    "segment",
+    "segment_phase",
+    "probe_status",
+    "probe_passed",
+    "event_id",
+    "video_time_s",
+    "audio_time_s",
+    "skew_ms",
+    "confidence",
+]
+with events_csv_path.open("w", newline="", encoding="utf-8") as handle:
+    writer = csv.DictWriter(handle, fieldnames=event_fieldnames)
+    writer.writeheader()
+    writer.writerows(event_rows)
+with events_jsonl_path.open("w", encoding="utf-8") as handle:
+    for row in event_rows:
+        handle.write(json.dumps(row, sort_keys=True) + "\n")
+
 good_rows = [row for row in rows if row.get("probe_passed")]
 confirmation_rows = [row for row in rows if row.get("segment_phase") == "confirmation"]
 passing_confirmation_rows = [row for row in confirmation_rows if row.get("probe_passed")]
 target_path = root / "blind-targets.json"
-if good_rows:
+target_source_rows = passing_confirmation_rows if confirmation_rows else good_rows
+if target_source_rows:
     target = {
         "ready": True,
-        "source": "probe-passing segmented mirrored run",
-        "good_segments": [row["segment"] for row in good_rows],
-        "planner_live_lag_ms_after": range_for(good_rows, "planner_live_lag_ms_after"),
-        "planner_skew_ms_after": range_for(good_rows, "planner_skew_ms_after"),
-        "active_audio_offset_us_after": range_for(good_rows, "active_audio_offset_us_after"),
-        "active_video_offset_us_after": range_for(good_rows, "active_video_offset_us_after"),
-        "probe_p95_abs_skew_ms": range_for(good_rows, "probe_p95_abs_skew_ms"),
-        "probe_median_skew_ms": range_for(good_rows, "probe_median_skew_ms"),
+        "source": (
+            "passing confirmation segment"
+            if confirmation_rows else
+            "probe-passing segmented mirrored run"
+        ),
+        "good_segments": [row["segment"] for row in target_source_rows],
+        "candidate_good_calibration_segments": [
+            row["segment"] for row in good_rows if row.get("segment_phase") != "confirmation"
+        ],
+        "planner_live_lag_ms_after": range_for(target_source_rows, "planner_live_lag_ms_after"),
+        "planner_skew_ms_after": range_for(target_source_rows, "planner_skew_ms_after"),
+        "active_audio_offset_us_after": range_for(target_source_rows, "active_audio_offset_us_after"),
+        "active_video_offset_us_after": range_for(target_source_rows, "active_video_offset_us_after"),
+        "probe_p95_abs_skew_ms": range_for(target_source_rows, "probe_p95_abs_skew_ms"),
+        "probe_median_skew_ms": range_for(target_source_rows, "probe_median_skew_ms"),
     }
 else:
     sortable = [
@@ -892,8 +937,15 @@ else:
     best = min(sortable, key=lambda row: row["probe_p95_abs_skew_ms"], default=None)
     target = {
         "ready": False,
-        "reason": "no segment produced a passing probe verdict; refusing to invent blind targets",
+        "reason": (
+            "confirmation did not pass; refusing to promote calibration-only segments to blind targets"
+            if confirmation_rows else
+            "no segment produced a passing probe verdict; refusing to invent blind targets"
+        ),
         "segments_seen": len(rows),
+        "candidate_good_calibration_segments": [
+            row["segment"] for row in good_rows if row.get("segment_phase") != "confirmation"
+        ],
         "best_segment": best["segment"] if best else None,
         "best_probe_status": best["probe_status"] if best else "missing",
         "best_probe_p95_abs_skew_ms": best["probe_p95_abs_skew_ms"] if best else None,
@@ -930,6 +982,8 @@ confirmation_path.write_text(json.dumps(confirmation, indent=2, sort_keys=True) 
 
 print(f"   ↪ segment_metrics_csv={csv_path}")
 print(f"   ↪ segment_metrics_jsonl={jsonl_path}")
+print(f"   ↪ segment_events_csv={events_csv_path}")
+print(f"   ↪ segment_events_jsonl={events_jsonl_path}")
 print(f"   ↪ blind_targets_json={target_path}")
 print(f"   ↪ blind_targets_ready={str(bool(target.get('ready'))).lower()}")
 print(f"   ↪ confirmation_summary_json={confirmation_path}")
