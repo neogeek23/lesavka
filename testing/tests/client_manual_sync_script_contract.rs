@@ -106,6 +106,10 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "server_version=",
         "server_revision=",
         "combined version+revision",
+        "run_status=0",
+        "run_browser_capture_with_real_driver || run_status=$?",
+        "print_upstream_sync_state \"after mirrored run\"",
+        "==> mirrored probe failed",
     ] {
         assert!(
             MIRRORED_SYNC_SCRIPT.contains(expected),

@@ -23,9 +23,16 @@ use tracing::{error, info, trace};
 const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
 const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";
 const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
+const MIC_PULSE_BUFFER_TIME_ENV: &str = "LESAVKA_MIC_PULSE_BUFFER_TIME_US";
+const MIC_PULSE_LATENCY_TIME_ENV: &str = "LESAVKA_MIC_PULSE_LATENCY_TIME_US";
 const MIC_SAMPLE_RATE: u64 = 48_000;
 const MIC_CHANNELS: usize = 2;
 const MIC_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
+const DEFAULT_MIC_PULSE_BUFFER_TIME_US: u64 = 40_000;
+const DEFAULT_MIC_PULSE_LATENCY_TIME_US: u64 = 10_000;
+const MIC_MAIN_QUEUE_MAX_BUFFERS: u32 = 8;
+const MIC_MAIN_QUEUE_MAX_TIME_NS: u64 = 80_000_000;
+const MIC_APPSINK_MAX_BUFFERS: u32 = 8;
 
 pub struct MicrophoneCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
@@ -201,14 +208,20 @@ impl MicrophoneCapture {
     }
 
     fn pulse_source_desc(source: Option<&str>) -> String {
+        let buffer_time_us = mic_pulse_buffer_time_us();
+        let latency_time_us = mic_pulse_latency_time_us().min(buffer_time_us);
         match source {
             Some(source) if !source.trim().is_empty() => {
                 format!(
-                    "pulsesrc device={} do-timestamp=true",
+                    "pulsesrc device={} do-timestamp=true buffer-time={buffer_time_us} latency-time={latency_time_us}",
                     escape(source.to_string().into())
                 )
             }
-            _ => "pulsesrc do-timestamp=true".to_string(),
+            _ => {
+                format!(
+                    "pulsesrc do-timestamp=true buffer-time={buffer_time_us} latency-time={latency_time_us}"
+                )
+            }
         }
     }
 
@@ -283,9 +296,9 @@ fn microphone_pipeline_desc(source_desc: &str, gain: f64, level_tap_enabled: boo
              audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
              volume name=mic_input_gain volume={gain} ! \
              tee name=t \
-             t. ! queue max-size-buffers=64 leaky=downstream ! \
+             t. ! queue max-size-buffers={MIC_MAIN_QUEUE_MAX_BUFFERS} max-size-time={MIC_MAIN_QUEUE_MAX_TIME_NS} leaky=downstream ! \
                   audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
-                  appsink name=asink emit-signals=true max-buffers=50 drop=true \
+                  appsink name=asink emit-signals=true max-buffers={MIC_APPSINK_MAX_BUFFERS} drop=true \
              t. ! queue max-size-buffers=8 leaky=downstream ! \
                   audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
                   appsink name=level_sink emit-signals=false sync=false max-buffers=8 drop=true"
@@ -296,8 +309,8 @@ fn microphone_pipeline_desc(source_desc: &str, gain: f64, level_tap_enabled: boo
              audioconvert ! audioresample ! \
              audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
              volume name=mic_input_gain volume={gain} ! \
-             queue max-size-buffers=64 leaky=downstream ! \
-             appsink name=asink emit-signals=true max-buffers=50 drop=true"
+             queue max-size-buffers={MIC_MAIN_QUEUE_MAX_BUFFERS} max-size-time={MIC_MAIN_QUEUE_MAX_TIME_NS} leaky=downstream ! \
+             appsink name=asink emit-signals=true max-buffers={MIC_APPSINK_MAX_BUFFERS} drop=true"
         )
     }
 }
@@ -328,6 +341,25 @@ fn duration_matches_pcm_payload(reported_us: u64, payload_us: u64) -> bool {
     let lower = (payload_us / 8).max(1);
     let upper = payload_us.saturating_mul(8);
     reported_us >= lower && reported_us <= upper
+}
+
+fn mic_pulse_buffer_time_us() -> u64 {
+    positive_u64_env(MIC_PULSE_BUFFER_TIME_ENV, DEFAULT_MIC_PULSE_BUFFER_TIME_US)
+}
+
+fn mic_pulse_latency_time_us() -> u64 {
+    positive_u64_env(
+        MIC_PULSE_LATENCY_TIME_ENV,
+        DEFAULT_MIC_PULSE_LATENCY_TIME_US,
+    )
+}
+
+fn positive_u64_env(name: &str, default_value: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default_value)
 }
 
 /// Detect launcher catalog names that should be opened through Pulse directly.

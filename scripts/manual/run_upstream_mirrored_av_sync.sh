@@ -305,8 +305,17 @@ print_lesavka_versions
 print_upstream_sync_state "before mirrored run"
 start_local_stimulus
 start_real_lesavka_client
-run_browser_capture_with_real_driver
+run_status=0
+run_browser_capture_with_real_driver || run_status=$?
 print_upstream_sync_state "after mirrored run"
+
+if ((run_status != 0)); then
+  echo "==> mirrored probe failed"
+  echo "artifact_dir: ${ARTIFACT_DIR}"
+  echo "client_log: ${CLIENT_LOG}"
+  echo "stimulus_status: ${STIMULUS_STATUS}"
+  exit "${run_status}"
+fi
 
 echo "==> mirrored probe complete"
 echo "artifact_dir: ${ARTIFACT_DIR}"

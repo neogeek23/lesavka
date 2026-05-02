@@ -84,6 +84,8 @@ JSON
                     desc.contains("pulsesrc device=alsa_input.usb-Bumblebee_II-00.mono-fallback"),
                     "Pulse catalog source names should route through pulsesrc: {desc}"
                 );
+                assert!(desc.contains("buffer-time=40000"));
+                assert!(desc.contains("latency-time=10000"));
             });
         });
     }
@@ -96,7 +98,7 @@ JSON
             with_var("LESAVKA_MIC_DISABLE_PIPEWIRE", Some("1"), || {
                 assert_eq!(
                     MicrophoneCapture::default_source_desc(),
-                    "pulsesrc do-timestamp=true"
+                    "pulsesrc do-timestamp=true buffer-time=40000 latency-time=10000"
                 );
             });
         });

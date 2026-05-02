@@ -86,6 +86,8 @@ exit 0
                 desc.contains("pulsesrc device=alsa_input.usb-DeskMic_5678-00.analog-stereo"),
                 "expected escaped non-monitor source argument: {desc}"
             );
+            assert!(desc.contains("buffer-time=40000"));
+            assert!(desc.contains("latency-time=10000"));
         });
     }
 
@@ -96,8 +98,21 @@ exit 0
             assert!(MicrophoneCapture::pulse_source_by_substr("anything").is_none());
             assert_eq!(
                 MicrophoneCapture::pulse_source_desc(None),
-                "pulsesrc do-timestamp=true"
+                "pulsesrc do-timestamp=true buffer-time=40000 latency-time=10000"
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn pulse_source_desc_allows_low_latency_overrides_with_safe_clamp() {
+        with_var("LESAVKA_MIC_PULSE_BUFFER_TIME_US", Some("20000"), || {
+            with_var("LESAVKA_MIC_PULSE_LATENCY_TIME_US", Some("50000"), || {
+                assert_eq!(
+                    MicrophoneCapture::pulse_source_desc(None),
+                    "pulsesrc do-timestamp=true buffer-time=20000 latency-time=20000"
+                );
+            });
         });
     }
 
@@ -149,7 +164,8 @@ JSON
         gst::init().ok();
         let desc = MicrophoneCapture::default_source_desc();
         assert!(
-            desc == "pipewiresrc do-timestamp=true" || desc == "pulsesrc do-timestamp=true",
+            desc == "pipewiresrc do-timestamp=true"
+                || desc == "pulsesrc do-timestamp=true buffer-time=40000 latency-time=10000",
             "default source should stay a simple PipeWire/Pulse source: {desc}"
         );
     }
@@ -188,7 +204,11 @@ JSON
 
         let without_tap = microphone_pipeline_desc("audiotestsrc is-live=true", 1.0, false);
         assert!(!without_tap.contains("level_sink"));
-        assert!(without_tap.contains("queue max-size-buffers=64 leaky=downstream"));
+        assert!(
+            without_tap
+                .contains("queue max-size-buffers=8 max-size-time=80000000 leaky=downstream")
+        );
+        assert!(without_tap.contains("appsink name=asink emit-signals=true max-buffers=8"));
     }
 
     #[test]
