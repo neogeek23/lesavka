@@ -315,3 +315,18 @@ Context: 0.17.12 installed cleanly on both ends (`2b26fde`) and moved the paired
 - [x] Push clean semver `0.17.13` for installed client/server testing.
 
 Follow-up candidate: after 0.17.13 proves safe measured apply/refuse behavior, add a segmented live-calibration probe. The current browser probe uploads one WebM after recording ends, so it can only do measure/apply/rerun. A true same-session loop should run a longer stimulus, capture/analyze separate Tethys browser windows, apply calibration only between windows, and use the next window as the confirmation segment so before/after evidence is not mixed.
+
+## 0.17.14 Segmented Live Calibration Probe Checklist
+
+Context: 0.17.13 adds safe measured calibration apply/refuse plumbing, but it is still a single-window measure-then-rerun workflow. The next probe should keep the same Lesavka client/server session alive across multiple browser-capture windows so we can measure, apply, and re-measure without reinstalling or restarting the media path. This is the bridge from probe truth to blind/server-side calibration targets.
+
+- [x] Keep 0.17.14 scoped to probe tooling and observability; do not change media planner policy.
+- [x] Add optional multi-segment mirrored probe mode via `LESAVKA_SYNC_CALIBRATION_SEGMENTS`.
+- [x] Keep one local stimulus browser and one headless Lesavka sender alive across all segments.
+- [x] Run a fresh Tethys browser recording/analyzer pass per segment so before/after calibration evidence is not mixed in one WebM.
+- [x] Allow calibration apply between segments using the 0.17.13 ready/refuse gate.
+- [x] Capture planner and calibration snapshots before and after each segment for metric correlation.
+- [x] Preserve single-segment default behavior for normal manual probes.
+- [x] Update manual probe contract tests for segmented live calibration mode.
+- [x] Run focused script/CLI checks and package checks.
+- [ ] Push clean semver `0.17.14` for installed client/server testing.

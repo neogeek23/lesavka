@@ -26,6 +26,8 @@ PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,1,3,2,4,1,1,3,1,4,2,1,2,3
 LESAVKA_SYNC_APPLY_CALIBRATION=${LESAVKA_SYNC_APPLY_CALIBRATION:-0}
 LESAVKA_SYNC_SAVE_CALIBRATION=${LESAVKA_SYNC_SAVE_CALIBRATION:-0}
 LESAVKA_SYNC_CALIBRATION_TARGET=${LESAVKA_SYNC_CALIBRATION_TARGET:-video}
+LESAVKA_SYNC_CALIBRATION_SEGMENTS=${LESAVKA_SYNC_CALIBRATION_SEGMENTS:-1}
+LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS=${LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS:-3}
 STIMULUS_PORT=${STIMULUS_PORT:-18444}
 STIMULUS_SETTLE_SECONDS=${STIMULUS_SETTLE_SECONDS:-10}
 LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-"${REPO_ROOT}/tmp"}
@@ -45,6 +47,11 @@ SERVER_TUNNEL_PID=""
 STIMULUS_PID=""
 STIMULUS_BROWSER_PID=""
 CLIENT_PID=""
+
+if ! [[ "${LESAVKA_SYNC_CALIBRATION_SEGMENTS}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "LESAVKA_SYNC_CALIBRATION_SEGMENTS must be a positive integer" >&2
+  exit 2
+fi
 
 cleanup() {
   set +e
@@ -205,6 +212,7 @@ print_lesavka_versions() {
 
 print_upstream_sync_state() {
   local label="$1"
+  local output_path="${2:-}"
   echo "==> upstream sync planner state (${label})"
   if [[ ! -x "${REPO_ROOT}/target/debug/lesavka-relayctl" ]]; then
     (cd "${REPO_ROOT}" && cargo build -p lesavka_client --bin lesavka-relayctl >/dev/null)
@@ -217,8 +225,10 @@ print_upstream_sync_state() {
       upstream-sync 2>&1
   )"; then
     echo "   ↪ planner query failed: ${sync_output}"
+    [[ -n "${output_path}" ]] && printf '%s\n' "${sync_output}" >"${output_path}"
     return 0
   fi
+  [[ -n "${output_path}" ]] && printf '%s\n' "${sync_output}" >"${output_path}"
   while IFS= read -r line; do
     [[ -n "${line}" ]] && echo "   ↪ ${line}"
   done <<<"${sync_output}"
@@ -226,6 +236,7 @@ print_upstream_sync_state() {
 
 print_upstream_calibration_state() {
   local label="$1"
+  local output_path="${2:-}"
   echo "==> upstream calibration state (${label})"
   if [[ ! -x "${REPO_ROOT}/target/debug/lesavka-relayctl" ]]; then
     (cd "${REPO_ROOT}" && cargo build -p lesavka_client --bin lesavka-relayctl >/dev/null)
@@ -238,24 +249,29 @@ print_upstream_calibration_state() {
       calibration 2>&1
   )"; then
     echo "   ↪ calibration query failed: ${calibration_output}"
+    [[ -n "${output_path}" ]] && printf '%s\n' "${calibration_output}" >"${output_path}"
     return 0
   fi
+  [[ -n "${output_path}" ]] && printf '%s\n' "${calibration_output}" >"${output_path}"
   while IFS= read -r line; do
     [[ -n "${line}" ]] && echo "   ↪ ${line}"
   done <<<"${calibration_output}"
 }
 
 latest_report_json() {
-  find "${ARTIFACT_DIR}" -mindepth 2 -maxdepth 2 -type f -name report.json -printf '%T@ %p\n' 2>/dev/null \
+  local report_root="${1:-${ARTIFACT_DIR}}"
+  find "${report_root}" -mindepth 2 -maxdepth 2 -type f -name report.json -printf '%T@ %p\n' 2>/dev/null \
     | sort -n \
     | tail -n 1 \
     | cut -d' ' -f2-
 }
 
 maybe_apply_probe_calibration() {
+  local report_root="${1:-${ARTIFACT_DIR}}"
+  local label="${2:-mirrored run}"
   local report_json
-  report_json="$(latest_report_json)"
-  echo "==> probe calibration decision"
+  report_json="$(latest_report_json "${report_root}")"
+  echo "==> probe calibration decision (${label})"
   if [[ -z "${report_json}" || ! -f "${report_json}" ]]; then
     echo "   ↪ report_json=missing"
     echo "   ↪ calibration apply skipped: analyzer report was not produced"
@@ -307,6 +323,7 @@ PY
   fi
 
   eval "${summary}"
+  printf '%s\n' "${summary}" >"${report_root}/calibration-decision.env"
   echo "   ↪ report_json=${report_json}"
   echo "   ↪ verdict_status=${verdict_status}"
   echo "   ↪ paired_pulses=${paired_pulses}"
@@ -332,7 +349,7 @@ PY
     return 0
   fi
 
-  local note="mirrored probe ${STAMP}: target=${calibration_target}, median=${median_skew_ms}ms, p95=${p95_abs_skew_ms}ms, pairs=${paired_pulses}"
+  local note="mirrored probe ${STAMP} ${label}: target=${calibration_target}, median=${median_skew_ms}ms, p95=${p95_abs_skew_ms}ms, pairs=${paired_pulses}"
   echo "   ↪ applying calibration: audio_delta_us=${calibration_apply_audio_delta_us}, video_delta_us=${calibration_apply_video_delta_us}"
   LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
     "${REPO_ROOT}/target/debug/lesavka-relayctl" \
@@ -413,17 +430,48 @@ start_real_lesavka_client() {
 }
 
 run_browser_capture_with_real_driver() {
+  local segment_label="$1"
+  local segment_output_dir="$2"
   local record_seconds=$((PROBE_DURATION_SECONDS + 3))
   local wait_seconds=$((PROBE_DURATION_SECONDS + 2))
   local driver_command="curl -fsS -X POST http://127.0.0.1:${STIMULUS_PORT}/start >/dev/null; sleep ${wait_seconds}"
-  echo "==> starting Tethys browser consumer and mirrored driver"
+  mkdir -p "${segment_output_dir}"
+  echo "==> starting Tethys browser consumer and mirrored driver (${segment_label})"
   BROWSER_RECORD_SECONDS="${record_seconds}" \
   PROBE_DURATION_SECONDS="${PROBE_DURATION_SECONDS}" \
   BROWSER_SYNC_DRIVER_COMMAND="${driver_command}" \
   SYNC_ANALYZE_EVENT_WIDTH_CODES="${PROBE_EVENT_WIDTH_CODES}" \
-  LOCAL_OUTPUT_DIR="${ARTIFACT_DIR}" \
+  LOCAL_OUTPUT_DIR="${segment_output_dir}" \
   LESAVKA_SERVER_ADDR="${RESOLVED_LESAVKA_SERVER_ADDR}" \
   "${REPO_ROOT}/scripts/manual/run_upstream_browser_av_sync.sh"
+}
+
+run_mirrored_segments() {
+  local run_status=0
+  local segment
+  for segment in $(seq 1 "${LESAVKA_SYNC_CALIBRATION_SEGMENTS}"); do
+    local segment_label="segment ${segment}/${LESAVKA_SYNC_CALIBRATION_SEGMENTS}"
+    local segment_dir="${ARTIFACT_DIR}/segment-${segment}"
+    mkdir -p "${segment_dir}"
+    echo "==> mirrored calibration ${segment_label}"
+    print_upstream_calibration_state "before ${segment_label}" "${segment_dir}/calibration-before.env"
+    print_upstream_sync_state "before ${segment_label}" "${segment_dir}/planner-before.env"
+    if run_browser_capture_with_real_driver "${segment_label}" "${segment_dir}"; then
+      maybe_apply_probe_calibration "${segment_dir}" "${segment_label}"
+      print_upstream_sync_state "after ${segment_label}" "${segment_dir}/planner-after.env"
+      print_upstream_calibration_state "after ${segment_label}" "${segment_dir}/calibration-after.env"
+    else
+      run_status=$?
+      print_upstream_sync_state "after failed ${segment_label}" "${segment_dir}/planner-after-failed.env"
+      print_upstream_calibration_state "after failed ${segment_label}" "${segment_dir}/calibration-after-failed.env"
+      break
+    fi
+    if (( segment < LESAVKA_SYNC_CALIBRATION_SEGMENTS )); then
+      echo "==> settling ${LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS}s before next calibration segment"
+      sleep "${LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS}"
+    fi
+  done
+  return "${run_status}"
 }
 
 echo "==> prebuilding real client and analyzer"
@@ -434,15 +482,14 @@ echo "==> prebuilding real client and analyzer"
 
 start_server_tunnel_if_needed
 print_lesavka_versions
-print_upstream_calibration_state "before mirrored run"
-print_upstream_sync_state "before mirrored run"
+print_upstream_calibration_state "before mirrored run" "${ARTIFACT_DIR}/calibration-before.env"
+print_upstream_sync_state "before mirrored run" "${ARTIFACT_DIR}/planner-before.env"
 start_local_stimulus
 start_real_lesavka_client
 run_status=0
-run_browser_capture_with_real_driver || run_status=$?
-maybe_apply_probe_calibration
-print_upstream_sync_state "after mirrored run"
-print_upstream_calibration_state "after mirrored run"
+run_mirrored_segments || run_status=$?
+print_upstream_sync_state "after mirrored run" "${ARTIFACT_DIR}/planner-after.env"
+print_upstream_calibration_state "after mirrored run" "${ARTIFACT_DIR}/calibration-after.env"
 
 if ((run_status != 0)); then
   echo "==> mirrored probe failed"
