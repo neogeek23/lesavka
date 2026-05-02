@@ -501,6 +501,13 @@ fn duration_ms_u32(duration: Duration) -> u32 {
 }
 
 #[cfg(not(coverage))]
+fn shared_capture_window_from_delivery_age(delivery_age: Duration) -> (u64, u64) {
+    let send_pts_us = crate::live_capture_clock::capture_pts_us();
+    let age_us = delivery_age.as_micros().min(u128::from(u64::MAX)) as u64;
+    (send_pts_us.saturating_sub(age_us), send_pts_us)
+}
+
+#[cfg(not(coverage))]
 fn attach_audio_timing_metadata(
     packet: &mut AudioPacket,
     queue_depth: usize,
@@ -508,8 +515,9 @@ fn attach_audio_timing_metadata(
 ) {
     static AUDIO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     packet.seq = AUDIO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-    packet.client_capture_pts_us = packet.pts;
-    packet.client_send_pts_us = crate::live_capture_clock::capture_pts_us();
+    let (capture_pts_us, send_pts_us) = shared_capture_window_from_delivery_age(delivery_age);
+    packet.client_capture_pts_us = capture_pts_us;
+    packet.client_send_pts_us = send_pts_us;
     packet.client_queue_depth = queue_depth_u32(queue_depth);
     packet.client_queue_age_ms = duration_ms_u32(delivery_age);
 }
@@ -522,8 +530,9 @@ fn attach_video_timing_metadata(
 ) {
     static VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     packet.seq = VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-    packet.client_capture_pts_us = packet.pts;
-    packet.client_send_pts_us = crate::live_capture_clock::capture_pts_us();
+    let (capture_pts_us, send_pts_us) = shared_capture_window_from_delivery_age(delivery_age);
+    packet.client_capture_pts_us = capture_pts_us;
+    packet.client_send_pts_us = send_pts_us;
     packet.client_queue_depth = queue_depth_u32(queue_depth);
     packet.client_queue_age_ms = duration_ms_u32(delivery_age);
 }
@@ -614,5 +623,56 @@ fn log_uplink_drop(
 ) {
     if let Ok(mut limiter) = limiter.lock() {
         limiter.record(reason, count, queue_depth, age_ms);
+    }
+}
+
+#[cfg(test)]
+mod uplink_timing_tests {
+    use super::*;
+
+    #[test]
+    fn audio_timing_metadata_uses_shared_clock_window_instead_of_packet_pts_domain() {
+        std::thread::sleep(Duration::from_millis(5));
+        let mut packet = AudioPacket {
+            pts: 9_999_999,
+            ..AudioPacket::default()
+        };
+
+        attach_audio_timing_metadata(&mut packet, 3, Duration::from_millis(2));
+
+        assert!(packet.seq > 0);
+        assert_eq!(packet.client_queue_depth, 3);
+        assert_eq!(packet.client_queue_age_ms, 2);
+        assert!(
+            packet.client_send_pts_us >= packet.client_capture_pts_us,
+            "send must be on or after the shared-clock capture estimate"
+        );
+        assert!(
+            packet.client_send_pts_us - packet.client_capture_pts_us <= 2_000,
+            "delivery age, not packet PTS domain, should define the timing window"
+        );
+    }
+
+    #[test]
+    fn video_timing_metadata_uses_shared_clock_window_instead_of_packet_pts_domain() {
+        std::thread::sleep(Duration::from_millis(5));
+        let mut packet = VideoPacket {
+            pts: 9_999_999,
+            ..VideoPacket::default()
+        };
+
+        attach_video_timing_metadata(&mut packet, 4, Duration::from_millis(3));
+
+        assert!(packet.seq > 0);
+        assert_eq!(packet.client_queue_depth, 4);
+        assert_eq!(packet.client_queue_age_ms, 3);
+        assert!(
+            packet.client_send_pts_us >= packet.client_capture_pts_us,
+            "send must be on or after the shared-clock capture estimate"
+        );
+        assert!(
+            packet.client_send_pts_us - packet.client_capture_pts_us <= 3_000,
+            "delivery age, not packet PTS domain, should define the timing window"
+        );
     }
 }

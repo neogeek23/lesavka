@@ -539,3 +539,15 @@ remains the truth judge and root-cause localizer, not the production dependency.
 - [x] Emit `root-cause-summary.json` from mirrored probe runs to classify failing layers instead of eyeballing raw metrics.
 - [x] Add unit tests for apply/refuse/target behavior in the blind healer.
 - [ ] Next run should identify the failing layer if confirmation still fails: client capture/uplink, network/server receive, server planner, server sink handoff, or external USB/browser/probe boundary.
+
+## 0.17.28 Blind Timing Normalization Checklist
+
+Context: the first preferred confirmation pass showed the probe-calibrate-confirm
+loop can work, but also revealed two blind-healing blockers: sink handoff samples
+stayed empty, and client timing skew included a false cross-pipeline PTS offset.
+
+- [x] Pair server sink handoff samples by planned due time, not raw local PTS, so offset-compensated streams still produce handoff evidence.
+- [x] Normalize client sidecar capture/send windows onto the shared capture clock using queue delivery age instead of raw per-pipeline packet PTS.
+- [x] Add tests proving sink handoff survives large offset-compensated local PTS gaps.
+- [x] Add tests proving audio/video timing metadata no longer copies packet PTS domains into blind sidecar fields.
+- [ ] Next mirrored run should show non-zero `planner_sink_handoff_window_samples` and much smaller client send/capture p95 skew before trusting blind healing.

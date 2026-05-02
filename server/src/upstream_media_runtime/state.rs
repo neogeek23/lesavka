@@ -13,7 +13,6 @@ pub(super) struct UpstreamTimingSample {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct UpstreamPresentationSample {
-    pub local_pts_us: u64,
     pub due_at: Instant,
     pub handed_at: Instant,
 }

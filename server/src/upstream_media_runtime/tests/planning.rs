@@ -515,6 +515,29 @@ fn planner_snapshot_tracks_sink_handoff_timing_windows() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn sink_handoff_window_pairs_by_due_time_not_offset_local_pts() {
+    let runtime = runtime_without_offsets();
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+    let due_at = tokio::time::Instant::now()
+        .checked_sub(Duration::from_millis(5))
+        .unwrap_or_else(tokio::time::Instant::now);
+
+    runtime.mark_audio_presented(1_200_000, due_at);
+    std::thread::sleep(Duration::from_millis(1));
+    runtime.mark_video_presented(100_000, due_at);
+
+    let snapshot = runtime.snapshot();
+
+    assert_eq!(snapshot.sink_handoff_window_samples, 1);
+    assert!(
+        snapshot.sink_handoff_skew_ms.is_some(),
+        "offset-compensated streams should still produce handoff evidence when their due times match"
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn planner_snapshot_tracks_client_timing_sidecar_metrics() {
     let runtime = runtime_without_offsets();
 

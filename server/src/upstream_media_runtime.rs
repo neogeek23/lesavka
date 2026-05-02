@@ -115,12 +115,7 @@ impl UpstreamMediaRuntime {
             .state
             .lock()
             .expect("upstream media state mutex poisoned");
-        record_presentation_sample(
-            &mut state,
-            UpstreamMediaKind::Microphone,
-            local_pts_us,
-            due_at,
-        );
+        record_presentation_sample(&mut state, UpstreamMediaKind::Microphone, due_at);
         state.last_audio_presented_pts_us = Some(local_pts_us);
         if state.phase != UpstreamSyncPhase::Failed {
             state.phase = UpstreamSyncPhase::Live;
@@ -154,7 +149,7 @@ impl UpstreamMediaRuntime {
             .state
             .lock()
             .expect("upstream media state mutex poisoned");
-        record_presentation_sample(&mut state, UpstreamMediaKind::Camera, local_pts_us, due_at);
+        record_presentation_sample(&mut state, UpstreamMediaKind::Camera, due_at);
         state.last_video_presented_pts_us = Some(local_pts_us);
         if state.phase != UpstreamSyncPhase::Failed {
             state.phase = UpstreamSyncPhase::Live;
@@ -762,11 +757,9 @@ fn record_client_timing_windows(state: &mut UpstreamClockState) {
 fn record_presentation_sample(
     state: &mut UpstreamClockState,
     kind: UpstreamMediaKind,
-    local_pts_us: u64,
     due_at: Instant,
 ) {
     let sample = state::UpstreamPresentationSample {
-        local_pts_us,
         due_at,
         handed_at: Instant::now(),
     };
@@ -793,9 +786,8 @@ fn latest_sink_handoff_skew_ms(state: &UpstreamClockState) -> Option<f64> {
     ) else {
         return None;
     };
-    let local_pts_delta_ms =
-        (camera.local_pts_us as i128 - microphone.local_pts_us as i128).abs() as f64 / 1000.0;
-    if local_pts_delta_ms > 250.0 {
+    let due_at_delta_ms = instant_delta_us(camera.due_at, microphone.due_at).abs() as f64 / 1000.0;
+    if due_at_delta_ms > 250.0 {
         return None;
     }
     Some(instant_delta_us(camera.handed_at, microphone.handed_at) as f64 / 1000.0)
