@@ -102,6 +102,13 @@ impl UpstreamMediaRuntime {
         camera_offset_us.saturating_sub(microphone_offset_us).max(0) as u64
     }
 
+    fn intentional_future_wait_allowance_us(&self, kind: UpstreamMediaKind) -> u64 {
+        match kind {
+            UpstreamMediaKind::Camera => self.audio_ahead_video_allowance_us(),
+            UpstreamMediaKind::Microphone => self.positive_audio_delay_allowance_us(),
+        }
+    }
+
     /// Mark one audio chunk as actually handed to the UAC sink.
     pub fn mark_audio_presented(&self, local_pts_us: u64) {
         let mut state = self
@@ -489,7 +496,11 @@ impl UpstreamMediaRuntime {
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
         let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
-        let max_future_wait = max_live_lag.saturating_sub(source_lag);
+        let intentional_future_wait_allowance =
+            Duration::from_micros(self.intentional_future_wait_allowance_us(kind));
+        let max_future_wait = max_live_lag
+            .saturating_sub(source_lag)
+            .saturating_add(intentional_future_wait_allowance);
         let due_future_wait = due_at.saturating_duration_since(now);
         if late_by > reanchor_threshold || due_future_wait > max_future_wait {
             let old_late_by = late_by;
@@ -527,7 +538,8 @@ impl UpstreamMediaRuntime {
         }
         let predicted_lag_at_playout =
             source_lag.saturating_add(due_at.saturating_duration_since(now));
-        if predicted_lag_at_playout > max_live_lag {
+        if predicted_lag_at_playout > max_live_lag.saturating_add(intentional_future_wait_allowance)
+        {
             match kind {
                 UpstreamMediaKind::Camera => {
                     state.stale_video_drops = state.stale_video_drops.saturating_add(1);

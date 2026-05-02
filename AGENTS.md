@@ -271,3 +271,18 @@ Context: 0.17.9 installed cleanly on both ends (`fbf274d`) and improved the mirr
 - [x] Run focused upstream planner tests.
 - [x] Run package checks before push.
 - [x] Push clean semver `0.17.10` for installed client/server testing.
+
+## 0.17.11 Sync-Only Browser Egress Compensation Checklist
+
+Context: 0.17.10 installed cleanly on both ends (`4bb0f4a`) and produced a high-confidence coded-pulse failure instead of probe ambiguity. Browser-visible audio on Tethys arrived about `+891ms` to `+971ms` after the matching video (`median=+962.1ms`, `mean=+946.7ms`, `p95=+971.5ms`), while the server planner reported internal skew near zero (`planner_skew_ms=-56.9`). The missing model is UAC/browser output egress latency: Lesavka was treating `appsrc.push_buffer`/UAC enqueue as audio presentation, but the browser consumes that audio about one second later.
+
+- [x] Keep 0.17.11 scoped to establishing sync; do not tune freshness ceilings or smoothness policy.
+- [x] Raise the MJPEG/UVC factory video playout baseline from `+130ms` to `+1090ms` to align video with browser-visible UAC audio.
+- [x] Allow intentional A/V playout offsets to exceed the generic future-wait freshness guard so the planner does not immediately reanchor away the sync compensation.
+- [x] Widen calibration offset bounds so the measured browser egress baseline is representable instead of silently clamped.
+- [x] Migrate untouched `0ms`, `+130ms`, and `+350ms` MJPEG/UVC video baselines to the new browser-visible baseline.
+- [x] Preserve manual/site calibration values exactly as-is.
+- [x] Update installer defaults so Theia receives the same browser-visible baseline after reinstall.
+- [x] Update operational docs and installer contract tests for the new baseline.
+- [x] Run focused calibration, installer, and runtime checks.
+- [ ] Push clean semver `0.17.11` for installed client/server testing.

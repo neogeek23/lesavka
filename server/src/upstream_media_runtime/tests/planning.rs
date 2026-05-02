@@ -399,6 +399,34 @@ fn configured_video_delay_does_not_make_the_planner_freeze_video() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn browser_visible_video_delay_is_not_reanchored_away() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("350"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("1000"), || {
+            let runtime = runtime_without_offsets();
+            runtime.set_playout_offsets(1_090_000, 0);
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+
+            assert!(matches!(
+                runtime.plan_video_pts(1_000_000, 16_666),
+                super::UpstreamPlanDecision::AwaitingPair
+            ));
+            let audio = play(runtime.plan_audio_pts(1_000_000));
+            let video = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+            assert!(
+                video.due_at.saturating_duration_since(audio.due_at) >= Duration::from_millis(1080),
+                "intentional browser-visible video delay must survive the freshness reanchor"
+            );
+            let snapshot = runtime.snapshot();
+            assert_eq!(snapshot.freshness_reanchors, 0);
+            assert_eq!(snapshot.stale_video_drops, 0);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn paired_startup_times_out_instead_of_waiting_forever() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
         temp_env::with_var("LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS", Some("1"), || {
