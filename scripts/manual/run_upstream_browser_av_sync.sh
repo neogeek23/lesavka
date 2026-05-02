@@ -171,7 +171,19 @@ while true; do
 done
 
 echo "==> fetching capture back to ${LOCAL_CAPTURE}"
-scp ${SSH_OPTS} "${TETHYS_HOST}:${REMOTE_CAPTURE}" "${LOCAL_CAPTURE}"
+fetch_status=1
+for attempt in 1 2 3 4 5; do
+  if scp ${SSH_OPTS} "${TETHYS_HOST}:${REMOTE_CAPTURE}" "${LOCAL_CAPTURE}"; then
+    fetch_status=0
+    break
+  fi
+  echo "capture fetch attempt ${attempt} failed; retrying" >&2
+  sleep 3
+done
+if ((fetch_status != 0)); then
+  echo "failed to fetch browser capture from ${TETHYS_HOST}:${REMOTE_CAPTURE}" >&2
+  exit "${fetch_status}"
+fi
 
 echo "==> analyzing browser capture"
 analyze_args=(--report-dir "${LOCAL_REPORT_DIR}")

@@ -151,7 +151,7 @@ impl Relay for Handler {
             let stale_drop_budget = upstream_stale_drop_budget();
             static CNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-            loop {
+            'microphone_loop: loop {
                 if !upstream_media_rt.is_microphone_active(lease.generation) {
                     info!(rpc_id, session_id = lease.session_id, "🎤 stream_microphone session superseded");
                     cleanup.mark_superseded();
@@ -245,7 +245,39 @@ impl Relay for Handler {
                     );
                     continue;
                 }
-                tokio::time::sleep_until(plan.due_at).await;
+                while tokio::time::Instant::now() < plan.due_at {
+                    let sleep_until_due = tokio::time::sleep_until(plan.due_at);
+                    tokio::pin!(sleep_until_due);
+                    tokio::select! {
+                        _ = &mut sleep_until_due => break,
+                        next_packet = inbound.next(), if !inbound_closed => {
+                            match next_packet.transpose() {
+                                Ok(Some(next_pkt)) => {
+                                    pending.push_back(next_pkt);
+                                    let coalesced = retain_freshest_audio_packet(&mut pending);
+                                    if coalesced > 0 {
+                                        tracing::debug!(
+                                            rpc_id,
+                                            session_id = lease.session_id,
+                                            dropped = coalesced,
+                                            "🎤 coalesced stale upstream audio while waiting for scheduled playout"
+                                        );
+                                    }
+                                }
+                                Ok(None) => inbound_closed = true,
+                                Err(err) => {
+                                    cleanup.mark_aborted();
+                                    warn!(
+                                        rpc_id,
+                                        session_id = lease.session_id,
+                                        "🎤 stream_microphone inbound error before clean EOF: {err}"
+                                    );
+                                    break 'microphone_loop;
+                                }
+                            }
+                        }
+                    }
+                }
                 let actual_late_by = tokio::time::Instant::now()
                     .checked_duration_since(plan.due_at)
                     .unwrap_or_default();

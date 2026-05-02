@@ -78,6 +78,9 @@ fn browser_sync_script_can_delegate_to_a_real_path_driver() {
         "bash -lc \"${BROWSER_SYNC_DRIVER_COMMAND}\"",
         "--event-width-codes",
         "--report-dir \"${LOCAL_REPORT_DIR}\"",
+        "for attempt in 1 2 3 4 5",
+        "capture fetch attempt ${attempt} failed; retrying",
+        "failed to fetch browser capture from ${TETHYS_HOST}:${REMOTE_CAPTURE}",
     ] {
         assert!(
             BROWSER_SYNC_SCRIPT.contains(expected),
