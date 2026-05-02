@@ -245,3 +245,15 @@ Context: 0.17.7 with the Bumblebee mic and BRIO camera removed the seconds-scale
 - [x] Run focused calibration/installer/runtime tests.
 - [x] Run package checks before push.
 - [x] Push clean semver `0.17.8` for installed client/server testing.
+
+## 0.17.9 Sync-Only Audio-Master Presentation Checklist
+
+Context: 0.17.8 installed cleanly on both ends (`314c55b`) but the mirrored probe failed with insufficient data: only 2 paired events, 1187 video freezes, and planner phase `healing`. The server was using the newest planned audio packet as the video-drop reference, so future audio planning could make current video look falsely behind before that audio was actually handed to UAC.
+
+- [x] Keep 0.17.9 scoped to sync enforcement only; no freshness ceilings, queue policy, or smoothness changes.
+- [x] Make video freeze/drop decisions compare against audio actually presented to UAC, not merely planned audio.
+- [x] Make `wait_for_audio_master` wake on `mark_audio_presented` so video waits for real audio progress.
+- [x] Add/adjust tests proving future planned audio alone cannot freeze video.
+- [x] Run focused upstream planner tests.
+- [x] Run package checks before push.
+- [x] Push clean semver `0.17.9` for installed client/server testing.

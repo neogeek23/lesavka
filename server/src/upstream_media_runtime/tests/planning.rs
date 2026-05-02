@@ -343,12 +343,22 @@ fn video_too_far_behind_audio_master_is_dropped_and_counted_as_freeze() {
                 runtime.plan_video_pts(1_000_000, 16_666),
                 super::UpstreamPlanDecision::AwaitingPair
             ));
-            let _audio = play(runtime.plan_audio_pts(1_000_000));
+            let audio = play(runtime.plan_audio_pts(1_000_000));
             let _video = play(runtime.plan_video_pts(1_000_000, 16_666));
-            let _audio_master = play(runtime.plan_audio_pts(1_200_000));
+            runtime.mark_audio_presented(audio.local_pts_us);
+            let audio_master = play(runtime.plan_audio_pts(1_200_000));
+
+            assert!(
+                matches!(
+                    runtime.plan_video_pts(1_100_000, 16_666),
+                    super::UpstreamPlanDecision::Play(_)
+                ),
+                "future planned audio alone must not freeze video before UAC presentation"
+            );
+            runtime.mark_audio_presented(audio_master.local_pts_us);
 
             assert!(matches!(
-                runtime.plan_video_pts(1_100_000, 16_666),
+                runtime.plan_video_pts(1_116_666, 16_666),
                 super::UpstreamPlanDecision::DropStale(
                     "video frame was too far behind audio master"
                 )

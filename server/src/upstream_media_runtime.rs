@@ -113,6 +113,7 @@ impl UpstreamMediaRuntime {
             state.phase = UpstreamSyncPhase::Live;
             state.last_reason = "audio-master playhead flowing".to_string();
         }
+        self.audio_progress_notify.notify_waiters();
     }
 
     /// Mark one video frame as actually handed to the UVC/HDMI sink.
@@ -230,12 +231,12 @@ impl UpstreamMediaRuntime {
                 if state.active_microphone_generation.is_none() {
                     return true;
                 }
-                if state.last_audio_local_pts_us.is_some_and(|audio_pts_us| {
-                    audio_pts_us
-                        .saturating_add(slack_us)
-                        .saturating_add(audio_delay_allowance_us)
-                        >= video_local_pts_us
-                }) {
+                let audio_presented_pts_us = state.last_audio_presented_pts_us.unwrap_or(0);
+                if audio_presented_pts_us
+                    .saturating_add(slack_us)
+                    .saturating_add(audio_delay_allowance_us)
+                    >= video_local_pts_us
+                {
                     return true;
                 }
             }
@@ -463,13 +464,15 @@ impl UpstreamMediaRuntime {
         *last_slot = Some(local_pts_us);
         let audio_ahead_video_allowance_us = self.audio_ahead_video_allowance_us();
         if kind == UpstreamMediaKind::Camera
-            && state.last_audio_local_pts_us.is_some_and(|audio_pts_us| {
-                video_is_too_far_behind_audio(
-                    local_pts_us,
-                    audio_pts_us,
-                    audio_ahead_video_allowance_us,
-                )
-            })
+            && state
+                .last_audio_presented_pts_us
+                .is_some_and(|audio_pts_us| {
+                    video_is_too_far_behind_audio(
+                        local_pts_us,
+                        audio_pts_us,
+                        audio_ahead_video_allowance_us,
+                    )
+                })
         {
             state.skew_video_drops = state.skew_video_drops.saturating_add(1);
             state.video_freezes = state.video_freezes.saturating_add(1);
