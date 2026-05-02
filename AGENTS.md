@@ -270,4 +270,4 @@ Context: 0.17.9 installed cleanly on both ends (`fbf274d`) and improved the mirr
 - [x] Add/adjust tests proving video can wait through sync grace and still times out after grace expires.
 - [x] Run focused upstream planner tests.
 - [x] Run package checks before push.
-- [ ] Push clean semver `0.17.10` for installed client/server testing.
+- [x] Push clean semver `0.17.10` for installed client/server testing.
