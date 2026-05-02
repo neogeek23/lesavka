@@ -103,6 +103,7 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "lesavka-client",
         "LESAVKA_HEADLESS=1",
         "LESAVKA_MEDIA_CONTROL=\"${MEDIA_CONTROL}\"",
+        "LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES=\"${LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES:-1}\"",
         "--no-launcher --server \"${RESOLVED_LESAVKA_SERVER_ADDR}\"",
         "BROWSER_SYNC_DRIVER_COMMAND=\"${driver_command}\"",
         "SYNC_ANALYZE_EVENT_WIDTH_CODES=\"${PROBE_EVENT_WIDTH_CODES}\"",

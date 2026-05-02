@@ -1,5 +1,5 @@
 // client/src/input/microphone.rs
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
@@ -27,6 +27,7 @@ const MIC_LEVEL_TAP_ENV: &str = "LESAVKA_UPLINK_MIC_LEVEL";
 const MIC_PULSE_BUFFER_TIME_ENV: &str = "LESAVKA_MIC_PULSE_BUFFER_TIME_US";
 const MIC_PULSE_LATENCY_TIME_ENV: &str = "LESAVKA_MIC_PULSE_LATENCY_TIME_US";
 const MIC_PACKET_TARGET_DURATION_ENV: &str = "LESAVKA_MIC_PACKET_TARGET_US";
+const REQUIRE_EXPLICIT_MEDIA_SOURCES_ENV: &str = "LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES";
 const MIC_SAMPLE_RATE: u64 = 48_000;
 const MIC_CHANNELS: usize = 2;
 const MIC_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
@@ -75,6 +76,11 @@ impl MicrophoneCapture {
             Some(s) if !s.is_empty() => match Self::resolve_source_desc(&s) {
                 Some(desc) => desc,
                 None => {
+                    if explicit_media_sources_required() {
+                        bail!(
+                            "requested mic '{s}' was not found; refusing to use default because {REQUIRE_EXPLICIT_MEDIA_SOURCES_ENV}=1"
+                        );
+                    }
                     warn!("🎤 requested mic '{s}' not found; using default");
                     Self::default_source_desc()
                 }
@@ -450,6 +456,20 @@ fn positive_u64_env(name: &str, default_value: u64) -> u64 {
         .and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(default_value)
+}
+
+fn explicit_media_sources_required() -> bool {
+    bool_env_enabled(REQUIRE_EXPLICIT_MEDIA_SOURCES_ENV)
+}
+
+fn bool_env_enabled(name: &str) -> bool {
+    std::env::var(name).ok().is_some_and(|value| {
+        let value = value.trim();
+        value == "1"
+            || value.eq_ignore_ascii_case("true")
+            || value.eq_ignore_ascii_case("yes")
+            || value.eq_ignore_ascii_case("on")
+    })
 }
 
 /// Detect launcher catalog names that should be opened through Pulse directly.

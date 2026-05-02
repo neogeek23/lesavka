@@ -375,3 +375,21 @@ Context: 0.17.16 successfully installed and token-verified the first browser cap
 - [x] Update manual probe contract tests for analyzer-failure continuation.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.17` for installed client/server testing.
+
+## 0.17.18 Explicit Probe Source Integrity Checklist
+
+Context: the 0.17.17 Bumblebee mirrored run was configured with
+`LESAVKA_MIC_SOURCE=alsa_input.usb-Neat_Microphones_Bumblebee_II_USB_Microphone-00.mono-fallback`,
+but the Bumblebee was unplugged. The client log recorded `requested mic ... not found; using default`,
+so the run measured the fallback/default microphone and must not be treated as Bumblebee calibration
+evidence.
+
+- [x] Treat 0.17.17 Bumblebee probe metrics as invalid for Bumblebee-specific calibration.
+- [x] Keep ordinary launcher/client source selection forgiving by default.
+- [x] Add strict explicit-source mode with `LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES=1`.
+- [x] In strict mode, fail client startup when requested `LESAVKA_MIC_SOURCE` is unavailable instead of falling back to default.
+- [x] Make the mirrored manual probe launch the real client with strict explicit-source mode by default.
+- [x] Add contract coverage so the mirrored probe cannot regress to silent explicit-source fallback.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [x] Push clean semver `0.17.18` for installed client/server testing.
+- [ ] Re-run the mirrored probe only after confirming the intended microphone is physically present and selected.

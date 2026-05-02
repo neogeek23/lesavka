@@ -510,4 +510,31 @@ exit 0
             });
         });
     }
+
+    #[test]
+    #[serial]
+    fn strict_probe_mode_rejects_missing_requested_source() {
+        let script = r#"#!/usr/bin/env sh
+if [ "$1" = "list" ] && [ "$2" = "short" ] && [ "$3" = "sources" ]; then
+  echo "0 alsa_input.pci.monitor module-alsa-card.c s16le 2ch 48000Hz RUNNING"
+  echo "1 alsa_input.usb-DeskMic_777-00.analog-stereo module-alsa-card.c s16le 2ch 48000Hz IDLE"
+  exit 0
+fi
+exit 0
+"#;
+        with_fake_pactl(script, || {
+            with_var("LESAVKA_MIC_SOURCE", Some("missing-fragment"), || {
+                with_var("LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES", Some("1"), || {
+                    match MicrophoneCapture::new() {
+                        Ok(_) => panic!("missing mic should fail"),
+                        Err(err) => assert!(
+                            err.to_string()
+                                .contains("requested mic 'missing-fragment' was not found"),
+                            "unexpected error: {err}"
+                        ),
+                    }
+                });
+            });
+        });
+    }
 }
