@@ -374,4 +374,4 @@ Context: 0.17.16 successfully installed and token-verified the first browser cap
 - [x] Keep calibration apply impossible without a real analyzer `report.json` and `calibration.ready=true`.
 - [x] Update manual probe contract tests for analyzer-failure continuation.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
-- [ ] Push clean semver `0.17.17` for installed client/server testing.
+- [x] Push clean semver `0.17.17` for installed client/server testing.
