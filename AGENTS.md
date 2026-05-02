@@ -359,4 +359,4 @@ Context: 0.17.15 proved the adaptive/live-edit loop is structurally useful, but 
 - [x] Keep calibration mutation behind the existing analyzer `calibration.ready=true` gate.
 - [x] Update manual probe contract tests for continuous browser session behavior.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
-- [ ] Push clean semver `0.17.16` for installed client/server testing.
+- [x] Push clean semver `0.17.16` for installed client/server testing.
