@@ -39,7 +39,8 @@ LESAVKA_SYNC_PROVISIONAL_MAX_P95_MS=${LESAVKA_SYNC_PROVISIONAL_MAX_P95_MS:-350}
 LESAVKA_SYNC_PROVISIONAL_MAX_DRIFT_MS=${LESAVKA_SYNC_PROVISIONAL_MAX_DRIFT_MS:-250}
 LESAVKA_SYNC_PROVISIONAL_GAIN=${LESAVKA_SYNC_PROVISIONAL_GAIN:-0.5}
 LESAVKA_SYNC_PROVISIONAL_MAX_STEP_US=${LESAVKA_SYNC_PROVISIONAL_MAX_STEP_US:-150000}
-LESAVKA_SYNC_RAW_FAILURE_CALIBRATION=${LESAVKA_SYNC_RAW_FAILURE_CALIBRATION:-${LESAVKA_SYNC_PROVISIONAL_CALIBRATION}}
+LESAVKA_SYNC_RAW_FAILURE_CALIBRATION=${LESAVKA_SYNC_RAW_FAILURE_CALIBRATION:-0}
+LESAVKA_SYNC_RAW_FAILURE_MIN_PAIRS=${LESAVKA_SYNC_RAW_FAILURE_MIN_PAIRS:-3}
 LESAVKA_SYNC_RAW_FAILURE_MAX_ABS_DELTA_MS=${LESAVKA_SYNC_RAW_FAILURE_MAX_ABS_DELTA_MS:-350}
 LESAVKA_SYNC_CONFIRM_AFTER_CALIBRATION=${LESAVKA_SYNC_CONFIRM_AFTER_CALIBRATION:-${LESAVKA_SYNC_ADAPTIVE_CALIBRATION}}
 LESAVKA_SYNC_CONFIRMATION_SEGMENTS=${LESAVKA_SYNC_CONFIRMATION_SEGMENTS:-1}
@@ -88,6 +89,7 @@ export LESAVKA_SYNC_PROVISIONAL_MAX_DRIFT_MS
 export LESAVKA_SYNC_PROVISIONAL_GAIN
 export LESAVKA_SYNC_PROVISIONAL_MAX_STEP_US
 export LESAVKA_SYNC_RAW_FAILURE_CALIBRATION
+export LESAVKA_SYNC_RAW_FAILURE_MIN_PAIRS
 export LESAVKA_SYNC_RAW_FAILURE_MAX_ABS_DELTA_MS
 export LESAVKA_SYNC_CONFIRM_AFTER_CALIBRATION
 export LESAVKA_SYNC_CONFIRMATION_SEGMENTS
@@ -400,6 +402,7 @@ provisional_max_drift_ms = env_float("LESAVKA_SYNC_PROVISIONAL_MAX_DRIFT_MS", 25
 provisional_gain = env_float("LESAVKA_SYNC_PROVISIONAL_GAIN", 0.5)
 provisional_max_step_us = env_int("LESAVKA_SYNC_PROVISIONAL_MAX_STEP_US", 150000)
 raw_failure_enabled = env_bool("LESAVKA_SYNC_RAW_FAILURE_CALIBRATION", False)
+raw_failure_min_pairs = env_int("LESAVKA_SYNC_RAW_FAILURE_MIN_PAIRS", 3)
 raw_failure_max_abs_delta_ms = env_float("LESAVKA_SYNC_RAW_FAILURE_MAX_ABS_DELTA_MS", 350.0)
 
 ready_audio_recommendation = int(cal.get("recommended_audio_offset_adjust_us") or 0)
@@ -432,6 +435,11 @@ decision_note = "analyzer marked this report calibration-ready" if ready else "a
 if not report:
     if not raw_failure_enabled:
         decision_note = "raw analyzer-failure calibration disabled"
+    elif paired_pulses < raw_failure_min_pairs:
+        decision_note = (
+            "raw analyzer-failure calibration refused: "
+            f"paired_pulses {paired_pulses} < {raw_failure_min_pairs}"
+        )
     elif raw_activity_delta_ms is None:
         decision_note = "raw analyzer-failure calibration refused: no raw activity delta was reported"
     elif abs(raw_activity_delta_ms) > raw_failure_max_abs_delta_ms:
@@ -509,6 +517,7 @@ fields = {
     "provisional_gain": f"{provisional_gain:.3f}",
     "provisional_max_step_us": provisional_max_step_us,
     "raw_failure_calibration_enabled": str(raw_failure_enabled).lower(),
+    "raw_failure_min_pairs": raw_failure_min_pairs,
     "raw_failure_max_abs_delta_ms": f"{raw_failure_max_abs_delta_ms:.1f}",
     "raw_activity_delta_ms": "" if raw_activity_delta_ms is None else f"{raw_activity_delta_ms:+.1f}",
     "analysis_failure_reason": failure_reason,
@@ -552,6 +561,7 @@ PY
   echo "   ↪ provisional_gain=${provisional_gain}"
   echo "   ↪ provisional_max_step_us=${provisional_max_step_us}"
   echo "   ↪ raw_failure_calibration_enabled=${raw_failure_calibration_enabled}"
+  echo "   ↪ raw_failure_min_pairs=${raw_failure_min_pairs}"
   echo "   ↪ raw_failure_max_abs_delta_ms=${raw_failure_max_abs_delta_ms}"
   [[ -n "${raw_activity_delta_ms}" ]] && echo "   ↪ raw_activity_delta_ms=${raw_activity_delta_ms}"
   [[ -n "${analysis_failure_reason}" ]] && echo "   ↪ analysis_failure_reason=${analysis_failure_reason}"
@@ -905,7 +915,7 @@ def diagnose_segment(row):
             "blocker",
             "server_receive_skew_p95_high",
             "Audio/video timing becomes unstable between client send and server receive.",
-            "Treat this as network/gRPC receive jitter; heal freshness with drop/reanchor policy, not static calibration.",
+            "Treat this as transport/server receive jitter; heal freshness with drop/reanchor policy, not static calibration.",
         )
     if over(row, "planner_camera_sink_late_p95_ms_after", 120) or over(row, "planner_microphone_sink_late_p95_ms_after", 120):
         add_finding(
@@ -981,7 +991,26 @@ def diagnose_segment(row):
 
 def primary_finding(findings):
     severity_rank = {"blocker": 0, "warning": 1, "info": 2}
-    return sorted(findings, key=lambda item: severity_rank.get(item.get("severity"), 9))[0]
+    layer_rank = {
+        "client_uplink": 0,
+        "network_receive": 1,
+        "server_sink_scheduler": 2,
+        "server_sink_handoff": 3,
+        "server_evidence": 4,
+        "server_calibration": 5,
+        "external_boundary": 6,
+        "probe_video": 7,
+        "probe_pairing": 8,
+        "unknown": 9,
+        "none": 10,
+    }
+    return sorted(
+        findings,
+        key=lambda item: (
+            severity_rank.get(item.get("severity"), 9),
+            layer_rank.get(item.get("layer"), 9),
+        ),
+    )[0]
 
 
 rows = []

@@ -551,3 +551,33 @@ stayed empty, and client timing skew included a false cross-pipeline PTS offset.
 - [x] Add tests proving sink handoff survives large offset-compensated local PTS gaps.
 - [x] Add tests proving audio/video timing metadata no longer copies packet PTS domains into blind sidecar fields.
 - [ ] Next mirrored run should show non-zero `planner_sink_handoff_window_samples` and much smaller client send/capture p95 skew before trusting blind healing.
+
+## 0.17.29 Enqueue-Bound Client Timing Checklist
+
+Context: the first blind-healing runs showed huge client capture/send skew even though media packets
+were latest-only. The sidecar timestamps were being written in async sender tasks after queueing, so
+parallel scheduling delay leaked into the diagnostic clock and made blind healing distrust the wrong
+layer.
+
+- [x] Stamp client timing metadata at the capture/enqueue boundary instead of the async gRPC send boundary.
+- [x] Keep async sender updates limited to queue depth and queue age so scheduling delay stays observable but does not rewrite capture/send time.
+- [x] Pair server-side client timing samples by nearby enqueue/send time before reporting rolling skew windows.
+- [x] Add regression tests proving queue delay no longer changes capture/send timestamps.
+- [x] Push clean semver `0.17.29` for installed client/server testing.
+- [x] Use the next mirrored run to confirm client capture/send p95 drops from seconds to single-digit milliseconds.
+
+## 0.17.30 Raw-Failure Calibration Safety Checklist
+
+Context: the 0.17.29 mirrored run confirmed the client-side scheduling leak is fixed, but the probe
+then applied large opposite calibration nudges from analyzer failures with zero or one coded pair.
+Raw activity deltas are useful diagnostic breadcrumbs; they are not safe steering evidence when coded
+pairing collapses.
+
+- [x] Treat the 0.17.29 run as proof that client sidecar timing is now trustworthy enough to move the investigation downstream.
+- [x] Default raw analyzer-failure calibration to off instead of inheriting provisional calibration.
+- [x] Add `LESAVKA_SYNC_RAW_FAILURE_MIN_PAIRS` so even explicit raw-failure calibration refuses weak coded evidence.
+- [x] Print the raw-failure pair floor in calibration decisions and segment artifacts.
+- [x] Prefer server-side receive/sink blockers over probe-pairing blockers when root-cause evidence is available.
+- [x] Update manual probe contract coverage for the safer defaults and refusal reason.
+- [ ] Re-run the probe-calibrate-confirm flow; analyzer failures should diagnose but not mutate calibration unless raw fallback is explicitly enabled and has enough coded support.
+- [ ] If client send/capture p95 stays low and server receive p95 stays high, localize the transport/server-receive timing layer next.
