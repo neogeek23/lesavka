@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use tokio::time::Instant;
 
-const TIMING_WINDOW_CAPACITY: usize = 240;
+pub(super) const TIMING_WINDOW_CAPACITY: usize = 240;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct UpstreamTimingSample {
@@ -105,6 +105,11 @@ pub(super) struct UpstreamClockState {
     pub last_reason: String,
     pub latest_camera_timing: Option<UpstreamTimingSample>,
     pub latest_microphone_timing: Option<UpstreamTimingSample>,
+    pub recent_camera_timing: VecDeque<UpstreamTimingSample>,
+    pub recent_microphone_timing: VecDeque<UpstreamTimingSample>,
+    pub latest_paired_client_capture_skew_ms: Option<f64>,
+    pub latest_paired_client_send_skew_ms: Option<f64>,
+    pub latest_paired_server_receive_skew_ms: Option<f64>,
     pub latest_camera_presentation: Option<UpstreamPresentationSample>,
     pub latest_microphone_presentation: Option<UpstreamPresentationSample>,
     pub client_capture_skew_window_ms: UpstreamScalarWindow,

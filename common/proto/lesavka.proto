@@ -26,7 +26,9 @@ message VideoPacket    {
   uint32 server_queue_peak = 10;
   string server_encoder_label = 11;
   uint32 server_process_cpu_tenths = 12;
+  // Shared client media-clock timestamp for the packet's capture estimate.
   uint64 client_capture_pts_us = 13;
+  // Shared client media-clock timestamp when the packet entered the uplink queue.
   uint64 client_send_pts_us = 14;
   uint32 client_queue_depth = 15;
   uint32 client_queue_age_ms = 16;
@@ -36,7 +38,9 @@ message AudioPacket    {
   uint64 pts = 2;
   bytes data = 3;
   uint64 seq = 4;
+  // Shared client media-clock timestamp for the packet's capture estimate.
   uint64 client_capture_pts_us = 5;
+  // Shared client media-clock timestamp when the packet entered the uplink queue.
   uint64 client_send_pts_us = 6;
   uint32 client_queue_depth = 7;
   uint32 client_queue_age_ms = 8;

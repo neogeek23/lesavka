@@ -89,7 +89,7 @@ impl LesavkaClientApp {
                             queue_depth_u32(next.queue_depth),
                             duration_ms(next.delivery_age),
                         );
-                        attach_audio_timing_metadata(
+                        attach_audio_queue_metadata(
                             &mut packet,
                             next.queue_depth,
                             next.delivery_age,
@@ -140,9 +140,9 @@ impl LesavkaClientApp {
                                 tracing::info!("🎤 microphone uplink resumed");
                                 paused = false;
                             }
-                            if let Some(pkt) = mic_clone.pull() {
+                            if let Some(mut pkt) = mic_clone.pull() {
                                 trace!("🎤📤 cli  {} bytes → gRPC", pkt.data.len());
-                                let enqueue_age = crate::live_capture_clock::packet_age(pkt.pts);
+                                let enqueue_age = stamp_audio_timing_metadata_at_enqueue(&mut pkt);
                                 let stats = queue_thread.push(pkt, enqueue_age);
                                 if stats.dropped_queue_full > 0 {
                                     telemetry_thread.record_queue_full_drop(stats.dropped_queue_full);
@@ -275,7 +275,7 @@ impl LesavkaClientApp {
                             queue_depth_u32(next.queue_depth),
                             duration_ms(next.delivery_age),
                         );
-                        attach_video_timing_metadata(
+                        attach_video_queue_metadata(
                             &mut packet,
                             next.queue_depth,
                             next.delivery_age,
@@ -361,7 +361,7 @@ impl LesavkaClientApp {
                                 telemetry.record_enabled(true);
                                 tracing::info!("📸 webcam uplink resumed");
                             }
-                            let Some(pkt) = cam.pull() else {
+                            let Some(mut pkt) = cam.pull() else {
                                 std::thread::sleep(Duration::from_millis(5));
                                 continue;
                             };
@@ -372,7 +372,7 @@ impl LesavkaClientApp {
                                 tracing::trace!("📸 cli  frame#{n}  {} B", pkt.data.len());
                             }
                             tracing::trace!("📸⬆️ sent webcam AU pts={} {} B", pkt.pts, pkt.data.len());
-                            let enqueue_age = crate::live_capture_clock::packet_age(pkt.pts);
+                            let enqueue_age = stamp_video_timing_metadata_at_enqueue(&mut pkt);
                             let stats = queue.push(pkt, enqueue_age);
                             if stats.dropped_queue_full > 0 {
                                 telemetry.record_queue_full_drop(stats.dropped_queue_full);
@@ -501,38 +501,54 @@ fn duration_ms_u32(duration: Duration) -> u32 {
 }
 
 #[cfg(not(coverage))]
-fn shared_capture_window_from_delivery_age(delivery_age: Duration) -> (u64, u64) {
-    let send_pts_us = crate::live_capture_clock::capture_pts_us();
-    let age_us = delivery_age.as_micros().min(u128::from(u64::MAX)) as u64;
-    (send_pts_us.saturating_sub(age_us), send_pts_us)
+fn age_between_capture_and_enqueue(capture_pts_us: u64, enqueue_pts_us: u64) -> Duration {
+    Duration::from_micros(enqueue_pts_us.saturating_sub(capture_pts_us))
 }
 
 #[cfg(not(coverage))]
-fn attach_audio_timing_metadata(
+fn stamp_audio_timing_metadata_at_enqueue(packet: &mut AudioPacket) -> Duration {
+    static AUDIO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
+    let capture_pts_us = packet.pts.min(enqueue_pts_us);
+    packet.seq = AUDIO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+    packet.client_capture_pts_us = capture_pts_us;
+    packet.client_send_pts_us = enqueue_pts_us;
+    age_between_capture_and_enqueue(capture_pts_us, enqueue_pts_us)
+}
+
+#[cfg(not(coverage))]
+fn stamp_video_timing_metadata_at_enqueue(packet: &mut VideoPacket) -> Duration {
+    static VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
+    let capture_pts_us = packet.pts.min(enqueue_pts_us);
+    packet.seq = VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+    packet.client_capture_pts_us = capture_pts_us;
+    packet.client_send_pts_us = enqueue_pts_us;
+    age_between_capture_and_enqueue(capture_pts_us, enqueue_pts_us)
+}
+
+#[cfg(not(coverage))]
+fn attach_audio_queue_metadata(
     packet: &mut AudioPacket,
     queue_depth: usize,
     delivery_age: Duration,
 ) {
-    static AUDIO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    packet.seq = AUDIO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-    let (capture_pts_us, send_pts_us) = shared_capture_window_from_delivery_age(delivery_age);
-    packet.client_capture_pts_us = capture_pts_us;
-    packet.client_send_pts_us = send_pts_us;
+    if packet.seq == 0 {
+        let _ = stamp_audio_timing_metadata_at_enqueue(packet);
+    }
     packet.client_queue_depth = queue_depth_u32(queue_depth);
     packet.client_queue_age_ms = duration_ms_u32(delivery_age);
 }
 
 #[cfg(not(coverage))]
-fn attach_video_timing_metadata(
+fn attach_video_queue_metadata(
     packet: &mut VideoPacket,
     queue_depth: usize,
     delivery_age: Duration,
 ) {
-    static VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    packet.seq = VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-    let (capture_pts_us, send_pts_us) = shared_capture_window_from_delivery_age(delivery_age);
-    packet.client_capture_pts_us = capture_pts_us;
-    packet.client_send_pts_us = send_pts_us;
+    if packet.seq == 0 {
+        let _ = stamp_video_timing_metadata_at_enqueue(packet);
+    }
     packet.client_queue_depth = queue_depth_u32(queue_depth);
     packet.client_queue_age_ms = duration_ms_u32(delivery_age);
 }
@@ -631,48 +647,70 @@ mod uplink_timing_tests {
     use super::*;
 
     #[test]
-    fn audio_timing_metadata_uses_shared_clock_window_instead_of_packet_pts_domain() {
+    fn audio_timing_metadata_is_stamped_before_async_queue_pop() {
         std::thread::sleep(Duration::from_millis(5));
+        let packet_pts_us = crate::live_capture_clock::capture_pts_us().saturating_sub(2_000);
         let mut packet = AudioPacket {
-            pts: 9_999_999,
+            pts: packet_pts_us,
             ..AudioPacket::default()
         };
 
-        attach_audio_timing_metadata(&mut packet, 3, Duration::from_millis(2));
+        let enqueue_age = stamp_audio_timing_metadata_at_enqueue(&mut packet);
+        let capture_pts_us = packet.client_capture_pts_us;
+        let send_pts_us = packet.client_send_pts_us;
+        std::thread::sleep(Duration::from_millis(5));
+        attach_audio_queue_metadata(
+            &mut packet,
+            3,
+            enqueue_age.saturating_add(Duration::from_millis(5)),
+        );
 
         assert!(packet.seq > 0);
         assert_eq!(packet.client_queue_depth, 3);
-        assert_eq!(packet.client_queue_age_ms, 2);
+        assert!(packet.client_queue_age_ms >= 5);
+        assert_eq!(packet.client_capture_pts_us, capture_pts_us);
+        assert_eq!(packet.client_send_pts_us, send_pts_us);
         assert!(
             packet.client_send_pts_us >= packet.client_capture_pts_us,
-            "send must be on or after the shared-clock capture estimate"
+            "enqueue/send stamp must be on or after the shared-clock capture estimate"
         );
         assert!(
-            packet.client_send_pts_us - packet.client_capture_pts_us <= 2_000,
-            "delivery age, not packet PTS domain, should define the timing window"
+            packet.client_send_pts_us - packet.client_capture_pts_us <= 3_000,
+            "capture-to-enqueue age, not async pop delay, should define the timing window"
         );
     }
 
     #[test]
-    fn video_timing_metadata_uses_shared_clock_window_instead_of_packet_pts_domain() {
+    fn video_timing_metadata_is_stamped_before_async_queue_pop() {
         std::thread::sleep(Duration::from_millis(5));
+        let packet_pts_us = crate::live_capture_clock::capture_pts_us().saturating_sub(3_000);
         let mut packet = VideoPacket {
-            pts: 9_999_999,
+            pts: packet_pts_us,
             ..VideoPacket::default()
         };
 
-        attach_video_timing_metadata(&mut packet, 4, Duration::from_millis(3));
+        let enqueue_age = stamp_video_timing_metadata_at_enqueue(&mut packet);
+        let capture_pts_us = packet.client_capture_pts_us;
+        let send_pts_us = packet.client_send_pts_us;
+        std::thread::sleep(Duration::from_millis(5));
+        attach_video_queue_metadata(
+            &mut packet,
+            4,
+            enqueue_age.saturating_add(Duration::from_millis(5)),
+        );
 
         assert!(packet.seq > 0);
         assert_eq!(packet.client_queue_depth, 4);
-        assert_eq!(packet.client_queue_age_ms, 3);
+        assert!(packet.client_queue_age_ms >= 5);
+        assert_eq!(packet.client_capture_pts_us, capture_pts_us);
+        assert_eq!(packet.client_send_pts_us, send_pts_us);
         assert!(
             packet.client_send_pts_us >= packet.client_capture_pts_us,
-            "send must be on or after the shared-clock capture estimate"
+            "enqueue/send stamp must be on or after the shared-clock capture estimate"
         );
         assert!(
-            packet.client_send_pts_us - packet.client_capture_pts_us <= 3_000,
-            "delivery age, not packet PTS domain, should define the timing window"
+            packet.client_send_pts_us - packet.client_capture_pts_us <= 4_000,
+            "capture-to-enqueue age, not async pop delay, should define the timing window"
         );
     }
 }

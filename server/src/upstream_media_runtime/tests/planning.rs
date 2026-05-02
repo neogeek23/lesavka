@@ -594,6 +594,47 @@ fn planner_snapshot_tracks_client_timing_sidecar_metrics() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn planner_pairs_client_timing_by_nearby_send_time_not_latest_packet() {
+    let runtime = runtime_without_offsets();
+
+    runtime.record_client_timing(
+        super::UpstreamMediaKind::Camera,
+        super::UpstreamClientTiming {
+            capture_pts_us: 1_000_000,
+            send_pts_us: 1_000_000,
+            queue_depth: 1,
+            queue_age_ms: 5,
+        },
+    );
+    runtime.record_client_timing(
+        super::UpstreamMediaKind::Microphone,
+        super::UpstreamClientTiming {
+            capture_pts_us: 1_010_000,
+            send_pts_us: 1_010_000,
+            queue_depth: 1,
+            queue_age_ms: 5,
+        },
+    );
+    runtime.record_client_timing(
+        super::UpstreamMediaKind::Microphone,
+        super::UpstreamClientTiming {
+            capture_pts_us: 2_500_000,
+            send_pts_us: 2_500_000,
+            queue_depth: 1,
+            queue_age_ms: 5,
+        },
+    );
+
+    let snapshot = runtime.snapshot();
+
+    assert_eq!(snapshot.client_capture_skew_ms, Some(-10.0));
+    assert_eq!(snapshot.client_send_skew_ms, Some(-10.0));
+    assert_eq!(snapshot.client_capture_abs_skew_p95_ms, Some(10.0));
+    assert_eq!(snapshot.client_send_abs_skew_p95_ms, Some(10.0));
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn default_runtime_covers_video_map_play_path() {
     let runtime = UpstreamMediaRuntime::default();
     let _camera = runtime.activate_camera();

@@ -137,10 +137,22 @@ impl UpstreamMediaRuntime {
             received_at: Instant::now(),
         };
         match kind {
-            UpstreamMediaKind::Camera => state.latest_camera_timing = Some(sample),
-            UpstreamMediaKind::Microphone => state.latest_microphone_timing = Some(sample),
+            UpstreamMediaKind::Camera => {
+                state.latest_camera_timing = Some(sample);
+                push_timing_sample(&mut state.recent_camera_timing, sample);
+                state
+                    .camera_client_queue_age_window_ms
+                    .push(f64::from(timing.queue_age_ms));
+            }
+            UpstreamMediaKind::Microphone => {
+                state.latest_microphone_timing = Some(sample);
+                push_timing_sample(&mut state.recent_microphone_timing, sample);
+                state
+                    .microphone_client_queue_age_window_ms
+                    .push(f64::from(timing.queue_age_ms));
+            }
         }
-        record_client_timing_windows(&mut state);
+        record_client_timing_windows(&mut state, kind, sample);
     }
 
     /// Mark one video frame as actually handed to the UVC/HDMI sink.
@@ -186,23 +198,9 @@ impl UpstreamMediaRuntime {
             _ => None,
         };
         let now = Instant::now();
-        let client_capture_skew_ms = skew_ms_from_samples(
-            state.latest_camera_timing,
-            state.latest_microphone_timing,
-            |sample| sample.capture_pts_us,
-        );
-        let client_send_skew_ms = skew_ms_from_samples(
-            state.latest_camera_timing,
-            state.latest_microphone_timing,
-            |sample| sample.send_pts_us,
-        );
-        let server_receive_skew_ms =
-            match (state.latest_camera_timing, state.latest_microphone_timing) {
-                (Some(camera), Some(microphone)) => Some(
-                    instant_delta_us(camera.received_at, microphone.received_at) as f64 / 1000.0,
-                ),
-                _ => None,
-            };
+        let client_capture_skew_ms = state.latest_paired_client_capture_skew_ms;
+        let client_send_skew_ms = state.latest_paired_client_send_skew_ms;
+        let server_receive_skew_ms = state.latest_paired_server_receive_skew_ms;
         UpstreamPlannerSnapshot {
             session_id: state.session_id,
             phase: state.phase.as_str(),
@@ -710,19 +708,6 @@ fn us_to_ms(value: u64) -> f64 {
     value as f64 / 1000.0
 }
 
-fn skew_ms_from_samples(
-    camera: Option<state::UpstreamTimingSample>,
-    microphone: Option<state::UpstreamTimingSample>,
-    value: impl Fn(state::UpstreamTimingSample) -> u64,
-) -> Option<f64> {
-    match (camera, microphone) {
-        (Some(camera), Some(microphone)) => {
-            Some((value(camera) as i128 - value(microphone) as i128) as f64 / 1000.0)
-        }
-        _ => None,
-    }
-}
-
 fn instant_delta_us(left: Instant, right: Instant) -> i128 {
     if left >= right {
         left.saturating_duration_since(right).as_micros() as i128
@@ -731,27 +716,72 @@ fn instant_delta_us(left: Instant, right: Instant) -> i128 {
     }
 }
 
-fn record_client_timing_windows(state: &mut UpstreamClockState) {
-    let (Some(camera), Some(microphone)) =
-        (state.latest_camera_timing, state.latest_microphone_timing)
-    else {
+const CLIENT_TIMING_PAIR_MAX_SEND_DELTA_US: u64 = 250_000;
+
+fn push_timing_sample(
+    samples: &mut std::collections::VecDeque<state::UpstreamTimingSample>,
+    sample: state::UpstreamTimingSample,
+) {
+    if samples.len() >= state::TIMING_WINDOW_CAPACITY {
+        samples.pop_front();
+    }
+    samples.push_back(sample);
+}
+
+fn abs_delta_us(left: u64, right: u64) -> u64 {
+    left.max(right) - left.min(right)
+}
+
+fn nearest_timing_sample_by_send(
+    samples: &std::collections::VecDeque<state::UpstreamTimingSample>,
+    send_pts_us: u64,
+) -> Option<state::UpstreamTimingSample> {
+    samples
+        .iter()
+        .copied()
+        .min_by_key(|sample| abs_delta_us(sample.send_pts_us, send_pts_us))
+}
+
+fn record_client_timing_windows(
+    state: &mut UpstreamClockState,
+    kind: UpstreamMediaKind,
+    sample: state::UpstreamTimingSample,
+) {
+    let paired = match kind {
+        UpstreamMediaKind::Camera => {
+            nearest_timing_sample_by_send(&state.recent_microphone_timing, sample.send_pts_us)
+                .map(|microphone| (sample, microphone))
+        }
+        UpstreamMediaKind::Microphone => {
+            nearest_timing_sample_by_send(&state.recent_camera_timing, sample.send_pts_us)
+                .map(|camera| (camera, sample))
+        }
+    };
+    let Some((camera, microphone)) = paired else {
         return;
     };
+    if abs_delta_us(camera.send_pts_us, microphone.send_pts_us)
+        > CLIENT_TIMING_PAIR_MAX_SEND_DELTA_US
+    {
+        return;
+    }
+    let client_capture_skew_ms =
+        (camera.capture_pts_us as i128 - microphone.capture_pts_us as i128) as f64 / 1000.0;
+    let client_send_skew_ms =
+        (camera.send_pts_us as i128 - microphone.send_pts_us as i128) as f64 / 1000.0;
+    let server_receive_skew_ms =
+        instant_delta_us(camera.received_at, microphone.received_at) as f64 / 1000.0;
+
+    state.latest_paired_client_capture_skew_ms = Some(client_capture_skew_ms);
+    state.latest_paired_client_send_skew_ms = Some(client_send_skew_ms);
+    state.latest_paired_server_receive_skew_ms = Some(server_receive_skew_ms);
     state
         .client_capture_skew_window_ms
-        .push((camera.capture_pts_us as i128 - microphone.capture_pts_us as i128) as f64 / 1000.0);
-    state
-        .client_send_skew_window_ms
-        .push((camera.send_pts_us as i128 - microphone.send_pts_us as i128) as f64 / 1000.0);
+        .push(client_capture_skew_ms);
+    state.client_send_skew_window_ms.push(client_send_skew_ms);
     state
         .server_receive_skew_window_ms
-        .push(instant_delta_us(camera.received_at, microphone.received_at) as f64 / 1000.0);
-    state
-        .camera_client_queue_age_window_ms
-        .push(f64::from(camera.queue_age_ms));
-    state
-        .microphone_client_queue_age_window_ms
-        .push(f64::from(microphone.queue_age_ms));
+        .push(server_receive_skew_ms);
 }
 
 fn record_presentation_sample(

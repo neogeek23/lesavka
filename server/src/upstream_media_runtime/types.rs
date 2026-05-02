@@ -15,11 +15,13 @@ pub enum UpstreamMediaKind {
 pub struct UpstreamClientTiming {
     /// Packet capture timestamp on the shared client media clock.
     pub capture_pts_us: u64,
-    /// Client media-clock timestamp when the packet left the uplink queue.
+    /// Client media-clock timestamp when the packet entered the async uplink
+    /// queue. Stamping at enqueue prevents stream scheduling from posing as
+    /// capture skew.
     pub send_pts_us: u64,
-    /// Uplink queue depth observed as the packet was sent.
+    /// Uplink queue depth observed as the packet left the async queue.
     pub queue_depth: u32,
-    /// Packet age observed as the packet was sent.
+    /// Packet age observed as the packet left the async queue.
     pub queue_age_ms: u32,
 }
 

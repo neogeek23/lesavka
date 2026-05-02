@@ -168,6 +168,11 @@ fn reset_timing_anchors(state: &mut UpstreamClockState) {
     state.video_freezes = 0;
     state.latest_camera_timing = None;
     state.latest_microphone_timing = None;
+    state.recent_camera_timing = Default::default();
+    state.recent_microphone_timing = Default::default();
+    state.latest_paired_client_capture_skew_ms = None;
+    state.latest_paired_client_send_skew_ms = None;
+    state.latest_paired_server_receive_skew_ms = None;
     state.latest_camera_presentation = None;
     state.latest_microphone_presentation = None;
     state.client_capture_skew_window_ms = Default::default();

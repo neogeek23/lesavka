@@ -30,6 +30,7 @@ pub fn capture_pts_us() -> u64 {
 /// Why: upstream freshness telemetry should use the same shared live clock as
 /// packet timestamps so queue-age calculations stay honest.
 #[must_use]
+#[allow(dead_code)]
 pub fn packet_age(pts_us: u64) -> Duration {
     Duration::from_micros(capture_pts_us().saturating_sub(pts_us))
 }
