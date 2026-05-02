@@ -298,3 +298,20 @@ Context: 0.17.11 installed cleanly on both ends (`092c03a`) and fixed the consta
 - [x] Update contract tests to encode the new audio continuity policy.
 - [x] Run focused client queue/probe contracts and package checks.
 - [x] Push clean semver `0.17.12` for installed client/server testing.
+
+## 0.17.13 Probe-Driven Calibration Loop Checklist
+
+Context: 0.17.12 installed cleanly on both ends (`2b26fde`) and moved the paired-pulse median into the near-sync zone (`median=+71.6ms`, first/last `+59.8ms/-60.1ms`), but the run still failed with only 4 usable coded pairs and `p95=206.8ms`. Static guesses have reached diminishing returns. 0.17.13 adds a measured calibration loop so the mirrored probe can become the authority for site-specific browser-visible output compensation when, and only when, the analyzer has enough stable evidence.
+
+- [x] Keep 0.17.13 scoped to probe-driven sync calibration tooling; do not change freshness ceilings, queue policy, UAC smoothness, or startup healing behavior.
+- [x] Expose relay CLI calibration state and safe calibration actions for scripts.
+- [x] Make the mirrored probe locate the analyzer `report.json` after a run and print the calibration decision.
+- [x] Add opt-in probe calibration apply mode gated by `LESAVKA_SYNC_APPLY_CALIBRATION=1`.
+- [x] Apply only when analyzer `calibration.ready=true`; otherwise refuse and print the analyzer reason.
+- [x] Default probe-driven correction to video offset adjustment, because the measured residual is browser-visible UAC egress delay relative to UVC video.
+- [x] Keep saving the measured offset as the site default opt-in via `LESAVKA_SYNC_SAVE_CALIBRATION=1`.
+- [x] Update contract tests for relay CLI and manual probe script behavior.
+- [x] Run focused relay/manual-script tests and package checks.
+- [ ] Push clean semver `0.17.13` for installed client/server testing.
+
+Follow-up candidate: after 0.17.13 proves safe measured apply/refuse behavior, add a segmented live-calibration probe. The current browser probe uploads one WebM after recording ends, so it can only do measure/apply/rerun. A true same-session loop should run a longer stimulus, capture/analyze separate Tethys browser windows, apply calibration only between windows, and use the next window as the confirmation segment so before/after evidence is not mixed.

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use lesavka_common::lesavka::{
-    CapturePowerCommand, HandshakeSet, SetCapturePowerRequest, relay_client::RelayClient,
+    CalibrationAction, CalibrationRequest, CalibrationState, CapturePowerCommand, HandshakeSet,
+    SetCapturePowerRequest, relay_client::RelayClient,
 };
 #[cfg(not(coverage))]
 use lesavka_common::lesavka::{Empty, handshake_client::HandshakeClient};
@@ -14,6 +15,11 @@ use lesavka_client::relay_transport;
 enum CommandKind {
     Status,
     Version,
+    CalibrationStatus,
+    CalibrationAdjust,
+    CalibrationRestoreDefault,
+    CalibrationRestoreFactory,
+    CalibrationSaveDefault,
     Auto,
     On,
     Off,
@@ -30,6 +36,15 @@ impl CommandKind {
         match value {
             "status" | "get" => Some(Self::Status),
             "version" | "versions" => Some(Self::Version),
+            "calibration" | "calibration-status" => Some(Self::CalibrationStatus),
+            "calibrate" | "calibration-adjust" => Some(Self::CalibrationAdjust),
+            "calibration-restore-default" | "restore-calibration" => {
+                Some(Self::CalibrationRestoreDefault)
+            }
+            "calibration-restore-factory" | "factory-calibration" => {
+                Some(Self::CalibrationRestoreFactory)
+            }
+            "calibration-save-default" | "save-calibration" => Some(Self::CalibrationSaveDefault),
             "auto" => Some(Self::Auto),
             "on" | "force-on" => Some(Self::On),
             "off" | "force-off" => Some(Self::Off),
@@ -47,6 +62,9 @@ impl CommandKind {
 struct Config {
     server: String,
     command: CommandKind,
+    audio_delta_us: i64,
+    video_delta_us: i64,
+    note: String,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -56,7 +74,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
 }
 
 fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -67,6 +85,7 @@ where
     let mut args = args.into_iter().map(Into::into);
     let mut server = "http://127.0.0.1:50051".to_string();
     let mut command = None;
+    let mut command_args = Vec::new();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -86,14 +105,44 @@ where
                     bail!("unknown command `{arg}`\n{}", usage());
                 }
             }
-            _ => bail!("unexpected argument `{arg}`\n{}", usage()),
+            _ => command_args.push(arg),
         }
     }
 
+    let command = command.unwrap_or(CommandKind::Status);
+    let (audio_delta_us, video_delta_us, note) = parse_command_args(command, command_args)?;
     Ok(ParseOutcome::Run(Config {
         server,
-        command: command.unwrap_or(CommandKind::Status),
+        command,
+        audio_delta_us,
+        video_delta_us,
+        note,
     }))
+}
+
+fn parse_command_args(command: CommandKind, args: Vec<String>) -> Result<(i64, i64, String)> {
+    if command != CommandKind::CalibrationAdjust {
+        if let Some(arg) = args.first() {
+            bail!("unexpected argument `{arg}`\n{}", usage());
+        }
+        return Ok((0, 0, String::new()));
+    }
+
+    if args.len() < 2 {
+        bail!(
+            "calibrate requires audio_delta_us and video_delta_us\n{}",
+            usage()
+        );
+    }
+
+    let audio_delta_us = args[0]
+        .parse::<i64>()
+        .with_context(|| format!("parsing audio_delta_us `{}`", args[0]))?;
+    let video_delta_us = args[1]
+        .parse::<i64>()
+        .with_context(|| format!("parsing video_delta_us `{}`", args[1]))?;
+    let note = args[2..].join(" ");
+    Ok((audio_delta_us, video_delta_us, note))
 }
 
 #[cfg(test)]
@@ -116,6 +165,11 @@ fn capture_power_request(command: CommandKind) -> Option<SetCapturePowerRequest>
     let (enabled, command) = match command {
         CommandKind::Status
         | CommandKind::Version
+        | CommandKind::CalibrationStatus
+        | CommandKind::CalibrationAdjust
+        | CommandKind::CalibrationRestoreDefault
+        | CommandKind::CalibrationRestoreFactory
+        | CommandKind::CalibrationSaveDefault
         | CommandKind::RecoverUsb
         | CommandKind::RecoverUac
         | CommandKind::RecoverUvc
@@ -221,6 +275,66 @@ fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {
     println!("planner_detail={}", state.last_reason);
 }
 
+fn print_calibration_state(state: CalibrationState) {
+    println!("calibration_profile={}", state.profile);
+    println!(
+        "calibration_factory_audio_offset_us={}",
+        state.factory_audio_offset_us
+    );
+    println!(
+        "calibration_factory_video_offset_us={}",
+        state.factory_video_offset_us
+    );
+    println!(
+        "calibration_default_audio_offset_us={}",
+        state.default_audio_offset_us
+    );
+    println!(
+        "calibration_default_video_offset_us={}",
+        state.default_video_offset_us
+    );
+    println!(
+        "calibration_active_audio_offset_us={}",
+        state.active_audio_offset_us
+    );
+    println!(
+        "calibration_active_video_offset_us={}",
+        state.active_video_offset_us
+    );
+    println!("calibration_source={}", state.source);
+    println!("calibration_confidence={}", state.confidence);
+    println!("calibration_updated_at={}", state.updated_at);
+    println!("calibration_detail={}", state.detail);
+}
+
+fn calibration_request_for(config: &Config) -> Option<CalibrationRequest> {
+    let action = match config.command {
+        CommandKind::CalibrationAdjust => CalibrationAction::AdjustActive,
+        CommandKind::CalibrationRestoreDefault => CalibrationAction::RestoreDefault,
+        CommandKind::CalibrationRestoreFactory => CalibrationAction::RestoreFactory,
+        CommandKind::CalibrationSaveDefault => CalibrationAction::SaveActiveAsDefault,
+        CommandKind::Status
+        | CommandKind::Version
+        | CommandKind::CalibrationStatus
+        | CommandKind::Auto
+        | CommandKind::On
+        | CommandKind::Off
+        | CommandKind::RecoverUsb
+        | CommandKind::RecoverUac
+        | CommandKind::RecoverUvc
+        | CommandKind::ResetUsb
+        | CommandKind::UpstreamSync => return None,
+    };
+    Some(CalibrationRequest {
+        action: action as i32,
+        audio_delta_us: config.audio_delta_us,
+        video_delta_us: config.video_delta_us,
+        observed_delivery_skew_ms: 0.0,
+        observed_enqueue_skew_ms: 0.0,
+        note: config.note.clone(),
+    })
+}
+
 #[cfg(not(coverage))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -247,6 +361,11 @@ async fn main() -> Result<()> {
             CommandKind::Off => "forcing capture power off",
             CommandKind::Status
             | CommandKind::Version
+            | CommandKind::CalibrationStatus
+            | CommandKind::CalibrationAdjust
+            | CommandKind::CalibrationRestoreDefault
+            | CommandKind::CalibrationRestoreFactory
+            | CommandKind::CalibrationSaveDefault
             | CommandKind::RecoverUsb
             | CommandKind::RecoverUac
             | CommandKind::RecoverUvc
@@ -259,6 +378,16 @@ async fn main() -> Result<()> {
             .context(context)?
             .into_inner();
         print_state(reply);
+        return Ok(());
+    }
+
+    if let Some(request) = calibration_request_for(&config) {
+        let reply = client
+            .calibrate(Request::new(request))
+            .await
+            .context("applying upstream A/V calibration")?
+            .into_inner();
+        print_calibration_state(reply);
         return Ok(());
     }
 
@@ -313,9 +442,22 @@ async fn main() -> Result<()> {
             print_upstream_sync(reply);
             return Ok(());
         }
+        CommandKind::CalibrationStatus => {
+            let reply = client
+                .get_calibration(Request::new(Empty {}))
+                .await
+                .context("querying upstream A/V calibration")?
+                .into_inner();
+            print_calibration_state(reply);
+            return Ok(());
+        }
         CommandKind::Version | CommandKind::Auto | CommandKind::On | CommandKind::Off => {
             unreachable!()
         }
+        CommandKind::CalibrationAdjust
+        | CommandKind::CalibrationRestoreDefault
+        | CommandKind::CalibrationRestoreFactory
+        | CommandKind::CalibrationSaveDefault => unreachable!(),
     };
 
     print_state(reply);
@@ -330,8 +472,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        CapturePowerCommand, CommandKind, ParseOutcome, capture_power_request, parse_args_from,
-        parse_args_outcome_from,
+        CalibrationAction, CapturePowerCommand, CommandKind, Config, ParseOutcome,
+        calibration_request_for, capture_power_request, parse_args_from, parse_args_outcome_from,
     };
     use lesavka_common::lesavka::CapturePowerState;
 
@@ -342,6 +484,26 @@ mod tests {
         assert_eq!(CommandKind::parse("get"), Some(CommandKind::Status));
         assert_eq!(CommandKind::parse("version"), Some(CommandKind::Version));
         assert_eq!(CommandKind::parse("versions"), Some(CommandKind::Version));
+        assert_eq!(
+            CommandKind::parse("calibration"),
+            Some(CommandKind::CalibrationStatus)
+        );
+        assert_eq!(
+            CommandKind::parse("calibrate"),
+            Some(CommandKind::CalibrationAdjust)
+        );
+        assert_eq!(
+            CommandKind::parse("calibration-restore-default"),
+            Some(CommandKind::CalibrationRestoreDefault)
+        );
+        assert_eq!(
+            CommandKind::parse("calibration-restore-factory"),
+            Some(CommandKind::CalibrationRestoreFactory)
+        );
+        assert_eq!(
+            CommandKind::parse("calibration-save-default"),
+            Some(CommandKind::CalibrationSaveDefault)
+        );
         assert_eq!(
             CommandKind::parse("upstream-sync"),
             Some(CommandKind::UpstreamSync)
@@ -373,6 +535,9 @@ mod tests {
         let config = parse_args_from(std::iter::empty::<&str>()).expect("default config");
         assert_eq!(config.server, "http://127.0.0.1:50051");
         assert_eq!(config.command, CommandKind::Status);
+        assert_eq!(config.audio_delta_us, 0);
+        assert_eq!(config.video_delta_us, 0);
+        assert!(config.note.is_empty());
     }
 
     #[test]
@@ -384,10 +549,30 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_accepts_calibration_adjustment() {
+        let config = parse_args_from([
+            "--server",
+            "http://lab:50051",
+            "calibrate",
+            "0",
+            "71600",
+            "probe",
+            "median",
+        ])
+        .expect("calibration config");
+        assert_eq!(config.command, CommandKind::CalibrationAdjust);
+        assert_eq!(config.audio_delta_us, 0);
+        assert_eq!(config.video_delta_us, 71_600);
+        assert_eq!(config.note, "probe median");
+    }
+
+    #[test]
     fn parse_args_rejects_bad_inputs() {
         assert!(parse_args_from(["--server"]).is_err());
         assert!(parse_args_from(["nope"]).is_err());
         assert!(parse_args_from(["status", "extra"]).is_err());
+        assert!(parse_args_from(["calibrate"]).is_err());
+        assert!(parse_args_from(["calibrate", "0", "not-int"]).is_err());
     }
 
     #[test]
@@ -437,6 +622,11 @@ mod tests {
 
         assert!(capture_power_request(CommandKind::Status).is_none());
         assert!(capture_power_request(CommandKind::Version).is_none());
+        assert!(capture_power_request(CommandKind::CalibrationStatus).is_none());
+        assert!(capture_power_request(CommandKind::CalibrationAdjust).is_none());
+        assert!(capture_power_request(CommandKind::CalibrationRestoreDefault).is_none());
+        assert!(capture_power_request(CommandKind::CalibrationRestoreFactory).is_none());
+        assert!(capture_power_request(CommandKind::CalibrationSaveDefault).is_none());
         assert!(capture_power_request(CommandKind::RecoverUsb).is_none());
         assert!(capture_power_request(CommandKind::RecoverUac).is_none());
         assert!(capture_power_request(CommandKind::RecoverUvc).is_none());
@@ -455,5 +645,44 @@ mod tests {
             unit: "lesavka-capture-power.service".to_string(),
             detail: "ready".to_string(),
         });
+    }
+
+    #[test]
+    fn print_calibration_accepts_full_payload() {
+        super::print_calibration_state(lesavka_common::lesavka::CalibrationState {
+            profile: "mjpeg".to_string(),
+            factory_audio_offset_us: 0,
+            factory_video_offset_us: 1_090_000,
+            default_audio_offset_us: 0,
+            default_video_offset_us: 1_090_000,
+            active_audio_offset_us: 0,
+            active_video_offset_us: 1_161_600,
+            source: "manual".to_string(),
+            confidence: "manual".to_string(),
+            updated_at: "2026-05-02T00:00:00Z".to_string(),
+            detail: "probe nudge".to_string(),
+        });
+    }
+
+    #[test]
+    fn calibration_requests_are_only_built_for_calibration_mutations() {
+        let config = Config {
+            server: "http://127.0.0.1:50051".to_string(),
+            command: CommandKind::CalibrationAdjust,
+            audio_delta_us: 0,
+            video_delta_us: 71_600,
+            note: "probe".to_string(),
+        };
+        let request = calibration_request_for(&config).expect("request");
+        assert_eq!(request.action, CalibrationAction::AdjustActive as i32);
+        assert_eq!(request.audio_delta_us, 0);
+        assert_eq!(request.video_delta_us, 71_600);
+        assert_eq!(request.note, "probe");
+
+        let status = Config {
+            command: CommandKind::CalibrationStatus,
+            ..config
+        };
+        assert!(calibration_request_for(&status).is_none());
     }
 }

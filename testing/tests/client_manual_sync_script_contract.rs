@@ -111,7 +111,17 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
         "combined version+revision",
         "run_status=0",
         "run_browser_capture_with_real_driver || run_status=$?",
+        "LESAVKA_SYNC_APPLY_CALIBRATION=${LESAVKA_SYNC_APPLY_CALIBRATION:-0}",
+        "LESAVKA_SYNC_SAVE_CALIBRATION=${LESAVKA_SYNC_SAVE_CALIBRATION:-0}",
+        "LESAVKA_SYNC_CALIBRATION_TARGET=${LESAVKA_SYNC_CALIBRATION_TARGET:-video}",
+        "print_upstream_calibration_state \"before mirrored run\"",
+        "maybe_apply_probe_calibration",
+        "calibration_ready=${calibration_ready}",
+        "calibration apply refused: analyzer did not mark this report calibration-ready",
+        "calibrate \"${calibration_apply_audio_delta_us}\" \"${calibration_apply_video_delta_us}\"",
+        "calibration-save-default",
         "print_upstream_sync_state \"after mirrored run\"",
+        "print_upstream_calibration_state \"after mirrored run\"",
         "==> mirrored probe failed",
     ] {
         assert!(

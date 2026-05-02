@@ -14,6 +14,22 @@ mod relayctl_binary {
     fn command_aliases_and_usage_are_stable() {
         assert_eq!(CommandKind::parse("status"), Some(CommandKind::Status));
         assert_eq!(CommandKind::parse("get"), Some(CommandKind::Status));
+        assert_eq!(
+            CommandKind::parse("calibration"),
+            Some(CommandKind::CalibrationStatus)
+        );
+        assert_eq!(
+            CommandKind::parse("calibration-status"),
+            Some(CommandKind::CalibrationStatus)
+        );
+        assert_eq!(
+            CommandKind::parse("calibrate"),
+            Some(CommandKind::CalibrationAdjust)
+        );
+        assert_eq!(
+            CommandKind::parse("calibration-save-default"),
+            Some(CommandKind::CalibrationSaveDefault)
+        );
         assert_eq!(CommandKind::parse("auto"), Some(CommandKind::Auto));
         assert_eq!(CommandKind::parse("on"), Some(CommandKind::On));
         assert_eq!(CommandKind::parse("force-on"), Some(CommandKind::On));
@@ -40,6 +56,7 @@ mod relayctl_binary {
         assert!(usage().contains("lesavka-relayctl"));
         assert!(usage().contains("recover-uac"));
         assert!(usage().contains("recover-uvc"));
+        assert!(usage().contains("calibrate <audio_delta_us> <video_delta_us>"));
     }
 
     #[tokio::test(flavor = "current_thread")]

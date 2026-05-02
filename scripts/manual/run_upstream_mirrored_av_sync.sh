@@ -23,6 +23,9 @@ PROBE_PULSE_PERIOD_MS=${PROBE_PULSE_PERIOD_MS:-1000}
 PROBE_PULSE_WIDTH_MS=${PROBE_PULSE_WIDTH_MS:-120}
 PROBE_MARKER_TICK_PERIOD=${PROBE_MARKER_TICK_PERIOD:-5}
 PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,1,3,2,4,1,1,3,1,4,2,1,2,3,4,1,3,2,2,4,1,2,4,3,1,1,4,2,3,1,2}
+LESAVKA_SYNC_APPLY_CALIBRATION=${LESAVKA_SYNC_APPLY_CALIBRATION:-0}
+LESAVKA_SYNC_SAVE_CALIBRATION=${LESAVKA_SYNC_SAVE_CALIBRATION:-0}
+LESAVKA_SYNC_CALIBRATION_TARGET=${LESAVKA_SYNC_CALIBRATION_TARGET:-video}
 STIMULUS_PORT=${STIMULUS_PORT:-18444}
 STIMULUS_SETTLE_SECONDS=${STIMULUS_SETTLE_SECONDS:-10}
 LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-"${REPO_ROOT}/tmp"}
@@ -221,6 +224,134 @@ print_upstream_sync_state() {
   done <<<"${sync_output}"
 }
 
+print_upstream_calibration_state() {
+  local label="$1"
+  echo "==> upstream calibration state (${label})"
+  if [[ ! -x "${REPO_ROOT}/target/debug/lesavka-relayctl" ]]; then
+    (cd "${REPO_ROOT}" && cargo build -p lesavka_client --bin lesavka-relayctl >/dev/null)
+  fi
+  local calibration_output
+  if ! calibration_output="$(
+    LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+      calibration 2>&1
+  )"; then
+    echo "   ↪ calibration query failed: ${calibration_output}"
+    return 0
+  fi
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && echo "   ↪ ${line}"
+  done <<<"${calibration_output}"
+}
+
+latest_report_json() {
+  find "${ARTIFACT_DIR}" -mindepth 2 -maxdepth 2 -type f -name report.json -printf '%T@ %p\n' 2>/dev/null \
+    | sort -n \
+    | tail -n 1 \
+    | cut -d' ' -f2-
+}
+
+maybe_apply_probe_calibration() {
+  local report_json
+  report_json="$(latest_report_json)"
+  echo "==> probe calibration decision"
+  if [[ -z "${report_json}" || ! -f "${report_json}" ]]; then
+    echo "   ↪ report_json=missing"
+    echo "   ↪ calibration apply skipped: analyzer report was not produced"
+    return 0
+  fi
+
+  local summary
+  if ! summary="$(python3 - "${report_json}" "${LESAVKA_SYNC_CALIBRATION_TARGET}" <<'PY'
+import json
+import shlex
+import sys
+
+report_path = sys.argv[1]
+target = sys.argv[2].strip().lower()
+with open(report_path, "r", encoding="utf-8") as handle:
+    report = json.load(handle)
+
+cal = report.get("calibration", {})
+verdict = report.get("verdict", {})
+if target not in {"audio", "video"}:
+    target = "video"
+
+audio_recommendation = int(cal.get("recommended_audio_offset_adjust_us") or 0)
+video_recommendation = int(cal.get("recommended_video_offset_adjust_us") or 0)
+audio_delta = audio_recommendation if target == "audio" else 0
+video_delta = video_recommendation if target == "video" else 0
+
+fields = {
+    "report_json": report_path,
+    "calibration_ready": str(bool(cal.get("ready"))).lower(),
+    "calibration_target": target,
+    "calibration_audio_recommendation_us": audio_recommendation,
+    "calibration_video_recommendation_us": video_recommendation,
+    "calibration_apply_audio_delta_us": audio_delta,
+    "calibration_apply_video_delta_us": video_delta,
+    "calibration_note": cal.get("note", ""),
+    "verdict_status": verdict.get("status", ""),
+    "paired_pulses": report.get("paired_event_count", 0),
+    "median_skew_ms": f"{float(report.get('median_skew_ms', 0.0)):+.1f}",
+    "p95_abs_skew_ms": f"{float(verdict.get('p95_abs_skew_ms', 0.0)):.1f}",
+    "drift_ms": f"{float(report.get('drift_ms', 0.0)):+.1f}",
+}
+for key, value in fields.items():
+    print(f"{key}={shlex.quote(str(value))}")
+PY
+  )"; then
+    echo "   ↪ failed to parse ${report_json}; calibration apply skipped" >&2
+    return 0
+  fi
+
+  eval "${summary}"
+  echo "   ↪ report_json=${report_json}"
+  echo "   ↪ verdict_status=${verdict_status}"
+  echo "   ↪ paired_pulses=${paired_pulses}"
+  echo "   ↪ median_skew_ms=${median_skew_ms}"
+  echo "   ↪ p95_abs_skew_ms=${p95_abs_skew_ms}"
+  echo "   ↪ drift_ms=${drift_ms}"
+  echo "   ↪ calibration_ready=${calibration_ready}"
+  echo "   ↪ calibration_target=${calibration_target}"
+  echo "   ↪ recommended_audio_offset_adjust_us=${calibration_audio_recommendation_us}"
+  echo "   ↪ recommended_video_offset_adjust_us=${calibration_video_recommendation_us}"
+  echo "   ↪ calibration_note=${calibration_note}"
+
+  if [[ "${LESAVKA_SYNC_APPLY_CALIBRATION}" != "1" ]]; then
+    echo "   ↪ calibration apply disabled; set LESAVKA_SYNC_APPLY_CALIBRATION=1 to apply a ready recommendation"
+    return 0
+  fi
+  if [[ "${calibration_ready}" != "true" ]]; then
+    echo "   ↪ calibration apply refused: analyzer did not mark this report calibration-ready"
+    return 0
+  fi
+  if [[ "${calibration_apply_audio_delta_us}" == "0" && "${calibration_apply_video_delta_us}" == "0" ]]; then
+    echo "   ↪ calibration apply skipped: recommended delta is already zero"
+    return 0
+  fi
+
+  local note="mirrored probe ${STAMP}: target=${calibration_target}, median=${median_skew_ms}ms, p95=${p95_abs_skew_ms}ms, pairs=${paired_pulses}"
+  echo "   ↪ applying calibration: audio_delta_us=${calibration_apply_audio_delta_us}, video_delta_us=${calibration_apply_video_delta_us}"
+  LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+    "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+    --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+    calibrate "${calibration_apply_audio_delta_us}" "${calibration_apply_video_delta_us}" "${note}" \
+    | sed 's/^/   ↪ /'
+
+  if [[ "${LESAVKA_SYNC_SAVE_CALIBRATION}" == "1" ]]; then
+    echo "   ↪ saving active calibration as site default"
+    LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+      calibration-save-default \
+      | sed 's/^/   ↪ /'
+  else
+    echo "   ↪ active calibration not saved; set LESAVKA_SYNC_SAVE_CALIBRATION=1 after a confirming rerun"
+  fi
+}
+
 start_local_stimulus() {
   echo "==> starting local A/V stimulus server"
   python3 "${REPO_ROOT}/scripts/manual/local_av_stimulus.py" \
@@ -303,12 +434,15 @@ echo "==> prebuilding real client and analyzer"
 
 start_server_tunnel_if_needed
 print_lesavka_versions
+print_upstream_calibration_state "before mirrored run"
 print_upstream_sync_state "before mirrored run"
 start_local_stimulus
 start_real_lesavka_client
 run_status=0
 run_browser_capture_with_real_driver || run_status=$?
+maybe_apply_probe_calibration
 print_upstream_sync_state "after mirrored run"
+print_upstream_calibration_state "after mirrored run"
 
 if ((run_status != 0)); then
   echo "==> mirrored probe failed"
