@@ -343,4 +343,4 @@ Context: 0.17.14 can keep one Lesavka session alive across multiple measured seg
 - [x] Keep calibration mutation gated by the existing ready/refuse logic and `LESAVKA_SYNC_APPLY_CALIBRATION=1`.
 - [x] Update manual probe contract tests for the adaptive artifacts and controls.
 - [x] Run focused script checks and package checks.
-- [ ] Push clean semver `0.17.15` for installed client/server testing.
+- [x] Push clean semver `0.17.15` for installed client/server testing.
