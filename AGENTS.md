@@ -409,3 +409,23 @@ not degrade into camera-only evidence.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.19` for installed client/server testing.
 - [ ] Re-run only after `LESAVKA_MIC_SOURCE` is listed by the local audio stack.
+
+## 0.17.20 Provisional Adaptive Calibration Checklist
+
+Context: the 0.17.19 adaptive run reached live media and produced browser-visible sync evidence,
+but the probe still did not calibrate. Each segment either had only 3 coded pairs or an analyzer
+failure, so the existing `calibration.ready=true` gate refused every adjustment. That was safe for
+saved defaults, but wrong for the user-directed adaptive probe goal: live segments should be allowed
+to make bounded provisional corrections from imperfect-but-usable evidence, then let the next segment
+judge whether the correction helped.
+
+- [x] Treat the 0.17.19 run as a measurement-only run, not a calibration run.
+- [x] Keep permanent saved calibration gated by analyzer-ready evidence.
+- [x] Add provisional adaptive calibration mode enabled by adaptive runs by default.
+- [x] Allow provisional corrections from low-but-usable paired-pulse reports when p95 and drift are bounded.
+- [x] Use median skew as the provisional correction source and default to video offset adjustment.
+- [x] Clamp provisional correction gain and max step so one noisy segment cannot swing the site offset wildly.
+- [x] Record decision mode and provisional recommendations in segment metrics.
+- [x] Update manual probe contract tests for provisional calibration controls and output.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [ ] Push clean semver `0.17.20` for installed client/server testing.
