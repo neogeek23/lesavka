@@ -15,6 +15,7 @@ LESAVKA_SERVER_ADDR=${LESAVKA_SERVER_ADDR:-https://38.28.125.112:50051}
 PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-15}
 BROWSER_RECORD_SECONDS=${BROWSER_RECORD_SECONDS:-${PROBE_DURATION_SECONDS}}
 BROWSER_SYNC_DRIVER_COMMAND=${BROWSER_SYNC_DRIVER_COMMAND:-}
+BROWSER_CONSUMER_REUSE_SESSION=${BROWSER_CONSUMER_REUSE_SESSION:-0}
 SYNC_ANALYZE_EVENT_WIDTH_CODES=${SYNC_ANALYZE_EVENT_WIDTH_CODES:-}
 BROWSER_PORT=${BROWSER_PORT:-18443}
 REMOTE_SCRIPT=${REMOTE_SCRIPT:-/tmp/lesavka-browser-consumer-probe.py}
@@ -44,7 +45,8 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${BROWSER_RECORD_SECONDS}" \
   "${BROWSER_PORT}" \
   "${DISPLAY_ENV}" \
-  "${REMOTE_RUNTIME_DIR}" <<'REMOTE_SETUP'
+  "${REMOTE_RUNTIME_DIR}" \
+  "${BROWSER_CONSUMER_REUSE_SESSION}" <<'REMOTE_SETUP'
 set -euo pipefail
 remote_script=$1
 remote_capture=$2
@@ -54,8 +56,22 @@ duration=$5
 port=$6
 display_env=$7
 runtime_dir=$8
+reuse_session=$9
 dbus_address=""
 xauthority_path=""
+if [[ "${reuse_session}" == "1" ]] && status_json="$(curl --max-time 2 -fsS "http://127.0.0.1:${port}/status" 2>/dev/null)"; then
+  if STATUS_JSON="${status_json}" python3 - <<'PY'
+import json
+import os
+import sys
+
+status = json.loads(os.environ["STATUS_JSON"])
+sys.exit(0 if status.get("ready") else 1)
+PY
+  then
+    exit 0
+  fi
+fi
 firefox_pid="$(pgrep -n -x firefox-esr || true)"
 if [[ -n "${firefox_pid}" && -r "/proc/${firefox_pid}/environ" ]]; then
   while IFS='=' read -r key value; do
@@ -128,12 +144,22 @@ while true; do
 done
 
 echo "==> triggering browser recording"
-if ! ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl --max-time 10 -fsS -X POST http://127.0.0.1:${BROWSER_PORT}/start >/dev/null"; then
+start_json=""
+if ! start_json="$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl --max-time 10 -fsS -X POST http://127.0.0.1:${BROWSER_PORT}/start")"; then
   status_json=$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_STATUS}' && cat '${REMOTE_STATUS}'" || true)
   echo "browser consumer start request failed or timed out" >&2
   [[ -n "${status_json:-}" ]] && echo "last status: ${status_json}" >&2
   exit 1
 fi
+browser_start_token="$(START_JSON="${start_json}" python3 - <<'PY'
+import json
+import os
+
+status = json.loads(os.environ["START_JSON"])
+print(int(status.get("start_token") or 0))
+PY
+)"
+echo "   ↪ browser_start_token=${browser_start_token}"
 
 sleep 1
 
@@ -155,7 +181,17 @@ deadline_upload=$(( $(date +%s) + PROBE_DURATION_SECONDS + 60 ))
 while true; do
   status_json=$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_STATUS}' && cat '${REMOTE_STATUS}'" || true)
   if [[ -n "${status_json}" ]]; then
-    if STATUS_JSON="${status_json}" python3 -c 'import json, os, sys; status = json.loads(os.environ["STATUS_JSON"]); sys.exit(0 if status.get("uploaded") else 1)'
+    if STATUS_JSON="${status_json}" BROWSER_START_TOKEN="${browser_start_token}" python3 - <<'PY'
+import json
+import os
+import sys
+
+status = json.loads(os.environ["STATUS_JSON"])
+expected = int(os.environ["BROWSER_START_TOKEN"])
+uploaded = bool(status.get("uploaded"))
+uploaded_token = status.get("uploaded_start_token")
+sys.exit(0 if uploaded and uploaded_token == expected else 1)
+PY
     then
       echo "==> browser recording uploaded"
       break

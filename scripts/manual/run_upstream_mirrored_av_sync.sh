@@ -29,6 +29,7 @@ LESAVKA_SYNC_APPLY_CALIBRATION=${LESAVKA_SYNC_APPLY_CALIBRATION:-0}
 LESAVKA_SYNC_SAVE_CALIBRATION=${LESAVKA_SYNC_SAVE_CALIBRATION:-0}
 LESAVKA_SYNC_CALIBRATION_TARGET=${LESAVKA_SYNC_CALIBRATION_TARGET:-video}
 LESAVKA_SYNC_CALIBRATION_SEGMENTS=${LESAVKA_SYNC_CALIBRATION_SEGMENTS:-1}
+LESAVKA_SYNC_CONTINUOUS_BROWSER=${LESAVKA_SYNC_CONTINUOUS_BROWSER:-${LESAVKA_SYNC_ADAPTIVE_CALIBRATION}}
 LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS=${LESAVKA_SYNC_SEGMENT_SETTLE_SECONDS:-3}
 STIMULUS_PORT=${STIMULUS_PORT:-18444}
 STIMULUS_SETTLE_SECONDS=${STIMULUS_SETTLE_SECONDS:-10}
@@ -438,14 +439,21 @@ start_real_lesavka_client() {
 run_browser_capture_with_real_driver() {
   local segment_label="$1"
   local segment_output_dir="$2"
+  local segment_index="${3:-1}"
   local record_seconds=$((PROBE_DURATION_SECONDS + 3))
   local wait_seconds=$((PROBE_DURATION_SECONDS + 2))
   local driver_command="curl -fsS -X POST http://127.0.0.1:${STIMULUS_PORT}/start >/dev/null; sleep ${wait_seconds}"
+  local reuse_browser_session=0
+  if [[ "${LESAVKA_SYNC_CONTINUOUS_BROWSER}" == "1" && "${segment_index}" != "1" ]]; then
+    reuse_browser_session=1
+  fi
   mkdir -p "${segment_output_dir}"
   echo "==> starting Tethys browser consumer and mirrored driver (${segment_label})"
+  echo "   ↪ browser_consumer_reuse_session=${reuse_browser_session}"
   BROWSER_RECORD_SECONDS="${record_seconds}" \
   PROBE_DURATION_SECONDS="${PROBE_DURATION_SECONDS}" \
   BROWSER_SYNC_DRIVER_COMMAND="${driver_command}" \
+  BROWSER_CONSUMER_REUSE_SESSION="${reuse_browser_session}" \
   SYNC_ANALYZE_EVENT_WIDTH_CODES="${PROBE_EVENT_WIDTH_CODES}" \
   LOCAL_OUTPUT_DIR="${segment_output_dir}" \
   LESAVKA_SERVER_ADDR="${RESOLVED_LESAVKA_SERVER_ADDR}" \
@@ -462,7 +470,7 @@ run_mirrored_segments() {
     echo "==> mirrored calibration ${segment_label}"
     print_upstream_calibration_state "before ${segment_label}" "${segment_dir}/calibration-before.env"
     print_upstream_sync_state "before ${segment_label}" "${segment_dir}/planner-before.env"
-    if run_browser_capture_with_real_driver "${segment_label}" "${segment_dir}"; then
+    if run_browser_capture_with_real_driver "${segment_label}" "${segment_dir}" "${segment}"; then
       maybe_apply_probe_calibration "${segment_dir}" "${segment_label}"
       print_upstream_sync_state "after ${segment_label}" "${segment_dir}/planner-after.env"
       print_upstream_calibration_state "after ${segment_label}" "${segment_dir}/calibration-after.env"

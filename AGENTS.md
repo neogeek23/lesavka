@@ -344,3 +344,19 @@ Context: 0.17.14 can keep one Lesavka session alive across multiple measured seg
 - [x] Update manual probe contract tests for the adaptive artifacts and controls.
 - [x] Run focused script checks and package checks.
 - [x] Push clean semver `0.17.15` for installed client/server testing.
+
+## 0.17.16 Continuous Browser Evidence Checklist
+
+Context: 0.17.15 proved the adaptive/live-edit loop is structurally useful, but each segment restarted the Tethys browser/getUserMedia receiver. That contaminates calibration segments with receiver startup noise and keeps usable coded pairs too low (`3-5` pairs instead of the `8+` needed for safe calibration). 0.17.16 is scoped to making the probe evidence continuous and attributable before any more media playout changes.
+
+- [x] Keep 0.17.16 scoped to probe/tooling reliability; do not change server media playout policy, freshness ceilings, queue policy, or UAC smoothness.
+- [x] Make adaptive mirrored runs keep one Tethys browser/getUserMedia session alive after the first segment.
+- [x] Preserve single-segment/manual probe behavior by default.
+- [x] Add an explicit `BROWSER_CONSUMER_REUSE_SESSION` control to the browser probe runner.
+- [x] Verify browser uploads by start token so the fetched WebM belongs to the segment just triggered.
+- [x] Track browser upload counts/tokens in `browser_consumer_probe.py` status JSON for post-run debugging.
+- [x] Wire adaptive mirrored mode to reuse the existing Tethys receiver for segments 2+.
+- [x] Keep calibration mutation behind the existing analyzer `calibration.ready=true` gate.
+- [x] Update manual probe contract tests for continuous browser session behavior.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [ ] Push clean semver `0.17.16` for installed client/server testing.

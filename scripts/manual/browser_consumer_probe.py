@@ -5,6 +5,7 @@ import json
 import socketserver
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 
@@ -36,6 +37,9 @@ class ProbeState:
             "devices": [],
             "page_message": "booting",
             "last_update": time.time(),
+            "active_start_token": 0,
+            "uploaded_start_token": None,
+            "upload_count": 0,
         }
         self.write_status()
 
@@ -62,6 +66,8 @@ class ProbeState:
         with self.lock:
             self.start_token += 1
             self.status.update({
+                "active_start_token": self.start_token,
+                "uploaded_start_token": None,
                 "recording": False,
                 "uploaded": False,
                 "last_error": None,
@@ -71,12 +77,15 @@ class ProbeState:
             self.write_status()
             return self.snapshot()
 
-    def store_upload(self, blob: bytes) -> dict:
+    def store_upload(self, blob: bytes, start_token: int | None) -> dict:
         with self.lock:
             self.output_path.parent.mkdir(parents=True, exist_ok=True)
             self.output_path.write_bytes(blob)
+            upload_count = int(self.status.get("upload_count") or 0) + 1
             self.status.update({
                 "uploaded": True,
+                "uploaded_start_token": start_token,
+                "upload_count": upload_count,
                 "recording": False,
                 "page_message": f"capture uploaded to {self.output_path}",
                 "upload_size": len(blob),
@@ -224,7 +233,7 @@ async function maybeStartRecording() {{
     recorder.ondataavailable = event => {{ if (event.data && event.data.size > 0) chunks.push(event.data); }};
     recorder.onstop = async () => {{
       const blob = new Blob(chunks, {{ type: recorder.mimeType || 'video/webm' }});
-      await postBlob('/upload', blob);
+      await postBlob('/upload?start_token=' + encodeURIComponent(startToken), blob);
       recording = false;
     }};
     recorder.start(250);
@@ -257,7 +266,8 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        if self.path in ("/", "/index.html"):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
             snap = self.state.snapshot()
             self.state.update({
                 "page_message": "html served",
@@ -265,27 +275,35 @@ class ProbeHandler(http.server.BaseHTTPRequestHandler):
             })
             self._send(200, page_html(self.state.duration_seconds).encode("utf-8"), "text/html; charset=utf-8")
             return
-        if self.path == "/command":
+        if parsed.path == "/command":
             self._send(200, json.dumps(self.state.snapshot()).encode("utf-8"))
             return
-        if self.path == "/status":
+        if parsed.path == "/status":
             self._send(200, json.dumps(self.state.snapshot()).encode("utf-8"))
             return
         self._send(404, b"not found", "text/plain; charset=utf-8")
 
     def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if self.path == "/status":
+        if parsed.path == "/status":
             payload = json.loads(body.decode("utf-8"))
             self.state.update(payload)
             self._send(200, json.dumps(self.state.snapshot()).encode("utf-8"))
             return
-        if self.path == "/start":
+        if parsed.path == "/start":
             self._send(200, json.dumps(self.state.request_start()).encode("utf-8"))
             return
-        if self.path == "/upload":
-            self._send(200, json.dumps(self.state.store_upload(body)).encode("utf-8"))
+        if parsed.path == "/upload":
+            query = urllib.parse.parse_qs(parsed.query)
+            start_token = None
+            if query.get("start_token"):
+                try:
+                    start_token = int(query["start_token"][0])
+                except ValueError:
+                    start_token = None
+            self._send(200, json.dumps(self.state.store_upload(body, start_token)).encode("utf-8"))
             return
         self._send(404, b"not found", "text/plain; charset=utf-8")
 
