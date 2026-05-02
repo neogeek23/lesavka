@@ -494,29 +494,14 @@ impl Relay for Handler {
                     .checked_duration_since(plan.due_at)
                     .unwrap_or_default();
                 if actual_late_by > stale_drop_budget {
-                    let coalesced = retain_freshest_video_packet(&mut pending);
-                    if startup_video_settled {
-                        tracing::warn!(
-                            rpc_id,
-                            session_id = upstream_lease.session_id,
-                            camera_session_id,
-                            late_by_ms = actual_late_by.as_millis(),
-                            pts = plan.local_pts_us,
-                            dropped_pending = coalesced,
-                            "🎥 upstream video frame dropped after waking too late for fresh playout"
-                        );
-                    } else {
-                        tracing::debug!(
-                            rpc_id,
-                            session_id = upstream_lease.session_id,
-                            camera_session_id,
-                            late_by_ms = actual_late_by.as_millis(),
-                            pts = plan.local_pts_us,
-                            dropped_pending = coalesced,
-                            "🎥 dropping startup-stale upstream video after a late wake until the playout window settles"
-                        );
-                    }
-                    continue;
+                    tracing::debug!(
+                        rpc_id,
+                        session_id = upstream_lease.session_id,
+                        camera_session_id,
+                        late_by_ms = actual_late_by.as_millis(),
+                        pts = plan.local_pts_us,
+                        "🎥 emitting video after waiting for the audio master to preserve sync"
+                    );
                 }
                 pkt.pts = plan.local_pts_us;
                 startup_video_settled = true;

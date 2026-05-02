@@ -79,6 +79,14 @@ pub(super) fn upstream_pairing_master_slack() -> Duration {
     Duration::from_micros(slack_us)
 }
 
+pub(super) fn upstream_audio_master_wait_grace() -> Duration {
+    let grace_ms = std::env::var("LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(350);
+    Duration::from_millis(grace_ms)
+}
+
 pub(super) fn upstream_reanchor_late_threshold(playout_delay: Duration) -> Duration {
     if let Some(override_ms) = std::env::var("LESAVKA_UPSTREAM_REANCHOR_LATE_MS")
         .ok()

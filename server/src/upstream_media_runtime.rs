@@ -12,10 +12,10 @@ mod state;
 mod types;
 
 use config::{
-    apply_playout_offset, upstream_camera_startup_grace_us, upstream_max_live_lag,
-    upstream_pairing_master_slack, upstream_playout_delay, upstream_playout_offset_us,
-    upstream_reanchor_late_threshold, upstream_require_paired_startup, upstream_startup_timeout,
-    upstream_timing_trace_enabled,
+    apply_playout_offset, upstream_audio_master_wait_grace, upstream_camera_startup_grace_us,
+    upstream_max_live_lag, upstream_pairing_master_slack, upstream_playout_delay,
+    upstream_playout_offset_us, upstream_reanchor_late_threshold, upstream_require_paired_startup,
+    upstream_startup_timeout, upstream_timing_trace_enabled,
 };
 use state::{UpstreamClockState, UpstreamSyncPhase};
 pub use types::{
@@ -215,12 +215,13 @@ impl UpstreamMediaRuntime {
     }
 
     /// Hold video until the audio master has at least reached the same capture
-    /// moment, or give up once the frame can no longer be shown fresh.
+    /// moment, or until the bounded sync grace is exhausted.
     pub async fn wait_for_audio_master(&self, video_local_pts_us: u64, due_at: Instant) -> bool {
         let slack_us = upstream_pairing_master_slack()
             .as_micros()
             .min(u64::MAX as u128) as u64;
         let audio_delay_allowance_us = self.positive_audio_delay_allowance_us();
+        let deadline = due_at + upstream_audio_master_wait_grace();
         loop {
             let notified = self.audio_progress_notify.notified();
             {
@@ -240,12 +241,12 @@ impl UpstreamMediaRuntime {
                     return true;
                 }
             }
-            if Instant::now() >= due_at {
+            if Instant::now() >= deadline {
                 return false;
             }
             tokio::select! {
                 _ = notified => {}
-                _ = tokio::time::sleep_until(due_at) => return false,
+                _ = tokio::time::sleep_until(deadline) => return false,
             }
         }
     }

@@ -257,3 +257,17 @@ Context: 0.17.8 installed cleanly on both ends (`314c55b`) but the mirrored prob
 - [x] Run focused upstream planner tests.
 - [x] Run package checks before push.
 - [x] Push clean semver `0.17.9` for installed client/server testing.
+
+## 0.17.10 Sync-Only Audio Catch-Up Grace Checklist
+
+Context: 0.17.9 installed cleanly on both ends (`fbf274d`) and improved the mirrored probe to `median=+19.8ms`, `mean=-42.0ms`, and planner phase `live`, but it still failed with `p95=254.1ms`, only 6 paired pulses, `drift=341.9ms`, and 591 video freezes. The Theia server log showed repeated `upstream video frame dropped because the audio master never caught up inside the pairing window`, so the video follower was still giving up at the nominal video due time instead of spending a bounded sync grace to let audio catch up.
+
+- [x] Keep 0.17.10 scoped to establishing sync; defer freshness and smoothness tuning until paired skew is stable.
+- [x] Add `LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS` with a `350ms` default so video can wait past nominal due time for UAC audio progress.
+- [x] Stop dropping video solely because it woke late after a successful audio-master wait.
+- [x] Preserve the global `1000ms` live-lag ceiling and existing stale-input planner rules.
+- [x] Update installer defaults and operational docs for the sync grace.
+- [x] Add/adjust tests proving video can wait through sync grace and still times out after grace expires.
+- [x] Run focused upstream planner tests.
+- [x] Run package checks before push.
+- [ ] Push clean semver `0.17.10` for installed client/server testing.

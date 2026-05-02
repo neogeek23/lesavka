@@ -122,6 +122,28 @@ fn upstream_pairing_master_slack_defaults_to_eighty_ms_and_accepts_overrides() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn upstream_audio_master_wait_grace_defaults_to_sync_buffer_and_accepts_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS", || {
+        assert_eq!(
+            super::upstream_audio_master_wait_grace(),
+            Duration::from_millis(350)
+        );
+    });
+
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS",
+        Some("125"),
+        || {
+            assert_eq!(
+                super::upstream_audio_master_wait_grace(),
+                Duration::from_millis(125)
+            );
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn upstream_reanchor_late_threshold_defaults_to_half_the_buffer_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_REANCHOR_LATE_MS", || {
         assert_eq!(

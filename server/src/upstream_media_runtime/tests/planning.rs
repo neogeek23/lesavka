@@ -464,7 +464,7 @@ fn default_runtime_covers_video_map_play_path() {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial(upstream_media_runtime)]
-async fn wait_for_audio_master_returns_false_immediately_once_due_time_has_already_passed() {
+async fn wait_for_audio_master_returns_false_after_sync_grace_has_already_passed() {
     let runtime = UpstreamMediaRuntime::new();
     let _camera = runtime.activate_camera();
     let _microphone = runtime.activate_microphone();
@@ -474,7 +474,7 @@ async fn wait_for_audio_master_returns_false_immediately_once_due_time_has_alrea
             .wait_for_audio_master(
                 123_456,
                 tokio::time::Instant::now()
-                    .checked_sub(Duration::from_millis(1))
+                    .checked_sub(Duration::from_millis(400))
                     .unwrap_or_else(tokio::time::Instant::now),
             )
             .await

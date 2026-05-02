@@ -88,6 +88,46 @@ async fn wait_for_audio_master_times_out_when_audio_never_catches_up() {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial(upstream_media_runtime)]
+async fn wait_for_audio_master_keeps_video_waiting_through_sync_grace() {
+    let runtime = Arc::new(runtime_without_offsets());
+    let _camera = runtime.activate_camera();
+    let _microphone = runtime.activate_microphone();
+
+    assert!(matches!(
+        runtime.plan_video_pts(1_000_000, 16_666),
+        super::UpstreamPlanDecision::AwaitingPair
+    ));
+    let audio_first = play(runtime.plan_audio_pts(1_000_000));
+    runtime.mark_audio_presented(audio_first.local_pts_us);
+    let video_first = play(runtime.plan_video_pts(1_000_000, 16_666));
+
+    let waiter = tokio::spawn({
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .wait_for_audio_master(
+                    video_first.local_pts_us + 120_000,
+                    tokio::time::Instant::now()
+                        .checked_sub(Duration::from_millis(100))
+                        .unwrap_or_else(tokio::time::Instant::now),
+                )
+                .await
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let audio_next = play(runtime.plan_audio_pts(1_120_000));
+    runtime.mark_audio_presented(audio_next.local_pts_us);
+
+    assert!(
+        waiter
+            .await
+            .expect("audio master waiter should finish inside sync grace")
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial(upstream_media_runtime)]
 async fn wait_for_audio_master_returns_true_when_no_microphone_stream_is_active() {
     let runtime = Arc::new(UpstreamMediaRuntime::new());
     let camera = runtime.activate_camera();
