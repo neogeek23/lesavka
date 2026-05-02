@@ -16,7 +16,10 @@ const MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER: f64 = 1.5;
 const MIN_COLOR_PULSE_SATURATION: u8 = 36;
 const MIN_COLOR_PULSE_VALUE: u8 = 70;
 const MAX_COLOR_DISTANCE_SQUARED: u32 = 24_000;
-const MAX_AUDIO_PULSE_INTERNAL_GAP_S: f64 = 0.09;
+const MAX_AUDIO_PULSE_INTERNAL_GAP_S: f64 = 0.16;
+const MIN_AUDIO_PROBE_PEAK: f64 = 25.0;
+const AUDIO_ENVELOPE_THRESHOLD_FRACTION: f64 = 0.30;
+const AUDIO_SAMPLE_THRESHOLD_FRACTION: f64 = 0.22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct VideoColorFrame {
@@ -331,7 +334,7 @@ pub(crate) fn detect_audio_segments(
     }
 
     let window_samples = ((sample_rate_hz as usize * window_ms as usize) / 1000).max(1);
-    let envelope = samples
+    let raw_envelope = samples
         .chunks(window_samples)
         .map(|chunk| {
             let total: u64 = chunk
@@ -341,19 +344,21 @@ pub(crate) fn detect_audio_segments(
             total as f64 / chunk.len() as f64
         })
         .collect::<Vec<_>>();
+    let envelope = smooth_envelope(&raw_envelope);
     let peak = envelope.iter().copied().fold(0.0_f64, f64::max);
-    if peak < 50.0 {
+    if peak < MIN_AUDIO_PROBE_PEAK {
         bail!("audio probe peaks are too quiet to detect sync pulses");
     }
     let baseline = median(envelope.clone());
-    let threshold = baseline + ((peak - baseline) * 0.45);
+    let threshold = baseline + ((peak - baseline) * AUDIO_ENVELOPE_THRESHOLD_FRACTION);
     let sample_abs = samples
         .iter()
         .map(|sample| i32::from(*sample).unsigned_abs() as f64)
         .collect::<Vec<_>>();
     let sample_peak = sample_abs.iter().copied().fold(0.0_f64, f64::max);
     let sample_baseline = median(sample_abs.clone());
-    let sample_threshold = sample_baseline + ((sample_peak - sample_baseline) * 0.35);
+    let sample_threshold =
+        sample_baseline + ((sample_peak - sample_baseline) * AUDIO_SAMPLE_THRESHOLD_FRACTION);
     let mut segments = Vec::new();
     let mut previous_active = false;
     let mut segment_start = 0usize;
@@ -386,6 +391,20 @@ pub(crate) fn detect_audio_segments(
     }
 
     Ok(merge_nearby_audio_segments(segments))
+}
+
+fn smooth_envelope(envelope: &[f64]) -> Vec<f64> {
+    if envelope.len() < 3 {
+        return envelope.to_vec();
+    }
+
+    (0..envelope.len())
+        .map(|index| {
+            let start = index.saturating_sub(1);
+            let end = (index + 2).min(envelope.len());
+            envelope[start..end].iter().sum::<f64>() / (end - start) as f64
+        })
+        .collect()
 }
 
 pub(super) fn edge_midpoint(previous_s: f64, current_s: f64) -> f64 {

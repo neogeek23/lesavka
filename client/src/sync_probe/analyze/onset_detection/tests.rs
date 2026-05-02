@@ -148,6 +148,36 @@ fn detect_audio_segments_merges_short_internal_dropouts_inside_one_pulse() {
 }
 
 #[test]
+fn detect_audio_segments_accepts_faint_probe_tones() {
+    let mut samples = vec![0i16; 48_000];
+    for start in [4_800usize, 24_000] {
+        for sample in samples.iter_mut().skip(start).take(5_760) {
+            *sample = 40;
+        }
+    }
+
+    let segments = detect_audio_segments(&samples, 48_000, 5).expect("faint audio segments");
+    assert_eq!(segments.len(), 2);
+    assert!((segments[0].start_s - 0.1).abs() < 0.01);
+    assert!((segments[1].start_s - 0.5).abs() < 0.01);
+}
+
+#[test]
+fn detect_audio_segments_merges_longer_probe_dropouts_inside_one_pulse() {
+    let mut samples = vec![0i16; 48_000];
+    for sample in samples.iter_mut().skip(4_800).take(12_000) {
+        *sample = 1_200;
+    }
+    for sample in samples.iter_mut().skip(7_200).take(5_760) {
+        *sample = 0;
+    }
+
+    let segments = detect_audio_segments(&samples, 48_000, 5).expect("dropout audio segment");
+    assert_eq!(segments.len(), 1);
+    assert!(segments[0].duration_s > 0.24);
+}
+
+#[test]
 fn detect_video_segments_closes_a_pulse_that_stays_active_until_the_last_frame() {
     let timestamps = [0.0, 0.1, 0.2, 0.3];
     let brightness = [0, 0, 255, 255];

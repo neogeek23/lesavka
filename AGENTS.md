@@ -462,3 +462,20 @@ variables via `os.environ`.
 - [x] Add contract coverage so provisional calibration defaults cannot silently stop reaching the Python decision helper.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.22` for installed client/server testing.
+
+## 0.17.23 Audio Probe Robustness Checklist
+
+Context: recent mirrored runs consistently detected more video events than audio events. That can
+represent a real audio path problem, but the probe should not under-count audio just because the
+room/speaker/mic path is quieter or mildly chopped. Harden the test tooling before interpreting
+low paired-pulse counts as product failure.
+
+- [x] Raise the default local stimulus tone level and expose it as `PROBE_AUDIO_GAIN`.
+- [x] Pass the configured audio gain into the local stimulus browser page.
+- [x] Lower the analyzer audio peak floor so faint but valid probe tones are accepted.
+- [x] Smooth the audio envelope before thresholding so single-window dips do not erase pulses.
+- [x] Merge longer internal tone dropouts inside one pulse without merging adjacent 1s pulses.
+- [x] Add analyzer tests for faint tones and longer within-pulse audio dropouts.
+- [x] Update manual probe contract coverage for the audio-gain control.
+- [x] Run focused analyzer/manual-probe tests and package checks.
+- [x] Push clean semver `0.17.23` for installed client/server testing.

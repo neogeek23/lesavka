@@ -24,9 +24,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pulse-period-ms", type=int, default=1000)
     parser.add_argument("--pulse-width-ms", type=int, default=120)
     parser.add_argument("--marker-tick-period", type=int, default=5)
+    parser.add_argument("--audio-gain", type=float, default=0.55)
     parser.add_argument("--event-width-codes", default=DEFAULT_EVENT_WIDTH_CODES)
     args = parser.parse_args()
     args.event_width_codes = parse_event_width_codes(args.event_width_codes)
+    args.audio_gain = max(0.0, min(1.0, args.audio_gain))
     return args
 
 
@@ -78,6 +80,7 @@ class StimulusState:
                 "pulse_period_ms": self.args.pulse_period_ms,
                 "pulse_width_ms": self.args.pulse_width_ms,
                 "marker_tick_period": self.args.marker_tick_period,
+                "audio_gain": self.args.audio_gain,
                 "event_width_codes": self.args.event_width_codes,
             })
             return snap
@@ -180,7 +183,8 @@ async function runStimulus(command) {
     stage.style.setProperty('--pulse-color', pulseColors[widthCode] || pulseColors[1]);
     stage.classList.toggle('active', active);
     oscillator.frequency.setTargetAtTime(pulseFrequencies[widthCode] || pulseFrequencies[1], audioCtx.currentTime, 0.003);
-    gain.gain.setTargetAtTime(active ? 0.28 : 0.0, audioCtx.currentTime, 0.005);
+    const audioGain = Math.max(0, Math.min(1, Number(command.audio_gain ?? 0.55)));
+    gain.gain.setTargetAtTime(active ? audioGain : 0.0, audioCtx.currentTime, 0.005);
     setStatus(`running\nelapsed=${(elapsed / 1000).toFixed(2)}s\nactive=${active}\nevent=${pulseIndex}\nwidth_code=${widthCode}\nPoint the real webcam at this window and keep the real microphone hearing the tone.`);
     if (elapsed <= command.duration_seconds * 1000 + 500) {
       requestAnimationFrame(tick);
