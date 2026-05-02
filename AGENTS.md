@@ -393,3 +393,19 @@ evidence.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.18` for installed client/server testing.
 - [ ] Re-run the mirrored probe only after confirming the intended microphone is physically present and selected.
+
+## 0.17.19 Fatal Required Source Failure Checklist
+
+Context: the 0.17.18 run proved fallback was blocked, but the headless client kept running
+camera-only after the required Bumblebee source failed to open. The server stayed in `acquiring`
+for all four segments (`awaiting both upstream media streams`), the analyzer saw no color-coded
+video pulses, and no calibration data was produced. Required-source failure must fail the probe,
+not degrade into camera-only evidence.
+
+- [x] Treat the 0.17.18 run as a required-microphone setup failure, not a lip-sync measurement.
+- [x] Keep strict no-fallback behavior from 0.17.18.
+- [x] Abort the client process when an explicit required microphone source cannot start.
+- [x] Abort the client process when an explicit required camera source cannot start.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [x] Push clean semver `0.17.19` for installed client/server testing.
+- [ ] Re-run only after `LESAVKA_MIC_SOURCE` is listed by the local audio stack.

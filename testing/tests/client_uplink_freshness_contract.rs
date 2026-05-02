@@ -121,3 +121,20 @@ fn sync_probe_audio_queue_preserves_bounded_marker_continuity() {
     );
     assert_queue_policy(block, "PROBE_AUDIO_QUEUE", "DrainOldest");
 }
+
+#[test]
+fn strict_explicit_media_source_failures_abort_the_headless_probe_client() {
+    for expected in [
+        "LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES",
+        "abort_if_required_media_source_failed",
+        "required {kind} source '{source}' failed to start",
+        "std::process::exit(2)",
+        "abort_if_required_media_source_failed(\"microphone\"",
+        "abort_if_required_media_source_failed(\"camera\"",
+    ] {
+        assert!(
+            UPLINK_MEDIA_SRC.contains(expected),
+            "required-source setup failures must be fatal in strict probe mode: missing {expected}"
+        );
+    }
+}
