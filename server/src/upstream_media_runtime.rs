@@ -96,6 +96,12 @@ impl UpstreamMediaRuntime {
         microphone_offset_us.saturating_sub(camera_offset_us).max(0) as u64
     }
 
+    fn audio_ahead_video_allowance_us(&self) -> u64 {
+        let camera_offset_us = self.camera_playout_offset_us.load(Ordering::Relaxed);
+        let microphone_offset_us = self.microphone_playout_offset_us.load(Ordering::Relaxed);
+        camera_offset_us.saturating_sub(microphone_offset_us).max(0) as u64
+    }
+
     /// Mark one audio chunk as actually handed to the UAC sink.
     pub fn mark_audio_presented(&self, local_pts_us: u64) {
         let mut state = self
@@ -455,9 +461,14 @@ impl UpstreamMediaRuntime {
             local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
         }
         *last_slot = Some(local_pts_us);
+        let audio_ahead_video_allowance_us = self.audio_ahead_video_allowance_us();
         if kind == UpstreamMediaKind::Camera
             && state.last_audio_local_pts_us.is_some_and(|audio_pts_us| {
-                video_is_too_far_behind_audio(local_pts_us, audio_pts_us)
+                video_is_too_far_behind_audio(
+                    local_pts_us,
+                    audio_pts_us,
+                    audio_ahead_video_allowance_us,
+                )
             })
         {
             state.skew_video_drops = state.skew_video_drops.saturating_add(1);
@@ -587,10 +598,15 @@ fn source_lag_for_kind(
     Duration::from_micros(latest.saturating_sub(remote_pts_us))
 }
 
-fn video_is_too_far_behind_audio(video_pts_us: u64, audio_pts_us: u64) -> bool {
-    let slack_us = upstream_pairing_master_slack()
+fn video_is_too_far_behind_audio(
+    video_pts_us: u64,
+    audio_pts_us: u64,
+    audio_ahead_video_allowance_us: u64,
+) -> bool {
+    let slack_us = (upstream_pairing_master_slack()
         .as_micros()
-        .min(u64::MAX as u128) as u64;
+        .min(u64::MAX as u128) as u64)
+        .saturating_add(audio_ahead_video_allowance_us);
     video_pts_us.saturating_add(slack_us) < audio_pts_us
 }
 
