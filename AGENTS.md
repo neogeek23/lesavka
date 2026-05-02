@@ -448,3 +448,17 @@ confirmation segments do not mutate it, and adaptive runs fail unless confirmati
 - [x] Update manual probe contract tests for calibrate-then-confirm behavior.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.21` for installed client/server testing.
+
+## 0.17.22 Adaptive Calibration Export Fix Checklist
+
+Context: the 0.17.21 run proved the calibrate-then-confirm shape worked, but no calibration
+was actually applied. The calibration decision printed usable provisional recommendations, then
+reported `provisional_calibration_enabled=false` and left the active offset unchanged. Root cause:
+the Bash defaults were shell variables, while the embedded Python decision helper reads environment
+variables via `os.environ`.
+
+- [x] Treat the 0.17.21 run as confirmation that the probe shape works but calibration was disabled by script plumbing.
+- [x] Export adaptive/provisional/raw-failure/confirmation knobs after defaulting them.
+- [x] Add contract coverage so provisional calibration defaults cannot silently stop reaching the Python decision helper.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [x] Push clean semver `0.17.22` for installed client/server testing.
