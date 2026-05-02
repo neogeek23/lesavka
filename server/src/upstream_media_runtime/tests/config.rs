@@ -1,4 +1,5 @@
 use super::UpstreamMediaKind;
+use crate::calibration::FACTORY_MJPEG_VIDEO_OFFSET_US;
 use serial_test::serial;
 use std::time::Duration;
 
@@ -74,7 +75,7 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
             );
             assert_eq!(
                 super::upstream_playout_offset_us(UpstreamMediaKind::Camera),
-                0
+                FACTORY_MJPEG_VIDEO_OFFSET_US
             );
         });
     });

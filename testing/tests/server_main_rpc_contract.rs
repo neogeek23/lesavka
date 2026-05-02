@@ -487,7 +487,7 @@ mod server_main_rpc {
                     .into_inner();
                 assert_eq!(adjusted.source, "blind");
                 assert_eq!(adjusted.active_audio_offset_us, 10_000);
-                assert_eq!(adjusted.active_video_offset_us, 2_000);
+                assert_eq!(adjusted.active_video_offset_us, 132_000);
                 assert!(
                     std::fs::read_to_string(calibration_path)
                         .expect("persisted")
