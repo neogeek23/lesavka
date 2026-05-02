@@ -329,4 +329,4 @@ Context: 0.17.13 adds safe measured calibration apply/refuse plumbing, but it is
 - [x] Preserve single-segment default behavior for normal manual probes.
 - [x] Update manual probe contract tests for segmented live calibration mode.
 - [x] Run focused script/CLI checks and package checks.
-- [ ] Push clean semver `0.17.14` for installed client/server testing.
+- [x] Push clean semver `0.17.14` for installed client/server testing.
