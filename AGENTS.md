@@ -429,3 +429,22 @@ judge whether the correction helped.
 - [x] Update manual probe contract tests for provisional calibration controls and output.
 - [x] Run shell syntax checks, focused contract tests, and package checks.
 - [x] Push clean semver `0.17.20` for installed client/server testing.
+
+## 0.17.21 Calibrate-Then-Confirm Probe Checklist
+
+Context: 0.17.20 made adaptive runs capable of provisional calibration between measured
+segments, but that still did not strictly guarantee the user-requested flow: run the probe,
+calibrate the server while it is running, then run a post-calibration test segment. It also
+still ignored analyzer-failure captures that contained a bounded raw activity delta. 0.17.21
+makes the probe behavior explicit: calibration segments mutate active server calibration,
+confirmation segments do not mutate it, and adaptive runs fail unless confirmation passes.
+
+- [x] Treat `LESAVKA_SYNC_CALIBRATION_SEGMENTS` as calibration windows in adaptive confirm mode.
+- [x] Add post-calibration confirmation windows via `LESAVKA_SYNC_CONFIRMATION_SEGMENTS`.
+- [x] Disable calibration apply during confirmation windows so they are a clean test.
+- [x] Require confirmation pass by default in adaptive confirm mode.
+- [x] Add bounded raw-activity provisional calibration for analyzer failures that still report a raw A/V delta.
+- [x] Include confirmation summaries and segment phase in adaptive artifacts.
+- [x] Update manual probe contract tests for calibrate-then-confirm behavior.
+- [x] Run shell syntax checks, focused contract tests, and package checks.
+- [x] Push clean semver `0.17.21` for installed client/server testing.
