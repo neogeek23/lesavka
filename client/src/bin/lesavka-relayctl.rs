@@ -247,6 +247,7 @@ fn print_versions(server_addr: &str, caps: &HandshakeSet) {
     println!("server_revision={server_revision}");
     println!("server_camera_output={}", caps.camera_output);
     println!("server_camera_codec={}", caps.camera_codec);
+    println!("server_bundled_webcam_media={}", caps.bundled_webcam_media);
 }
 
 fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {

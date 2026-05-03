@@ -1,4 +1,288 @@
 impl LesavkaClientApp {
+    /*──────────────── bundled webcam + mic stream ─────────────────*/
+    #[cfg(not(coverage))]
+    async fn webcam_media_loop(
+        ep: Channel,
+        initial_camera_source: Option<String>,
+        initial_camera_profile: Option<String>,
+        initial_microphone_source: Option<String>,
+        camera_cfg: Option<crate::input::camera::CameraConfig>,
+        camera_telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
+        microphone_telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
+        media_controls: crate::live_media_control::LiveMediaControls,
+    ) {
+        let mut delay = Duration::from_secs(1);
+        static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
+
+        loop {
+            let state = media_controls.refresh();
+            let camera_requested = state.camera;
+            let microphone_requested = state.microphone || state.camera;
+            if !camera_requested && !microphone_requested {
+                camera_telemetry.record_enabled(false);
+                microphone_telemetry.record_enabled(false);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+
+            let active_camera_source = state.camera_source.resolve(initial_camera_source.as_deref());
+            let active_camera_profile =
+                state.camera_profile.resolve(initial_camera_profile.as_deref());
+            let active_microphone_source = state
+                .microphone_source
+                .resolve(initial_microphone_source.as_deref());
+            let capture_profile = active_camera_profile
+                .as_deref()
+                .and_then(parse_camera_profile_id);
+            let use_default_microphone = matches!(
+                state.microphone_source,
+                crate::live_media_control::MediaDeviceChoice::Auto
+            ) && active_microphone_source.is_none();
+            let setup_camera_source = active_camera_source.clone();
+            let setup_microphone_source = active_microphone_source.clone();
+
+            let setup = tokio::task::spawn_blocking(move || {
+                let microphone = if use_default_microphone {
+                    MicrophoneCapture::new_default_source()
+                } else {
+                    MicrophoneCapture::new_with_source(setup_microphone_source.as_deref())
+                }?;
+                let camera = if camera_requested {
+                    Some(CameraCapture::new_with_capture_profile(
+                        setup_camera_source.as_deref(),
+                        camera_cfg,
+                        capture_profile,
+                    )?)
+                } else {
+                    None
+                };
+                Ok::<_, anyhow::Error>((camera.map(Arc::new), Arc::new(microphone)))
+            })
+            .await;
+
+            let (camera, microphone) = match setup {
+                Ok(Ok(captures)) => captures,
+                Ok(Err(err)) => {
+                    camera_telemetry.record_disconnect(format!(
+                        "bundled webcam media setup failed: {err:#}"
+                    ));
+                    microphone_telemetry.record_disconnect(format!(
+                        "bundled webcam media setup failed: {err:#}"
+                    ));
+                    warn!(
+                        "📦 bundled webcam media setup failed for camera={:?} mic={:?}: {err:#}",
+                        active_camera_source.as_deref().unwrap_or("auto"),
+                        active_microphone_source.as_deref().unwrap_or("auto")
+                    );
+                    if camera_requested {
+                        abort_if_required_media_source_failed(
+                            "camera",
+                            "📸",
+                            active_camera_source.as_deref(),
+                            &err,
+                        );
+                    }
+                    abort_if_required_media_source_failed(
+                        "microphone",
+                        "🎤",
+                        active_microphone_source.as_deref(),
+                        &err,
+                    );
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                Err(err) => {
+                    camera_telemetry.record_disconnect(format!(
+                        "bundled webcam media setup task failed: {err}"
+                    ));
+                    microphone_telemetry.record_disconnect(format!(
+                        "bundled webcam media setup task failed: {err}"
+                    ));
+                    warn!("📦 bundled webcam media setup task failed: {err}");
+                    delay = app_support::next_delay(delay);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            };
+
+            camera_telemetry.record_reconnect_attempt();
+            microphone_telemetry.record_reconnect_attempt();
+            let mut cli = RelayClient::new(ep.clone());
+            let queue: crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle> =
+                crate::uplink_fresh_queue::FreshPacketQueue::new(BUNDLED_MEDIA_UPLINK_QUEUE);
+            let drop_log = Arc::new(std::sync::Mutex::new(UplinkDropLogLimiter::new(
+                "bundled-webcam-media",
+                "📦",
+            )));
+
+            let queue_stream = queue.clone();
+            let camera_telemetry_stream = camera_telemetry.clone();
+            let microphone_telemetry_stream = microphone_telemetry.clone();
+            let drop_log_stream = Arc::clone(&drop_log);
+            let outbound = async_stream::stream! {
+                loop {
+                    let next = queue_stream.pop_fresh().await;
+                    if next.dropped_stale > 0 {
+                        camera_telemetry_stream.record_stale_drop(next.dropped_stale);
+                        microphone_telemetry_stream.record_stale_drop(next.dropped_stale);
+                        log_uplink_drop(
+                            &drop_log_stream,
+                            UplinkDropReason::Stale,
+                            next.dropped_stale,
+                            next.queue_depth,
+                            duration_ms(next.delivery_age),
+                        );
+                    }
+                    if let Some(mut bundle) = next.packet {
+                        let queue_depth = queue_depth_u32(next.queue_depth);
+                        let delivery_age_ms = duration_ms(next.delivery_age);
+                        if bundle.video.is_some() {
+                            camera_telemetry_stream.record_streamed(
+                                queue_depth,
+                                delivery_age_ms,
+                            );
+                        }
+                        if !bundle.audio.is_empty() {
+                            microphone_telemetry_stream.record_streamed(
+                                queue_depth,
+                                delivery_age_ms,
+                            );
+                        }
+                        attach_bundle_queue_metadata(&mut bundle, next.queue_depth, next.delivery_age);
+                        yield bundle;
+                        continue;
+                    }
+                    break;
+                }
+            };
+
+            match cli.stream_webcam_media(Request::new(outbound)).await {
+                Ok(mut resp) => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    let (event_tx, event_rx) = std::sync::mpsc::channel::<BundledCaptureEvent>();
+                    let camera_worker = camera.as_ref().map(|camera| {
+                        let camera = Arc::clone(camera);
+                        let stop = Arc::clone(&stop);
+                        let event_tx = event_tx.clone();
+                        let media_controls = media_controls.clone();
+                        let initial_camera_source = initial_camera_source.clone();
+                        let initial_camera_profile = initial_camera_profile.clone();
+                        let active_camera_source = active_camera_source.clone();
+                        let active_camera_profile = active_camera_profile.clone();
+                        std::thread::spawn(move || {
+                            while !stop.load(Ordering::Relaxed) {
+                                let state = media_controls.refresh();
+                                let desired_source =
+                                    state.camera_source.resolve(initial_camera_source.as_deref());
+                                let desired_profile =
+                                    state.camera_profile.resolve(initial_camera_profile.as_deref());
+                                if !state.camera
+                                    || desired_source != active_camera_source
+                                    || desired_profile != active_camera_profile
+                                {
+                                    let _ = event_tx.send(BundledCaptureEvent::Restart);
+                                    break;
+                                }
+                                if let Some(mut pkt) = camera.pull() {
+                                    let _ = stamp_video_timing_metadata_at_enqueue(&mut pkt);
+                                    if event_tx.send(BundledCaptureEvent::Video(pkt)).is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        })
+                    });
+                    let microphone_worker = {
+                        let microphone = Arc::clone(&microphone);
+                        let stop = Arc::clone(&stop);
+                        let event_tx = event_tx.clone();
+                        let media_controls = media_controls.clone();
+                        let initial_microphone_source = initial_microphone_source.clone();
+                        let active_microphone_source = active_microphone_source.clone();
+                        let active_camera_requested = camera_requested;
+                        std::thread::spawn(move || {
+                            while !stop.load(Ordering::Relaxed) {
+                                let state = media_controls.refresh();
+                                let desired_source = state
+                                    .microphone_source
+                                    .resolve(initial_microphone_source.as_deref());
+                                if state.camera != active_camera_requested
+                                    || !(state.microphone || state.camera)
+                                    || desired_source != active_microphone_source
+                                {
+                                    let _ = event_tx.send(BundledCaptureEvent::Restart);
+                                    break;
+                                }
+                                if let Some(mut pkt) = microphone.pull() {
+                                    let _ = stamp_audio_timing_metadata_at_enqueue(&mut pkt);
+                                    if event_tx.send(BundledCaptureEvent::Audio(pkt)).is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        })
+                    };
+                    drop(event_tx);
+
+                    let bundle_worker = {
+                        let stop = Arc::clone(&stop);
+                        let queue = queue.clone();
+                        let camera_telemetry = camera_telemetry.clone();
+                        let microphone_telemetry = microphone_telemetry.clone();
+                        let drop_log = Arc::clone(&drop_log);
+                        std::thread::spawn(move || {
+                            bundle_captured_media(
+                                event_rx,
+                                stop,
+                                queue,
+                                camera_telemetry,
+                                microphone_telemetry,
+                                drop_log,
+                            );
+                        })
+                    };
+
+                    delay = Duration::from_secs(1);
+                    camera_telemetry.record_connected();
+                    microphone_telemetry.record_connected();
+                    while resp.get_mut().message().await.transpose().is_some() {}
+                    camera_telemetry.record_disconnect("bundled webcam media stream ended");
+                    microphone_telemetry.record_disconnect("bundled webcam media stream ended");
+                    stop.store(true, Ordering::Relaxed);
+                    queue.close();
+                    if let Some(worker) = camera_worker {
+                        let _ = worker.join();
+                    }
+                    let _ = microphone_worker.join();
+                    let _ = bundle_worker.join();
+                }
+                Err(e) if e.code() == tonic::Code::Unimplemented => {
+                    camera_telemetry.record_disconnect("bundled webcam media unavailable on server");
+                    microphone_telemetry
+                        .record_disconnect("bundled webcam media unavailable on server");
+                    warn!("📦 server does not support bundled webcam media – retrying");
+                    delay = app_support::next_delay(delay);
+                }
+                Err(e) => {
+                    camera_telemetry
+                        .record_disconnect(format!("bundled webcam media connect failed: {e}"));
+                    microphone_telemetry
+                        .record_disconnect(format!("bundled webcam media connect failed: {e}"));
+                    if FAIL_CNT.fetch_add(1, Ordering::Relaxed) == 0 {
+                        warn!("❌📦 bundled webcam media connect failed: {e}");
+                    } else {
+                        debug!("❌📦 bundled webcam media reconnect failed: {e}");
+                    }
+                    delay = app_support::next_delay(delay);
+                }
+            }
+
+            queue.close();
+            tokio::time::sleep(delay).await;
+        }
+    }
+
     /*──────────────── mic stream ─────────────────*/
     #[cfg(not(coverage))]
     async fn voice_loop(
@@ -486,6 +770,200 @@ const AUDIO_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
     };
 
 #[cfg(not(coverage))]
+const BUNDLED_MEDIA_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
+    crate::uplink_fresh_queue::FreshQueueConfig {
+        capacity: 16,
+        max_age: Duration::from_millis(350),
+        policy: crate::uplink_fresh_queue::FreshQueuePolicy::LatestOnly,
+    };
+
+#[cfg(not(coverage))]
+const BUNDLED_AUDIO_FLUSH_INTERVAL: Duration = Duration::from_millis(20);
+
+#[cfg(not(coverage))]
+const BUNDLED_AUDIO_MAX_PENDING: usize = 8;
+
+#[cfg(not(coverage))]
+#[derive(Debug)]
+enum BundledCaptureEvent {
+    Audio(AudioPacket),
+    Video(VideoPacket),
+    Restart,
+}
+
+#[cfg(not(coverage))]
+fn bundle_captured_media(
+    event_rx: std::sync::mpsc::Receiver<BundledCaptureEvent>,
+    stop: Arc<AtomicBool>,
+    queue: crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle>,
+    camera_telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
+    microphone_telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
+    drop_log: Arc<std::sync::Mutex<UplinkDropLogLimiter>>,
+) {
+    static BUNDLED_SESSION: AtomicU64 = AtomicU64::new(0);
+    let session_id = BUNDLED_SESSION
+        .fetch_add(1, Ordering::Relaxed)
+        .saturating_add(1);
+    let mut bundle_seq = 0_u64;
+    let mut pending_audio = Vec::new();
+    let mut next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
+
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let timeout = next_audio_flush.saturating_duration_since(Instant::now());
+        match event_rx.recv_timeout(timeout) {
+            Ok(BundledCaptureEvent::Audio(packet)) => {
+                pending_audio.push(packet);
+                if pending_audio.len() >= BUNDLED_AUDIO_MAX_PENDING {
+                    emit_bundled_media(
+                        session_id,
+                        &mut bundle_seq,
+                        None,
+                        std::mem::take(&mut pending_audio),
+                        &queue,
+                        &camera_telemetry,
+                        &microphone_telemetry,
+                        &drop_log,
+                    );
+                    next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
+                }
+            }
+            Ok(BundledCaptureEvent::Video(packet)) => {
+                emit_bundled_media(
+                    session_id,
+                    &mut bundle_seq,
+                    Some(packet),
+                    std::mem::take(&mut pending_audio),
+                    &queue,
+                    &camera_telemetry,
+                    &microphone_telemetry,
+                    &drop_log,
+                );
+                next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
+            }
+            Ok(BundledCaptureEvent::Restart) => {
+                stop.store(true, Ordering::Relaxed);
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if !pending_audio.is_empty() {
+                    emit_bundled_media(
+                        session_id,
+                        &mut bundle_seq,
+                        None,
+                        std::mem::take(&mut pending_audio),
+                        &queue,
+                        &camera_telemetry,
+                        &microphone_telemetry,
+                        &drop_log,
+                    );
+                }
+                next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    queue.close();
+}
+
+#[cfg(not(coverage))]
+fn emit_bundled_media(
+    session_id: u64,
+    bundle_seq: &mut u64,
+    video: Option<VideoPacket>,
+    audio: Vec<AudioPacket>,
+    queue: &crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle>,
+    camera_telemetry: &crate::uplink_telemetry::UplinkTelemetryHandle,
+    microphone_telemetry: &crate::uplink_telemetry::UplinkTelemetryHandle,
+    drop_log: &Arc<std::sync::Mutex<UplinkDropLogLimiter>>,
+) {
+    if video.is_none() && audio.is_empty() {
+        return;
+    }
+    *bundle_seq = bundle_seq.saturating_add(1);
+    let (capture_start_us, capture_end_us) = bundled_capture_bounds(video.as_ref(), &audio);
+    let enqueue_now_us = crate::live_capture_clock::capture_pts_us();
+    let enqueue_age = Duration::from_micros(enqueue_now_us.saturating_sub(capture_start_us));
+    let has_video = video.is_some();
+    let has_audio = !audio.is_empty();
+    let mut bundle = UpstreamMediaBundle {
+        session_id,
+        seq: *bundle_seq,
+        capture_start_us,
+        capture_end_us,
+        video,
+        audio,
+        ..UpstreamMediaBundle::default()
+    };
+    attach_bundle_queue_metadata(&mut bundle, 0, enqueue_age);
+    let stats = queue.push(bundle, enqueue_age);
+    if stats.dropped_queue_full > 0 {
+        if has_video {
+            camera_telemetry.record_queue_full_drop(stats.dropped_queue_full);
+        }
+        if has_audio {
+            microphone_telemetry.record_queue_full_drop(stats.dropped_queue_full);
+        }
+        log_uplink_drop(
+            drop_log,
+            UplinkDropReason::QueueFull,
+            stats.dropped_queue_full,
+            stats.queue_depth,
+            duration_ms(enqueue_age),
+        );
+    }
+    let queue_depth = queue_depth_u32(stats.queue_depth);
+    let age_ms = duration_ms(enqueue_age);
+    if has_video {
+        camera_telemetry.record_enqueue(queue_depth, age_ms, 0.0);
+    }
+    if has_audio {
+        microphone_telemetry.record_enqueue(queue_depth, age_ms, 0.0);
+    }
+}
+
+#[cfg(not(coverage))]
+fn bundled_capture_bounds(video: Option<&VideoPacket>, audio: &[AudioPacket]) -> (u64, u64) {
+    let mut start = u64::MAX;
+    let mut end = 0_u64;
+    if let Some(video) = video {
+        let pts = packet_video_capture_pts_us(video);
+        start = start.min(pts);
+        end = end.max(pts);
+    }
+    for packet in audio {
+        let pts = packet_audio_capture_pts_us(packet);
+        start = start.min(pts);
+        end = end.max(pts);
+    }
+    if start == u64::MAX {
+        let now = crate::live_capture_clock::capture_pts_us();
+        return (now, now);
+    }
+    (start, end.max(start))
+}
+
+#[cfg(not(coverage))]
+fn packet_audio_capture_pts_us(packet: &AudioPacket) -> u64 {
+    if packet.client_capture_pts_us == 0 {
+        packet.pts
+    } else {
+        packet.client_capture_pts_us
+    }
+}
+
+#[cfg(not(coverage))]
+fn packet_video_capture_pts_us(packet: &VideoPacket) -> u64 {
+    if packet.client_capture_pts_us == 0 {
+        packet.pts
+    } else {
+        packet.client_capture_pts_us
+    }
+}
+
+#[cfg(not(coverage))]
 fn queue_depth_u32(depth: usize) -> u32 {
     depth.try_into().unwrap_or(u32::MAX)
 }
@@ -551,6 +1029,20 @@ fn attach_video_queue_metadata(
     }
     packet.client_queue_depth = queue_depth_u32(queue_depth);
     packet.client_queue_age_ms = duration_ms_u32(delivery_age);
+}
+
+#[cfg(not(coverage))]
+fn attach_bundle_queue_metadata(
+    bundle: &mut UpstreamMediaBundle,
+    queue_depth: usize,
+    delivery_age: Duration,
+) {
+    for packet in &mut bundle.audio {
+        attach_audio_queue_metadata(packet, queue_depth, delivery_age);
+    }
+    if let Some(packet) = bundle.video.as_mut() {
+        attach_video_queue_metadata(packet, queue_depth, delivery_age);
+    }
 }
 
 #[cfg(not(coverage))]

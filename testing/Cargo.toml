@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [dev-dependencies]
 anyhow = "1.0"
 async-stream = "0.3"
+base64 = "0.22"
 chrono = "0.4"
 evdev = "0.13"
 futures-util = "0.3"

@@ -292,6 +292,142 @@ impl UpstreamMediaRuntime {
         self.plan_pts(UpstreamMediaKind::Microphone, remote_pts_us, 1)
     }
 
+    /// Schedule a packet from the bundled webcam/microphone transport.
+    ///
+    /// Inputs: the media kind, client capture timestamp, packet cadence floor,
+    /// and the client-owned bundle epoch chosen for this gRPC stream.
+    /// Outputs: the server playout decision for that packet.
+    /// Why: bundled webcam media has already been synchronized on the client,
+    /// so the server should not re-solve cross-stream startup pairing. It only
+    /// rebases the shared client clock onto a fresh local playout epoch.
+    #[must_use]
+    pub fn plan_bundled_pts(
+        &self,
+        kind: UpstreamMediaKind,
+        remote_pts_us: u64,
+        min_step_us: u64,
+        bundle_base_remote_pts_us: u64,
+        bundle_epoch: Instant,
+    ) -> UpstreamPlanDecision {
+        let mut state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        let session_id = state.session_id;
+        match kind {
+            UpstreamMediaKind::Camera => {
+                state.camera_packet_count = state.camera_packet_count.saturating_add(1);
+                state
+                    .first_camera_remote_pts_us
+                    .get_or_insert(remote_pts_us);
+                state.camera_startup_ready = true;
+            }
+            UpstreamMediaKind::Microphone => {
+                state.microphone_packet_count = state.microphone_packet_count.saturating_add(1);
+                state
+                    .first_microphone_remote_pts_us
+                    .get_or_insert(remote_pts_us);
+            }
+        }
+        update_latest_remote_pts(&mut state, kind, remote_pts_us);
+        if state.session_base_remote_pts_us.is_none() {
+            state.session_base_remote_pts_us = Some(bundle_base_remote_pts_us);
+            state.playout_epoch = Some(bundle_epoch);
+            state.pairing_anchor_deadline = Some(bundle_epoch);
+            state.phase = UpstreamSyncPhase::Syncing;
+            state.last_reason = "client-bundled upstream media epoch established".to_string();
+            self.pairing_state_notify.notify_waiters();
+            info!(
+                session_id,
+                bundle_base_remote_pts_us, "client-bundled upstream media epoch established"
+            );
+        }
+
+        let session_base_remote_pts_us = state
+            .session_base_remote_pts_us
+            .unwrap_or(bundle_base_remote_pts_us);
+        if remote_pts_us < session_base_remote_pts_us {
+            return UpstreamPlanDecision::DropBeforeOverlap;
+        }
+
+        let max_live_lag = upstream_max_live_lag();
+        let source_lag = source_lag_for_kind(&state, kind, remote_pts_us);
+        if source_lag > max_live_lag {
+            match kind {
+                UpstreamMediaKind::Camera => {
+                    state.stale_video_drops = state.stale_video_drops.saturating_add(1);
+                    state.video_freezes = state.video_freezes.saturating_add(1);
+                    state.last_reason =
+                        "dropped stale bundled video beyond max live lag".to_string();
+                }
+                UpstreamMediaKind::Microphone => {
+                    state.stale_audio_drops = state.stale_audio_drops.saturating_add(1);
+                    state.last_reason =
+                        "dropped stale bundled audio beyond max live lag".to_string();
+                }
+            }
+            state.phase = UpstreamSyncPhase::Healing;
+            return UpstreamPlanDecision::DropStale("bundled packet exceeded max live lag");
+        }
+
+        let mut local_pts_us = remote_pts_us.saturating_sub(session_base_remote_pts_us);
+        let last_slot = match kind {
+            UpstreamMediaKind::Camera => &mut state.last_video_local_pts_us,
+            UpstreamMediaKind::Microphone => &mut state.last_audio_local_pts_us,
+        };
+        if let Some(last_pts_us) = *last_slot
+            && local_pts_us <= last_pts_us
+        {
+            local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
+        }
+        *last_slot = Some(local_pts_us);
+
+        let sink_offset_us = self.playout_offset_us(kind);
+        let epoch = state.playout_epoch.unwrap_or(bundle_epoch);
+        let mut due_at =
+            apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
+        let now = Instant::now();
+        let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
+        let playout_delay = upstream_playout_delay().min(max_live_lag);
+        let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
+        if late_by > reanchor_threshold {
+            let desired_due_at = now + playout_delay;
+            let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
+            let recovered_epoch = unoffset_due_at
+                .checked_sub(Duration::from_micros(local_pts_us))
+                .unwrap_or(unoffset_due_at);
+            state.playout_epoch = Some(recovered_epoch);
+            state.pairing_anchor_deadline = Some(desired_due_at);
+            state.freshness_reanchors = state.freshness_reanchors.saturating_add(1);
+            state.phase = UpstreamSyncPhase::Healing;
+            state.last_reason =
+                "reanchored bundled upstream playhead to preserve freshness".to_string();
+            due_at = apply_playout_offset(
+                recovered_epoch + Duration::from_micros(local_pts_us),
+                sink_offset_us,
+            );
+            late_by = now.checked_duration_since(due_at).unwrap_or_default();
+            info!(
+                session_id,
+                ?kind,
+                local_pts_us,
+                remote_pts_us,
+                recovery_buffer_ms = playout_delay.as_millis(),
+                "bundled upstream media playhead reanchored to preserve freshness"
+            );
+        }
+
+        if kind == UpstreamMediaKind::Microphone {
+            self.audio_progress_notify.notify_waiters();
+        }
+        UpstreamPlanDecision::Play(PlannedUpstreamPacket {
+            local_pts_us,
+            due_at,
+            late_by,
+            source_lag,
+        })
+    }
+
     /// Hold video until the audio master has at least reached the same capture
     /// moment, or until the bounded sync grace is exhausted.
     pub async fn wait_for_audio_master(&self, video_local_pts_us: u64, due_at: Instant) -> bool {

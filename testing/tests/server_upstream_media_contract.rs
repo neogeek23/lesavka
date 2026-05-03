@@ -107,6 +107,7 @@ mod server_upstream_media {
                         id: 0,
                         pts: 12_345,
                         data: vec![1, 2, 3, 4, 5, 6],
+                        ..AudioPacket::default()
                     })
                     .await
                     .expect("send synthetic upstream audio");
@@ -287,6 +288,7 @@ mod server_upstream_media {
                                 id: 0,
                                 pts: 1_000_000,
                                 data: vec![1, 2, 3, 4],
+                                ..AudioPacket::default()
                             })
                             .await
                             .expect("send matching audio packet");

@@ -35,6 +35,7 @@ impl Handshake for HandshakeSvc {
             eye_fps,
             server_version: crate::VERSION.to_string(),
             server_revision: crate::REVISION.to_string(),
+            bundled_webcam_media: camera_enabled && microphone,
         }))
     }
 }

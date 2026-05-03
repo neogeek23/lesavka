@@ -41,7 +41,7 @@ mod audio_include_contract {
     #[serial]
     fn pick_sink_element_prefers_operator_override() {
         with_var("LESAVKA_AUDIO_SINK", Some("fakesink sync=false"), || {
-            let sink = pick_sink_element().expect("override sink");
+            let sink = pick_sink_element(None, true).expect("override sink");
             assert_eq!(sink, "fakesink sync=false");
         });
     }
@@ -53,7 +53,7 @@ mod audio_include_contract {
             "LESAVKA_AUDIO_SINK",
             Some("alsa_output.pci-0000_00_1f.3.analog-stereo"),
             || {
-                let sink = pick_sink_element().expect("device sink");
+                let sink = pick_sink_element(None, true).expect("device sink");
                 assert_eq!(
                     sink,
                     "pulsesink device=\"alsa_output.pci-0000_00_1f.3.analog-stereo\" buffer-time=350000 latency-time=100000 sync=true"
@@ -83,7 +83,7 @@ exit 0
                         "DEFAULT".to_string()
                     )]
                 );
-                let sink = pick_sink_element().expect("pick sink");
+                let sink = pick_sink_element(None, true).expect("pick sink");
                 assert_eq!(
                     sink,
                     "pulsesink device=\"alsa_output.usb-DAC_1234-00.analog-stereo\" buffer-time=350000 latency-time=100000 sync=true"
@@ -99,7 +99,7 @@ exit 0
             "LESAVKA_AUDIO_SINK",
             Some("bluez_output.80_C3_BA_76_26_AB.1"),
             || {
-                let sink = pick_sink_element().expect("bluetooth sink");
+                let sink = pick_sink_element(None, true).expect("bluetooth sink");
                 assert_eq!(
                     sink,
                     "pulsesink device=\"bluez_output.80_C3_BA_76_26_AB.1\" buffer-time=750000 latency-time=250000 sync=true"
@@ -125,7 +125,7 @@ exit 0
                     list_pw_sinks().is_empty(),
                     "no default sink should be parsed"
                 );
-                let sink = pick_sink_element().expect("fallback sink");
+                let sink = pick_sink_element(None, true).expect("fallback sink");
                 assert_eq!(sink, "autoaudiosink");
             });
         });
@@ -142,6 +142,7 @@ exit 0
                             id: 0,
                             pts: 1_234,
                             data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+                            ..AudioPacket::default()
                         });
                         drop(out);
                     }
@@ -180,6 +181,7 @@ exit 0
                 id: 0,
                 pts: 42_666,
                 data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+                ..AudioPacket::default()
             },
             &timeline,
         );
@@ -356,6 +358,7 @@ exit 1
                 id: 0,
                 pts: 1_500,
                 data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+                ..AudioPacket::default()
             },
             &timeline,
         );

@@ -46,6 +46,23 @@ message AudioPacket    {
   uint32 client_queue_age_ms = 8;
 }
 
+message UpstreamMediaBundle {
+  // One client-owned webcam/microphone capture batch. When a webcam is active,
+  // this is the authoritative upstream transport so audio and video share one
+  // ordered gRPC stream instead of racing through independent channels.
+  uint64 session_id = 1;
+  uint64 seq = 2;
+  uint64 capture_start_us = 3;
+  uint64 capture_end_us = 4;
+  VideoPacket video = 5;
+  repeated AudioPacket audio = 6;
+  uint32 audio_sample_rate = 7;
+  uint32 audio_channels = 8;
+  uint32 video_width = 9;
+  uint32 video_height = 10;
+  uint32 video_fps = 11;
+}
+
 message ResetUsbReply  { bool ok = 1; } // true = success
 
 message PasteRequest   {
@@ -157,6 +174,7 @@ message HandshakeSet  {
   uint32 eye_fps = 10;
   string server_version = 11;
   string server_revision = 12;
+  bool bundled_webcam_media = 13;
 }
 
 message Empty          {}
@@ -168,6 +186,7 @@ service Relay {
   rpc CaptureAudio     (MonitorRequest)          returns (stream AudioPacket);
   rpc StreamMicrophone (stream AudioPacket)      returns (stream Empty);
   rpc StreamCamera     (stream VideoPacket)      returns (stream Empty);
+  rpc StreamWebcamMedia(stream UpstreamMediaBundle) returns (stream Empty);
 
   rpc PasteText        (PasteRequest)            returns (PasteReply);
   rpc RecoverUsb       (Empty)                   returns (ResetUsbReply);

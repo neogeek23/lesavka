@@ -45,6 +45,7 @@ impl Relay for Handler {
     type CaptureAudioStream = AudioStream;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
     type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
+    type StreamWebcamMediaStream = ReceiverStream<Result<Empty, Status>>;
 
     async fn stream_keyboard(
         &self,
@@ -179,6 +180,40 @@ impl Relay for Handler {
             }
             sink.finish();
             upstream_media_rt.close_microphone(lease.generation);
+            let _ = tx.send(Ok(Empty {})).await;
+            Ok::<(), Status>(())
+        });
+
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn stream_webcam_media(
+        &self,
+        req: Request<tonic::Streaming<UpstreamMediaBundle>>,
+    ) -> Result<Response<Self::StreamWebcamMediaStream>, Status> {
+        let microphone_lease = self.upstream_media_rt.activate_microphone();
+        let camera_lease = self.upstream_media_rt.activate_camera();
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let upstream_media_rt = self.upstream_media_rt.clone();
+
+        tokio::spawn(async move {
+            let mut inbound = req.into_inner();
+            while let Some(bundle) = inbound.next().await.transpose()? {
+                if let Some(video) = bundle.video {
+                    upstream_media_rt.record_client_timing(
+                        UpstreamMediaKind::Camera,
+                        video_client_timing(&video),
+                    );
+                }
+                for audio in bundle.audio {
+                    upstream_media_rt.record_client_timing(
+                        UpstreamMediaKind::Microphone,
+                        audio_client_timing(&audio),
+                    );
+                }
+            }
+            upstream_media_rt.close_camera(camera_lease.generation);
+            upstream_media_rt.close_microphone(microphone_lease.generation);
             let _ = tx.send(Ok(Empty {})).await;
             Ok::<(), Status>(())
         });

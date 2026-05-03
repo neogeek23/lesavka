@@ -1,4 +1,68 @@
 #[cfg(not(coverage))]
+#[derive(Debug)]
+enum BundledUpstreamEvent {
+    Audio(AudioPacket),
+    Video(VideoPacket),
+}
+
+#[cfg(not(coverage))]
+impl BundledUpstreamEvent {
+    fn remote_pts_us(&self) -> u64 {
+        match self {
+            Self::Audio(packet) => packet.pts,
+            Self::Video(packet) => packet.pts,
+        }
+    }
+
+    fn kind(&self) -> UpstreamMediaKind {
+        match self {
+            Self::Audio(_) => UpstreamMediaKind::Microphone,
+            Self::Video(_) => UpstreamMediaKind::Camera,
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+#[derive(Clone, Copy, Debug, Default)]
+struct BundledPlayoutClock {
+    base_remote_pts_us: Option<u64>,
+    epoch: Option<tokio::time::Instant>,
+}
+
+#[cfg(not(coverage))]
+impl BundledPlayoutClock {
+    fn ensure(
+        &mut self,
+        bundle: &UpstreamMediaBundle,
+        events: &[BundledUpstreamEvent],
+    ) -> Option<(u64, tokio::time::Instant)> {
+        if self.base_remote_pts_us.is_none() || self.epoch.is_none() {
+            let base = if bundle.capture_start_us != 0 {
+                bundle.capture_start_us
+            } else {
+                events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?
+            };
+            self.base_remote_pts_us = Some(base);
+            self.epoch = Some(tokio::time::Instant::now() + bundled_upstream_playout_delay());
+        }
+        Some((
+            self.base_remote_pts_us.unwrap_or_default(),
+            self.epoch.expect("bundled epoch initialized"),
+        ))
+    }
+}
+
+#[cfg(not(coverage))]
+fn bundled_upstream_playout_delay() -> Duration {
+    std::env::var("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS")
+        .or_else(|_| std::env::var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS"))
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(350))
+}
+
+#[cfg(not(coverage))]
 #[tonic::async_trait]
 impl Relay for Handler {
     type StreamKeyboardStream = ReceiverStream<Result<KeyboardReport, Status>>;
@@ -7,6 +71,7 @@ impl Relay for Handler {
     type CaptureAudioStream = AudioStream;
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
     type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
+    type StreamWebcamMediaStream = ReceiverStream<Result<Empty, Status>>;
 
     async fn stream_keyboard(
         &self,
@@ -96,6 +161,210 @@ impl Relay for Handler {
                 tx.send(Ok(pkt)).await.ok();
             }
             info!(rpc_id, "🖱️ stream_mouse closed");
+            Ok::<(), Status>(())
+        });
+
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    /// Accept client-bundled webcam and microphone packets on one upstream clock.
+    async fn stream_webcam_media(
+        &self,
+        req: Request<tonic::Streaming<UpstreamMediaBundle>>,
+    ) -> Result<Response<Self::StreamWebcamMediaStream>, Status> {
+        let rpc_id = runtime_support::next_stream_id();
+        let camera_cfg = camera::current_camera_config();
+        let microphone_lease = self.upstream_media_rt.activate_microphone();
+        let camera_lease = self.upstream_media_rt.activate_camera();
+        info!(
+            rpc_id,
+            session_id = camera_lease.session_id,
+            camera_generation = camera_lease.generation,
+            microphone_generation = microphone_lease.generation,
+            output = camera_cfg.output.as_str(),
+            codec = camera_cfg.codec.as_str(),
+            width = camera_cfg.width,
+            height = camera_cfg.height,
+            fps = camera_cfg.fps,
+            "📦 stream_webcam_media opened"
+        );
+        let Some(microphone_sink_permit) = self
+            .upstream_media_rt
+            .reserve_microphone_sink(microphone_lease.generation)
+            .await
+        else {
+            self.upstream_media_rt
+                .close_camera(camera_lease.generation);
+            self.upstream_media_rt
+                .close_microphone(microphone_lease.generation);
+            return Err(Status::aborted(
+                "bundled webcam media stream superseded before microphone sink became available",
+            ));
+        };
+        let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
+        let mut sink = runtime_support::open_voice_with_retry(&uac_dev)
+            .await
+            .map_err(|e| {
+                self.upstream_media_rt
+                    .close_camera(camera_lease.generation);
+                self.upstream_media_rt
+                    .close_microphone(microphone_lease.generation);
+                Status::internal(format!("{e:#}"))
+            })?;
+        let (camera_session_id, relay, _relay_reused) =
+            match self.camera_rt.activate(&camera_cfg).await {
+                Ok(active) => active,
+                Err(err) => {
+                    sink.finish();
+                    self.upstream_media_rt
+                        .close_camera(camera_lease.generation);
+                    self.upstream_media_rt
+                        .close_microphone(microphone_lease.generation);
+                    return Err(err);
+                }
+            };
+        let camera_rt = self.camera_rt.clone();
+        let upstream_media_rt = self.upstream_media_rt.clone();
+        let frame_step_us = (1_000_000u64 / u64::from(camera_cfg.fps.max(1))).max(1);
+        let stale_drop_budget = upstream_stale_drop_budget();
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+
+        tokio::spawn(async move {
+            let _microphone_sink_permit = microphone_sink_permit;
+            let mut inbound = req.into_inner();
+            let mut clock = BundledPlayoutClock::default();
+            let mut outcome = "aborted";
+            'bundled_loop: loop {
+                let bundle = match inbound.next().await {
+                    Some(Ok(bundle)) => bundle,
+                    Some(Err(err)) => {
+                        warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            "📦 stream_webcam_media inbound error before clean EOF: {err}"
+                        );
+                        break;
+                    }
+                    None => {
+                        outcome = "closed";
+                        break;
+                    }
+                };
+                if !camera_rt.is_active(camera_session_id)
+                    || !upstream_media_rt.is_camera_active(camera_lease.generation)
+                    || !upstream_media_rt.is_microphone_active(microphone_lease.generation)
+                {
+                    outcome = "superseded";
+                    break;
+                }
+                let mut events = Vec::with_capacity(bundle.audio.len() + 1);
+                if let Some(video) = bundle.video.clone() {
+                    upstream_media_rt
+                        .record_client_timing(UpstreamMediaKind::Camera, video_client_timing(&video));
+                    events.push(BundledUpstreamEvent::Video(video));
+                }
+                for audio in &bundle.audio {
+                    upstream_media_rt.record_client_timing(
+                        UpstreamMediaKind::Microphone,
+                        audio_client_timing(audio),
+                    );
+                    events.push(BundledUpstreamEvent::Audio(audio.clone()));
+                }
+                if events.is_empty() {
+                    continue;
+                }
+                events.sort_by_key(BundledUpstreamEvent::remote_pts_us);
+                let Some((base_remote_pts_us, epoch)) = clock.ensure(&bundle, &events) else {
+                    continue;
+                };
+                for event in events {
+                    let kind = event.kind();
+                    let min_step_us = match kind {
+                        UpstreamMediaKind::Camera => frame_step_us,
+                        UpstreamMediaKind::Microphone => 1,
+                    };
+                    let plan = match upstream_media_rt.plan_bundled_pts(
+                        kind,
+                        event.remote_pts_us(),
+                        min_step_us,
+                        base_remote_pts_us,
+                        epoch,
+                    ) {
+                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
+                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => continue,
+                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(reason) => {
+                            tracing::warn!(
+                                rpc_id,
+                                session_id = camera_lease.session_id,
+                                ?kind,
+                                reason,
+                                "📦 bundled upstream packet dropped by freshness planner"
+                            );
+                            continue;
+                        }
+                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => continue,
+                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed(reason) => {
+                            tracing::error!(
+                                rpc_id,
+                                session_id = camera_lease.session_id,
+                                reason,
+                                "📦 bundled upstream startup failed"
+                            );
+                            break 'bundled_loop;
+                        }
+                    };
+                    if plan.late_by > stale_drop_budget {
+                        tracing::warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            ?kind,
+                            late_by_ms = plan.late_by.as_millis(),
+                            pts = plan.local_pts_us,
+                            "📦 bundled upstream packet dropped after missing freshness budget"
+                        );
+                        continue;
+                    }
+                    tokio::time::sleep_until(plan.due_at).await;
+                    let actual_late_by = tokio::time::Instant::now()
+                        .checked_duration_since(plan.due_at)
+                        .unwrap_or_default();
+                    if actual_late_by > stale_drop_budget {
+                        tracing::warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            ?kind,
+                            late_by_ms = actual_late_by.as_millis(),
+                            pts = plan.local_pts_us,
+                            "📦 bundled upstream packet dropped after waking too late"
+                        );
+                        continue;
+                    }
+                    match event {
+                        BundledUpstreamEvent::Audio(mut packet) => {
+                            packet.pts = plan.local_pts_us;
+                            sink.push(&packet);
+                            upstream_media_rt.mark_audio_presented(packet.pts, plan.due_at);
+                        }
+                        BundledUpstreamEvent::Video(mut packet) => {
+                            packet.pts = plan.local_pts_us;
+                            let presented_pts = packet.pts;
+                            relay.feed(packet);
+                            upstream_media_rt.mark_video_presented(presented_pts, plan.due_at);
+                        }
+                    }
+                }
+            }
+            sink.finish();
+            upstream_media_rt.close_camera(camera_lease.generation);
+            upstream_media_rt.close_microphone(microphone_lease.generation);
+            info!(
+                rpc_id,
+                session_id = camera_lease.session_id,
+                camera_session_id,
+                outcome,
+                "📦 stream_webcam_media lifecycle ended"
+            );
+            tx.send(Ok(Empty {})).await.ok();
             Ok::<(), Status>(())
         });
 

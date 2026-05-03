@@ -1,5 +1,74 @@
 # Lesavka Agent Notes
 
+## 0.17.38 Bundled Webcam A/V Migration Checklist
+
+Context: manual Google Meet and mirrored-probe testing showed the split webcam
+and microphone uplink design is too fragile under real browser/device pressure.
+The new product contract is: when webcam video is present, microphone audio
+travels with it on one client-owned upstream media stream. The server manages
+freshness and smoothness after arrival; it no longer tries to make two racing
+upstream channels look synchronized. Microphone-only remains supported as the
+explicit no-camera path.
+
+### Product Invariants
+- [x] Webcam-enabled sessions use one bundled upstream media RPC by default.
+- [x] Webcam-enabled sessions imply microphone capture when the server supports UAC.
+- [x] The UI-selected camera, camera quality, microphone, speaker, gain, and
+      enable switches remain authoritative; defaults may not override visible UI state.
+- [x] Client capture timestamps are the source of A/V sync truth for webcam sessions.
+- [x] Server bundled playout rebases that client timeline onto a fresh local epoch.
+- [x] Server bundled playout may drop stale packets, but must not rebuild sync by
+      independently pairing separate camera and microphone streams.
+- [x] Mic-only sessions keep the existing microphone stream path.
+- [x] Legacy split webcam/mic uplink is only an explicit compatibility escape hatch.
+- [ ] Manual probes and diagnostics clearly label `bundled-webcam-media` versus
+      `mic-only` so we never confuse the architectures during debugging.
+
+### Wire Protocol
+- [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
+      more audio packets from the same client capture timeline.
+- [x] Add `StreamWebcamMedia(stream UpstreamMediaBundle)` to the relay service.
+- [x] Advertise bundled support in the handshake capability set.
+- [ ] Add compatibility tests proving older split RPCs are not used by normal
+      webcam sessions when bundled support is advertised.
+
+### Client Migration
+- [x] Change session startup to prefer bundled webcam media whenever camera and
+      microphone are both available.
+- [x] Spawn one bundled capture/uplink task instead of separate camera and mic
+      tasks for webcam sessions.
+- [x] Bundle camera frames and microphone packets into one freshness-bounded queue.
+- [x] Stamp all packets at capture/uplink enqueue before the async gRPC stream
+      can add misleading delay.
+- [x] Preserve live UI device/profile changes by restarting the bundled capture
+      pipeline when selected camera, camera quality, or microphone changes.
+- [ ] Make launcher diagnostics expose the active upstream mode as first-class
+      text rather than inferring from separate camera/mic telemetry.
+- [ ] Migrate sync-probe runner to the bundled path explicitly and remove any
+      normal probe dependence on split `StreamCamera` + `StreamMicrophone`.
+
+### Server Migration
+- [x] Implement `StreamWebcamMedia` and make it own both UAC and UVC/HDMI sinks
+      for one upstream session.
+- [x] Schedule bundled packets by shared client capture timestamp instead of
+      startup-pairing independent streams.
+- [x] Keep server freshness drops/reanchors active for bundled media.
+- [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
+- [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
+      dropped stale bundles, and bundle queue age.
+- [ ] Retire split-stream planner assumptions from the webcam path after the
+      bundled mode passes manual Google Meet and mirrored-probe validation.
+
+### Validation
+- [x] `cargo check -p lesavka_common -p lesavka_client -p lesavka_server --bins`
+- [x] Focused handshake and launcher tests.
+- [ ] Focused server upstream-media tests including bundled stream acceptance.
+- [ ] Install on both ends and verify diagnostics show bundled webcam media.
+- [ ] Manual Google Meet test: camera starts, video is not black/unsupported,
+      audio is intelligible, and lip sync is inside the acceptable band.
+- [ ] Mirrored browser probe: recordings open in Dolphin and automated analyzer
+      no longer depends on fragile split-channel assumptions.
+
 ## A/V Sync Probe And Lip-Sync Validation Checklist
 
 Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind video even though internal client/server telemetry reported fresh uplink packets. Treat this as a product correctness failure, not a calibration issue. Do not resume blind lip-sync tuning until the probe can explain where delay appears.

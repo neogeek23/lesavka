@@ -6,7 +6,7 @@ use futures::stream;
 use lesavka_common::lesavka::{
     AudioPacket, CalibrationRequest, CalibrationState, CapturePowerState, Empty, KeyboardReport,
     MonitorRequest, MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest,
-    UpstreamSyncState, VideoPacket,
+    UpstreamMediaBundle, UpstreamSyncState, VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 use serial_test::serial;
@@ -48,6 +48,7 @@ impl Relay for UtilityRelay {
     type CaptureAudioStream = AudioStream;
     type StreamMicrophoneStream = EmptyStream;
     type StreamCameraStream = EmptyStream;
+    type StreamWebcamMediaStream = EmptyStream;
 
     async fn stream_keyboard(
         &self,
@@ -88,6 +89,13 @@ impl Relay for UtilityRelay {
         &self,
         _request: Request<tonic::Streaming<VideoPacket>>,
     ) -> Result<Response<Self::StreamCameraStream>, Status> {
+        Ok(Response::new(Box::pin(stream::empty())))
+    }
+
+    async fn stream_webcam_media(
+        &self,
+        _request: Request<tonic::Streaming<UpstreamMediaBundle>>,
+    ) -> Result<Response<Self::StreamWebcamMediaStream>, Status> {
         Ok(Response::new(Box::pin(stream::empty())))
     }
 

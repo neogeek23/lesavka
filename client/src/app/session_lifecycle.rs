@@ -62,10 +62,14 @@ impl LesavkaClientApp {
         let initial_cam_profile = initial_camera_profile_id_from_env();
         let initial_mic_source = std::env::var("LESAVKA_MIC_SOURCE").ok();
         let initial_audio_sink = std::env::var("LESAVKA_AUDIO_SINK").ok();
+        let camera_enabled = caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err();
+        let microphone_available = caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err();
+        let bundled_webcam_media =
+            camera_enabled && microphone_available && caps.bundled_webcam_media;
         let media_controls = crate::live_media_control::LiveMediaControls::from_env(
             crate::live_media_control::MediaControlState::with_devices(
-                caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err(),
-                caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err(),
+                camera_enabled,
+                microphone_available || bundled_webcam_media,
                 std::env::var("LESAVKA_AUDIO_DISABLE").is_err(),
                 initial_cam_source.clone(),
                 initial_cam_profile.clone(),
@@ -229,31 +233,62 @@ impl LesavkaClientApp {
         } else {
             info!("🧪 headless mode: skipping video/audio renderers");
         }
-        /*────────── camera & mic tasks (gated by caps) ───────────*/
-        if caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err() {
+        /*────────── upstream webcam/mic tasks (gated by caps) ───────────*/
+        if bundled_webcam_media {
             if let Some(cfg) = camera_cfg {
                 info!(
                     codec = ?cfg.codec,
                     width = cfg.width,
                     height = cfg.height,
                     fps = cfg.fps,
-                    "📸 using negotiated server UVC caps for emitted format; launcher quality still controls local capture"
+                    "📦 using bundled webcam A/V uplink; client capture owns sync, server owns freshness"
                 );
             }
             let ep = vid_ep.clone();
             let cam_telemetry =
                 uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Camera);
+            let mic_telemetry =
+                uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Microphone);
             let media_controls = media_controls.clone();
-            tokio::spawn(Self::cam_loop(
+            tokio::spawn(Self::webcam_media_loop(
                 ep,
                 initial_cam_source.clone(),
                 initial_cam_profile.clone(),
+                initial_mic_source.clone(),
                 camera_cfg,
                 cam_telemetry,
+                mic_telemetry,
                 media_controls,
             ));
+        } else if camera_enabled {
+            warn!(
+                "📦 server did not advertise bundled webcam A/V; split camera uplink is disabled unless LESAVKA_LEGACY_SPLIT_UPLINK=1"
+            );
+            if std::env::var("LESAVKA_LEGACY_SPLIT_UPLINK").is_ok() {
+                if let Some(cfg) = camera_cfg {
+                    info!(
+                        codec = ?cfg.codec,
+                        width = cfg.width,
+                        height = cfg.height,
+                        fps = cfg.fps,
+                        "📸 using legacy split camera uplink by explicit override"
+                    );
+                }
+                let ep = vid_ep.clone();
+                let cam_telemetry =
+                    uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Camera);
+                let media_controls = media_controls.clone();
+                tokio::spawn(Self::cam_loop(
+                    ep,
+                    initial_cam_source.clone(),
+                    initial_cam_profile.clone(),
+                    camera_cfg,
+                    cam_telemetry,
+                    media_controls,
+                ));
+            }
         }
-        if caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err() {
+        if microphone_available && !bundled_webcam_media {
             let ep = vid_ep.clone();
             let mic_telemetry =
                 uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Microphone);

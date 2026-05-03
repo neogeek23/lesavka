@@ -12,6 +12,7 @@ mod handshake {
     pub struct PeerCaps {
         pub camera: bool,
         pub microphone: bool,
+        pub bundled_webcam_media: bool,
         pub server_version: Option<String>,
     }
 
@@ -19,6 +20,7 @@ mod handshake {
         PeerCaps {
             camera: std::env::var("LESAVKA_TEST_CAP_CAMERA").is_ok(),
             microphone: std::env::var("LESAVKA_TEST_CAP_MIC").is_ok(),
+            bundled_webcam_media: std::env::var("LESAVKA_TEST_CAP_BUNDLED").is_ok(),
             server_version: None,
         }
     }
@@ -93,7 +95,7 @@ mod relay_transport {
 
 mod input {
     pub mod camera {
-        use crate::app_support::CameraConfig;
+        pub use crate::app_support::CameraConfig;
         use lesavka_common::lesavka::VideoPacket;
 
         pub struct CameraCapture;
@@ -101,6 +103,14 @@ mod input {
         impl CameraCapture {
             pub fn new(_source: Option<&str>, _cfg: Option<CameraConfig>) -> anyhow::Result<Self> {
                 Ok(Self)
+            }
+
+            pub fn new_with_capture_profile(
+                source: Option<&str>,
+                cfg: Option<CameraConfig>,
+                _profile: Option<(u32, u32, u32)>,
+            ) -> anyhow::Result<Self> {
+                Self::new(source, cfg)
             }
 
             pub fn pull(&self) -> Option<VideoPacket> {
@@ -117,6 +127,14 @@ mod input {
         impl MicrophoneCapture {
             pub fn new() -> anyhow::Result<Self> {
                 Ok(Self)
+            }
+
+            pub fn new_default_source() -> anyhow::Result<Self> {
+                Self::new()
+            }
+
+            pub fn new_with_source(_source: Option<&str>) -> anyhow::Result<Self> {
+                Self::new()
             }
 
             pub fn pull(&self) -> Option<AudioPacket> {
@@ -194,6 +212,14 @@ mod output {
         impl AudioOut {
             pub fn new() -> anyhow::Result<Self> {
                 Ok(Self)
+            }
+
+            pub fn new_default_sink() -> anyhow::Result<Self> {
+                Self::new()
+            }
+
+            pub fn new_with_sink(_sink: Option<&str>) -> anyhow::Result<Self> {
+                Self::new()
             }
 
             pub fn push(&self, _pkt: AudioPacket) {}

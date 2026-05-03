@@ -135,6 +135,7 @@ mod tests {
                     id: 0,
                     pts: 77,
                     data: vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC],
+                    ..AudioPacket::default()
                 });
                 voice.finish();
             }

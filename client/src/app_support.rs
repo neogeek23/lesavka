@@ -97,6 +97,7 @@ mod tests {
         let mut caps = PeerCaps {
             camera: true,
             microphone: false,
+            bundled_webcam_media: false,
             server_version: None,
             camera_output: Some(String::from("uvc")),
             camera_codec: Some(String::from("mjpeg")),

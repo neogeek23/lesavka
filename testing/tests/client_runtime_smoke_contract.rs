@@ -101,6 +101,7 @@ fn audio_out_constructor_and_push_are_stable() {
                     id: 0,
                     pts: 0,
                     data: Vec::new(),
+                    ..AudioPacket::default()
                 });
             }
             Err(err) => {

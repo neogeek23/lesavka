@@ -38,6 +38,46 @@ fn shared_playout_epoch_is_reused_across_audio_and_video() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn bundled_media_uses_client_epoch_without_pairing_wait() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        let runtime = runtime_without_offsets();
+        let _camera = runtime.activate_camera();
+        let _microphone = runtime.activate_microphone();
+        let epoch = tokio::time::Instant::now();
+
+        let audio = play(runtime.plan_bundled_pts(
+            super::UpstreamMediaKind::Microphone,
+            1_000_000,
+            1,
+            1_000_000,
+            epoch,
+        ));
+        let video = play(runtime.plan_bundled_pts(
+            super::UpstreamMediaKind::Camera,
+            1_033_333,
+            16_666,
+            1_000_000,
+            epoch,
+        ));
+
+        assert_eq!(audio.local_pts_us, 0);
+        assert_eq!(video.local_pts_us, 33_333);
+        assert_eq!(
+            video.due_at.saturating_duration_since(audio.due_at),
+            Duration::from_micros(33_333)
+        );
+        let snapshot = runtime.snapshot();
+        assert_eq!(snapshot.latest_microphone_remote_pts_us, Some(1_000_000));
+        assert_eq!(snapshot.latest_camera_remote_pts_us, Some(1_033_333));
+        assert_eq!(
+            snapshot.last_reason,
+            "client-bundled upstream media epoch established"
+        );
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn pairing_window_holds_one_sided_playout_by_default() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
         let runtime = UpstreamMediaRuntime::new();

@@ -12,6 +12,7 @@ use tracing::{info, warn};
 pub struct PeerCaps {
     pub camera: bool,
     pub microphone: bool,
+    pub bundled_webcam_media: bool,
     pub server_version: Option<String>,
     pub camera_output: Option<String>,
     pub camera_codec: Option<String>,
@@ -73,6 +74,7 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
             PeerCaps {
                 camera: rsp.camera,
                 microphone: rsp.microphone,
+                bundled_webcam_media: rsp.bundled_webcam_media,
                 server_version: (!rsp.server_version.is_empty())
                     .then_some(rsp.server_version.clone()),
                 camera_output: (!rsp.camera_output.is_empty()).then_some(rsp.camera_output.clone()),
@@ -119,6 +121,7 @@ pub async fn probe(uri: &str) -> HandshakeProbe {
                 caps: PeerCaps {
                     camera: rsp.camera,
                     microphone: rsp.microphone,
+                    bundled_webcam_media: rsp.bundled_webcam_media,
                     server_version: (!rsp.server_version.is_empty())
                         .then_some(rsp.server_version.clone()),
                     camera_output: (!rsp.camera_output.is_empty())
@@ -196,6 +199,7 @@ pub async fn negotiate(uri: &str) -> PeerCaps {
                 let caps = PeerCaps {
                     camera: rsp.camera,
                     microphone: rsp.microphone,
+                    bundled_webcam_media: rsp.bundled_webcam_media,
                     server_version: if rsp.server_version.is_empty() {
                         None
                     } else {
@@ -301,6 +305,7 @@ pub async fn probe(uri: &str) -> HandshakeProbe {
                 let caps = PeerCaps {
                     camera: rsp.camera,
                     microphone: rsp.microphone,
+                    bundled_webcam_media: rsp.bundled_webcam_media,
                     server_version: (!rsp.server_version.is_empty())
                         .then_some(rsp.server_version.clone()),
                     camera_output: (!rsp.camera_output.is_empty())
