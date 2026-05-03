@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.18.1 Bundled Webcam A/V Migration Checklist
+## 0.18.2 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.
@@ -28,6 +28,9 @@ explicit no-camera path.
 - [x] Startup video is allowed to prime UVC if a first mixed bundle has bad
       audio/video timing; the mismatched audio is dropped, preserving sync while
       avoiding browser `Camera is starting` starvation.
+- [x] An already-attached UVC gadget descriptor is the physical browser contract:
+      if it still advertises an older profile, server handshake/capture sizing
+      follows that live descriptor until a controlled gadget rebuild is allowed.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -66,6 +69,10 @@ explicit no-camera path.
 - [x] Activate the camera relay before opening the microphone sink so UVC can
       become ready even if UAC setup is slow.
 - [x] Log the first bundled video frame handed to the camera sink.
+- [x] Honor the live configfs UVC descriptor when it differs from configured
+      defaults, preventing browsers from receiving frames outside negotiated caps.
+- [x] Make the UVC control helper answer probe/commit requests from the same
+      live descriptor so Firefox/Chrome negotiation matches server frame output.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
 - [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
       dropped stale bundles, and bundle queue age.
@@ -75,6 +82,7 @@ explicit no-camera path.
 ### Validation
 - [x] `cargo check -p lesavka_common -p lesavka_client -p lesavka_server --bins`
 - [x] Focused handshake and launcher tests.
+- [x] Focused UVC profile test for stale configured profile vs live attached descriptor.
 - [ ] Focused server upstream-media tests including bundled stream acceptance.
 - [ ] Install on both ends and verify diagnostics show bundled webcam media.
 - [ ] Manual Google Meet test: camera starts, video is not black/unsupported,

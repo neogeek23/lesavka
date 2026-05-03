@@ -4,6 +4,7 @@ use super::{
     update_camera_config,
 };
 use serial_test::serial;
+use std::fs;
 use temp_env::with_var;
 
 #[test]
@@ -30,6 +31,36 @@ fn camera_config_env_override_prefers_uvc_values() {
             });
         });
     });
+}
+
+#[test]
+#[cfg(not(coverage))]
+#[serial]
+fn uvc_camera_profile_honors_live_attached_descriptor() {
+    let temp = tempfile::tempdir().expect("temp configfs dir");
+    let frame_dir = temp.path().join("streaming/mjpeg/m/720p");
+    fs::create_dir_all(&frame_dir).expect("mock UVC frame descriptor");
+    fs::write(frame_dir.join("wWidth"), "640\n").expect("width");
+    fs::write(frame_dir.join("wHeight"), "480\n").expect("height");
+    fs::write(frame_dir.join("dwDefaultFrameInterval"), "500000\n").expect("interval");
+
+    let configfs_base = temp.path().to_string_lossy().into_owned();
+    temp_env::with_vars(
+        [
+            ("LESAVKA_CAM_OUTPUT", Some("uvc")),
+            ("LESAVKA_UVC_WIDTH", Some("1280")),
+            ("LESAVKA_UVC_HEIGHT", Some("720")),
+            ("LESAVKA_UVC_FPS", Some("30")),
+            ("LESAVKA_UVC_INTERVAL", None),
+            ("LESAVKA_UVC_CONFIGFS_BASE", Some(configfs_base.as_str())),
+        ],
+        || {
+            let cfg = update_camera_config();
+            assert_eq!(cfg.output, CameraOutput::Uvc);
+            assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+            assert_eq!((cfg.width, cfg.height, cfg.fps), (640, 480, 20));
+        },
+    );
 }
 
 #[test]

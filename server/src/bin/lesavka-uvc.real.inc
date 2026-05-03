@@ -668,10 +668,44 @@ fn parse_args() -> Result<(String, UvcConfig)> {
 
 impl UvcConfig {
     fn from_env() -> Self {
-        let width = env_u32("LESAVKA_UVC_WIDTH", 1280);
-        let height = env_u32("LESAVKA_UVC_HEIGHT", 720);
-        let fps = env_u32("LESAVKA_UVC_FPS", 30).max(1);
-        let interval = env_u32("LESAVKA_UVC_INTERVAL", 0);
+        let mut width = env_u32("LESAVKA_UVC_WIDTH", 1280);
+        let mut height = env_u32("LESAVKA_UVC_HEIGHT", 720);
+        let mut fps = env_u32("LESAVKA_UVC_FPS", 30).max(1);
+        let requested_interval = env_u32("LESAVKA_UVC_INTERVAL", 0);
+        let mut interval = if requested_interval == 0 {
+            10_000_000 / fps
+        } else {
+            requested_interval
+        };
+        if let Some(snapshot) = read_configfs_snapshot() {
+            let live_interval = if snapshot.default_interval == 0 {
+                snapshot.frame_interval
+            } else {
+                snapshot.default_interval
+            };
+            if live_interval > 0 {
+                let live_fps = (10_000_000 / live_interval).max(1);
+                if (width, height, fps, interval)
+                    != (snapshot.width, snapshot.height, live_fps, live_interval)
+                {
+                    eprintln!(
+                        "[lesavka-uvc] live descriptor differs from configured profile; honoring attached gadget {}x{}@{}fps interval={} until rebuild (configured {}x{}@{}fps interval={})",
+                        snapshot.width,
+                        snapshot.height,
+                        live_fps,
+                        live_interval,
+                        width,
+                        height,
+                        fps,
+                        interval
+                    );
+                }
+                width = snapshot.width;
+                height = snapshot.height;
+                fps = live_fps;
+                interval = live_interval;
+            }
+        }
         let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
         let frame_size = env_u32("LESAVKA_UVC_FRAME_SIZE", width * height * 2);
         let bulk = env::var("LESAVKA_UVC_BULK").is_ok();
@@ -724,12 +758,6 @@ impl UvcConfig {
         } else {
             max_packet = max_packet.min(1024);
         }
-
-        let interval = if interval == 0 {
-            10_000_000 / fps
-        } else {
-            interval
-        };
 
         Self {
             width,

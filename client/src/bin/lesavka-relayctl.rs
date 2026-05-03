@@ -247,6 +247,9 @@ fn print_versions(server_addr: &str, caps: &HandshakeSet) {
     println!("server_revision={server_revision}");
     println!("server_camera_output={}", caps.camera_output);
     println!("server_camera_codec={}", caps.camera_codec);
+    println!("server_camera_width={}", caps.camera_width);
+    println!("server_camera_height={}", caps.camera_height);
+    println!("server_camera_fps={}", caps.camera_fps);
     println!("server_bundled_webcam_media={}", caps.bundled_webcam_media);
 }
 

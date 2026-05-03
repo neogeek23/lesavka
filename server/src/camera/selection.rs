@@ -2,7 +2,23 @@ use super::{CameraCodec, CameraConfig, CameraOutput, HdmiConnector, HdmiMode, LA
 use gstreamer as gst;
 use std::collections::HashMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 use tracing::{info, warn};
+
+#[cfg(not(coverage))]
+const DEFAULT_UVC_CONFIGFS_BASE: &str = "/sys/kernel/config/usb_gadget/lesavka/functions/uvc.usb0";
+
+#[cfg(not(coverage))]
+const UVC_CONFIGFS_BASE_ENV: &str = "LESAVKA_UVC_CONFIGFS_BASE";
+
+#[cfg(not(coverage))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LiveUvcProfile {
+    width: u32,
+    height: u32,
+    fps: u32,
+    interval_100ns: u32,
+}
 
 #[cfg(coverage)]
 pub(super) fn select_camera_config() -> CameraConfig {
@@ -172,13 +188,13 @@ fn select_uvc_config() -> CameraConfig {
         uvc_env = parse_env_file(&text);
     }
 
-    let width = read_u32_from_env("LESAVKA_UVC_WIDTH")
+    let mut width = read_u32_from_env("LESAVKA_UVC_WIDTH")
         .or_else(|| read_u32_from_map(&uvc_env, "LESAVKA_UVC_WIDTH"))
         .unwrap_or(1280);
-    let height = read_u32_from_env("LESAVKA_UVC_HEIGHT")
+    let mut height = read_u32_from_env("LESAVKA_UVC_HEIGHT")
         .or_else(|| read_u32_from_map(&uvc_env, "LESAVKA_UVC_HEIGHT"))
         .unwrap_or(720);
-    let fps = read_u32_from_env("LESAVKA_UVC_FPS")
+    let mut fps = read_u32_from_env("LESAVKA_UVC_FPS")
         .or_else(|| read_u32_from_map(&uvc_env, "LESAVKA_UVC_FPS"))
         .or_else(|| {
             read_u32_from_env("LESAVKA_UVC_INTERVAL")
@@ -194,6 +210,24 @@ fn select_uvc_config() -> CameraConfig {
         .unwrap_or(30);
     let codec = select_uvc_codec(Some(&uvc_env));
 
+    if let Some(live) = read_live_uvc_configfs_profile() {
+        if (width, height, fps) != (live.width, live.height, live.fps) {
+            warn!(
+                configured_width = width,
+                configured_height = height,
+                configured_fps = fps,
+                live_width = live.width,
+                live_height = live.height,
+                live_fps = live.fps,
+                live_interval_100ns = live.interval_100ns,
+                "📷 live UVC descriptor differs from configured profile; honoring attached gadget profile until rebuild"
+            );
+        }
+        width = live.width;
+        height = live.height;
+        fps = live.fps.max(1);
+    }
+
     CameraConfig {
         output: CameraOutput::Uvc,
         codec,
@@ -202,6 +236,59 @@ fn select_uvc_config() -> CameraConfig {
         fps,
         hdmi: None,
     }
+}
+
+#[cfg(not(coverage))]
+fn read_live_uvc_configfs_profile() -> Option<LiveUvcProfile> {
+    let base = std::env::var(UVC_CONFIGFS_BASE_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_UVC_CONFIGFS_BASE));
+    let frame_dir = live_uvc_frame_dir(&base)?;
+    let width = read_u32_file(frame_dir.join("wWidth"))?;
+    let height = read_u32_file(frame_dir.join("wHeight"))?;
+    let interval_100ns = read_u32_file(frame_dir.join("dwDefaultFrameInterval"))
+        .or_else(|| read_first_u32_line(frame_dir.join("dwFrameInterval")))?;
+    if width == 0 || height == 0 || interval_100ns == 0 {
+        return None;
+    }
+    Some(LiveUvcProfile {
+        width,
+        height,
+        fps: (10_000_000 / interval_100ns).max(1),
+        interval_100ns,
+    })
+}
+
+#[cfg(not(coverage))]
+fn live_uvc_frame_dir(base: &Path) -> Option<PathBuf> {
+    let preferred = base.join("streaming/mjpeg/m/720p");
+    if preferred.join("wWidth").is_file() && preferred.join("wHeight").is_file() {
+        return Some(preferred);
+    }
+
+    let mjpeg_dir = base.join("streaming/mjpeg/m");
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(mjpeg_dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.join("wWidth").is_file() && path.join("wHeight").is_file() {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+#[cfg(not(coverage))]
+fn read_u32_file(path: impl AsRef<Path>) -> Option<u32> {
+    fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()
+}
+
+#[cfg(not(coverage))]
+fn read_first_u32_line(path: impl AsRef<Path>) -> Option<u32> {
+    fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| line.trim().parse::<u32>().ok())
 }
 
 #[cfg(coverage)]
