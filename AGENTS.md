@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.18.0 Bundled Webcam A/V Migration Checklist
+## 0.18.1 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.
@@ -25,6 +25,9 @@ explicit no-camera path.
       `mic-only` so we never confuse the architectures during debugging.
 - [x] Sync protection takes precedence over freshness and smoothness: bad mixed
       bundle timing is dropped coherently instead of letting one side play alone.
+- [x] Startup video is allowed to prime UVC if a first mixed bundle has bad
+      audio/video timing; the mismatched audio is dropped, preserving sync while
+      avoiding browser `Camera is starting` starvation.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -60,6 +63,9 @@ explicit no-camera path.
       raw packet `pts`, and reset the bundled epoch on client-session changes.
 - [x] Keep server freshness drops/reanchors active for bundled media.
 - [x] Drop mixed A/V bundles coherently when one side fails freshness/sync planning.
+- [x] Activate the camera relay before opening the microphone sink so UVC can
+      become ready even if UAC setup is slow.
+- [x] Log the first bundled video frame handed to the camera sink.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
 - [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
       dropped stale bundles, and bundle queue age.

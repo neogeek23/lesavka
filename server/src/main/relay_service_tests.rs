@@ -2,8 +2,9 @@
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        BundledUpstreamEvent, UpstreamStreamCleanup, retain_freshest_audio_packet,
-        retain_freshest_video_packet, summarize_bundled_timing,
+        BundledUpstreamEvent, UpstreamStreamCleanup, bundled_events_are_mixed,
+        retain_freshest_audio_packet, retain_freshest_video_packet, retain_startup_video_only,
+        summarize_bundled_timing,
     };
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
     use lesavka_server::upstream_media_runtime::{
@@ -136,10 +137,31 @@ mod tests {
 
         let summary = summarize_bundled_timing(&bundle, &events).expect("timing summary");
 
-        assert!(summary.mixed());
+        assert!(bundled_events_are_mixed(&events));
         assert_eq!(summary.capture_span_us, 400_000);
         assert!(!summary.capture_bounds_match);
         assert!(summary.mixed_span_too_wide);
+    }
+
+    #[test]
+    fn startup_video_retention_drops_audio_from_bad_mixed_bundle() {
+        let mut events = vec![
+            BundledUpstreamEvent::Audio(AudioPacket {
+                client_capture_pts_us: 1_000_000,
+                ..Default::default()
+            }),
+            BundledUpstreamEvent::Video(VideoPacket {
+                client_capture_pts_us: 1_500_000,
+                ..Default::default()
+            }),
+        ];
+
+        assert!(bundled_events_are_mixed(&events));
+        assert!(retain_startup_video_only(&mut events));
+
+        assert!(!bundled_events_are_mixed(&events));
+        assert_eq!(events.len(), 1);
+        assert!(matches!(events[0], BundledUpstreamEvent::Video(_)));
     }
 
     #[test]

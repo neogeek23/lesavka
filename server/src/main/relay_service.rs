@@ -65,10 +65,19 @@ struct BundledTimingSummary {
 }
 
 #[cfg(not(coverage))]
-impl BundledTimingSummary {
-    fn mixed(self) -> bool {
-        self.has_audio && self.has_video
+fn bundled_events_are_mixed(events: &[BundledUpstreamEvent]) -> bool {
+    let has_audio = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Audio(_)));
+    let has_video = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Video(_)));
+    has_audio && has_video
+}
+
+#[cfg(not(coverage))]
+fn retain_startup_video_only(events: &mut Vec<BundledUpstreamEvent>) -> bool {
+    if !bundled_events_are_mixed(events) {
+        return false;
     }
+    events.retain(|event| matches!(event, BundledUpstreamEvent::Video(_)));
+    !events.is_empty()
 }
 
 #[cfg(not(coverage))]
@@ -240,6 +249,17 @@ impl Relay for Handler {
             fps = camera_cfg.fps,
             "📦 stream_webcam_media opened"
         );
+        let (camera_session_id, relay, _relay_reused) =
+            match self.camera_rt.activate(&camera_cfg).await {
+                Ok(active) => active,
+                Err(err) => {
+                    self.upstream_media_rt
+                        .close_camera(camera_lease.generation);
+                    self.upstream_media_rt
+                        .close_microphone(microphone_lease.generation);
+                    return Err(err);
+                }
+            };
         let Some(microphone_sink_permit) = self
             .upstream_media_rt
             .reserve_microphone_sink(microphone_lease.generation)
@@ -263,18 +283,6 @@ impl Relay for Handler {
                     .close_microphone(microphone_lease.generation);
                 Status::internal(format!("{e:#}"))
             })?;
-        let (camera_session_id, relay, _relay_reused) =
-            match self.camera_rt.activate(&camera_cfg).await {
-                Ok(active) => active,
-                Err(err) => {
-                    sink.finish();
-                    self.upstream_media_rt
-                        .close_camera(camera_lease.generation);
-                    self.upstream_media_rt
-                        .close_microphone(microphone_lease.generation);
-                    return Err(err);
-                }
-            };
         let camera_rt = self.camera_rt.clone();
         let upstream_media_rt = self.upstream_media_rt.clone();
         let frame_step_us = (1_000_000u64 / u64::from(camera_cfg.fps.max(1))).max(1);
@@ -287,6 +295,7 @@ impl Relay for Handler {
             let mut clock = BundledPlayoutClock::default();
             let mut last_bundle_session_id = None;
             let mut last_bundle_seq = None;
+            let mut video_presented_once = false;
             let mut outcome = "aborted";
             'bundled_loop: loop {
                 let bundle = match inbound.next().await {
@@ -368,22 +377,38 @@ impl Relay for Handler {
                     );
                 }
                 if timing_summary.mixed_span_too_wide {
-                    warn!(
-                        rpc_id,
-                        session_id = camera_lease.session_id,
-                        client_bundle_session_id = bundle.session_id,
-                        bundle_seq = bundle.seq,
-                        span_ms = timing_summary.capture_span_us / 1000,
-                        "📦 bundled mixed A/V capture span is too wide; dropping the bundle to protect sync"
-                    );
-                    continue;
+                    if !video_presented_once && retain_startup_video_only(&mut events) {
+                        warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            client_bundle_session_id = bundle.session_id,
+                            bundle_seq = bundle.seq,
+                            span_ms = timing_summary.capture_span_us / 1000,
+                            "📦 bundled startup A/V span is too wide; dropping audio but feeding video to prime the camera device"
+                        );
+                    } else {
+                        warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            client_bundle_session_id = bundle.session_id,
+                            bundle_seq = bundle.seq,
+                            span_ms = timing_summary.capture_span_us / 1000,
+                            "📦 bundled mixed A/V capture span is too wide; dropping the bundle to protect sync"
+                        );
+                        continue;
+                    }
                 }
                 let Some((base_remote_pts_us, epoch)) = clock.ensure(&events) else {
                     continue;
                 };
-                let mixed_bundle = timing_summary.mixed();
+                let mut mixed_bundle = bundled_events_are_mixed(&events);
+                let startup_video_priming = !video_presented_once
+                    && events
+                        .iter()
+                        .any(|event| matches!(event, BundledUpstreamEvent::Video(_)));
                 let mut planned_events = Vec::with_capacity(events.len());
                 let mut drop_mixed_bundle = false;
+                let mut dropped_audio_for_startup_video = false;
                 for event in events {
                     let kind = event.kind();
                     let min_step_us = match kind {
@@ -399,6 +424,10 @@ impl Relay for Handler {
                     ) {
                         lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
                         lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
+                            if startup_video_priming && kind == UpstreamMediaKind::Microphone {
+                                dropped_audio_for_startup_video = true;
+                                continue;
+                            }
                             if mixed_bundle {
                                 drop_mixed_bundle = true;
                             }
@@ -412,6 +441,10 @@ impl Relay for Handler {
                                 reason,
                                 "📦 bundled upstream packet dropped by freshness planner"
                             );
+                            if startup_video_priming && kind == UpstreamMediaKind::Microphone {
+                                dropped_audio_for_startup_video = true;
+                                continue;
+                            }
                             if mixed_bundle {
                                 drop_mixed_bundle = true;
                             }
@@ -437,12 +470,26 @@ impl Relay for Handler {
                             pts = plan.local_pts_us,
                             "📦 bundled upstream packet dropped after missing freshness budget"
                         );
+                        if startup_video_priming && kind == UpstreamMediaKind::Microphone {
+                            dropped_audio_for_startup_video = true;
+                            continue;
+                        }
                         if mixed_bundle {
                             drop_mixed_bundle = true;
                         }
                         continue;
                     }
                     planned_events.push((event, plan));
+                }
+                if dropped_audio_for_startup_video {
+                    mixed_bundle = false;
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        "📦 dropped startup audio from a bad bundled packet but kept video-only playout so the camera can start"
+                    );
                 }
                 if drop_mixed_bundle {
                     warn!(
@@ -491,6 +538,16 @@ impl Relay for Handler {
                             packet.pts = plan.local_pts_us;
                             let presented_pts = packet.pts;
                             relay.feed(packet);
+                            if !video_presented_once {
+                                info!(
+                                    rpc_id,
+                                    session_id = camera_lease.session_id,
+                                    camera_session_id,
+                                    pts = presented_pts,
+                                    "📦 first bundled video frame fed to camera sink"
+                                );
+                                video_presented_once = true;
+                            }
                             upstream_media_rt.mark_video_presented(presented_pts, plan.due_at);
                         }
                     }
