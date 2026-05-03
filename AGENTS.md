@@ -114,6 +114,12 @@ path.
 - [x] Measure freshness clock alignment from the server host to Tethys directly
       instead of routing both clock samples through the client laptop.
 - [x] Include clock uncertainty as a margin in freshness pass/fail decisions.
+- [x] Recenter the normal MJPEG/UVC output-path video baseline to `+170ms`
+      from repeated direct UVC/UAC target estimates, and migrate untouched
+      `+1090ms` factory/env baselines down to that center.
+- [x] Split freshness reporting into fixed sync delay, last-hop device
+      overhead, and total RC target event age so freshness work cannot hide
+      the sync cost.
 - [ ] Keep UI/profile controls authoritative for UVC output profiles beyond
       `640x480@20`; validate `1280x720@30` and `1920x1080@20/30` after sync is
       locked.

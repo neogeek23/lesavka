@@ -931,6 +931,17 @@ def stats(rows, key):
     }
 
 
+def shift_stats(base, delta_ms):
+    shifted = dict(base)
+    if not shifted.get("available"):
+        return shifted
+    for key in ["first_ms", "last_ms", "mean_ms", "median_ms", "p95_ms", "max_ms"]:
+        value = shifted.get(key)
+        shifted[key] = value + delta_ms if value is not None else None
+    shifted["intentional_delay_ms"] = delta_ms
+    return shifted
+
+
 def fit_linear(rows, key):
     points = [(row["event_time_s"], row[key]) for row in rows if row.get(key) is not None]
     if len(points) < 2:
@@ -992,6 +1003,8 @@ theia_to_tethys_offset_ns = (
     else None
 )
 clock_uncertainty_ms = as_float(clock_alignment.get("uncertainty_ms"), 0.0)
+audio_delay_ms = as_float(timeline.get("audio_delay_us"), 0.0) / 1000.0
+video_delay_ms = as_float(timeline.get("video_delay_us"), 0.0) / 1000.0
 
 joined = []
 for observed in report.get("paired_events", []):
@@ -1041,6 +1054,12 @@ for observed in report.get("paired_events", []):
         if tethys_audio_unix_ns is not None and corrected_server_audio_push_unix_ns is not None
         else None
     )
+    video_event_age_ms = (
+        video_freshness_ms + video_delay_ms if video_freshness_ms is not None else None
+    )
+    audio_event_age_ms = (
+        audio_freshness_ms + audio_delay_ms if audio_freshness_ms is not None else None
+    )
     residual_path_skew_ms = (
         observed_skew_ms - server_feed_delta_ms
         if observed_skew_ms is not None and server_feed_delta_ms is not None
@@ -1066,6 +1085,8 @@ for observed in report.get("paired_events", []):
         "server_audio_push_s": server_audio_push_s,
         "video_freshness_ms": video_freshness_ms,
         "audio_freshness_ms": audio_freshness_ms,
+        "video_event_age_ms": video_event_age_ms,
+        "audio_event_age_ms": audio_event_age_ms,
         "server_feed_delta_ms": server_feed_delta_ms,
         "residual_path_skew_ms": residual_path_skew_ms,
         "confidence": finite(observed.get("confidence")),
@@ -1081,8 +1102,12 @@ server_model = fit_linear(joined, "server_feed_delta_ms")
 residual_model = fit_linear(joined, "residual_path_skew_ms")
 video_freshness_model = fit_linear(joined, "video_freshness_ms")
 audio_freshness_model = fit_linear(joined, "audio_freshness_ms")
+video_event_age_model = fit_linear(joined, "video_event_age_ms")
+audio_event_age_model = fit_linear(joined, "audio_event_age_ms")
 video_freshness_stats = stats(joined, "video_freshness_ms")
 audio_freshness_stats = stats(joined, "audio_freshness_ms")
+video_event_age_stats = shift_stats(video_freshness_stats, video_delay_ms)
+audio_event_age_stats = shift_stats(audio_freshness_stats, audio_delay_ms)
 server_observed_correlation = correlation(joined, "server_feed_delta_ms", "observed_skew_ms")
 
 observed_drift = observed_model.get("drift_ms", 0.0)
@@ -1112,17 +1137,31 @@ freshness_p95_values = [
     ]
     if value is not None
 ]
+event_age_p95_values = [
+    value
+    for value in [
+        video_event_age_stats.get("p95_ms"),
+        audio_event_age_stats.get("p95_ms"),
+    ]
+    if value is not None
+]
 freshness_drift_values = [
     abs(value)
     for value in [
-        video_freshness_model.get("drift_ms"),
-        audio_freshness_model.get("drift_ms"),
+        video_event_age_model.get("drift_ms"),
+        audio_event_age_model.get("drift_ms"),
     ]
     if value is not None and math.isfinite(value)
 ]
 freshness_worst_p95_ms = max(freshness_p95_values) if freshness_p95_values else None
+freshness_worst_event_p95_ms = max(event_age_p95_values) if event_age_p95_values else None
 freshness_worst_drift_ms = max(freshness_drift_values) if freshness_drift_values else None
-if not freshness_p95_values:
+freshness_worst_event_with_uncertainty_ms = (
+    freshness_worst_event_p95_ms + clock_uncertainty_ms
+    if freshness_worst_event_p95_ms is not None
+    else None
+)
+if not event_age_p95_values:
     freshness_status = "unknown"
     freshness_reason = "clock-aligned server feed and Tethys capture timestamps were not available"
 elif not clock_alignment_available or clock_uncertainty_ms > max_clock_uncertainty_ms:
@@ -1131,27 +1170,27 @@ elif not clock_alignment_available or clock_uncertainty_ms > max_clock_uncertain
         f"clock uncertainty {clock_uncertainty_ms:.1f} ms exceeds "
         f"{max_clock_uncertainty_ms:.1f} ms freshness measurement limit"
     )
-elif freshness_worst_p95_ms < -clock_uncertainty_ms:
+elif freshness_worst_event_p95_ms < -clock_uncertainty_ms:
     freshness_status = "invalid"
     freshness_reason = (
         f"freshness was negative beyond clock uncertainty: "
-        f"worst p95 {freshness_worst_p95_ms:.1f} ms, uncertainty "
+        f"worst RC event-age p95 {freshness_worst_event_p95_ms:.1f} ms, uncertainty "
         f"{clock_uncertainty_ms:.1f} ms"
     )
-elif (freshness_worst_p95_ms + clock_uncertainty_ms) <= max_freshness_age_ms and (
+elif freshness_worst_event_with_uncertainty_ms <= max_freshness_age_ms and (
     freshness_worst_drift_ms is None or freshness_worst_drift_ms <= max_freshness_drift_ms
 ):
     freshness_status = "pass"
     freshness_reason = (
-        f"worst p95 freshness {freshness_worst_p95_ms:.1f} ms + clock uncertainty "
+        f"worst RC event-age p95 {freshness_worst_event_p95_ms:.1f} ms + clock uncertainty "
         f"{clock_uncertainty_ms:.1f} ms <= {max_freshness_age_ms:.1f} ms and worst freshness drift "
         f"{(freshness_worst_drift_ms or 0.0):.1f} ms <= {max_freshness_drift_ms:.1f} ms"
     )
 else:
     freshness_status = "fail"
     freshness_reason = (
-        f"worst p95 freshness "
-        f"{freshness_worst_p95_ms if freshness_worst_p95_ms is not None else 0.0:.1f} ms "
+        f"worst RC event-age p95 "
+        f"{freshness_worst_event_p95_ms if freshness_worst_event_p95_ms is not None else 0.0:.1f} ms "
         f"+ clock uncertainty {clock_uncertainty_ms:.1f} ms "
         f"(limit {max_freshness_age_ms:.1f} ms), worst freshness drift "
         f"{freshness_worst_drift_ms if freshness_worst_drift_ms is not None else 0.0:.1f} ms "
@@ -1178,12 +1217,21 @@ artifact = {
         "max_age_limit_ms": max_freshness_age_ms,
         "max_drift_limit_ms": max_freshness_drift_ms,
         "max_clock_uncertainty_ms": max_clock_uncertainty_ms,
-        "worst_p95_freshness_ms": freshness_worst_p95_ms,
+        "intentional_audio_delay_ms": audio_delay_ms,
+        "intentional_video_delay_ms": video_delay_ms,
+        "worst_p95_path_freshness_ms": freshness_worst_p95_ms,
+        "worst_event_age_p95_ms": freshness_worst_event_p95_ms,
+        "worst_event_age_with_uncertainty_ms": freshness_worst_event_with_uncertainty_ms,
+        "worst_p95_freshness_ms": freshness_worst_event_p95_ms,
         "worst_freshness_drift_ms": freshness_worst_drift_ms,
         "video_freshness_stats": video_freshness_stats,
         "audio_freshness_stats": audio_freshness_stats,
+        "video_event_age_stats": video_event_age_stats,
+        "audio_event_age_stats": audio_event_age_stats,
         "video_freshness_model": video_freshness_model,
         "audio_freshness_model": audio_freshness_model,
+        "video_event_age_model": video_event_age_model,
+        "audio_event_age_model": audio_event_age_model,
     },
     "server_observed_correlation": server_observed_correlation,
     "server_drift_share_of_observed": server_share,
@@ -1222,6 +1270,8 @@ with pathlib.Path(output_csv_path).open("w", newline="", encoding="utf-8") as ha
         "tethys_audio_unix_ns",
         "video_freshness_ms",
         "audio_freshness_ms",
+        "video_event_age_ms",
+        "audio_event_age_ms",
         "server_feed_delta_ms",
         "residual_path_skew_ms",
         "server_video_feed_monotonic_us",
@@ -1248,10 +1298,12 @@ lines = [
     "- scope: clock-corrected server feed to Tethys capture event from the same paired signatures",
     f"- freshness status: {freshness_status} ({freshness_reason})",
     f"- clock uncertainty: +/-{clock_uncertainty_ms:.1f} ms",
-    f"- video freshness: first {video_freshness_stats.get('first_ms') or 0.0:.1f} ms, median {video_freshness_stats.get('median_ms') or 0.0:.1f} ms, p95 {video_freshness_stats.get('p95_ms') or 0.0:.1f} ms, max {video_freshness_stats.get('max_ms') or 0.0:.1f} ms",
-    f"- audio freshness: first {audio_freshness_stats.get('first_ms') or 0.0:.1f} ms, median {audio_freshness_stats.get('median_ms') or 0.0:.1f} ms, p95 {audio_freshness_stats.get('p95_ms') or 0.0:.1f} ms, max {audio_freshness_stats.get('max_ms') or 0.0:.1f} ms",
-    f"- video freshness drift: {video_freshness_model.get('drift_ms', 0.0):+.1f} ms over paired events ({video_freshness_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
-    f"- audio freshness drift: {audio_freshness_model.get('drift_ms', 0.0):+.1f} ms over paired events ({audio_freshness_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
+    f"- intentional sync delays: audio {audio_delay_ms:+.1f} ms, video {video_delay_ms:+.1f} ms",
+    f"- device path overhead: video median {video_freshness_stats.get('median_ms') or 0.0:.1f} ms / p95 {video_freshness_stats.get('p95_ms') or 0.0:.1f} ms / max {video_freshness_stats.get('max_ms') or 0.0:.1f} ms; audio median {audio_freshness_stats.get('median_ms') or 0.0:.1f} ms / p95 {audio_freshness_stats.get('p95_ms') or 0.0:.1f} ms / max {audio_freshness_stats.get('max_ms') or 0.0:.1f} ms",
+    f"- RC target event age: video median {video_event_age_stats.get('median_ms') or 0.0:.1f} ms / p95 {video_event_age_stats.get('p95_ms') or 0.0:.1f} ms / max {video_event_age_stats.get('max_ms') or 0.0:.1f} ms; audio median {audio_event_age_stats.get('median_ms') or 0.0:.1f} ms / p95 {audio_event_age_stats.get('p95_ms') or 0.0:.1f} ms / max {audio_event_age_stats.get('max_ms') or 0.0:.1f} ms",
+    f"- freshness budget: worst RC event-age p95 {(freshness_worst_event_p95_ms or 0.0):.1f} ms + clock uncertainty {clock_uncertainty_ms:.1f} ms = {(freshness_worst_event_with_uncertainty_ms or 0.0):.1f} ms vs limit {max_freshness_age_ms:.1f} ms",
+    f"- video event-age drift: {video_event_age_model.get('drift_ms', 0.0):+.1f} ms over paired events ({video_event_age_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
+    f"- audio event-age drift: {audio_event_age_model.get('drift_ms', 0.0):+.1f} ms over paired events ({audio_event_age_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
 ]
 summary = "\n".join(lines) + "\n"
 pathlib.Path(output_txt_path).write_text(summary)
