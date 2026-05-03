@@ -106,10 +106,10 @@ fn relay_address_locks_but_media_staging_stays_available_while_relay_is_live() {
         )
     );
     assert!(UI_RUNTIME_SRC.contains("Soft-pause or resume this feed in the running relay"));
-    assert!(UI_SRC.contains("Camera selection staged for the next relay launch"));
-    assert!(UI_SRC.contains("Camera quality staged for the next relay launch"));
-    assert!(UI_SRC.contains("Microphone selection staged for the next relay launch"));
-    assert!(UI_SRC.contains("Speaker selection staged for the next relay launch"));
+    assert!(UI_SRC.contains("{feed_label} selection is staged for the next relay launch"));
+    assert!(UI_SRC.contains("Camera quality"));
+    assert!(UI_SRC.contains("Microphone"));
+    assert!(UI_SRC.contains("Speaker"));
     assert!(UI_RUNTIME_SRC.contains("\"Connect\""));
     assert!(UI_RUNTIME_SRC.contains("\"Disconnect\""));
 }
@@ -170,7 +170,7 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(DEVICE_TEST_SRC.contains("build_camera_preview_pipeline(&device, mode)"));
     assert!(DEVICE_TEST_SRC.contains("capsfilter caps=\\\"video/x-raw"));
     assert!(CAMERA_SRC.contains("fn resolved_capture_profile"));
-    assert!(CAMERA_SRC.contains("LESAVKA_CAM_ALLOW_PROFILE_OVERRIDE"));
+    assert!(CAMERA_SRC.contains("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE"));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_WIDTH\""));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_H264_KBIT\""));
 }

@@ -65,7 +65,7 @@ fn camera_config_zero_interval_falls_back_to_default_fps() {
                         assert_eq!(cfg.codec, CameraCodec::Mjpeg);
                         assert_eq!(cfg.width, 800);
                         assert_eq!(cfg.height, 600);
-                        assert_eq!(cfg.fps, 25);
+                        assert_eq!(cfg.fps, 30);
                     });
                 });
             });
@@ -169,7 +169,7 @@ fn camera_config_defaults_when_uvc_dimensions_and_rate_are_missing() {
                         assert_eq!(cfg.codec, CameraCodec::Mjpeg);
                         assert_eq!(cfg.width, 1280);
                         assert_eq!(cfg.height, 720);
-                        assert_eq!(cfg.fps, 25);
+                        assert_eq!(cfg.fps, 30);
                     });
                 });
             });

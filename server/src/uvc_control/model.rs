@@ -130,7 +130,7 @@ impl UvcConfig {
     pub(crate) fn from_env() -> Self {
         let width = env_u32("LESAVKA_UVC_WIDTH", 1280);
         let height = env_u32("LESAVKA_UVC_HEIGHT", 720);
-        let fps = env_u32("LESAVKA_UVC_FPS", 25).max(1);
+        let fps = env_u32("LESAVKA_UVC_FPS", 30).max(1);
         let interval = env_u32("LESAVKA_UVC_INTERVAL", 0);
         let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
         let frame_size = env_u32("LESAVKA_UVC_FRAME_SIZE", width * height * 2);

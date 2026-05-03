@@ -237,7 +237,7 @@ impl LesavkaClientApp {
                     width = cfg.width,
                     height = cfg.height,
                     fps = cfg.fps,
-                    "📸 using camera settings from server"
+                    "📸 using server camera caps as codec/fallback; launcher camera quality remains authoritative"
                 );
             }
             let ep = vid_ep.clone();

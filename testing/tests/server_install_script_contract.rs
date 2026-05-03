@@ -93,9 +93,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_MAXPACKET:-1024}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_INTERVAL:-500000}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_WIDTH:-640}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEIGHT:-480}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_INTERVAL:-333333}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_WIDTH:-1280}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEIGHT:-720}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_CONTROL_READ_ONLY:-0}"));
     assert!(
         !SERVER_INSTALL.contains("LESAVKA_UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}"),

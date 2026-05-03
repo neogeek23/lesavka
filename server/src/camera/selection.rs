@@ -152,7 +152,7 @@ fn select_uvc_config() -> CameraConfig {
                 }
             })
         })
-        .unwrap_or(25);
+        .unwrap_or(30);
     let codec = select_uvc_codec(None);
 
     CameraConfig {
@@ -191,7 +191,7 @@ fn select_uvc_config() -> CameraConfig {
                     }
                 })
         })
-        .unwrap_or(25);
+        .unwrap_or(30);
     let codec = select_uvc_codec(Some(&uvc_env));
 
     CameraConfig {

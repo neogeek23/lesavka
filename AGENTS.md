@@ -655,3 +655,22 @@ Context: manual Tethys testing showed the desktop was awake and HDMI was on, but
 - [x] Add a first-frame watchdog for eye capture streams so opened-but-empty sources surface as explicit diagnostics.
 - [ ] Re-run a manual two-eye session and confirm right-eye failures now appear in the session log with the concrete source error.
 - [ ] If `eye-r` still reports `poll error ... EINVAL`, recover/reseat the right HDMI capture path or add a dedicated eye-capture soft recovery path separate from UVC/UAC.
+
+## 0.17.36 Call Media Stability Checklist
+
+Context: a manual Google Meet test on 0.17.34/0.17.35 was much worse than the earlier baseline:
+remote audio sounded like choppy chunks/clicks and the video was visibly choppy. Live Theia
+configuration showed the installer-generated UVC gadget was advertising `640x480 @ 20fps`, the
+client camera pipeline was using that server profile as the outgoing packet profile even when the UI
+selected `720p@30`, and the UAC speech path used a very tight 20ms/5ms sink buffer/latency with
+downstream appsrc dropping.
+
+- [x] Treat probe/analyzer measurements as suspect until the copied Tethys capture is visually and audibly stable.
+- [x] Make UI-selected camera quality king: the launcher camera profile now drives the outgoing uplink profile by default instead of being downscaled to stale server caps.
+- [x] Keep an explicit `LESAVKA_CAM_LOCK_TO_SERVER_PROFILE=1` lab escape hatch for debugging the server UVC gadget contract.
+- [x] Restore generated UVC gadget fallback defaults to `1280x720 @ 30fps` for sessions without an explicit UI/session profile.
+- [x] Align runtime UVC fallback defaults with the generated 30fps gadget profile.
+- [x] Raise UAC speech sink buffering and appsrc limits so speech favors intelligibility over bare-minimum latency under jitter.
+- [x] Stop default downstream appsrc leaking on the UAC speech path; shredded chunks are worse than modest added latency for calls.
+- [ ] Reinstall/restart Theia services so `/etc/lesavka/uvc.env` is refreshed from `640x480 @ 20fps` to `1280x720 @ 30fps`.
+- [ ] Re-run manual Google Meet before trusting mirrored probe calibration; verify speech is intelligible and video cadence is stable by eye.

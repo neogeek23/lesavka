@@ -68,11 +68,11 @@ fn voice_input_caps() -> gst::Caps {
 }
 
 fn voice_sink_buffer_time_us() -> i64 {
-    positive_voice_sink_timing_env("LESAVKA_UAC_BUFFER_TIME_US", 20_000)
+    positive_voice_sink_timing_env("LESAVKA_UAC_BUFFER_TIME_US", 120_000)
 }
 
 fn voice_sink_latency_time_us() -> i64 {
-    positive_voice_sink_timing_env("LESAVKA_UAC_LATENCY_TIME_US", 5_000)
+    positive_voice_sink_timing_env("LESAVKA_UAC_LATENCY_TIME_US", 40_000)
 }
 
 fn voice_sink_compensation_us() -> i64 {
@@ -129,15 +129,15 @@ fn voice_sink_delay_queue_enabled(compensation_us: i64) -> bool {
 }
 
 fn voice_appsrc_max_buffers() -> u64 {
-    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_BUFFERS", 8)
+    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_BUFFERS", 16)
 }
 
 fn voice_appsrc_max_bytes() -> u64 {
-    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_BYTES", 32_768)
+    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_BYTES", 65_536)
 }
 
 fn voice_appsrc_max_time_ns() -> u64 {
-    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_TIME_NS", 80_000_000)
+    positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_TIME_NS", 200_000_000)
 }
 
 fn positive_voice_appsrc_limit_env(name: &str, default: u64) -> u64 {
@@ -163,7 +163,7 @@ fn configure_voice_appsrc(appsrc: &gst_app::AppSrc) {
         appsrc.set_property("max-time", voice_appsrc_max_time_ns());
     }
     if appsrc.has_property("leaky-type", None) {
-        appsrc.set_property_from_str("leaky-type", "downstream");
+        appsrc.set_property_from_str("leaky-type", "none");
     }
 }
 
@@ -282,7 +282,7 @@ impl Voice {
             compensation_us,
             delay_queue_enabled,
             clock_align_enabled,
-            "🎤 UAC sink low-latency timing armed"
+            "🎤 UAC sink call-stability timing armed"
         );
         if clock_align_enabled {
             crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
@@ -407,8 +407,8 @@ mod voice_sink_timing_tests {
                     temp_env::with_var_unset("LESAVKA_UAC_HDMI_COMPENSATION_US", || {
                         temp_env::with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
                             update_camera_config();
-                            assert_eq!(voice_sink_buffer_time_us(), 20_000);
-                            assert_eq!(voice_sink_latency_time_us(), 5_000);
+                            assert_eq!(voice_sink_buffer_time_us(), 120_000);
+                            assert_eq!(voice_sink_latency_time_us(), 40_000);
                             assert_eq!(voice_sink_compensation_us(), 0);
                         });
                     });
@@ -418,13 +418,13 @@ mod voice_sink_timing_tests {
     }
 
     #[test]
-    fn voice_appsrc_limits_default_to_a_short_freshness_window() {
+    fn voice_appsrc_limits_default_to_a_call_stability_window() {
         temp_env::with_var_unset("LESAVKA_UAC_APP_MAX_BUFFERS", || {
             temp_env::with_var_unset("LESAVKA_UAC_APP_MAX_BYTES", || {
                 temp_env::with_var_unset("LESAVKA_UAC_APP_MAX_TIME_NS", || {
-                    assert_eq!(voice_appsrc_max_buffers(), 8);
-                    assert_eq!(voice_appsrc_max_bytes(), 32_768);
-                    assert_eq!(voice_appsrc_max_time_ns(), 80_000_000);
+                    assert_eq!(voice_appsrc_max_buffers(), 16);
+                    assert_eq!(voice_appsrc_max_bytes(), 65_536);
+                    assert_eq!(voice_appsrc_max_time_ns(), 200_000_000);
                 });
             });
         });
@@ -445,9 +445,9 @@ mod voice_sink_timing_tests {
         temp_env::with_var("LESAVKA_UAC_APP_MAX_BUFFERS", Some("0"), || {
             temp_env::with_var("LESAVKA_UAC_APP_MAX_BYTES", Some("nope"), || {
                 temp_env::with_var("LESAVKA_UAC_APP_MAX_TIME_NS", Some("0"), || {
-                    assert_eq!(voice_appsrc_max_buffers(), 8);
-                    assert_eq!(voice_appsrc_max_bytes(), 32_768);
-                    assert_eq!(voice_appsrc_max_time_ns(), 80_000_000);
+                    assert_eq!(voice_appsrc_max_buffers(), 16);
+                    assert_eq!(voice_appsrc_max_bytes(), 65_536);
+                    assert_eq!(voice_appsrc_max_time_ns(), 200_000_000);
                 });
             });
         });
@@ -471,8 +471,8 @@ mod voice_sink_timing_tests {
             temp_env::with_var("LESAVKA_UAC_BUFFER_TIME_US", Some("0"), || {
                 temp_env::with_var("LESAVKA_UAC_LATENCY_TIME_US", Some("-5"), || {
                     temp_env::with_var("LESAVKA_UAC_COMPENSATION_US", Some("166667"), || {
-                        assert_eq!(voice_sink_buffer_time_us(), 20_000);
-                        assert_eq!(voice_sink_latency_time_us(), 5_000);
+                        assert_eq!(voice_sink_buffer_time_us(), 120_000);
+                        assert_eq!(voice_sink_latency_time_us(), 40_000);
                         assert_eq!(voice_sink_compensation_us(), 166_667);
                     });
                 });
@@ -484,8 +484,8 @@ mod voice_sink_timing_tests {
             temp_env::with_var("LESAVKA_UAC_COMPENSATION_US", Some("-5"), || {
                 temp_env::with_var("LESAVKA_UAC_BUFFER_TIME_US", Some("0"), || {
                     temp_env::with_var("LESAVKA_UAC_LATENCY_TIME_US", Some("-5"), || {
-                        assert_eq!(voice_sink_buffer_time_us(), 20_000);
-                        assert_eq!(voice_sink_latency_time_us(), 5_000);
+                        assert_eq!(voice_sink_buffer_time_us(), 120_000);
+                        assert_eq!(voice_sink_latency_time_us(), 40_000);
                         assert_eq!(voice_sink_compensation_us(), 0);
                     });
                 });
