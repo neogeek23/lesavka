@@ -70,7 +70,7 @@ pub(super) fn click_track_samples(click_times_s: &[f64], total_samples: usize) -
 }
 
 pub(super) fn thumbnail_video_bytes(brightness_values: &[u8]) -> Vec<u8> {
-    const SIDE: usize = 32;
+    const SIDE: usize = 64;
     let mut bytes = Vec::with_capacity(brightness_values.len() * SIDE * SIDE);
     for brightness in brightness_values {
         let mut frame = vec![20u8; SIDE * SIDE];
@@ -85,7 +85,7 @@ pub(super) fn thumbnail_video_bytes(brightness_values: &[u8]) -> Vec<u8> {
 }
 
 pub(super) fn thumbnail_rgb_video_bytes(colors: &[(u8, u8, u8)]) -> Vec<u8> {
-    const SIDE: usize = 32;
+    const SIDE: usize = 64;
     let mut bytes = Vec::with_capacity(colors.len() * SIDE * SIDE * 3);
     for (r, g, b) in colors {
         let mut frame = vec![0u8; SIDE * SIDE * 3];

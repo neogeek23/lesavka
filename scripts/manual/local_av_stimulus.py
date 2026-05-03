@@ -129,10 +129,10 @@ let oscillator = null;
 let gain = null;
 let startedAt = 0;
 const pulseColors = {
-  1: '#ff2d2d',
-  2: '#00e676',
-  3: '#2979ff',
-  4: '#ffb300'
+  1: '#b81d24',
+  2: '#007a3d',
+  3: '#1456b8',
+  4: '#b56b00'
 };
 const pulseFrequencies = {
   1: 660,

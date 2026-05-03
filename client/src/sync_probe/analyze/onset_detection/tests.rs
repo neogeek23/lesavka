@@ -4,8 +4,8 @@ use super::correlation::{
 };
 use super::{
     PulseSegment, VideoColorFrame, correlate_coded_segments, correlate_segments,
-    detect_audio_onsets, detect_audio_segments, detect_color_coded_video_segments,
-    detect_video_onsets, detect_video_segments, median,
+    detect_audio_onsets, detect_audio_segments, detect_coded_audio_segments,
+    detect_color_coded_video_segments, detect_video_onsets, detect_video_segments, median,
 };
 use crate::sync_probe::analyze::report::SyncAnalysisReport;
 use std::collections::BTreeMap;
@@ -119,6 +119,51 @@ fn detect_color_coded_video_segments_ignores_generic_bright_changes() {
 }
 
 #[test]
+fn detect_color_coded_video_segments_accepts_camera_washed_palette() {
+    let timestamps = (0..90).map(|idx| idx as f64 / 30.0).collect::<Vec<_>>();
+    let frames = timestamps
+        .iter()
+        .enumerate()
+        .map(|(idx, _)| match idx {
+            10..=12 => VideoColorFrame {
+                r: 184,
+                g: 72,
+                b: 68,
+            },
+            30..=34 => VideoColorFrame {
+                r: 76,
+                g: 168,
+                b: 111,
+            },
+            50..=55 => VideoColorFrame {
+                r: 82,
+                g: 125,
+                b: 188,
+            },
+            70..=76 => VideoColorFrame {
+                r: 190,
+                g: 173,
+                b: 60,
+            },
+            _ => VideoColorFrame {
+                r: 22,
+                g: 22,
+                b: 24,
+            },
+        })
+        .collect::<Vec<_>>();
+
+    let segments = detect_color_coded_video_segments(&timestamps, &frames, &[1, 2, 3, 4], 0.12)
+        .expect("segments");
+
+    assert_eq!(segments.len(), 4);
+    assert!((segments[0].duration_s - 0.12).abs() < 0.001);
+    assert!((segments[1].duration_s - 0.24).abs() < 0.001);
+    assert!((segments[2].duration_s - 0.36).abs() < 0.001);
+    assert!((segments[3].duration_s - 0.48).abs() < 0.001);
+}
+
+#[test]
 fn detect_audio_segments_keeps_regular_and_marker_durations_distinct() {
     let mut samples = vec![0i16; 48_000];
     for sample in samples.iter_mut().take(3_000) {
@@ -163,6 +208,36 @@ fn detect_audio_segments_accepts_faint_probe_tones() {
 }
 
 #[test]
+fn detect_audio_segments_locks_onto_probe_tone_over_background_hum() {
+    let mut samples = vec![0i16; 96_000];
+    add_sine(&mut samples, 48_000, 0.0, 2.0, 120.0, 7_000.0);
+    add_sine(&mut samples, 48_000, 0.25, 0.12, 880.0, 1_800.0);
+    add_sine(&mut samples, 48_000, 1.25, 0.12, 880.0, 1_800.0);
+
+    let segments = detect_audio_segments(&samples, 48_000, 10).expect("tone segments");
+    assert_eq!(segments.len(), 2);
+    assert!((segments[0].start_s - 0.25).abs() < 0.03);
+    assert!((segments[1].start_s - 1.25).abs() < 0.03);
+}
+
+#[test]
+fn detect_coded_audio_segments_uses_probe_tone_frequency_for_event_code() {
+    let mut samples = vec![0i16; 96_000];
+    add_sine(&mut samples, 48_000, 0.0, 2.0, 120.0, 7_000.0);
+    add_sine(&mut samples, 48_000, 0.25, 0.07, 660.0, 2_000.0);
+    add_sine(&mut samples, 48_000, 1.25, 0.07, 1320.0, 2_000.0);
+
+    let segments =
+        detect_coded_audio_segments(&samples, 48_000, 10, &[1, 2, 3, 4], 0.12).expect("segments");
+
+    assert_eq!(segments.len(), 2);
+    assert!((segments[0].start_s - 0.25).abs() < 0.03);
+    assert!((segments[0].duration_s - 0.12).abs() < 0.001);
+    assert!((segments[1].start_s - 1.25).abs() < 0.03);
+    assert!((segments[1].duration_s - 0.48).abs() < 0.001);
+}
+
+#[test]
 fn detect_audio_segments_merges_longer_probe_dropouts_inside_one_pulse() {
     let mut samples = vec![0i16; 48_000];
     for sample in samples.iter_mut().skip(4_800).take(12_000) {
@@ -175,6 +250,26 @@ fn detect_audio_segments_merges_longer_probe_dropouts_inside_one_pulse() {
     let segments = detect_audio_segments(&samples, 48_000, 5).expect("dropout audio segment");
     assert_eq!(segments.len(), 1);
     assert!(segments[0].duration_s > 0.24);
+}
+
+fn add_sine(
+    samples: &mut [i16],
+    sample_rate_hz: u32,
+    start_s: f64,
+    duration_s: f64,
+    frequency_hz: f64,
+    amplitude: f64,
+) {
+    let start = (start_s * f64::from(sample_rate_hz)).round() as usize;
+    let len = (duration_s * f64::from(sample_rate_hz)).round() as usize;
+    for (offset, sample) in samples.iter_mut().skip(start).take(len).enumerate() {
+        let t = offset as f64 / f64::from(sample_rate_hz);
+        let value =
+            f64::from(*sample) + amplitude * (2.0 * std::f64::consts::PI * frequency_hz * t).sin();
+        *sample = value
+            .round()
+            .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+    }
 }
 
 #[test]
@@ -458,6 +553,37 @@ fn correlate_coded_segments_matches_preserved_event_width_codes() {
         .enumerate()
         .map(|(tick, code)| segment(tick as f64, *code))
         .collect::<Vec<_>>();
+    let audio = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64 + 0.045, *code))
+        .collect::<Vec<_>>();
+
+    let report =
+        correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.2).expect("coded report");
+
+    assert_eq!(report.paired_event_count, codes.len());
+    assert!((report.median_skew_ms - 45.0).abs() < 1.0);
+    assert!(report.max_abs_skew_ms < 50.0);
+}
+
+#[test]
+fn correlate_coded_segments_recovers_when_extra_video_detections_win_phase_collapse() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 1, 3, 2, 4, 1, 1];
+    let mut video = Vec::new();
+    for (tick, code) in codes.iter().copied().enumerate() {
+        video.push(segment(tick as f64, code));
+        video.push(segment(tick as f64 + 0.45, 4));
+    }
     let audio = codes
         .iter()
         .enumerate()

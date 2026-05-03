@@ -50,6 +50,7 @@ STIMULUS_SETTLE_SECONDS=${STIMULUS_SETTLE_SECONDS:-10}
 LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-"${REPO_ROOT}/tmp"}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=5"}
 LOCAL_BROWSER=${LOCAL_BROWSER:-firefox}
+LESAVKA_STIMULUS_BROWSER_KIOSK=${LESAVKA_STIMULUS_BROWSER_KIOSK:-1}
 
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -639,9 +640,12 @@ user_pref("browser.aboutwelcome.enabled", false);
 PREFS
   printf 'user_pref("browser.startup.homepage", "http://127.0.0.1:%s/");\n' "${STIMULUS_PORT}" >>"${STIMULUS_PROFILE}/user.js"
   echo "==> opening local stimulus browser"
-  "${LOCAL_BROWSER}" --new-instance --no-remote --profile "${STIMULUS_PROFILE}" \
-    "http://127.0.0.1:${STIMULUS_PORT}/" \
-    >"${ARTIFACT_DIR}/stimulus-browser.log" 2>&1 &
+  local browser_args=(--new-instance --no-remote --profile "${STIMULUS_PROFILE}")
+  if [[ "${LESAVKA_STIMULUS_BROWSER_KIOSK}" == "1" ]]; then
+    browser_args+=(--kiosk)
+  fi
+  browser_args+=("http://127.0.0.1:${STIMULUS_PORT}/")
+  "${LOCAL_BROWSER}" "${browser_args[@]}" >"${ARTIFACT_DIR}/stimulus-browser.log" 2>&1 &
   STIMULUS_BROWSER_PID=$!
   wait_for_stimulus_page_ready 15
 
@@ -746,9 +750,11 @@ summarize_adaptive_probe_metrics() {
   echo "==> summarizing segmented probe metrics"
   python3 - "${ARTIFACT_DIR}" "${LESAVKA_SYNC_TOTAL_SEGMENTS}" "${LESAVKA_SYNC_CALIBRATION_SEGMENTS}" <<'PY'
 import csv
+import html
 import json
 import math
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -781,6 +787,13 @@ def latest_analysis_failure(segment_dir):
     if not failures:
         return None
     return max(failures, key=lambda path: path.stat().st_mtime)
+
+
+def latest_capture(segment_dir):
+    captures = list(segment_dir.glob("*.webm"))
+    if not captures:
+        return None
+    return max(captures, key=lambda path: path.stat().st_mtime)
 
 
 def as_float(value):
@@ -1023,6 +1036,7 @@ diagnoses = []
 for segment in range(1, segment_count + 1):
     segment_dir = root / f"segment-{segment}"
     report_path = latest_report(segment_dir)
+    capture_path = latest_capture(segment_dir)
     report = {}
     verdict = {}
     calibration = {}
@@ -1048,6 +1062,7 @@ for segment in range(1, segment_count + 1):
     row = {
         "segment": segment,
         "segment_phase": phase,
+        "capture_path": str(capture_path) if capture_path else "",
         "report_json": str(report_path) if report_path else "",
         "analysis_failure_json": str(failure_path) if failure_path else "",
         "analysis_failure_reason": failure.get("reason", ""),
@@ -1171,6 +1186,73 @@ with events_csv_path.open("w", newline="", encoding="utf-8") as handle:
 with events_jsonl_path.open("w", encoding="utf-8") as handle:
     for row in event_rows:
         handle.write(json.dumps(row, sort_keys=True) + "\n")
+
+review_dir = root / "manual-review"
+review_dir.mkdir(exist_ok=True)
+review_items = []
+for row in rows:
+    capture_path_raw = row.get("capture_path")
+    if not capture_path_raw:
+        continue
+    source = Path(capture_path_raw)
+    if not source.exists():
+        continue
+    review_name = f"segment-{row['segment']}.webm"
+    review_capture = review_dir / review_name
+    if review_capture.exists() or review_capture.is_symlink():
+        review_capture.unlink()
+    try:
+        review_capture.symlink_to(os.path.relpath(source, review_dir))
+    except OSError:
+        shutil.copy2(source, review_capture)
+    review_items.append({
+        "segment": row["segment"],
+        "segment_phase": row.get("segment_phase", ""),
+        "probe_status": row.get("probe_status", ""),
+        "probe_paired_pulses": row.get("probe_paired_pulses", ""),
+        "probe_p95_abs_skew_ms": row.get("probe_p95_abs_skew_ms", ""),
+        "capture_href": review_name,
+        "report_href": os.path.relpath(row["report_json"], review_dir) if row.get("report_json") else "",
+        "failure_href": os.path.relpath(row["analysis_failure_json"], review_dir) if row.get("analysis_failure_json") else "",
+    })
+
+manual_review_path = review_dir / "index.html"
+review_cards = []
+for item in review_items:
+    detail_links = []
+    if item["report_href"]:
+        detail_links.append(f'<a href="{html.escape(item["report_href"])}">report.json</a>')
+    if item["failure_href"]:
+        detail_links.append(f'<a href="{html.escape(item["failure_href"])}">analysis-failure.json</a>')
+    p95 = item["probe_p95_abs_skew_ms"]
+    p95_text = "n/a" if p95 is None else f"{p95:.1f} ms"
+    review_cards.append(f"""
+<section>
+  <h2>Segment {item['segment']} ({html.escape(str(item['segment_phase']))})</h2>
+  <p>status={html.escape(str(item['probe_status']))}, pairs={html.escape(str(item['probe_paired_pulses']))}, p95={html.escape(p95_text)}</p>
+  <video controls preload="metadata" src="{html.escape(item['capture_href'])}"></video>
+  <p><a href="{html.escape(item['capture_href'])}">open capture</a>{' | ' + ' | '.join(detail_links) if detail_links else ''}</p>
+</section>""")
+
+manual_review_path.write_text(f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Lesavka A/V Probe Manual Review</title>
+<style>
+body {{ font: 16px/1.45 sans-serif; margin: 24px; background: #101418; color: #eef4fa; }}
+a {{ color: #8bd3ff; }}
+section {{ margin: 0 0 28px; padding: 16px; border: 1px solid #34414f; border-radius: 12px; background: #18212a; }}
+video {{ display: block; width: min(960px, 100%); max-height: 70vh; background: #000; }}
+</style>
+</head>
+<body>
+<h1>Lesavka A/V Probe Manual Review</h1>
+<p>Open these captures to visually inspect framing, flashes, and audible test tones after the run.</p>
+{''.join(review_cards) if review_cards else '<p>No browser captures were found.</p>'}
+</body>
+</html>
+""", encoding="utf-8")
 
 good_rows = [row for row in rows if row.get("probe_passed")]
 confirmation_rows = [row for row in rows if row.get("segment_phase") == "confirmation"]
@@ -1318,6 +1400,7 @@ print(f"   ↪ segment_metrics_csv={csv_path}")
 print(f"   ↪ segment_metrics_jsonl={jsonl_path}")
 print(f"   ↪ segment_events_csv={events_csv_path}")
 print(f"   ↪ segment_events_jsonl={events_jsonl_path}")
+print(f"   ↪ manual_review_html={manual_review_path}")
 print(f"   ↪ blind_targets_json={target_path}")
 print(f"   ↪ blind_targets_ready={str(bool(target.get('ready'))).lower()}")
 print(f"   ↪ confirmation_summary_json={confirmation_path}")

@@ -612,3 +612,21 @@ sink handoff p95 near 240ms.
 - [x] Add regression coverage for default-disabled blind healing and noisy sink-handoff refusal.
 - [ ] Re-run the normal probe-calibrate-confirm flow; `calibration_source` should remain non-blind unless the server was explicitly started with blind healing.
 - [ ] If the probe still produces only one or two visual events while blind metrics stay stable, move the next fix to stimulus/browser/probe detection instead of transport timing.
+
+## 0.17.33 Probe Detection Robustness Checklist
+
+Context: the 0.17.32 mirrored run proved hidden blind healing stayed off and calibration remained
+stable, but the external browser probe still produced too few pairs. The capture path is now limited
+by analyzer robustness: the webcam sees the screen plus room background, and the microphone hears the
+stimulus plus environmental noise.
+
+- [x] Treat probe pairing as the top priority before applying more calibration logic.
+- [x] Replace whole-frame color/brightness averaging with adaptive video ROI detection that follows the changing stimulus region.
+- [x] Add regression coverage for a small flashing screen region inside a larger static frame.
+- [x] Add tone-aware audio detection using the stimulus frequency palette so steady hum/noise is less likely to become a pulse.
+- [x] Add regression coverage for test-tone pulses under strong low-frequency background hum.
+- [x] Add coded-video fallbacks for overexposed screen captures: pulse-shaped color filtering, brightness fallback, and duplicate-frame normalization.
+- [x] Make the local stimulus more probe-friendly by defaulting to kiosk mode and darker saturated colors.
+- [x] Generate a `manual-review/index.html` with embedded segment captures so runs are easy to inspect by eye.
+- [ ] Re-run the mirrored probe and confirm pair counts rise enough for calibration-ready evidence.
+- [ ] If pair counts improve but p95 remains high, move next to server sink handoff jitter and late-run queue pressure.

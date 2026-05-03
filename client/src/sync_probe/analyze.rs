@@ -6,7 +6,7 @@ mod report;
 #[cfg(test)]
 pub(super) mod test_support;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::path::Path;
 
 use media_extract::{
@@ -14,7 +14,8 @@ use media_extract::{
 };
 use onset_detection::{
     DEFAULT_AUDIO_SAMPLE_RATE_HZ, correlate_coded_segments, correlate_segments,
-    detect_audio_segments, detect_color_coded_video_segments, detect_video_segments,
+    detect_audio_segments, detect_coded_audio_segments, detect_color_coded_video_segments,
+    detect_video_segments,
 };
 
 pub use onset_detection::{detect_audio_onsets, detect_video_onsets};
@@ -30,29 +31,51 @@ pub fn analyze_capture(
     options: &SyncAnalysisOptions,
 ) -> Result<SyncAnalysisReport> {
     let raw_timestamps = extract_video_timestamps(capture_path)?;
-    let video_segments = if options.event_width_codes.is_empty() {
+    let (video_segments, coded_video_events) = if options.event_width_codes.is_empty() {
         let brightness = extract_video_brightness(capture_path)?;
         let timestamps = reconcile_video_timestamps(raw_timestamps, brightness.len())?;
-        detect_video_segments(&timestamps, &brightness)?
+        (detect_video_segments(&timestamps, &brightness)?, false)
     } else {
         let colors = extract_video_colors(capture_path)?;
-        let timestamps = reconcile_video_timestamps(raw_timestamps, colors.len())?;
-        detect_color_coded_video_segments(
+        let timestamps = reconcile_video_timestamps(raw_timestamps.clone(), colors.len())?;
+        match detect_color_coded_video_segments(
             &timestamps,
             &colors,
+            &options.event_width_codes,
+            options.pulse_width_s,
+        ) {
+            Ok(segments) => (segments, true),
+            Err(color_error) => {
+                let brightness = extract_video_brightness(capture_path)?;
+                let timestamps = reconcile_video_timestamps(raw_timestamps, brightness.len())?;
+                (
+                    detect_video_segments(&timestamps, &brightness).with_context(|| {
+                        format!("color-coded video pulse detection failed: {color_error}")
+                    })?,
+                    false,
+                )
+            }
+        }
+    };
+
+    let audio_samples = extract_audio_samples(capture_path)?;
+    let audio_segments = if options.event_width_codes.is_empty() {
+        detect_audio_segments(
+            &audio_samples,
+            DEFAULT_AUDIO_SAMPLE_RATE_HZ,
+            options.audio_window_ms,
+        )?
+    } else {
+        detect_coded_audio_segments(
+            &audio_samples,
+            DEFAULT_AUDIO_SAMPLE_RATE_HZ,
+            options.audio_window_ms,
             &options.event_width_codes,
             options.pulse_width_s,
         )?
     };
 
-    let audio_samples = extract_audio_samples(capture_path)?;
-    let audio_segments = detect_audio_segments(
-        &audio_samples,
-        DEFAULT_AUDIO_SAMPLE_RATE_HZ,
-        options.audio_window_ms,
-    )?;
-
-    if options.event_width_codes.is_empty() {
+    if !coded_video_events {
         correlate_segments(
             &video_segments,
             &audio_segments,

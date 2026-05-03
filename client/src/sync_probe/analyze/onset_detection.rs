@@ -16,10 +16,17 @@ const MAX_VIDEO_FLICKER_SEGMENT_FRAME_MULTIPLIER: f64 = 1.5;
 const MIN_COLOR_PULSE_SATURATION: u8 = 36;
 const MIN_COLOR_PULSE_VALUE: u8 = 70;
 const MAX_COLOR_DISTANCE_SQUARED: u32 = 24_000;
+const DOMINANT_COLOR_MARGIN: i16 = 28;
+const MAX_COLOR_OBSERVED_DURATION_MULTIPLIER: f64 = 1.55;
+const MAX_COLOR_OBSERVED_DURATION_SLACK_S: f64 = 0.08;
 const MAX_AUDIO_PULSE_INTERNAL_GAP_S: f64 = 0.16;
 const MIN_AUDIO_PROBE_PEAK: f64 = 25.0;
 const AUDIO_ENVELOPE_THRESHOLD_FRACTION: f64 = 0.30;
 const AUDIO_SAMPLE_THRESHOLD_FRACTION: f64 = 0.22;
+const AUDIO_TONE_FREQUENCIES_HZ: [f64; 4] = [660.0, 880.0, 1100.0, 1320.0];
+const MIN_TONE_ENVELOPE_PEAK: f64 = 18.0;
+const MIN_TONE_CONTRAST_FRACTION_OF_AMPLITUDE: f64 = 0.12;
+const MIN_TONE_CODE_DOMINANCE_RATIO: f64 = 1.35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct VideoColorFrame {
@@ -140,6 +147,7 @@ pub(crate) fn detect_color_coded_video_segments(
     }
 
     let frame_step_s = median_frame_step_seconds(&timestamps_s[..frame_count]).max(1.0 / 120.0);
+    let max_event_code = event_codes.iter().copied().max().unwrap_or(1);
     let mut segments = Vec::new();
     let mut previous_code = None::<u32>;
     let mut segment_start = 0.0_f64;
@@ -168,6 +176,7 @@ pub(crate) fn detect_color_coded_video_segments(
                     timestamp,
                 ),
                 pulse_width_s,
+                max_event_code,
                 &segment_codes,
                 frame_step_s,
             );
@@ -183,6 +192,7 @@ pub(crate) fn detect_color_coded_video_segments(
             segment_start,
             last_timestamp + frame_step_s / 2.0,
             pulse_width_s,
+            max_event_code,
             &segment_codes,
             frame_step_s,
         );
@@ -214,12 +224,20 @@ fn push_color_segment(
     start_s: f64,
     observed_end_s: f64,
     pulse_width_s: f64,
+    max_event_code: u32,
     codes: &[u32],
     frame_step_s: f64,
 ) {
     let Some(code) = dominant_event_code(codes) else {
         return;
     };
+    let observed_duration_s = observed_end_s - start_s;
+    let max_observed_duration_s =
+        (pulse_width_s * f64::from(max_event_code) * MAX_COLOR_OBSERVED_DURATION_MULTIPLIER)
+            + MAX_COLOR_OBSERVED_DURATION_SLACK_S;
+    if observed_duration_s > max_observed_duration_s {
+        return;
+    }
     let encoded_duration_s = pulse_width_s * f64::from(code);
     segments.push(PulseSegment {
         start_s,
@@ -255,6 +273,30 @@ fn color_event_code(frame: VideoColorFrame) -> Option<u32> {
         .map(|(code, color)| (code, color_distance_squared(frame, color)))
         .min_by_key(|(_, distance)| *distance)
         .and_then(|(code, distance)| (distance <= MAX_COLOR_DISTANCE_SQUARED).then_some(code))
+        .or_else(|| dominant_color_event_code(frame))
+}
+
+fn dominant_color_event_code(frame: VideoColorFrame) -> Option<u32> {
+    let r = i16::from(frame.r);
+    let g = i16::from(frame.g);
+    let b = i16::from(frame.b);
+
+    if r - b >= DOMINANT_COLOR_MARGIN
+        && g - b >= DOMINANT_COLOR_MARGIN
+        && (r - g).abs() <= DOMINANT_COLOR_MARGIN * 3
+    {
+        return Some(4);
+    }
+    if r - g >= DOMINANT_COLOR_MARGIN && r - b >= DOMINANT_COLOR_MARGIN {
+        return Some(1);
+    }
+    if g - r >= DOMINANT_COLOR_MARGIN && g - b >= DOMINANT_COLOR_MARGIN {
+        return Some(2);
+    }
+    if b - r >= DOMINANT_COLOR_MARGIN && b - g >= DOMINANT_COLOR_MARGIN {
+        return Some(3);
+    }
+    None
 }
 
 fn color_for_event_code(code: u32) -> Option<VideoColorFrame> {
@@ -323,6 +365,45 @@ pub(crate) fn detect_audio_segments(
     sample_rate_hz: u32,
     window_ms: u32,
 ) -> Result<Vec<PulseSegment>> {
+    detect_audio_segments_with_optional_codes(samples, sample_rate_hz, window_ms, &[], 0.0)
+}
+
+pub(crate) fn detect_coded_audio_segments(
+    samples: &[i16],
+    sample_rate_hz: u32,
+    window_ms: u32,
+    event_codes: &[u32],
+    pulse_width_s: f64,
+) -> Result<Vec<PulseSegment>> {
+    if pulse_width_s <= 0.0 {
+        bail!("pulse width must stay positive");
+    }
+    if event_codes.is_empty() {
+        bail!("event code list must not be empty");
+    }
+    if let Some(unsupported) = event_codes
+        .iter()
+        .find(|code| audio_frequency_for_event_code(**code).is_none())
+    {
+        bail!("event code {unsupported} has no audio tone signature");
+    }
+
+    detect_audio_segments_with_optional_codes(
+        samples,
+        sample_rate_hz,
+        window_ms,
+        event_codes,
+        pulse_width_s,
+    )
+}
+
+fn detect_audio_segments_with_optional_codes(
+    samples: &[i16],
+    sample_rate_hz: u32,
+    window_ms: u32,
+    event_codes: &[u32],
+    pulse_width_s: f64,
+) -> Result<Vec<PulseSegment>> {
     if samples.is_empty() {
         bail!("capture did not contain any audio samples");
     }
@@ -334,7 +415,7 @@ pub(crate) fn detect_audio_segments(
     }
 
     let window_samples = ((sample_rate_hz as usize * window_ms as usize) / 1000).max(1);
-    let raw_envelope = samples
+    let amplitude_envelope = samples
         .chunks(window_samples)
         .map(|chunk| {
             let total: u64 = chunk
@@ -344,7 +425,15 @@ pub(crate) fn detect_audio_segments(
             total as f64 / chunk.len() as f64
         })
         .collect::<Vec<_>>();
-    let envelope = smooth_envelope(&raw_envelope);
+    let tone_windows = samples
+        .chunks(window_samples)
+        .map(|chunk| strongest_probe_tone_window(chunk, sample_rate_hz, event_codes))
+        .collect::<Vec<_>>();
+    let tone_envelope = tone_windows
+        .iter()
+        .map(|window| window.level)
+        .collect::<Vec<_>>();
+    let envelope = choose_audio_detection_envelope(&amplitude_envelope, &tone_envelope);
     let peak = envelope.iter().copied().fold(0.0_f64, f64::max);
     if peak < MIN_AUDIO_PROBE_PEAK {
         bail!("audio probe peaks are too quiet to detect sync pulses");
@@ -362,35 +451,133 @@ pub(crate) fn detect_audio_segments(
     let mut segments = Vec::new();
     let mut previous_active = false;
     let mut segment_start = 0usize;
+    let mut segment_codes = Vec::<u32>::new();
     for (index, level) in envelope.iter().copied().enumerate() {
         let active = level >= threshold;
         if active && !previous_active {
             segment_start = index;
+            segment_codes.clear();
+        }
+        if !event_codes.is_empty()
+            && active
+            && let Some(code) = tone_windows.get(index).and_then(|window| window.code)
+        {
+            segment_codes.push(code);
         }
         if previous_active && !active {
-            segments.push(window_segment(
+            push_audio_segment(
+                &mut segments,
                 samples,
                 sample_rate_hz,
                 window_samples,
                 segment_start,
                 index,
                 sample_threshold,
-            ));
+                dominant_event_code(&segment_codes).map(|code| pulse_width_s * f64::from(code)),
+            );
+            segment_codes.clear();
         }
         previous_active = active;
     }
     if previous_active {
-        segments.push(window_segment(
+        push_audio_segment(
+            &mut segments,
             samples,
             sample_rate_hz,
             window_samples,
             segment_start,
             envelope.len(),
             sample_threshold,
-        ));
+            dominant_event_code(&segment_codes).map(|code| pulse_width_s * f64::from(code)),
+        );
     }
 
-    Ok(merge_nearby_audio_segments(segments))
+    if event_codes.is_empty() {
+        Ok(merge_nearby_audio_segments(segments))
+    } else {
+        Ok(merge_nearby_coded_audio_segments(segments))
+    }
+}
+
+fn choose_audio_detection_envelope(amplitude_envelope: &[f64], tone_envelope: &[f64]) -> Vec<f64> {
+    let smoothed_amplitude = smooth_envelope(amplitude_envelope);
+    let smoothed_tone = smooth_envelope(tone_envelope);
+    let amplitude_peak = smoothed_amplitude.iter().copied().fold(0.0_f64, f64::max);
+    let amplitude_baseline = median(smoothed_amplitude.clone());
+    let tone_peak = smoothed_tone.iter().copied().fold(0.0_f64, f64::max);
+    let tone_baseline = median(smoothed_tone.clone());
+    let amplitude_contrast = (amplitude_peak - amplitude_baseline).max(0.0);
+    let tone_contrast = (tone_peak - tone_baseline).max(0.0);
+
+    if tone_peak >= MIN_TONE_ENVELOPE_PEAK
+        && tone_contrast >= amplitude_contrast * MIN_TONE_CONTRAST_FRACTION_OF_AMPLITUDE
+    {
+        smoothed_tone
+    } else {
+        smoothed_amplitude
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ProbeToneWindow {
+    code: Option<u32>,
+    level: f64,
+}
+
+fn strongest_probe_tone_window(
+    samples: &[i16],
+    sample_rate_hz: u32,
+    event_codes: &[u32],
+) -> ProbeToneWindow {
+    let code_iter: Box<dyn Iterator<Item = u32> + '_> = if event_codes.is_empty() {
+        Box::new(1..=AUDIO_TONE_FREQUENCIES_HZ.len() as u32)
+    } else {
+        Box::new(event_codes.iter().copied())
+    };
+    let mut candidates = code_iter
+        .filter_map(|code| {
+            audio_frequency_for_event_code(code)
+                .map(|frequency_hz| (code, goertzel_level(samples, sample_rate_hz, frequency_hz)))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|(_, left_level), (_, right_level)| right_level.total_cmp(left_level));
+
+    let Some((code, level)) = candidates.first().copied() else {
+        return ProbeToneWindow {
+            code: None,
+            level: 0.0,
+        };
+    };
+    let runner_up = candidates.get(1).map(|(_, level)| *level).unwrap_or(0.0);
+    ProbeToneWindow {
+        code: (level >= MIN_TONE_ENVELOPE_PEAK
+            && level >= runner_up * MIN_TONE_CODE_DOMINANCE_RATIO)
+            .then_some(code),
+        level,
+    }
+}
+
+fn audio_frequency_for_event_code(code: u32) -> Option<f64> {
+    AUDIO_TONE_FREQUENCIES_HZ
+        .get(code.checked_sub(1)? as usize)
+        .copied()
+}
+
+fn goertzel_level(samples: &[i16], sample_rate_hz: u32, frequency_hz: f64) -> f64 {
+    if samples.is_empty() || sample_rate_hz == 0 {
+        return 0.0;
+    }
+    let omega = 2.0 * std::f64::consts::PI * frequency_hz / f64::from(sample_rate_hz);
+    let coefficient = 2.0 * omega.cos();
+    let mut q1 = 0.0_f64;
+    let mut q2 = 0.0_f64;
+    for sample in samples {
+        let q0 = f64::from(*sample) + coefficient * q1 - q2;
+        q2 = q1;
+        q1 = q0;
+    }
+    let power = q1 * q1 + q2 * q2 - coefficient * q1 * q2;
+    power.max(0.0).sqrt() / samples.len() as f64
 }
 
 fn smooth_envelope(envelope: &[f64]) -> Vec<f64> {
@@ -442,6 +629,44 @@ pub(super) fn window_segment(
         end_s,
         duration_s: end_s - start_s,
     }
+}
+
+fn push_audio_segment(
+    segments: &mut Vec<PulseSegment>,
+    samples: &[i16],
+    sample_rate_hz: u32,
+    window_samples: usize,
+    start_window_index: usize,
+    end_window_index_exclusive: usize,
+    sample_threshold: f64,
+    encoded_duration_s: Option<f64>,
+) {
+    let mut segment = window_segment(
+        samples,
+        sample_rate_hz,
+        window_samples,
+        start_window_index,
+        end_window_index_exclusive,
+        sample_threshold,
+    );
+    if let Some(encoded_duration_s) = encoded_duration_s {
+        segment.duration_s = encoded_duration_s;
+    }
+    segments.push(segment);
+}
+
+fn merge_nearby_coded_audio_segments(segments: Vec<PulseSegment>) -> Vec<PulseSegment> {
+    let mut merged = Vec::<PulseSegment>::new();
+    for segment in segments {
+        match merged.last_mut() {
+            Some(prior) if segment.start_s - prior.end_s <= MAX_AUDIO_PULSE_INTERNAL_GAP_S => {
+                prior.end_s = segment.end_s;
+                prior.duration_s = prior.duration_s.max(segment.duration_s);
+            }
+            _ => merged.push(segment),
+        }
+    }
+    merged
 }
 
 pub(super) fn median_frame_step_seconds(timestamps_s: &[f64]) -> f64 {

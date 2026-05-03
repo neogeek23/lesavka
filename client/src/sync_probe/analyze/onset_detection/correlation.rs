@@ -230,6 +230,8 @@ pub(crate) fn correlate_coded_segments(
     let activity_start_delta_ms =
         (raw_first_audio_activity_s - raw_first_video_activity_s) * 1000.0;
 
+    let raw_video_segments = video_segments.to_vec();
+    let raw_audio_segments = audio_segments.to_vec();
     let phase_tolerance_s = segment_phase_tolerance(pulse_period_s, pulse_width_s, max_pair_gap_s);
     let video_segments =
         collapse_segments_by_phase(video_segments, pulse_period_s, phase_tolerance_s);
@@ -250,20 +252,6 @@ pub(crate) fn correlate_coded_segments(
         .iter()
         .map(|segment| segment.start_s)
         .collect::<Vec<_>>();
-    let full_video_onsets_s = video_onsets_s.clone();
-    let full_audio_onsets_s = audio_onsets_s.clone();
-    let full_video_indexed = index_coded_segments_by_spacing(
-        &video_segments,
-        pulse_period_s,
-        pulse_width_s,
-        event_width_codes,
-    );
-    let full_audio_indexed = index_coded_segments_by_spacing(
-        &audio_segments,
-        pulse_period_s,
-        pulse_width_s,
-        event_width_codes,
-    );
     let (_, _, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let filtered_video_segments = filter_segments_to_window(&video_segments, common_window);
@@ -303,17 +291,94 @@ pub(crate) fn correlate_coded_segments(
     );
 
     if pairs.len() < MIN_CODED_PAIRS {
+        let time_pairs = best_coded_pairs_by_time(
+            &filtered_video_segments,
+            &filtered_audio_segments,
+            pulse_width_s,
+            event_width_codes,
+            max_pair_gap_s,
+        );
+        if time_pairs.len() >= MIN_CODED_PAIRS {
+            let video_onsets_s = filtered_video_segments
+                .iter()
+                .map(|segment| segment.start_s)
+                .collect::<Vec<_>>();
+            let audio_onsets_s = filtered_audio_segments
+                .iter()
+                .map(|segment| segment.start_s)
+                .collect::<Vec<_>>();
+            return Ok(sync_report_from_pairs(
+                &video_onsets_s,
+                &audio_onsets_s,
+                true,
+                activity_start_delta_ms,
+                raw_first_video_activity_s,
+                raw_first_audio_activity_s,
+                time_pairs,
+            ));
+        }
+
+        if let Some((raw_filtered_video_segments, raw_filtered_audio_segments, raw_pairs)) =
+            best_coded_pairs_for_raw_segments(
+                &raw_video_segments,
+                &raw_audio_segments,
+                pulse_period_s,
+                pulse_width_s,
+                event_width_codes,
+                max_pair_gap_s,
+            )
+            && raw_pairs.len() >= MIN_CODED_PAIRS
+        {
+            let video_onsets_s = raw_filtered_video_segments
+                .iter()
+                .map(|segment| segment.start_s)
+                .collect::<Vec<_>>();
+            let audio_onsets_s = raw_filtered_audio_segments
+                .iter()
+                .map(|segment| segment.start_s)
+                .collect::<Vec<_>>();
+            return Ok(sync_report_from_pairs(
+                &video_onsets_s,
+                &audio_onsets_s,
+                true,
+                activity_start_delta_ms,
+                raw_first_video_activity_s,
+                raw_first_audio_activity_s,
+                raw_pairs,
+            ));
+        }
+
+        let raw_full_video_indexed = index_coded_segments_by_spacing(
+            &raw_video_segments,
+            pulse_period_s,
+            pulse_width_s,
+            event_width_codes,
+        );
+        let raw_full_audio_indexed = index_coded_segments_by_spacing(
+            &raw_audio_segments,
+            pulse_period_s,
+            pulse_width_s,
+            event_width_codes,
+        );
         let diagnostic_pairs = diagnostic_coded_pairs_for_index_offsets(
-            &full_video_indexed,
-            &full_audio_indexed,
-            &candidate_coded_index_offsets(&full_video_indexed, &full_audio_indexed),
+            &raw_full_video_indexed,
+            &raw_full_audio_indexed,
+            &candidate_coded_index_offsets(&raw_full_video_indexed, &raw_full_audio_indexed),
             DIAGNOSTIC_CODED_MAX_PAIR_GAP_S,
             activity_start_delta_ms,
         );
         if diagnostic_pairs.len() >= MIN_CODED_PAIRS {
+            let raw_full_video_onsets_s = raw_video_segments
+                .iter()
+                .map(|segment| segment.start_s)
+                .collect::<Vec<_>>();
+            let raw_full_audio_onsets_s = raw_audio_segments
+                .iter()
+                .map(|segment| segment.start_s)
+                .collect::<Vec<_>>();
             return Ok(sync_report_from_pairs(
-                &full_video_onsets_s,
-                &full_audio_onsets_s,
+                &raw_full_video_onsets_s,
+                &raw_full_audio_onsets_s,
                 true,
                 activity_start_delta_ms,
                 raw_first_video_activity_s,
@@ -355,6 +420,71 @@ pub(crate) fn correlate_coded_segments(
         raw_first_audio_activity_s,
         pairs,
     ))
+}
+
+fn best_coded_pairs_for_raw_segments(
+    video_segments: &[PulseSegment],
+    audio_segments: &[PulseSegment],
+    pulse_period_s: f64,
+    pulse_width_s: f64,
+    event_width_codes: &[u32],
+    max_pair_gap_s: f64,
+) -> Option<(Vec<PulseSegment>, Vec<PulseSegment>, Vec<MatchedOnsetPair>)> {
+    if video_segments.is_empty() || audio_segments.is_empty() {
+        return None;
+    }
+
+    let video_onsets_s = video_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    let audio_onsets_s = audio_segments
+        .iter()
+        .map(|segment| segment.start_s)
+        .collect::<Vec<_>>();
+    let (_, _, common_window) =
+        trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
+    let filtered_video_segments = filter_segments_to_window(video_segments, common_window);
+    let filtered_audio_segments = filter_segments_to_window(audio_segments, common_window);
+    if filtered_video_segments.is_empty() || filtered_audio_segments.is_empty() {
+        return None;
+    }
+
+    let expected_start_skew_ms =
+        (filtered_audio_segments[0].start_s - filtered_video_segments[0].start_s) * 1000.0;
+    let video_indexed = index_coded_segments_by_spacing(
+        &filtered_video_segments,
+        pulse_period_s,
+        pulse_width_s,
+        event_width_codes,
+    );
+    let audio_indexed = index_coded_segments_by_spacing(
+        &filtered_audio_segments,
+        pulse_period_s,
+        pulse_width_s,
+        event_width_codes,
+    );
+    let index_pairs = best_coded_pairs_for_index_offsets(
+        &video_indexed,
+        &audio_indexed,
+        &candidate_coded_index_offsets(&video_indexed, &audio_indexed),
+        max_pair_gap_s,
+        expected_start_skew_ms,
+    );
+    let time_pairs = best_coded_pairs_by_time(
+        &filtered_video_segments,
+        &filtered_audio_segments,
+        pulse_width_s,
+        event_width_codes,
+        max_pair_gap_s,
+    );
+    let pairs = if time_pairs.len() > index_pairs.len() {
+        time_pairs
+    } else {
+        index_pairs
+    };
+
+    Some((filtered_video_segments, filtered_audio_segments, pairs))
 }
 
 #[derive(Clone, Copy)]
@@ -770,6 +900,51 @@ fn best_coded_pairs_for_index_offsets(
     }
 
     best.map(|(_, _, _, _, pairs)| pairs).unwrap_or_default()
+}
+
+fn best_coded_pairs_by_time(
+    video_segments: &[PulseSegment],
+    audio_segments: &[PulseSegment],
+    pulse_width_s: f64,
+    event_width_codes: &[u32],
+    max_pair_gap_s: f64,
+) -> Vec<MatchedOnsetPair> {
+    let max_pair_gap_ms = max_pair_gap_s * 1000.0;
+    let mut used_audio = vec![false; audio_segments.len()];
+    let mut pairs = Vec::new();
+
+    for video in video_segments {
+        let video_code =
+            nearest_event_width_code(video.duration_s, pulse_width_s, event_width_codes);
+        let best_audio = audio_segments
+            .iter()
+            .enumerate()
+            .filter(|(index, audio)| {
+                !used_audio[*index]
+                    && nearest_event_width_code(audio.duration_s, pulse_width_s, event_width_codes)
+                        == video_code
+            })
+            .map(|(index, audio)| {
+                let skew_ms = (audio.start_s - video.start_s) * 1000.0;
+                (index, audio, skew_ms)
+            })
+            .filter(|(_, _, skew_ms)| skew_ms.abs() <= max_pair_gap_ms)
+            .min_by(|(_, _, left_skew), (_, _, right_skew)| {
+                left_skew.abs().total_cmp(&right_skew.abs())
+            });
+
+        if let Some((audio_index, audio, skew_ms)) = best_audio {
+            used_audio[audio_index] = true;
+            pairs.push(MatchedOnsetPair::new(
+                video.start_s,
+                audio.start_s,
+                skew_ms,
+                max_pair_gap_s,
+            ));
+        }
+    }
+
+    pairs
 }
 
 fn diagnostic_coded_pairs_for_index_offsets(
