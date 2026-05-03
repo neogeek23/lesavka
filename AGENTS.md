@@ -99,6 +99,10 @@ path.
       defaults, preventing browsers from receiving frames outside negotiated caps.
 - [x] Make the UVC control helper answer probe/commit requests from the same
       live descriptor so Firefox/Chrome negotiation matches server frame output.
+- [x] Bound UVC helper buffering and stale MJPEG replay so server-to-host video
+      freshness can be tightened without changing the bundled sync architecture.
+- [x] Make direct UVC/UAC output-delay application absolute by default so stale
+      legacy calibration does not keep a hidden multi-second video delay alive.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
 - [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
       dropped stale bundles, and bundle queue age.

@@ -176,6 +176,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_MIC_TEST_SOURCE_DESC` | client media capture/playback override |
 | `LESAVKA_MOUSE_DEVICE` | input routing/clipboard override |
 | `LESAVKA_OUTPUT_DELAY_APPLY` | manual direct UVC/UAC probe override; apply the measured server output-delay correction through the calibration API when the probe gates pass |
+| `LESAVKA_OUTPUT_DELAY_APPLY_MODE` | manual direct UVC/UAC probe override; `absolute` sets the active output-path baseline to the measured device delay, while `relative` preserves legacy nudge behavior |
 | `LESAVKA_OUTPUT_DELAY_CALIBRATION` | manual direct UVC/UAC probe override; emit `output-delay-calibration.json` from a lab-attached USB host capture of server-generated signatures, defaults to enabled |
 | `LESAVKA_OUTPUT_DELAY_GAIN` | manual direct UVC/UAC probe override; scales measured output-delay correction before applying, defaults to `1.0` |
 | `LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS` | manual direct UVC/UAC probe safety limit; refuses to apply/save implausibly large measured device skew, defaults to `5000` |
@@ -278,6 +279,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_UVC_APP_BLOCK` | server hardware/device override |
 | `LESAVKA_UVC_BLOCKING` | server hardware/device override |
 | `LESAVKA_UVC_BULK` | server hardware/device override |
+| `LESAVKA_UVC_BUFFER_COUNT` | UVC helper freshness override; number of queued gadget output buffers, defaults to `2` for live-call freshness |
 | `LESAVKA_UVC_BY_PATH_ROOT` | server hardware/device override |
 | `LESAVKA_UVC_CODEC` | server hardware/device override |
 | `LESAVKA_UVC_CTRL_BIN` | server hardware/device override |
@@ -289,8 +291,10 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_UVC_EXTERNAL` | server hardware/device override |
 | `LESAVKA_UVC_FALLBACK` | server hardware/device override |
 | `LESAVKA_UVC_FPS` | server hardware/device override |
+| `LESAVKA_UVC_FRAME_MAX_AGE_MS` | UVC helper freshness override; stale spooled MJPEG frames older than this are not replayed, defaults to `1000`; `0` disables TTL |
 | `LESAVKA_UVC_FRAME_SIZE` | server hardware/device override |
 | `LESAVKA_UVC_HEIGHT` | server hardware/device override |
+| `LESAVKA_UVC_IDLE_PUMP_MS` | UVC helper freshness override; idle poll sleep while pumping host-returned buffers, defaults to `2` |
 | `LESAVKA_UVC_INTERVAL` | server hardware/device override |
 | `LESAVKA_UVC_LIMIT_PCT` | server hardware/device override |
 | `LESAVKA_UVC_MAXBURST` | server hardware/device override |

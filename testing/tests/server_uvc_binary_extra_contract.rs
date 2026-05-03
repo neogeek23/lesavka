@@ -352,6 +352,55 @@ mod uvc_binary_extra {
     }
 
     #[test]
+    #[serial]
+    fn uvc_freshness_defaults_bound_live_video_backlog() {
+        with_var("LESAVKA_UVC_BUFFER_COUNT", None::<&str>, || {
+            with_var("LESAVKA_UVC_IDLE_PUMP_MS", None::<&str>, || {
+                with_var("LESAVKA_UVC_FRAME_MAX_AGE_MS", None::<&str>, || {
+                    assert_eq!(uvc_buffer_count(), 2);
+                    assert_eq!(uvc_idle_pump_sleep(), std::time::Duration::from_millis(2));
+                    assert_eq!(
+                        frame_spool_max_age(),
+                        Some(std::time::Duration::from_millis(1_000))
+                    );
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn uvc_freshness_env_clamps_buffers_and_allows_disabling_frame_ttl() {
+        with_var("LESAVKA_UVC_BUFFER_COUNT", Some("99"), || {
+            with_var("LESAVKA_UVC_IDLE_PUMP_MS", Some("11"), || {
+                with_var("LESAVKA_UVC_FRAME_MAX_AGE_MS", Some("0"), || {
+                    assert_eq!(uvc_buffer_count(), 8);
+                    assert_eq!(uvc_idle_pump_sleep(), std::time::Duration::from_millis(11));
+                    assert_eq!(frame_spool_max_age(), None);
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn frame_spool_staleness_uses_mtime_and_respects_disabled_ttl() {
+        let frame = NamedTempFile::new().expect("tmp frame");
+        fs::write(frame.path(), [0xff, 0xd8, 0xff, 0xd9]).expect("write frame");
+
+        assert!(!frame_spool_is_stale(frame.path(), None));
+        let missing = PathBuf::from("/tmp/lesavka-definitely-missing-frame.mjpg");
+        assert!(frame_spool_is_stale(
+            missing.as_path(),
+            Some(std::time::Duration::from_millis(1))
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(frame_spool_is_stale(
+            frame.path(),
+            Some(std::time::Duration::from_millis(1))
+        ));
+    }
+
+    #[test]
     fn compute_payload_cap_clamps_limit_pct_bounds() {
         with_var("LESAVKA_UVC_MAXPAYLOAD_LIMIT", None::<&str>, || {
             with_var("LESAVKA_UVC_LIMIT_PCT", Some("0"), || {

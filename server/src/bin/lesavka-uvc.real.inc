@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const STREAM_CTRL_SIZE_11: usize = 26;
 const STREAM_CTRL_SIZE_15: usize = 34;
@@ -47,6 +47,9 @@ const V4L2_FIELD_NONE: u32 = 1;
 const V4L2_PIX_FMT_MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
 const MAX_MJPEG_FRAME_BYTES: usize = 1024 * 1024;
 const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
+const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
+const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
+const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 
 #[repr(C)]
 struct V4l2EventSubscription {
@@ -253,7 +256,7 @@ impl UvcVideoStream {
     fn start(&mut self, cfg: UvcConfig) -> Result<()> {
         self.stop();
         self.set_format(cfg)?;
-        self.request_buffers(4)?;
+        self.request_buffers(uvc_buffer_count())?;
         for index in 0..self.buffers.len() {
             self.queue_buffer(index as u32)?;
         }
@@ -421,6 +424,10 @@ impl UvcVideoStream {
     }
 
     fn refresh_latest_frame(&mut self) {
+        if frame_spool_is_stale(&self.frame_path, frame_spool_max_age()) {
+            self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
+            return;
+        }
         if let Ok(frame) = std::fs::read(&self.frame_path)
             && !frame.is_empty()
             && frame.len() <= MAX_MJPEG_FRAME_BYTES
@@ -471,6 +478,43 @@ fn frame_spool_path() -> std::path::PathBuf {
         .unwrap_or_else(|_| std::path::PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
 }
 
+fn uvc_buffer_count() -> u32 {
+    env_u32("LESAVKA_UVC_BUFFER_COUNT", DEFAULT_UVC_BUFFER_COUNT).clamp(1, 8)
+}
+
+fn uvc_idle_pump_sleep() -> Duration {
+    Duration::from_millis(env_u64(
+        "LESAVKA_UVC_IDLE_PUMP_MS",
+        DEFAULT_UVC_IDLE_PUMP_MS,
+    ))
+}
+
+fn frame_spool_max_age() -> Option<Duration> {
+    match env_u64(
+        "LESAVKA_UVC_FRAME_MAX_AGE_MS",
+        DEFAULT_UVC_FRAME_MAX_AGE_MS,
+    ) {
+        0 => None,
+        value => Some(Duration::from_millis(value)),
+    }
+}
+
+fn frame_spool_is_stale(path: &std::path::Path, max_age: Option<Duration>) -> bool {
+    let Some(max_age) = max_age else {
+        return false;
+    };
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return true;
+    };
+    let Ok(modified) = metadata.modified() else {
+        return false;
+    };
+    SystemTime::now()
+        .duration_since(modified)
+        .map(|age| age > max_age)
+        .unwrap_or(false)
+}
+
 fn main() -> Result<()> {
     let (dev, cfg) = parse_args()?;
     let _singleton = acquire_singleton_lock()?;
@@ -482,7 +526,16 @@ fn main() -> Result<()> {
     );
 
     let debug = env::var("LESAVKA_UVC_DEBUG").is_ok();
+    let idle_sleep = uvc_idle_pump_sleep();
     eprintln!("[lesavka-uvc] nonblock=1");
+    eprintln!(
+        "[lesavka-uvc] freshness buffers={} idle_pump_ms={} frame_max_age_ms={}",
+        uvc_buffer_count(),
+        idle_sleep.as_millis(),
+        frame_spool_max_age()
+            .map(|duration| duration.as_millis().to_string())
+            .unwrap_or_else(|| "disabled".to_string())
+    );
     let mut setup_seen: u64 = 0;
     let mut data_seen: u64 = 0;
     let mut dq_err_seen: u64 = 0;
@@ -548,7 +601,7 @@ fn main() -> Result<()> {
                                 dq_err_last = code;
                             }
                         }
-                        thread::sleep(Duration::from_millis(10));
+                        thread::sleep(idle_sleep);
                         continue;
                     }
                     Some(libc::ENODEV) | Some(libc::EBADF) | Some(libc::EIO) => {
@@ -1255,6 +1308,13 @@ fn env_u32(name: &str, default: u32) -> u32 {
     env::var(name)
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(default)
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    env::var(name)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(default)
 }
 

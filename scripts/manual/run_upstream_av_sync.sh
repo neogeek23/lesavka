@@ -55,6 +55,7 @@ REMOTE_EXPECT_CAM_OUTPUT=${REMOTE_EXPECT_CAM_OUTPUT:-uvc}
 REMOTE_EXPECT_UVC_CODEC=${REMOTE_EXPECT_UVC_CODEC:-mjpeg}
 LESAVKA_OUTPUT_DELAY_CALIBRATION=${LESAVKA_OUTPUT_DELAY_CALIBRATION:-1}
 LESAVKA_OUTPUT_DELAY_APPLY=${LESAVKA_OUTPUT_DELAY_APPLY:-0}
+LESAVKA_OUTPUT_DELAY_APPLY_MODE=${LESAVKA_OUTPUT_DELAY_APPLY_MODE:-absolute}
 LESAVKA_OUTPUT_DELAY_SAVE=${LESAVKA_OUTPUT_DELAY_SAVE:-0}
 LESAVKA_OUTPUT_DELAY_TARGET=${LESAVKA_OUTPUT_DELAY_TARGET:-video}
 LESAVKA_OUTPUT_DELAY_MIN_PAIRS=${LESAVKA_OUTPUT_DELAY_MIN_PAIRS:-8}
@@ -273,6 +274,7 @@ write_output_delay_calibration() {
     "${LESAVKA_OUTPUT_DELAY_GAIN}" \
     "${LESAVKA_OUTPUT_DELAY_MAX_STEP_US}" \
     "${LESAVKA_OUTPUT_DELAY_APPLY}" \
+    "${LESAVKA_OUTPUT_DELAY_APPLY_MODE}" \
     "${LESAVKA_OUTPUT_DELAY_SAVE}"
 import json
 import math
@@ -292,6 +294,7 @@ import sys
     gain_raw,
     max_step_raw,
     apply_raw,
+    apply_mode_raw,
     save_raw,
 ) = sys.argv[1:]
 
@@ -323,6 +326,7 @@ report = json.loads(pathlib.Path(report_path).read_text())
 verdict = report.get("verdict") or {}
 
 target = target.strip().lower()
+apply_mode = apply_mode_raw.strip().lower()
 min_pairs = max(1, as_int(min_pairs_raw, 8))
 max_abs_skew_ms = max(1.0, as_float(max_abs_skew_raw, 5000.0))
 max_drift_ms = max(0.0, as_float(max_drift_raw, 80.0))
@@ -352,6 +356,11 @@ elif target == "audio":
     audio_delta_us = -bounded_delta_us
 else:
     refusal_reasons.append(f"unsupported target {target!r}; use video or audio")
+
+if apply_mode not in {"absolute", "relative"}:
+    refusal_reasons.append(
+        f"unsupported apply mode {apply_mode!r}; use absolute or relative"
+    )
 
 if paired < min_pairs:
     refusal_reasons.append(f"paired_event_count {paired} < {min_pairs}")
@@ -387,6 +396,7 @@ artifact = {
     "ready": ready,
     "decision": decision,
     "apply_enabled": as_bool(apply_raw),
+    "apply_mode": apply_mode,
     "save_enabled": as_bool(save_raw),
     "paired_event_count": paired,
     "min_pairs": min_pairs,
@@ -402,6 +412,8 @@ artifact = {
     "bounded_device_delta_us": bounded_delta_us,
     "audio_offset_adjust_us": audio_delta_us,
     "video_offset_adjust_us": video_delta_us,
+    "audio_target_offset_us": audio_delta_us,
+    "video_target_offset_us": video_delta_us,
     "refusal_reasons": refusal_reasons,
     "note": note,
 }
@@ -413,9 +425,12 @@ env_values = {
     "output_delay_target": target,
     "output_delay_audio_delta_us": audio_delta_us,
     "output_delay_video_delta_us": video_delta_us,
+    "output_delay_audio_target_offset_us": audio_delta_us,
+    "output_delay_video_target_offset_us": video_delta_us,
     "output_delay_measured_skew_ms": f"{median_skew_ms:.3f}",
     "output_delay_paired_event_count": paired,
     "output_delay_drift_ms": f"{drift_ms:.3f}",
+    "output_delay_apply_mode": apply_mode,
     "output_delay_note": note,
 }
 with pathlib.Path(output_env_path).open("w") as handle:
@@ -668,6 +683,9 @@ maybe_apply_output_delay_calibration() {
   echo "   ↪ output_delay_drift_ms=${output_delay_drift_ms:-0.0}"
   echo "   ↪ output_delay_audio_delta_us=${output_delay_audio_delta_us:-0}"
   echo "   ↪ output_delay_video_delta_us=${output_delay_video_delta_us:-0}"
+  echo "   ↪ output_delay_audio_target_offset_us=${output_delay_audio_target_offset_us:-0}"
+  echo "   ↪ output_delay_video_target_offset_us=${output_delay_video_target_offset_us:-0}"
+  echo "   ↪ output_delay_apply_mode=${output_delay_apply_mode:-${LESAVKA_OUTPUT_DELAY_APPLY_MODE}}"
   echo "   ↪ output_delay_note=${output_delay_note:-}"
 
   if [[ "${output_delay_ready:-false}" != "true" ]]; then
@@ -680,13 +698,49 @@ maybe_apply_output_delay_calibration() {
     return 0
   fi
 
+  local apply_mode="${output_delay_apply_mode:-${LESAVKA_OUTPUT_DELAY_APPLY_MODE}}"
+  local apply_audio_delta="${output_delay_audio_delta_us:-0}"
+  local apply_video_delta="${output_delay_video_delta_us:-0}"
+
+  if [[ "${apply_mode}" == "absolute" ]]; then
+    local calibration_output current_audio_offset_us current_video_offset_us
+    if ! calibration_output="$(
+      LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+        "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+          --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+          calibration 2>&1
+    )"; then
+      echo "   ↪ output delay calibration apply refused: current calibration query failed"
+      echo "${calibration_output}" >&2
+      return 0
+    fi
+    current_audio_offset_us="$(awk -F= '/^calibration_active_audio_offset_us=/{print $2; exit}' <<<"${calibration_output}")"
+    current_video_offset_us="$(awk -F= '/^calibration_active_video_offset_us=/{print $2; exit}' <<<"${calibration_output}")"
+    if [[ ! "${current_audio_offset_us}" =~ ^-?[0-9]+$ || ! "${current_video_offset_us}" =~ ^-?[0-9]+$ ]]; then
+      echo "   ↪ output delay calibration apply refused: could not parse active calibration offsets"
+      echo "${calibration_output}" >&2
+      return 0
+    fi
+    apply_audio_delta=$(( ${output_delay_audio_target_offset_us:-0} - current_audio_offset_us ))
+    apply_video_delta=$(( ${output_delay_video_target_offset_us:-0} - current_video_offset_us ))
+    echo "   ↪ current_active_audio_offset_us=${current_audio_offset_us}"
+    echo "   ↪ current_active_video_offset_us=${current_video_offset_us}"
+    echo "   ↪ absolute_target_audio_offset_us=${output_delay_audio_target_offset_us:-0}"
+    echo "   ↪ absolute_target_video_offset_us=${output_delay_video_target_offset_us:-0}"
+  elif [[ "${apply_mode}" != "relative" ]]; then
+    echo "   ↪ output delay calibration apply refused: unsupported apply mode ${apply_mode}"
+    return 0
+  fi
+
+  echo "   ↪ calibration_apply_audio_delta_us=${apply_audio_delta}"
+  echo "   ↪ calibration_apply_video_delta_us=${apply_video_delta}"
   echo "==> applying measured UVC/UAC output-delay calibration"
   LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
     "${REPO_ROOT}/target/debug/lesavka-relayctl" \
       --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
       calibrate \
-      "${output_delay_audio_delta_us:-0}" \
-      "${output_delay_video_delta_us:-0}" \
+      "${apply_audio_delta}" \
+      "${apply_video_delta}" \
       "${output_delay_note:-direct UVC/UAC output-delay calibration}"
 
   if [[ "${LESAVKA_OUTPUT_DELAY_SAVE}" != "0" ]]; then
