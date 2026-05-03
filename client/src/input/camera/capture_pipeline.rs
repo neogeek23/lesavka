@@ -291,7 +291,10 @@ fn resolved_output_profile(
     capture_profile: (u32, u32, u32),
 ) -> (u32, u32, u32) {
     match cfg {
-        Some(cfg) if env_flag_enabled("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE") => {
+        Some(cfg)
+            if env_flag_enabled("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE")
+                || !env_flag_enabled("LESAVKA_CAM_EMIT_UI_PROFILE") =>
+        {
             (cfg.width, cfg.height, cfg.fps.max(1))
         }
         _ => capture_profile,

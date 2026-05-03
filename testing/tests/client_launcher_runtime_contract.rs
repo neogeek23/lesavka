@@ -171,6 +171,7 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(DEVICE_TEST_SRC.contains("capsfilter caps=\\\"video/x-raw"));
     assert!(CAMERA_SRC.contains("fn resolved_capture_profile"));
     assert!(CAMERA_SRC.contains("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE"));
+    assert!(CAMERA_SRC.contains("LESAVKA_CAM_EMIT_UI_PROFILE"));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_WIDTH\""));
     assert!(LAUNCHER_MOD_SRC.contains("\"LESAVKA_CAM_H264_KBIT\""));
 }

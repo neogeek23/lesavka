@@ -83,6 +83,7 @@ mod tests {
                 ("LESAVKA_CAM_HEIGHT", Some("720")),
                 ("LESAVKA_CAM_FPS", Some("30")),
                 ("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE", None),
+                ("LESAVKA_CAM_EMIT_UI_PROFILE", None),
             ],
             || assert_eq!(resolved_capture_profile(Some(cfg)), (1280, 720, 30)),
         );
@@ -90,8 +91,8 @@ mod tests {
 
     #[test]
     #[serial]
-    /// UI-selected launcher quality is the source of truth for the camera uplink.
-    fn negotiated_output_profile_follows_launcher_quality_by_default() {
+    /// UVC output must match the gadget profile that browsers negotiate.
+    fn negotiated_output_profile_matches_server_uvc_contract_by_default() {
         let cfg = CameraConfig {
             codec: CameraCodec::Mjpeg,
             width: 640,
@@ -104,6 +105,36 @@ mod tests {
                 ("LESAVKA_CAM_HEIGHT", Some("720")),
                 ("LESAVKA_CAM_FPS", Some("30")),
                 ("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE", None),
+                ("LESAVKA_CAM_EMIT_UI_PROFILE", None),
+            ],
+            || {
+                let capture_profile = resolved_capture_profile(Some(cfg));
+                assert_eq!(capture_profile, (1280, 720, 30));
+                assert_eq!(
+                    resolved_output_profile(Some(cfg), capture_profile),
+                    (640, 480, 20)
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[serial]
+    /// Keeps UI-profile emission explicit until the server can reconfigure UVC.
+    fn explicit_ui_profile_emission_keeps_lab_mode_available() {
+        let cfg = CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 640,
+            height: 480,
+            fps: 20,
+        };
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_WIDTH", Some("1280")),
+                ("LESAVKA_CAM_HEIGHT", Some("720")),
+                ("LESAVKA_CAM_FPS", Some("30")),
+                ("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE", None),
+                ("LESAVKA_CAM_EMIT_UI_PROFILE", Some("1")),
             ],
             || {
                 let capture_profile = resolved_capture_profile(Some(cfg));
@@ -118,8 +149,8 @@ mod tests {
 
     #[test]
     #[serial]
-    /// Keeps the explicit lab lock available for controlled gadget debugging.
-    fn explicit_server_profile_lock_keeps_lab_mode_available() {
+    /// The safety lock wins if both experimental flags are set.
+    fn explicit_server_profile_lock_wins_over_ui_emission() {
         let cfg = CameraConfig {
             codec: CameraCodec::Mjpeg,
             width: 640,
@@ -132,6 +163,7 @@ mod tests {
                 ("LESAVKA_CAM_HEIGHT", Some("720")),
                 ("LESAVKA_CAM_FPS", Some("30")),
                 ("LESAVKA_CAM_LOCK_TO_SERVER_PROFILE", Some("1")),
+                ("LESAVKA_CAM_EMIT_UI_PROFILE", Some("1")),
             ],
             || {
                 let capture_profile = resolved_capture_profile(Some(cfg));

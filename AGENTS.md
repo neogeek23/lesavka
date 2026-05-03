@@ -674,3 +674,16 @@ downstream appsrc dropping.
 - [x] Stop default downstream appsrc leaking on the UAC speech path; shredded chunks are worse than modest added latency for calls.
 - [ ] Reinstall/restart Theia services so `/etc/lesavka/uvc.env` is refreshed from `640x480 @ 20fps` to `1280x720 @ 30fps`.
 - [ ] Re-run manual Google Meet before trusting mirrored probe calibration; verify speech is intelligible and video cadence is stable by eye.
+
+## 0.17.37 UVC Format Compatibility Checklist
+
+Context: after 0.17.36, Google Meet showed `Video Format Not Supported`. The client correctly
+captured the UI-selected `720p@30` profile, but it emitted those frames into a server UVC gadget still
+advertising `640x480 @ 20fps`. USB camera consumers require advertised caps and frame payloads to
+match; otherwise the feed is rejected before we can evaluate smoothness or sync.
+
+- [x] Preserve UI-selected capture quality as the source capture profile.
+- [x] Restore safe default UVC emission to the negotiated server gadget profile so browsers see frames matching the camera format they negotiated.
+- [x] Keep `LESAVKA_CAM_EMIT_UI_PROFILE=1` as an explicit lab-only opt-in until the server can reconfigure the UVC gadget from the UI/session profile.
+- [x] Keep `LESAVKA_CAM_LOCK_TO_SERVER_PROFILE=1` as a safety override that wins over experimental UI-profile emission.
+- [ ] Add a real server-side UVC profile reconfigure path before making UI-selected quality drive the gadget-advertised output format.

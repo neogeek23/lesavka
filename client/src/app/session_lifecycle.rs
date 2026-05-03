@@ -237,7 +237,7 @@ impl LesavkaClientApp {
                     width = cfg.width,
                     height = cfg.height,
                     fps = cfg.fps,
-                    "📸 using server camera caps as codec/fallback; launcher camera quality remains authoritative"
+                    "📸 using negotiated server UVC caps for emitted format; launcher quality still controls local capture"
                 );
             }
             let ep = vid_ep.clone();
