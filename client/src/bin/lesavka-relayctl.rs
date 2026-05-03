@@ -72,6 +72,8 @@ struct Config {
     probe_pulse_period_ms: u32,
     probe_pulse_width_ms: u32,
     probe_event_width_codes: String,
+    probe_audio_delay_us: i64,
+    probe_video_delay_us: i64,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -84,6 +86,8 @@ struct ParsedCommandArgs {
     probe_pulse_period_ms: u32,
     probe_pulse_width_ms: u32,
     probe_event_width_codes: String,
+    probe_audio_delay_us: i64,
+    probe_video_delay_us: i64,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -93,7 +97,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|output-delay-probe [duration_s warmup_s period_ms width_ms codes]|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|output-delay-probe [duration_s warmup_s period_ms width_ms codes audio_delay_us video_delay_us]|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
 }
 
 fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -141,6 +145,8 @@ where
         probe_pulse_period_ms: parsed.probe_pulse_period_ms,
         probe_pulse_width_ms: parsed.probe_pulse_width_ms,
         probe_event_width_codes: parsed.probe_event_width_codes,
+        probe_audio_delay_us: parsed.probe_audio_delay_us,
+        probe_video_delay_us: parsed.probe_video_delay_us,
     }))
 }
 
@@ -179,9 +185,9 @@ fn parse_command_args(command: CommandKind, args: Vec<String>) -> Result<ParsedC
 }
 
 fn parse_output_delay_probe_args(args: Vec<String>) -> Result<ParsedCommandArgs> {
-    if args.len() > 5 {
+    if args.len() > 7 {
         bail!(
-            "output-delay-probe accepts at most five arguments\n{}",
+            "output-delay-probe accepts at most seven arguments\n{}",
             usage()
         );
     }
@@ -195,12 +201,24 @@ fn parse_output_delay_probe_args(args: Vec<String>) -> Result<ParsedCommandArgs>
             .transpose()
             .map(|value| value.unwrap_or(0))
     };
+    let parse_i64 = |index: usize, name: &str| -> Result<i64> {
+        args.get(index)
+            .map(|value| {
+                value
+                    .parse::<i64>()
+                    .with_context(|| format!("parsing {name} `{value}`"))
+            })
+            .transpose()
+            .map(|value| value.unwrap_or(0))
+    };
     Ok(ParsedCommandArgs {
         probe_duration_seconds: parse_u32(0, "duration_s")?,
         probe_warmup_seconds: parse_u32(1, "warmup_s")?,
         probe_pulse_period_ms: parse_u32(2, "period_ms")?,
         probe_pulse_width_ms: parse_u32(3, "width_ms")?,
         probe_event_width_codes: args.get(4).cloned().unwrap_or_default(),
+        probe_audio_delay_us: parse_i64(5, "audio_delay_us")?,
+        probe_video_delay_us: parse_i64(6, "video_delay_us")?,
         ..ParsedCommandArgs::default()
     })
 }
@@ -599,6 +617,8 @@ async fn main() -> Result<()> {
             pulse_period_ms: config.probe_pulse_period_ms,
             pulse_width_ms: config.probe_pulse_width_ms,
             event_width_codes: config.probe_event_width_codes.clone(),
+            audio_delay_us: config.probe_audio_delay_us,
+            video_delay_us: config.probe_video_delay_us,
         };
         let mut stream = client
             .run_output_delay_probe(Request::new(request))
@@ -796,6 +816,8 @@ mod tests {
             "1000",
             "120",
             "1,2,3,4",
+            "0",
+            "157712",
         ])
         .expect("probe config");
 
@@ -805,6 +827,8 @@ mod tests {
         assert_eq!(config.probe_pulse_period_ms, 1000);
         assert_eq!(config.probe_pulse_width_ms, 120);
         assert_eq!(config.probe_event_width_codes, "1,2,3,4");
+        assert_eq!(config.probe_audio_delay_us, 0);
+        assert_eq!(config.probe_video_delay_us, 157_712);
     }
 
     #[test]
@@ -832,7 +856,20 @@ mod tests {
         assert!(parse_args_from(["status", "extra"]).is_err());
         assert!(parse_args_from(["calibrate"]).is_err());
         assert!(parse_args_from(["calibrate", "0", "not-int"]).is_err());
-        assert!(parse_args_from(["output-delay-probe", "1", "2", "3", "4", "1", "extra"]).is_err());
+        assert!(
+            parse_args_from([
+                "output-delay-probe",
+                "1",
+                "2",
+                "3",
+                "4",
+                "1",
+                "0",
+                "0",
+                "extra"
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -938,6 +975,8 @@ mod tests {
             probe_pulse_period_ms: 0,
             probe_pulse_width_ms: 0,
             probe_event_width_codes: String::new(),
+            probe_audio_delay_us: 0,
+            probe_video_delay_us: 0,
         };
         let request = calibration_request_for(&config).expect("request");
         assert_eq!(request.action, CalibrationAction::AdjustActive as i32);

@@ -71,6 +71,10 @@ message OutputDelayProbeRequest {
   uint32 pulse_period_ms = 3;
   uint32 pulse_width_ms = 4;
   string event_width_codes = 5;
+  // Probe-local output delays used to test whether server-side scheduling can
+  // compensate the raw UVC/UAC path. Positive values delay that stream.
+  int64 audio_delay_us = 6;
+  int64 video_delay_us = 7;
 }
 
 message OutputDelayProbeReply {

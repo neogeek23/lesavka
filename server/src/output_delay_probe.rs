@@ -62,6 +62,8 @@ struct ProbeConfig {
     pulse_period: Duration,
     pulse_width: Duration,
     event_width_codes: Vec<u32>,
+    audio_delay: Duration,
+    video_delay: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +93,8 @@ struct OutputDelayProbeTimeline {
     audio_sample_rate: u32,
     audio_channels: usize,
     audio_chunk_ms: u64,
+    audio_delay_us: u64,
+    video_delay_us: u64,
     pulse_period_ms: u64,
     pulse_width_ms: u64,
     warmup_us: u64,
@@ -140,6 +144,8 @@ impl OutputDelayProbeTimeline {
             audio_sample_rate: AUDIO_SAMPLE_RATE,
             audio_channels: AUDIO_CHANNELS,
             audio_chunk_ms: AUDIO_CHUNK_MS,
+            audio_delay_us: duration_us(config.audio_delay),
+            video_delay_us: duration_us(config.video_delay),
             pulse_period_ms: config.pulse_period.as_millis() as u64,
             pulse_width_ms: config.pulse_width.as_millis() as u64,
             warmup_us: duration_us(config.warmup),
@@ -215,6 +221,8 @@ impl ProbeConfig {
             pulse_period: Duration::from_millis(u64::from(pulse_period_ms)),
             pulse_width: Duration::from_millis(u64::from(pulse_width_ms)),
             event_width_codes,
+            audio_delay: positive_delay(request.audio_delay_us, "audio_delay_us")?,
+            video_delay: positive_delay(request.video_delay_us, "video_delay_us")?,
         })
     }
 
@@ -268,6 +276,13 @@ fn non_zero_or_default(value: u32, default: u32, name: &str) -> Result<u32> {
         bail!("{name} is too large");
     }
     Ok(value)
+}
+
+fn positive_delay(value_us: i64, name: &str) -> Result<Duration> {
+    if value_us < 0 {
+        bail!("{name} must be zero or positive for the direct output-delay probe");
+    }
+    Ok(Duration::from_micros(value_us as u64))
 }
 
 fn parse_event_width_codes(raw: &str) -> Result<Vec<u32>> {
@@ -330,13 +345,24 @@ pub async fn run_server_output_delay_probe(
     loop {
         let next_frame_pts = duration_mul(frame_step, frame_index);
         let next_audio_pts = duration_mul(audio_chunk, audio_index);
-        let next_pts = next_frame_pts.min(next_audio_pts);
-        if next_pts > config.duration {
+        let frame_active = next_frame_pts <= config.duration;
+        let audio_active = next_audio_pts <= config.duration;
+        if !frame_active && !audio_active {
             break;
         }
-        tokio::time::sleep_until(start + next_pts).await;
+        let next_frame_due = if frame_active {
+            next_frame_pts.saturating_add(config.video_delay)
+        } else {
+            Duration::MAX
+        };
+        let next_audio_due = if audio_active {
+            next_audio_pts.saturating_add(config.audio_delay)
+        } else {
+            Duration::MAX
+        };
+        tokio::time::sleep_until(start + next_frame_due.min(next_audio_due)).await;
 
-        if next_audio_pts <= next_frame_pts && next_audio_pts <= config.duration {
+        if audio_active && next_audio_due <= next_frame_due {
             let pts_us = duration_us(next_audio_pts);
             let event_slot = config.event_slot_at(next_audio_pts);
             let data = render_audio_chunk(&config, next_audio_pts, samples_per_chunk);
@@ -358,7 +384,7 @@ pub async fn run_server_output_delay_probe(
             audio_index = audio_index.saturating_add(1);
         }
 
-        if next_frame_pts <= next_audio_pts && next_frame_pts <= config.duration {
+        if frame_active && next_frame_due <= next_audio_due {
             let pts_us = duration_us(next_frame_pts);
             let event_slot = config.event_slot_at(next_frame_pts);
             let code = event_slot.map(|slot| slot.code);
@@ -658,6 +684,8 @@ mod tests {
             pulse_period_ms: 1_000,
             pulse_width_ms: 120,
             event_width_codes: "3".to_string(),
+            audio_delay_us: 0,
+            video_delay_us: 0,
         })
         .expect("config");
 
