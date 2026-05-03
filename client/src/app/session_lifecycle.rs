@@ -82,6 +82,15 @@ impl LesavkaClientApp {
             media_state.camera,
             media_state.microphone,
         );
+        uplink_telemetry.record_upstream_mode(if bundled_webcam_media {
+            "bundled-webcam-media"
+        } else if camera_enabled && std::env::var("LESAVKA_LEGACY_SPLIT_UPLINK").is_ok() {
+            "legacy-split-webcam"
+        } else if microphone_available {
+            "mic-only"
+        } else {
+            "disabled"
+        });
 
         /*────────── persistent gRPC channels ──────────*/
         let hid_ep = relay_transport::endpoint(&self.server_addr)?

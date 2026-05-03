@@ -153,6 +153,10 @@ fn record_diagnostics_sample(
             upstream_microphone: uplink
                 .map(|snapshot| snapshot.microphone.clone())
                 .unwrap_or_default(),
+            upstream_mode: uplink
+                .map(|snapshot| snapshot.upstream_mode.clone())
+                .filter(|mode| !mode.trim().is_empty())
+                .unwrap_or_else(|| "unknown".to_string()),
             dropped_frames: left_metrics
                 .dropped_frames
                 .saturating_add(right_metrics.dropped_frames),

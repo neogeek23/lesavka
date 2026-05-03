@@ -119,6 +119,7 @@ impl SnapshotReport {
             "  uplink microphone: {}",
             uplink_summary(&self.upstream_microphone)
         );
+        let _ = writeln!(text, "  uplink mode: {}", self.upstream_mode);
         let _ = writeln!(text, "av sync guardrails");
         let _ = writeln!(
             text,
@@ -269,7 +270,8 @@ impl SnapshotReport {
                 );
                 let _ = writeln!(
                     text,
-                    "    uplink: cam={} mic={}",
+                    "    uplink: mode={} cam={} mic={}",
+                    sample.upstream_mode,
                     uplink_summary(&sample.upstream_camera),
                     uplink_summary(&sample.upstream_microphone)
                 );

@@ -21,6 +21,10 @@ impl SnapshotReport {
         let upstream_microphone = latest
             .map(|sample| sample.upstream_microphone.clone())
             .unwrap_or_default();
+        let upstream_mode = latest
+            .map(|sample| sample.upstream_mode.clone())
+            .filter(|mode| !mode.trim().is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
         let av_delivery_skew_ms =
             (upstream_camera.latest_delivery_age_ms - upstream_microphone.latest_delivery_age_ms)
                 .abs();
@@ -235,6 +239,7 @@ impl SnapshotReport {
             mic_gain_label: state.mic_gain_label(),
             upstream_camera,
             upstream_microphone,
+            upstream_mode,
             av_delivery_skew_ms,
             av_enqueue_skew_ms,
             av_sync_health,

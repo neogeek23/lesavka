@@ -8,9 +8,13 @@ enum BundledUpstreamEvent {
 #[cfg(not(coverage))]
 impl BundledUpstreamEvent {
     fn remote_pts_us(&self) -> u64 {
+        self.client_timing().capture_pts_us
+    }
+
+    fn client_timing(&self) -> UpstreamClientTiming {
         match self {
-            Self::Audio(packet) => packet.pts,
-            Self::Video(packet) => packet.pts,
+            Self::Audio(packet) => audio_client_timing(packet),
+            Self::Video(packet) => video_client_timing(packet),
         }
     }
 
@@ -33,15 +37,11 @@ struct BundledPlayoutClock {
 impl BundledPlayoutClock {
     fn ensure(
         &mut self,
-        bundle: &UpstreamMediaBundle,
+        _bundle: &UpstreamMediaBundle,
         events: &[BundledUpstreamEvent],
     ) -> Option<(u64, tokio::time::Instant)> {
         if self.base_remote_pts_us.is_none() || self.epoch.is_none() {
-            let base = if bundle.capture_start_us != 0 {
-                bundle.capture_start_us
-            } else {
-                events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?
-            };
+            let base = events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?;
             self.base_remote_pts_us = Some(base);
             self.epoch = Some(tokio::time::Instant::now() + bundled_upstream_playout_delay());
         }
@@ -50,6 +50,63 @@ impl BundledPlayoutClock {
             self.epoch.expect("bundled epoch initialized"),
         ))
     }
+}
+
+#[cfg(not(coverage))]
+const BUNDLED_CAPTURE_BOUND_TOLERANCE_US: u64 = 50_000;
+#[cfg(not(coverage))]
+const BUNDLED_MIXED_CAPTURE_SPAN_DROP_US: u64 = 250_000;
+
+#[cfg(not(coverage))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct BundledTimingSummary {
+    has_audio: bool,
+    has_video: bool,
+    min_event_pts_us: u64,
+    max_event_pts_us: u64,
+    capture_span_us: u64,
+    capture_bounds_match: bool,
+    mixed_span_too_wide: bool,
+}
+
+#[cfg(not(coverage))]
+impl BundledTimingSummary {
+    fn mixed(self) -> bool {
+        self.has_audio && self.has_video
+    }
+}
+
+#[cfg(not(coverage))]
+fn summarize_bundled_timing(
+    bundle: &UpstreamMediaBundle,
+    events: &[BundledUpstreamEvent],
+) -> Option<BundledTimingSummary> {
+    let min_event_pts_us = events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?;
+    let max_event_pts_us = events.iter().map(BundledUpstreamEvent::remote_pts_us).max()?;
+    let has_audio = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Audio(_)));
+    let has_video = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Video(_)));
+    let start_matches = bundle.capture_start_us == 0
+        || abs_delta_us(bundle.capture_start_us, min_event_pts_us)
+            <= BUNDLED_CAPTURE_BOUND_TOLERANCE_US;
+    let end_matches = bundle.capture_end_us == 0
+        || abs_delta_us(bundle.capture_end_us, max_event_pts_us) <= BUNDLED_CAPTURE_BOUND_TOLERANCE_US;
+    let capture_span_us = max_event_pts_us.saturating_sub(min_event_pts_us);
+    Some(BundledTimingSummary {
+        has_audio,
+        has_video,
+        min_event_pts_us,
+        max_event_pts_us,
+        capture_span_us,
+        capture_bounds_match: start_matches && end_matches,
+        mixed_span_too_wide: has_audio
+            && has_video
+            && capture_span_us > BUNDLED_MIXED_CAPTURE_SPAN_DROP_US,
+    })
+}
+
+#[cfg(not(coverage))]
+fn abs_delta_us(left: u64, right: u64) -> u64 {
+    left.max(right) - left.min(right)
 }
 
 #[cfg(not(coverage))]
@@ -233,6 +290,8 @@ impl Relay for Handler {
             let _microphone_sink_permit = microphone_sink_permit;
             let mut inbound = req.into_inner();
             let mut clock = BundledPlayoutClock::default();
+            let mut last_bundle_session_id = None;
+            let mut last_bundle_seq = None;
             let mut outcome = "aborted";
             'bundled_loop: loop {
                 let bundle = match inbound.next().await {
@@ -274,9 +333,62 @@ impl Relay for Handler {
                     continue;
                 }
                 events.sort_by_key(BundledUpstreamEvent::remote_pts_us);
+                if last_bundle_session_id.is_some_and(|session_id| session_id != bundle.session_id) {
+                    warn!(
+                        rpc_id,
+                        previous_session_id = last_bundle_session_id.unwrap_or_default(),
+                        next_session_id = bundle.session_id,
+                        "📦 bundled upstream client session changed inside one gRPC stream; resetting playout epoch"
+                    );
+                    clock = BundledPlayoutClock::default();
+                    last_bundle_seq = None;
+                }
+                last_bundle_session_id = Some(bundle.session_id);
+                if last_bundle_seq.is_some_and(|seq| bundle.seq <= seq) {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        previous_bundle_seq = last_bundle_seq.unwrap_or_default(),
+                        "📦 bundled upstream packet sequence moved backwards; dropping duplicate/stale bundle"
+                    );
+                    continue;
+                }
+                last_bundle_seq = Some(bundle.seq);
+                let Some(timing_summary) = summarize_bundled_timing(&bundle, &events) else {
+                    continue;
+                };
+                if !timing_summary.capture_bounds_match {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        capture_start_us = bundle.capture_start_us,
+                        capture_end_us = bundle.capture_end_us,
+                        event_min_us = timing_summary.min_event_pts_us,
+                        event_max_us = timing_summary.max_event_pts_us,
+                        "📦 bundled upstream capture bounds disagreed with packet timing; using packet sidecar timing"
+                    );
+                }
+                if timing_summary.mixed_span_too_wide {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        span_ms = timing_summary.capture_span_us / 1000,
+                        "📦 bundled mixed A/V capture span is too wide; dropping the bundle to protect sync"
+                    );
+                    continue;
+                }
                 let Some((base_remote_pts_us, epoch)) = clock.ensure(&bundle, &events) else {
                     continue;
                 };
+                let mixed_bundle = timing_summary.mixed();
+                let mut planned_events = Vec::with_capacity(events.len());
+                let mut drop_mixed_bundle = false;
                 for event in events {
                     let kind = event.kind();
                     let min_step_us = match kind {
@@ -291,7 +403,12 @@ impl Relay for Handler {
                         epoch,
                     ) {
                         lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
-                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => continue,
+                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
+                            if mixed_bundle {
+                                drop_mixed_bundle = true;
+                            }
+                            continue;
+                        }
                         lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(reason) => {
                             tracing::warn!(
                                 rpc_id,
@@ -300,6 +417,9 @@ impl Relay for Handler {
                                 reason,
                                 "📦 bundled upstream packet dropped by freshness planner"
                             );
+                            if mixed_bundle {
+                                drop_mixed_bundle = true;
+                            }
                             continue;
                         }
                         lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => continue,
@@ -322,8 +442,25 @@ impl Relay for Handler {
                             pts = plan.local_pts_us,
                             "📦 bundled upstream packet dropped after missing freshness budget"
                         );
+                        if mixed_bundle {
+                            drop_mixed_bundle = true;
+                        }
                         continue;
                     }
+                    planned_events.push((event, plan));
+                }
+                if drop_mixed_bundle {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        "📦 dropping mixed A/V bundle coherently because one side failed sync/freshness planning"
+                    );
+                    continue;
+                }
+                for (event, plan) in planned_events {
+                    let kind = event.kind();
                     tokio::time::sleep_until(plan.due_at).await;
                     let actual_late_by = tokio::time::Instant::now()
                         .checked_duration_since(plan.due_at)
@@ -337,6 +474,16 @@ impl Relay for Handler {
                             pts = plan.local_pts_us,
                             "📦 bundled upstream packet dropped after waking too late"
                         );
+                        if mixed_bundle {
+                            warn!(
+                                rpc_id,
+                                session_id = camera_lease.session_id,
+                                client_bundle_session_id = bundle.session_id,
+                                bundle_seq = bundle.seq,
+                                "📦 stopping the rest of this mixed bundle after a late wake to avoid asymmetric playout"
+                            );
+                            break;
+                        }
                         continue;
                     }
                     match event {

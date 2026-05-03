@@ -87,6 +87,7 @@ fn sample(n: u64) -> PerformanceSample {
             delivery_age_peak_ms: 37.0,
             last_error: String::new(),
         },
+        upstream_mode: "bundled-webcam-media".to_string(),
         dropped_frames: n,
         queue_depth: n as u32,
     }
@@ -226,6 +227,7 @@ fn snapshot_text_mentions_versions_profiles_and_recommendations() {
     assert!(text.contains("media staging"));
     assert!(text.contains("uplink camera:"));
     assert!(text.contains("uplink microphone:"));
+    assert!(text.contains("uplink mode:"));
     assert!(text.contains("current UI state"));
     assert!(text.contains("recommendations"));
 }
@@ -271,7 +273,7 @@ fn snapshot_text_renders_recent_samples_and_notes() {
     assert!(text.contains("server: unknown (reachable)"));
     assert!(text.contains("rtt=23.0ms"));
     assert!(text.contains("server=lx264enc:42/48/4"));
-    assert!(text.contains("uplink: cam=live queue=3/7"));
+    assert!(text.contains("uplink: mode=bundled-webcam-media cam=live queue=3/7"));
     assert!(text.contains("notes"));
     assert!(text.contains("operator changed camera quality during the run"));
 }

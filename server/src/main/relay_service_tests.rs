@@ -1,8 +1,11 @@
 #[cfg(all(test, not(coverage)))]
 #[allow(clippy::items_after_test_module)]
 mod tests {
-    use super::{UpstreamStreamCleanup, retain_freshest_audio_packet, retain_freshest_video_packet};
-    use lesavka_common::lesavka::{AudioPacket, VideoPacket};
+    use super::{
+        BundledUpstreamEvent, UpstreamStreamCleanup, retain_freshest_audio_packet,
+        retain_freshest_video_packet, summarize_bundled_timing,
+    };
+    use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
     use lesavka_server::upstream_media_runtime::{
         UpstreamMediaKind, UpstreamMediaRuntime, UpstreamClientTiming,
     };
@@ -92,6 +95,51 @@ mod tests {
             snapshot.server_receive_abs_skew_p95_ms.unwrap_or(f64::INFINITY) < 50.0,
             "video timing should be recorded as the packet is enqueued, not after playout waits"
         );
+    }
+
+    #[test]
+    fn bundled_event_timing_uses_client_capture_sidecar_not_packet_pts() {
+        let video = BundledUpstreamEvent::Video(VideoPacket {
+            pts: 9_999_000,
+            client_capture_pts_us: 1_000_000,
+            client_send_pts_us: 1_001_000,
+            ..Default::default()
+        });
+        let audio = BundledUpstreamEvent::Audio(AudioPacket {
+            pts: 8_888_000,
+            client_capture_pts_us: 1_020_000,
+            client_send_pts_us: 1_021_000,
+            ..Default::default()
+        });
+
+        assert_eq!(video.remote_pts_us(), 1_000_000);
+        assert_eq!(audio.remote_pts_us(), 1_020_000);
+    }
+
+    #[test]
+    fn bundled_timing_summary_flags_bad_bounds_and_wide_mixed_span() {
+        let events = vec![
+            BundledUpstreamEvent::Video(VideoPacket {
+                client_capture_pts_us: 1_000_000,
+                ..Default::default()
+            }),
+            BundledUpstreamEvent::Audio(AudioPacket {
+                client_capture_pts_us: 1_400_000,
+                ..Default::default()
+            }),
+        ];
+        let bundle = UpstreamMediaBundle {
+            capture_start_us: 100,
+            capture_end_us: 200,
+            ..Default::default()
+        };
+
+        let summary = summarize_bundled_timing(&bundle, &events).expect("timing summary");
+
+        assert!(summary.mixed());
+        assert_eq!(summary.capture_span_us, 400_000);
+        assert!(!summary.capture_bounds_match);
+        assert!(summary.mixed_span_too_wide);
     }
 
     #[test]

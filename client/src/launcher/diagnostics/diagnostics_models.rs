@@ -52,6 +52,7 @@ pub struct PerformanceSample {
     pub right_rendered_caps_label: String,
     pub upstream_camera: UpstreamStreamTelemetry,
     pub upstream_microphone: UpstreamStreamTelemetry,
+    pub upstream_mode: String,
     pub dropped_frames: u64,
     pub queue_depth: u32,
 }
@@ -160,6 +161,7 @@ pub struct SnapshotReport {
     pub mic_gain_label: String,
     pub upstream_camera: UpstreamStreamTelemetry,
     pub upstream_microphone: UpstreamStreamTelemetry,
+    pub upstream_mode: String,
     pub av_delivery_skew_ms: f32,
     pub av_enqueue_skew_ms: f32,
     pub av_sync_health: String,

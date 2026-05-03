@@ -21,6 +21,9 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 pub struct UplinkTelemetrySnapshot {
     /// Last time the relay child wrote this snapshot, in Unix milliseconds.
     pub updated_at_unix_ms: u128,
+    /// Active upstream architecture for the current relay child.
+    #[serde(default)]
+    pub upstream_mode: String,
     /// Upstream webcam queue telemetry.
     pub camera: UpstreamStreamTelemetry,
     /// Upstream microphone queue telemetry.
@@ -107,6 +110,7 @@ impl UplinkTelemetryPublisher {
             path,
             snapshot: UplinkTelemetrySnapshot {
                 updated_at_unix_ms: unix_time_ms(),
+                upstream_mode: "starting".to_string(),
                 camera: UpstreamStreamTelemetry {
                     enabled: camera_enabled,
                     ..UpstreamStreamTelemetry::default()
@@ -131,6 +135,15 @@ impl UplinkTelemetryPublisher {
         UplinkTelemetryHandle {
             kind,
             inner: Arc::clone(&self.inner),
+        }
+    }
+
+    /// Publishes the selected upstream transport architecture.
+    pub fn record_upstream_mode(&self, mode: impl AsRef<str>) {
+        if let Ok(mut state) = self.inner.lock() {
+            state.snapshot.updated_at_unix_ms = unix_time_ms();
+            state.snapshot.upstream_mode = mode.as_ref().trim().to_string();
+            write_snapshot(&mut state, true);
         }
     }
 

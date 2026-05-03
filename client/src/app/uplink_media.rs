@@ -987,7 +987,8 @@ fn age_between_capture_and_enqueue(capture_pts_us: u64, enqueue_pts_us: u64) -> 
 fn stamp_audio_timing_metadata_at_enqueue(packet: &mut AudioPacket) -> Duration {
     static AUDIO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
-    let capture_pts_us = packet.pts.min(enqueue_pts_us);
+    let capture_pts_us = sanitized_capture_pts_us(packet.pts, enqueue_pts_us);
+    packet.pts = capture_pts_us;
     packet.seq = AUDIO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
     packet.client_capture_pts_us = capture_pts_us;
     packet.client_send_pts_us = enqueue_pts_us;
@@ -998,11 +999,25 @@ fn stamp_audio_timing_metadata_at_enqueue(packet: &mut AudioPacket) -> Duration 
 fn stamp_video_timing_metadata_at_enqueue(packet: &mut VideoPacket) -> Duration {
     static VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
-    let capture_pts_us = packet.pts.min(enqueue_pts_us);
+    let capture_pts_us = sanitized_capture_pts_us(packet.pts, enqueue_pts_us);
+    packet.pts = capture_pts_us;
     packet.seq = VIDEO_SEQUENCE.fetch_add(1, Ordering::Relaxed).saturating_add(1);
     packet.client_capture_pts_us = capture_pts_us;
     packet.client_send_pts_us = enqueue_pts_us;
     age_between_capture_and_enqueue(capture_pts_us, enqueue_pts_us)
+}
+
+#[cfg(not(coverage))]
+fn sanitized_capture_pts_us(packet_pts_us: u64, enqueue_pts_us: u64) -> u64 {
+    let mut capture_pts_us = packet_pts_us.min(enqueue_pts_us);
+    let max_lag_us = crate::live_capture_clock::upstream_source_lag_cap()
+        .as_micros()
+        .min(u64::MAX as u128) as u64;
+    let lag_floor_us = enqueue_pts_us.saturating_sub(max_lag_us);
+    if capture_pts_us < lag_floor_us {
+        capture_pts_us = lag_floor_us;
+    }
+    capture_pts_us
 }
 
 #[cfg(not(coverage))]
@@ -1203,6 +1218,34 @@ mod uplink_timing_tests {
         assert!(
             packet.client_send_pts_us - packet.client_capture_pts_us <= 4_000,
             "capture-to-enqueue age, not async pop delay, should define the timing window"
+        );
+    }
+
+    #[test]
+    fn stale_source_timestamps_are_clamped_before_bundling() {
+        let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
+        let stale_pts_us = enqueue_pts_us.saturating_sub(30_000_000);
+        let mut audio = AudioPacket {
+            pts: stale_pts_us,
+            ..AudioPacket::default()
+        };
+        let mut video = VideoPacket {
+            pts: stale_pts_us,
+            ..VideoPacket::default()
+        };
+
+        let audio_age = stamp_audio_timing_metadata_at_enqueue(&mut audio);
+        let video_age = stamp_video_timing_metadata_at_enqueue(&mut video);
+
+        assert_eq!(audio.pts, audio.client_capture_pts_us);
+        assert_eq!(video.pts, video.client_capture_pts_us);
+        assert!(
+            audio_age <= crate::live_capture_clock::upstream_source_lag_cap(),
+            "audio capture timestamp should not resurrect stale source timing"
+        );
+        assert!(
+            video_age <= crate::live_capture_clock::upstream_source_lag_cap(),
+            "video capture timestamp should not resurrect stale source timing"
         );
     }
 }

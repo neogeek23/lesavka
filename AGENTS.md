@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.17.38 Bundled Webcam A/V Migration Checklist
+## 0.17.39 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.
@@ -21,8 +21,10 @@ explicit no-camera path.
       independently pairing separate camera and microphone streams.
 - [x] Mic-only sessions keep the existing microphone stream path.
 - [x] Legacy split webcam/mic uplink is only an explicit compatibility escape hatch.
-- [ ] Manual probes and diagnostics clearly label `bundled-webcam-media` versus
+- [x] Manual probes and diagnostics clearly label `bundled-webcam-media` versus
       `mic-only` so we never confuse the architectures during debugging.
+- [x] Sync protection takes precedence over freshness and smoothness: bad mixed
+      bundle timing is dropped coherently instead of letting one side play alone.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -42,7 +44,7 @@ explicit no-camera path.
       can add misleading delay.
 - [x] Preserve live UI device/profile changes by restarting the bundled capture
       pipeline when selected camera, camera quality, or microphone changes.
-- [ ] Make launcher diagnostics expose the active upstream mode as first-class
+- [x] Make launcher diagnostics expose the active upstream mode as first-class
       text rather than inferring from separate camera/mic telemetry.
 - [ ] Migrate sync-probe runner to the bundled path explicitly and remove any
       normal probe dependence on split `StreamCamera` + `StreamMicrophone`.
@@ -52,7 +54,12 @@ explicit no-camera path.
       for one upstream session.
 - [x] Schedule bundled packets by shared client capture timestamp instead of
       startup-pairing independent streams.
+- [x] Sanitize packet timestamps before bundling so stale/future source PTS values
+      cannot become the server's A/V sync truth.
+- [x] Make server bundled scheduling use the client capture sidecar rather than
+      raw packet `pts`, and reset the bundled epoch on client-session changes.
 - [x] Keep server freshness drops/reanchors active for bundled media.
+- [x] Drop mixed A/V bundles coherently when one side fails freshness/sync planning.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
 - [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
       dropped stale bundles, and bundle queue age.
