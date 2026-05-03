@@ -11,6 +11,7 @@ const BROWSER_SYNC_SCRIPT: &str =
 const MIRRORED_SYNC_SCRIPT: &str =
     include_str!("../../scripts/manual/run_upstream_mirrored_av_sync.sh");
 const LOCAL_STIMULUS: &str = include_str!("../../scripts/manual/local_av_stimulus.py");
+const SYNC_PROBE_RUNNER: &str = include_str!("../../client/src/sync_probe/runner.rs");
 
 #[test]
 fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
@@ -31,6 +32,27 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "LOCAL_REPORT_DIR=\"${LOCAL_OUTPUT_DIR%/}/lesavka-sync-probe-${STAMP}\"",
         "LOCAL_ANALYSIS_JSON=\"${LOCAL_REPORT_DIR}/report.json\"",
         "LOCAL_EVENTS_CSV=\"${LOCAL_REPORT_DIR}/events.csv\"",
+        "LOCAL_OUTPUT_DELAY_JSON=\"${LOCAL_REPORT_DIR}/output-delay-calibration.json\"",
+        "LOCAL_OUTPUT_DELAY_ENV=\"${LOCAL_REPORT_DIR}/output-delay-calibration.env\"",
+        "LESAVKA_OUTPUT_DELAY_CALIBRATION=${LESAVKA_OUTPUT_DELAY_CALIBRATION:-1}",
+        "LESAVKA_OUTPUT_DELAY_APPLY=${LESAVKA_OUTPUT_DELAY_APPLY:-0}",
+        "LESAVKA_OUTPUT_DELAY_SAVE=${LESAVKA_OUTPUT_DELAY_SAVE:-0}",
+        "LESAVKA_OUTPUT_DELAY_TARGET=${LESAVKA_OUTPUT_DELAY_TARGET:-video}",
+        "LESAVKA_OUTPUT_DELAY_MIN_PAIRS=${LESAVKA_OUTPUT_DELAY_MIN_PAIRS:-8}",
+        "LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS=${LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS:-5000}",
+        "LESAVKA_OUTPUT_DELAY_MAX_DRIFT_MS=${LESAVKA_OUTPUT_DELAY_MAX_DRIFT_MS:-80}",
+        "LESAVKA_OUTPUT_DELAY_MAX_STEP_US=${LESAVKA_OUTPUT_DELAY_MAX_STEP_US:-1500000}",
+        "write_output_delay_calibration",
+        "maybe_apply_output_delay_calibration",
+        "schema\": \"lesavka.output-delay-calibration.v1\"",
+        "source\": \"direct-uvc-uac-output-probe\"",
+        "scope\": \"server-output-static-baseline\"",
+        "applies_to\": \"server UVC/UAC gadget output path\"",
+        "measurement_host_role\": \"lab-attached USB host\"",
+        "audio_after_video_positive",
+        "output_delay_calibration_json",
+        "direct UVC/UAC output-delay calibration",
+        "calibration-save-default",
         "LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}",
         "PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + 20))}",
         "timeout --signal=INT \"${PROBE_TIMEOUT_SECONDS}\" \"${PROBE_BIN}\"",
@@ -102,6 +124,33 @@ fn browser_sync_script_can_delegate_to_a_real_path_driver() {
         !BROWSER_SYNC_SCRIPT.contains(r"(?:\\.[0-9]+)?"),
         "browser sync raw-delta parser should not require a literal backslash before decimals"
     );
+}
+
+#[test]
+fn sync_probe_runner_uses_bundled_webcam_media_path() {
+    for expected in [
+        "bundled_webcam_media",
+        "refusing to measure split upstream",
+        "UpstreamMediaBundle",
+        "stream_webcam_media",
+        "PROBE_BUNDLE_SESSION_ID",
+        "PROBE_BUNDLE_AUDIO_GRACE",
+        "server does not advertise bundled webcam media",
+    ] {
+        assert!(
+            SYNC_PROBE_RUNNER.contains(expected),
+            "sync probe runner should contain {expected}"
+        );
+    }
+    for forbidden in [
+        ".stream_camera(Request::new(outbound))",
+        ".stream_microphone(Request::new(outbound))",
+    ] {
+        assert!(
+            !SYNC_PROBE_RUNNER.contains(forbidden),
+            "sync probe runner must not use old split upstream RPC {forbidden}"
+        );
+    }
 }
 
 #[test]

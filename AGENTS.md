@@ -36,6 +36,12 @@ path.
       handoff delays.
 - [x] Optional common playout delay is only smoothness slack; it cannot clip or
       replace sync-critical UVC/UAC offsets.
+- [x] Direct UVC/UAC hardware probes produce a first-class
+      `output-delay-calibration.json` artifact for the server-to-host device
+      delay that v2 consumes through the same active output-offset calibration.
+- [x] Treat the lab-attached host as measuring equipment only; future remote
+      hosts are not expected to expose SSH, browser probes, or local capture
+      access for lip-sync calibration.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -67,7 +73,7 @@ path.
       pipeline when selected camera, camera quality, or microphone changes.
 - [x] Make launcher diagnostics expose the active upstream mode as first-class
       text rather than inferring from separate camera/mic telemetry.
-- [ ] Migrate sync-probe runner to the bundled path explicitly and remove any
+- [x] Migrate sync-probe runner to the bundled path explicitly and remove any
       normal probe dependence on split `StreamCamera` + `StreamMicrophone`.
 
 ### Server Migration
@@ -104,6 +110,10 @@ path.
 - [x] Focused handshake and launcher tests.
 - [x] Focused UVC profile test for stale configured profile vs live attached descriptor.
 - [ ] Focused server upstream-media tests including bundled stream acceptance.
+- [x] Direct UVC/UAC probe can derive, gate, apply, and optionally save measured
+      output-delay calibration without using the fragile webcam-at-screen path.
+- [x] Saved output-delay calibration is a static server-side baseline for the
+      UVC/UAC gadget path, not a dependency on probing every future attached host.
 - [ ] Install on both ends and verify diagnostics show bundled webcam media.
 - [ ] Manual Google Meet test: camera starts, video is not black/unsupported,
       audio is intelligible, and lip sync is inside the acceptable band.

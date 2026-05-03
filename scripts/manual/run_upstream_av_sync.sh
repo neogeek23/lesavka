@@ -49,6 +49,15 @@ FETCH_CAPTURE=${FETCH_CAPTURE:-0}
 REMOTE_SERVER_PREFLIGHT=${REMOTE_SERVER_PREFLIGHT:-1}
 REMOTE_EXPECT_CAM_OUTPUT=${REMOTE_EXPECT_CAM_OUTPUT:-uvc}
 REMOTE_EXPECT_UVC_CODEC=${REMOTE_EXPECT_UVC_CODEC:-mjpeg}
+LESAVKA_OUTPUT_DELAY_CALIBRATION=${LESAVKA_OUTPUT_DELAY_CALIBRATION:-1}
+LESAVKA_OUTPUT_DELAY_APPLY=${LESAVKA_OUTPUT_DELAY_APPLY:-0}
+LESAVKA_OUTPUT_DELAY_SAVE=${LESAVKA_OUTPUT_DELAY_SAVE:-0}
+LESAVKA_OUTPUT_DELAY_TARGET=${LESAVKA_OUTPUT_DELAY_TARGET:-video}
+LESAVKA_OUTPUT_DELAY_MIN_PAIRS=${LESAVKA_OUTPUT_DELAY_MIN_PAIRS:-8}
+LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS=${LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS:-5000}
+LESAVKA_OUTPUT_DELAY_MAX_DRIFT_MS=${LESAVKA_OUTPUT_DELAY_MAX_DRIFT_MS:-80}
+LESAVKA_OUTPUT_DELAY_GAIN=${LESAVKA_OUTPUT_DELAY_GAIN:-1.0}
+LESAVKA_OUTPUT_DELAY_MAX_STEP_US=${LESAVKA_OUTPUT_DELAY_MAX_STEP_US:-1500000}
 CAPTURE_READY_MARKER="__LESAVKA_CAPTURE_READY__"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -58,6 +67,8 @@ LOCAL_CAPTURE="${LOCAL_REPORT_DIR}/capture.mkv"
 LOCAL_ANALYSIS_JSON="${LOCAL_REPORT_DIR}/report.json"
 LOCAL_REPORT_TXT="${LOCAL_REPORT_DIR}/report.txt"
 LOCAL_EVENTS_CSV="${LOCAL_REPORT_DIR}/events.csv"
+LOCAL_OUTPUT_DELAY_JSON="${LOCAL_REPORT_DIR}/output-delay-calibration.json"
+LOCAL_OUTPUT_DELAY_ENV="${LOCAL_REPORT_DIR}/output-delay-calibration.env"
 LOCAL_CAPTURE_LOG="${LOCAL_REPORT_DIR}/capture.log"
 mkdir -p "${LOCAL_REPORT_DIR}"
 RESOLVED_LESAVKA_SERVER_ADDR=""
@@ -234,6 +245,216 @@ print_lesavka_versions() {
   while IFS= read -r line; do
     [[ -n "${line}" ]] && echo "   ↪ ${line}"
   done <<<"${version_output}"
+}
+
+write_output_delay_calibration() {
+  [[ "${LESAVKA_OUTPUT_DELAY_CALIBRATION}" != "0" ]] || return 0
+  [[ -f "${LOCAL_ANALYSIS_JSON}" ]] || return 0
+
+  echo "==> deriving UVC/UAC output-delay calibration"
+  python3 - <<'PY' \
+    "${LOCAL_ANALYSIS_JSON}" \
+    "${LOCAL_OUTPUT_DELAY_JSON}" \
+    "${LOCAL_OUTPUT_DELAY_ENV}" \
+    "${LESAVKA_OUTPUT_DELAY_TARGET}" \
+    "${LESAVKA_OUTPUT_DELAY_MIN_PAIRS}" \
+    "${LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS}" \
+    "${LESAVKA_OUTPUT_DELAY_MAX_DRIFT_MS}" \
+    "${LESAVKA_OUTPUT_DELAY_GAIN}" \
+    "${LESAVKA_OUTPUT_DELAY_MAX_STEP_US}" \
+    "${LESAVKA_OUTPUT_DELAY_APPLY}" \
+    "${LESAVKA_OUTPUT_DELAY_SAVE}"
+import json
+import math
+import pathlib
+import shlex
+import sys
+
+(
+    report_path,
+    output_json_path,
+    output_env_path,
+    target,
+    min_pairs_raw,
+    max_abs_skew_raw,
+    max_drift_raw,
+    gain_raw,
+    max_step_raw,
+    apply_raw,
+    save_raw,
+) = sys.argv[1:]
+
+
+def as_int(value, default):
+    try:
+        return int(str(value).strip())
+    except Exception:
+        return default
+
+
+def as_float(value, default):
+    try:
+        result = float(str(value).strip())
+    except Exception:
+        return default
+    return result if math.isfinite(result) else default
+
+
+def as_bool(value):
+    return str(value).strip().lower() not in {"", "0", "false", "no", "off"}
+
+
+def env_line(key, value):
+    return f"{key}={shlex.quote(str(value))}\n"
+
+
+report = json.loads(pathlib.Path(report_path).read_text())
+verdict = report.get("verdict") or {}
+
+target = target.strip().lower()
+min_pairs = max(1, as_int(min_pairs_raw, 8))
+max_abs_skew_ms = max(1.0, as_float(max_abs_skew_raw, 5000.0))
+max_drift_ms = max(0.0, as_float(max_drift_raw, 80.0))
+gain = min(max(as_float(gain_raw, 1.0), 0.01), 1.0)
+max_step_us = max(1, as_int(max_step_raw, 1_500_000))
+
+paired = as_int(report.get("paired_event_count"), 0)
+median_skew_ms = as_float(report.get("median_skew_ms"), 0.0)
+p95_abs_skew_ms = as_float(
+    verdict.get("p95_abs_skew_ms"),
+    as_float(report.get("max_abs_skew_ms"), 0.0),
+)
+max_abs_observed_ms = as_float(report.get("max_abs_skew_ms"), p95_abs_skew_ms)
+drift_ms = as_float(report.get("drift_ms"), 0.0)
+
+raw_device_delta_us = int(round(median_skew_ms * 1000.0))
+scaled_delta_us = int(round(raw_device_delta_us * gain))
+bounded_delta_us = max(-max_step_us, min(max_step_us, scaled_delta_us))
+
+audio_delta_us = 0
+video_delta_us = 0
+refusal_reasons = []
+
+if target == "video":
+    video_delta_us = bounded_delta_us
+elif target == "audio":
+    audio_delta_us = -bounded_delta_us
+else:
+    refusal_reasons.append(f"unsupported target {target!r}; use video or audio")
+
+if paired < min_pairs:
+    refusal_reasons.append(f"paired_event_count {paired} < {min_pairs}")
+if max_abs_observed_ms > max_abs_skew_ms:
+    refusal_reasons.append(
+        f"max_abs_skew_ms {max_abs_observed_ms:.1f} > {max_abs_skew_ms:.1f}"
+    )
+if abs(drift_ms) > max_drift_ms:
+    refusal_reasons.append(f"abs(drift_ms) {abs(drift_ms):.1f} > {max_drift_ms:.1f}")
+
+ready = not refusal_reasons
+decision = "ready" if ready else "refused"
+note = (
+    "direct UVC/UAC output-delay calibration: "
+    f"median device skew {median_skew_ms:+.1f}ms, target={target}, "
+    f"audio {audio_delta_us:+d}us/video {video_delta_us:+d}us"
+)
+if not ready:
+    note = f"direct UVC/UAC output-delay calibration refused: {'; '.join(refusal_reasons)}"
+
+artifact = {
+    "schema": "lesavka.output-delay-calibration.v1",
+    "source": "direct-uvc-uac-output-probe",
+    "scope": "server-output-static-baseline",
+    "applies_to": "server UVC/UAC gadget output path",
+    "measurement_host_role": "lab-attached USB host",
+    "report_json": report_path,
+    "audio_after_video_positive": True,
+    "target": target,
+    "ready": ready,
+    "decision": decision,
+    "apply_enabled": as_bool(apply_raw),
+    "save_enabled": as_bool(save_raw),
+    "paired_event_count": paired,
+    "min_pairs": min_pairs,
+    "measured_device_skew_ms": median_skew_ms,
+    "p95_abs_skew_ms": p95_abs_skew_ms,
+    "max_abs_skew_ms": max_abs_observed_ms,
+    "max_abs_skew_limit_ms": max_abs_skew_ms,
+    "drift_ms": drift_ms,
+    "max_drift_ms": max_drift_ms,
+    "gain": gain,
+    "max_step_us": max_step_us,
+    "raw_device_delta_us": raw_device_delta_us,
+    "bounded_device_delta_us": bounded_delta_us,
+    "audio_offset_adjust_us": audio_delta_us,
+    "video_offset_adjust_us": video_delta_us,
+    "refusal_reasons": refusal_reasons,
+    "note": note,
+}
+
+pathlib.Path(output_json_path).write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n")
+env_values = {
+    "output_delay_ready": str(ready).lower(),
+    "output_delay_decision": decision,
+    "output_delay_target": target,
+    "output_delay_audio_delta_us": audio_delta_us,
+    "output_delay_video_delta_us": video_delta_us,
+    "output_delay_measured_skew_ms": f"{median_skew_ms:.3f}",
+    "output_delay_paired_event_count": paired,
+    "output_delay_drift_ms": f"{drift_ms:.3f}",
+    "output_delay_note": note,
+}
+with pathlib.Path(output_env_path).open("w") as handle:
+    for key, value in env_values.items():
+        handle.write(env_line(key, value))
+PY
+}
+
+maybe_apply_output_delay_calibration() {
+  [[ "${LESAVKA_OUTPUT_DELAY_CALIBRATION}" != "0" ]] || return 0
+  [[ -f "${LOCAL_OUTPUT_DELAY_ENV}" ]] || return 0
+
+  # shellcheck disable=SC1090
+  source "${LOCAL_OUTPUT_DELAY_ENV}"
+
+  echo "==> UVC/UAC output-delay calibration decision"
+  echo "   ↪ output_delay_calibration_json=${LOCAL_OUTPUT_DELAY_JSON}"
+  echo "   ↪ output_delay_ready=${output_delay_ready:-false}"
+  echo "   ↪ output_delay_decision=${output_delay_decision:-unknown}"
+  echo "   ↪ output_delay_target=${output_delay_target:-unknown}"
+  echo "   ↪ output_delay_paired_event_count=${output_delay_paired_event_count:-0}"
+  echo "   ↪ output_delay_measured_skew_ms=${output_delay_measured_skew_ms:-0.0}"
+  echo "   ↪ output_delay_drift_ms=${output_delay_drift_ms:-0.0}"
+  echo "   ↪ output_delay_audio_delta_us=${output_delay_audio_delta_us:-0}"
+  echo "   ↪ output_delay_video_delta_us=${output_delay_video_delta_us:-0}"
+  echo "   ↪ output_delay_note=${output_delay_note:-}"
+
+  if [[ "${output_delay_ready:-false}" != "true" ]]; then
+    echo "   ↪ output delay calibration apply refused: ${output_delay_note:-not ready}"
+    return 0
+  fi
+
+  if [[ "${LESAVKA_OUTPUT_DELAY_APPLY}" == "0" ]]; then
+    echo "   ↪ output delay calibration apply disabled"
+    return 0
+  fi
+
+  echo "==> applying measured UVC/UAC output-delay calibration"
+  LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+    "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+      calibrate \
+      "${output_delay_audio_delta_us:-0}" \
+      "${output_delay_video_delta_us:-0}" \
+      "${output_delay_note:-direct UVC/UAC output-delay calibration}"
+
+  if [[ "${LESAVKA_OUTPUT_DELAY_SAVE}" != "0" ]]; then
+    echo "==> saving measured UVC/UAC output-delay calibration as default"
+    LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+        --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+        calibration-save-default
+  fi
 }
 
 if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
@@ -976,6 +1197,9 @@ else
   )
 fi
 
+write_output_delay_calibration
+maybe_apply_output_delay_calibration
+
 if [[ "${capture_v4l2_fault}" -eq 1 ]]; then
   echo "warning: Tethys video capture reported VIDIOC_QBUF / Bad file descriptor; treat unstable skew or analyzer failures as host-capture suspect" >&2
 fi
@@ -993,6 +1217,12 @@ if [[ -f "${LOCAL_REPORT_TXT}" ]]; then
 fi
 if [[ -f "${LOCAL_EVENTS_CSV}" ]]; then
   echo "events_csv: ${LOCAL_EVENTS_CSV}"
+fi
+if [[ -f "${LOCAL_OUTPUT_DELAY_JSON}" ]]; then
+  echo "output_delay_calibration_json: ${LOCAL_OUTPUT_DELAY_JSON}"
+fi
+if [[ -f "${LOCAL_OUTPUT_DELAY_ENV}" ]]; then
+  echo "output_delay_calibration_env: ${LOCAL_OUTPUT_DELAY_ENV}"
 fi
 if [[ -f "${LOCAL_CAPTURE_LOG}" ]]; then
   echo "capture_log: ${LOCAL_CAPTURE_LOG}"
