@@ -297,7 +297,7 @@ impl LesavkaClientApp {
                 ));
             }
         }
-        if microphone_available && !bundled_webcam_media {
+        if microphone_available {
             let ep = vid_ep.clone();
             let mic_telemetry =
                 uplink_telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Microphone);
@@ -307,6 +307,7 @@ impl LesavkaClientApp {
                 initial_mic_source.clone(),
                 mic_telemetry,
                 media_controls,
+                bundled_webcam_media,
             ));
         }
 

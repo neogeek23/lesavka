@@ -2,13 +2,12 @@
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        BundledUpstreamEvent, UpstreamStreamCleanup, bundled_events_are_mixed,
-        retain_freshest_audio_packet, retain_freshest_video_packet, retain_startup_video_only,
-        summarize_bundled_timing,
+        MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_handoff_schedule,
+        retain_freshest_audio_packet, retain_freshest_video_packet, summarize_media_v2_bundle,
     };
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
     use lesavka_server::upstream_media_runtime::{
-        UpstreamMediaKind, UpstreamMediaRuntime, UpstreamClientTiming,
+        UpstreamClientTiming, UpstreamMediaKind, UpstreamMediaRuntime,
     };
     use std::sync::Arc;
 
@@ -99,69 +98,84 @@ mod tests {
     }
 
     #[test]
-    fn bundled_event_timing_uses_client_capture_sidecar_not_packet_pts() {
-        let video = BundledUpstreamEvent::Video(VideoPacket {
+    fn media_v2_bundle_summary_uses_client_capture_sidecar_not_packet_pts() {
+        let bundle = UpstreamMediaBundle {
+            capture_start_us: 1,
+            capture_end_us: 2,
+            video: Some(VideoPacket {
+                pts: 9_999_000,
+                client_capture_pts_us: 1_000_000,
+                client_send_pts_us: 1_001_000,
+                client_queue_age_ms: 12,
+                ..Default::default()
+            }),
+            audio: vec![AudioPacket {
+                pts: 8_888_000,
+                client_capture_pts_us: 1_020_000,
+                client_send_pts_us: 1_021_000,
+                client_queue_age_ms: 34,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let summary = summarize_media_v2_bundle(&bundle).expect("summary");
+
+        assert!(summary.has_video);
+        assert!(summary.has_audio);
+        assert_eq!(summary.capture_span_us, 20_000);
+        assert_eq!(summary.max_queue_age_ms, 34);
+    }
+
+    #[test]
+    fn media_v2_schedule_offsets_outputs_without_creating_split_planner() {
+        let facts = MediaV2BundleFacts {
+            has_audio: true,
+            has_video: true,
+            capture_span_us: 20_000,
+            max_queue_age_ms: 0,
+        };
+
+        let schedule =
+            media_v2_handoff_schedule(facts, 0, 979_000).expect("fresh schedule");
+        let audio_due = schedule.audio_due_at.expect("audio due");
+        let video_due = schedule.video_due_at.expect("video due");
+
+        assert_eq!(schedule.relative_audio_delay.as_millis(), 0);
+        assert_eq!(schedule.relative_video_delay.as_millis(), 979);
+        assert_eq!(video_due.duration_since(audio_due).as_millis(), 979);
+        assert!(schedule.common_delay.as_millis() <= 21);
+    }
+
+    #[test]
+    fn media_v2_schedule_refuses_bundles_already_past_freshness_budget() {
+        let facts = MediaV2BundleFacts {
+            has_audio: true,
+            has_video: true,
+            capture_span_us: 20_000,
+            max_queue_age_ms: 1_000,
+        };
+
+        assert!(media_v2_handoff_schedule(facts, 0, 0).is_none());
+    }
+
+    #[test]
+    fn legacy_bundled_event_timing_example_documents_quarantined_v1_behavior() {
+        let video = VideoPacket {
             pts: 9_999_000,
             client_capture_pts_us: 1_000_000,
             client_send_pts_us: 1_001_000,
             ..Default::default()
-        });
-        let audio = BundledUpstreamEvent::Audio(AudioPacket {
+        };
+        let audio = AudioPacket {
             pts: 8_888_000,
             client_capture_pts_us: 1_020_000,
             client_send_pts_us: 1_021_000,
             ..Default::default()
-        });
-
-        assert_eq!(video.remote_pts_us(), 1_000_000);
-        assert_eq!(audio.remote_pts_us(), 1_020_000);
-    }
-
-    #[test]
-    fn bundled_timing_summary_flags_bad_bounds_and_wide_mixed_span() {
-        let events = vec![
-            BundledUpstreamEvent::Video(VideoPacket {
-                client_capture_pts_us: 1_000_000,
-                ..Default::default()
-            }),
-            BundledUpstreamEvent::Audio(AudioPacket {
-                client_capture_pts_us: 1_400_000,
-                ..Default::default()
-            }),
-        ];
-        let bundle = UpstreamMediaBundle {
-            capture_start_us: 100,
-            capture_end_us: 200,
-            ..Default::default()
         };
 
-        let summary = summarize_bundled_timing(&bundle, &events).expect("timing summary");
-
-        assert!(bundled_events_are_mixed(&events));
-        assert_eq!(summary.capture_span_us, 400_000);
-        assert!(!summary.capture_bounds_match);
-        assert!(summary.mixed_span_too_wide);
-    }
-
-    #[test]
-    fn startup_video_retention_drops_audio_from_bad_mixed_bundle() {
-        let mut events = vec![
-            BundledUpstreamEvent::Audio(AudioPacket {
-                client_capture_pts_us: 1_000_000,
-                ..Default::default()
-            }),
-            BundledUpstreamEvent::Video(VideoPacket {
-                client_capture_pts_us: 1_500_000,
-                ..Default::default()
-            }),
-        ];
-
-        assert!(bundled_events_are_mixed(&events));
-        assert!(retain_startup_video_only(&mut events));
-
-        assert!(!bundled_events_are_mixed(&events));
-        assert_eq!(events.len(), 1);
-        assert!(matches!(events[0], BundledUpstreamEvent::Video(_)));
+        assert_eq!(video.client_capture_pts_us, 1_000_000);
+        assert_eq!(audio.client_capture_pts_us, 1_020_000);
     }
 
     #[test]

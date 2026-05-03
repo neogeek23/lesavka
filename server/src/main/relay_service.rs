@@ -1,133 +1,209 @@
 #[cfg(not(coverage))]
-#[derive(Debug)]
-enum BundledUpstreamEvent {
-    Audio(AudioPacket),
-    Video(VideoPacket),
-}
-
+const MEDIA_V2_DEFAULT_PLAYOUT_DELAY_MS: u64 = 20;
 #[cfg(not(coverage))]
-impl BundledUpstreamEvent {
-    fn remote_pts_us(&self) -> u64 {
-        self.client_timing().capture_pts_us
-    }
-
-    fn client_timing(&self) -> UpstreamClientTiming {
-        match self {
-            Self::Audio(packet) => audio_client_timing(packet),
-            Self::Video(packet) => video_client_timing(packet),
-        }
-    }
-
-    fn kind(&self) -> UpstreamMediaKind {
-        match self {
-            Self::Audio(_) => UpstreamMediaKind::Microphone,
-            Self::Video(_) => UpstreamMediaKind::Camera,
-        }
-    }
-
-    fn playout_order(&self) -> u8 {
-        match self {
-            Self::Audio(_) => 0,
-            Self::Video(_) => 1,
-        }
-    }
-}
+const MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS: u64 = 1_000;
+#[cfg(not(coverage))]
+const MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US: u64 = 250_000;
 
 #[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug, Default)]
-struct BundledPlayoutClock {
-    base_remote_pts_us: Option<u64>,
-    epoch: Option<tokio::time::Instant>,
+struct MediaV2Clock {
+    base_capture_pts_us: Option<u64>,
 }
 
 #[cfg(not(coverage))]
-impl BundledPlayoutClock {
-    fn ensure(&mut self, events: &[BundledUpstreamEvent]) -> Option<(u64, tokio::time::Instant)> {
-        if self.base_remote_pts_us.is_none() || self.epoch.is_none() {
-            let base = events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?;
-            self.base_remote_pts_us = Some(base);
-            self.epoch = Some(tokio::time::Instant::now() + bundled_upstream_playout_delay());
-        }
-        let base_remote_pts_us = self.base_remote_pts_us?;
-        let epoch = self.epoch?;
-        Some((base_remote_pts_us, epoch))
+impl MediaV2Clock {
+    fn local_pts_us(&mut self, capture_pts_us: u64) -> u64 {
+        let base = *self.base_capture_pts_us.get_or_insert(capture_pts_us);
+        capture_pts_us.saturating_sub(base)
     }
 }
 
 #[cfg(not(coverage))]
-const BUNDLED_CAPTURE_BOUND_TOLERANCE_US: u64 = 50_000;
-#[cfg(not(coverage))]
-const BUNDLED_MIXED_CAPTURE_SPAN_DROP_US: u64 = 250_000;
-
-#[cfg(not(coverage))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct BundledTimingSummary {
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct MediaV2BundleFacts {
     has_audio: bool,
     has_video: bool,
-    min_event_pts_us: u64,
-    max_event_pts_us: u64,
     capture_span_us: u64,
-    capture_bounds_match: bool,
-    mixed_span_too_wide: bool,
+    max_queue_age_ms: u32,
 }
 
 #[cfg(not(coverage))]
-fn bundled_events_are_mixed(events: &[BundledUpstreamEvent]) -> bool {
-    let has_audio = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Audio(_)));
-    let has_video = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Video(_)));
-    has_audio && has_video
+#[derive(Clone, Copy, Debug)]
+struct MediaV2HandoffSchedule {
+    audio_due_at: Option<tokio::time::Instant>,
+    video_due_at: Option<tokio::time::Instant>,
+    common_delay: Duration,
+    relative_audio_delay: Duration,
+    relative_video_delay: Duration,
 }
 
 #[cfg(not(coverage))]
-fn retain_startup_video_only(events: &mut Vec<BundledUpstreamEvent>) -> bool {
-    if !bundled_events_are_mixed(events) {
-        return false;
+fn summarize_media_v2_bundle(bundle: &UpstreamMediaBundle) -> Option<MediaV2BundleFacts> {
+    let mut capture_start_us = u64::MAX;
+    let mut capture_end_us = 0_u64;
+    let mut max_queue_age_ms = 0_u32;
+    let has_video = bundle.video.is_some();
+    let has_audio = !bundle.audio.is_empty();
+    if let Some(video) = bundle.video.as_ref() {
+        let pts = packet_video_capture_pts_us(video);
+        capture_start_us = capture_start_us.min(pts);
+        capture_end_us = capture_end_us.max(pts);
+        max_queue_age_ms = max_queue_age_ms.max(video.client_queue_age_ms);
     }
-    events.retain(|event| matches!(event, BundledUpstreamEvent::Video(_)));
-    !events.is_empty()
-}
-
-#[cfg(not(coverage))]
-fn summarize_bundled_timing(
-    bundle: &UpstreamMediaBundle,
-    events: &[BundledUpstreamEvent],
-) -> Option<BundledTimingSummary> {
-    let min_event_pts_us = events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?;
-    let max_event_pts_us = events.iter().map(BundledUpstreamEvent::remote_pts_us).max()?;
-    let has_audio = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Audio(_)));
-    let has_video = events.iter().any(|event| matches!(event, BundledUpstreamEvent::Video(_)));
-    let start_matches = bundle.capture_start_us == 0
-        || abs_delta_us(bundle.capture_start_us, min_event_pts_us)
-            <= BUNDLED_CAPTURE_BOUND_TOLERANCE_US;
-    let end_matches = bundle.capture_end_us == 0
-        || abs_delta_us(bundle.capture_end_us, max_event_pts_us) <= BUNDLED_CAPTURE_BOUND_TOLERANCE_US;
-    let capture_span_us = max_event_pts_us.saturating_sub(min_event_pts_us);
-    Some(BundledTimingSummary {
+    for audio in &bundle.audio {
+        let pts = packet_audio_capture_pts_us(audio);
+        capture_start_us = capture_start_us.min(pts);
+        capture_end_us = capture_end_us.max(pts);
+        max_queue_age_ms = max_queue_age_ms.max(audio.client_queue_age_ms);
+    }
+    if !has_audio && !has_video {
+        return None;
+    }
+    if capture_start_us == u64::MAX {
+        capture_start_us = 0;
+    }
+    Some(MediaV2BundleFacts {
         has_audio,
         has_video,
-        min_event_pts_us,
-        max_event_pts_us,
-        capture_span_us,
-        capture_bounds_match: start_matches && end_matches,
-        mixed_span_too_wide: has_audio
-            && has_video
-            && capture_span_us > BUNDLED_MIXED_CAPTURE_SPAN_DROP_US,
+        capture_span_us: capture_end_us.saturating_sub(capture_start_us),
+        max_queue_age_ms,
     })
 }
 
 #[cfg(not(coverage))]
-fn abs_delta_us(left: u64, right: u64) -> u64 {
-    left.max(right) - left.min(right)
+fn packet_audio_capture_pts_us(packet: &AudioPacket) -> u64 {
+    if packet.client_capture_pts_us == 0 {
+        packet.pts
+    } else {
+        packet.client_capture_pts_us
+    }
 }
 
 #[cfg(not(coverage))]
-fn bundled_upstream_playout_delay() -> Duration {
-    std::env::var("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS")
-        .or_else(|_| std::env::var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS"))
+fn packet_video_capture_pts_us(packet: &VideoPacket) -> u64 {
+    if packet.client_capture_pts_us == 0 {
+        packet.pts
+    } else {
+        packet.client_capture_pts_us
+    }
+}
+
+#[cfg(not(coverage))]
+fn media_v2_playout_delay() -> Duration {
+    std::env::var("LESAVKA_UPSTREAM_V2_PLAYOUT_DELAY_MS")
+        .or_else(|_| std::env::var("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS"))
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_millis)
-        .unwrap_or_else(|| Duration::from_millis(350))
+        .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_PLAYOUT_DELAY_MS))
+}
+
+#[cfg(not(coverage))]
+fn media_v2_max_live_age() -> Duration {
+    std::env::var("LESAVKA_UPSTREAM_V2_MAX_LIVE_AGE_MS")
+        .or_else(|_| std::env::var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS"))
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS))
+}
+
+#[cfg(not(coverage))]
+fn media_v2_handoff_schedule(
+    facts: MediaV2BundleFacts,
+    audio_offset_us: i64,
+    video_offset_us: i64,
+) -> Option<MediaV2HandoffSchedule> {
+    let max_live_age = media_v2_max_live_age();
+    let queue_age = Duration::from_millis(u64::from(facts.max_queue_age_ms));
+    if queue_age >= max_live_age {
+        return None;
+    }
+
+    let mut relative_audio_delay = Duration::ZERO;
+    let mut relative_video_delay = Duration::ZERO;
+    if facts.has_audio && facts.has_video {
+        let base_offset_us = audio_offset_us.min(video_offset_us);
+        relative_audio_delay =
+            Duration::from_micros(audio_offset_us.saturating_sub(base_offset_us) as u64);
+        relative_video_delay =
+            Duration::from_micros(video_offset_us.saturating_sub(base_offset_us) as u64);
+    }
+    let relative_span = relative_audio_delay.max(relative_video_delay);
+    let remaining_after_offset = max_live_age
+        .saturating_sub(queue_age)
+        .saturating_sub(relative_span);
+    let common_delay = media_v2_playout_delay().min(remaining_after_offset);
+    let now = tokio::time::Instant::now();
+    Some(MediaV2HandoffSchedule {
+        audio_due_at: facts
+            .has_audio
+            .then_some(now + common_delay + relative_audio_delay),
+        video_due_at: facts
+            .has_video
+            .then_some(now + common_delay + relative_video_delay),
+        common_delay,
+        relative_audio_delay,
+        relative_video_delay,
+    })
+}
+
+#[cfg(not(coverage))]
+async fn sleep_until_media_v2(due_at: tokio::time::Instant) {
+    if due_at > tokio::time::Instant::now() {
+        tokio::time::sleep_until(due_at).await;
+    }
+}
+
+#[cfg(not(coverage))]
+async fn push_media_v2_audio(
+    audio_packets: &mut Vec<AudioPacket>,
+    clock: &mut MediaV2Clock,
+    sink: &mut lesavka_server::audio::Voice,
+    upstream_media_rt: &UpstreamMediaRuntime,
+    due_at: tokio::time::Instant,
+) {
+    sleep_until_media_v2(due_at).await;
+    for mut audio in audio_packets.drain(..) {
+        let capture_pts_us = packet_audio_capture_pts_us(&audio);
+        audio.pts = clock.local_pts_us(capture_pts_us);
+        sink.push(&audio);
+        upstream_media_rt.mark_audio_presented(audio.pts, due_at);
+    }
+}
+
+#[cfg(not(coverage))]
+async fn feed_media_v2_video(
+    video: Option<VideoPacket>,
+    clock: &mut MediaV2Clock,
+    relay: &Arc<lesavka_server::video::CameraRelay>,
+    upstream_media_rt: &UpstreamMediaRuntime,
+    due_at: tokio::time::Instant,
+    video_presented_once: &mut bool,
+    rpc_id: u64,
+    session_id: u64,
+    camera_session_id: u64,
+) {
+    let Some(mut video) = video else {
+        return;
+    };
+    sleep_until_media_v2(due_at).await;
+    let capture_pts_us = packet_video_capture_pts_us(&video);
+    video.pts = clock.local_pts_us(capture_pts_us);
+    let presented_pts = video.pts;
+    relay.feed(video);
+    if !*video_presented_once {
+        info!(
+            rpc_id,
+            session_id,
+            camera_session_id,
+            pts = presented_pts,
+            "📦 first v2 bundled video frame fed to camera sink"
+        );
+        *video_presented_once = true;
+    }
+    upstream_media_rt.mark_video_presented(presented_pts, due_at);
 }
 
 #[cfg(not(coverage))]
@@ -235,7 +311,7 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
-    /// Accept client-bundled webcam and microphone packets on one upstream clock.
+    /// Accept client-bundled webcam and microphone packets on the v2 upstream path.
     async fn stream_webcam_media(
         &self,
         req: Request<tonic::Streaming<UpstreamMediaBundle>>,
@@ -254,16 +330,14 @@ impl Relay for Handler {
             width = camera_cfg.width,
             height = camera_cfg.height,
             fps = camera_cfg.fps,
-            "📦 stream_webcam_media opened"
+            "📦 stream_webcam_media v2 opened"
         );
         let (camera_session_id, relay, _relay_reused) =
             match self.camera_rt.activate(&camera_cfg).await {
                 Ok(active) => active,
                 Err(err) => {
-                    self.upstream_media_rt
-                        .close_camera(camera_lease.generation);
-                    self.upstream_media_rt
-                        .close_microphone(microphone_lease.generation);
+                    self.upstream_media_rt.close_camera(camera_lease.generation);
+                    self.upstream_media_rt.close_microphone(microphone_lease.generation);
                     return Err(err);
                 }
             };
@@ -272,51 +346,42 @@ impl Relay for Handler {
             .reserve_microphone_sink(microphone_lease.generation)
             .await
         else {
-            self.upstream_media_rt
-                .close_camera(camera_lease.generation);
-            self.upstream_media_rt
-                .close_microphone(microphone_lease.generation);
+            self.upstream_media_rt.close_camera(camera_lease.generation);
+            self.upstream_media_rt.close_microphone(microphone_lease.generation);
             return Err(Status::aborted(
-                "bundled webcam media stream superseded before microphone sink became available",
+                "v2 bundled media stream superseded before microphone sink became available",
             ));
         };
         let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
         let mut sink = runtime_support::open_voice_with_retry(&uac_dev)
             .await
             .map_err(|e| {
-                self.upstream_media_rt
-                    .close_camera(camera_lease.generation);
-                self.upstream_media_rt
-                    .close_microphone(microphone_lease.generation);
+                self.upstream_media_rt.close_camera(camera_lease.generation);
+                self.upstream_media_rt.close_microphone(microphone_lease.generation);
                 Status::internal(format!("{e:#}"))
             })?;
         let camera_rt = self.camera_rt.clone();
         let upstream_media_rt = self.upstream_media_rt.clone();
-        let frame_step_us = (1_000_000u64 / u64::from(camera_cfg.fps.max(1))).max(1);
-        let stale_drop_budget = upstream_stale_drop_budget();
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         tokio::spawn(async move {
             let _microphone_sink_permit = microphone_sink_permit;
             let mut inbound = req.into_inner();
-            let mut clock = BundledPlayoutClock::default();
+            let mut clock = MediaV2Clock::default();
             let mut last_bundle_session_id = None;
             let mut last_bundle_seq = None;
             let mut video_presented_once = false;
             let mut outcome = "aborted";
-            'bundled_loop: loop {
-                let bundle = match inbound.next().await {
-                    Some(Ok(bundle)) => bundle,
-                    Some(Err(err)) => {
+
+            while let Some(bundle_result) = inbound.next().await {
+                let mut bundle = match bundle_result {
+                    Ok(bundle) => bundle,
+                    Err(err) => {
                         warn!(
                             rpc_id,
                             session_id = camera_lease.session_id,
-                            "📦 stream_webcam_media inbound error before clean EOF: {err}"
+                            "📦 stream_webcam_media v2 inbound error before clean EOF: {err}"
                         );
-                        break;
-                    }
-                    None => {
-                        outcome = "closed";
                         break;
                     }
                 };
@@ -327,31 +392,14 @@ impl Relay for Handler {
                     outcome = "superseded";
                     break;
                 }
-                let mut events = Vec::with_capacity(bundle.audio.len() + 1);
-                if let Some(video) = bundle.video.clone() {
-                    upstream_media_rt
-                        .record_client_timing(UpstreamMediaKind::Camera, video_client_timing(&video));
-                    events.push(BundledUpstreamEvent::Video(video));
-                }
-                for audio in &bundle.audio {
-                    upstream_media_rt.record_client_timing(
-                        UpstreamMediaKind::Microphone,
-                        audio_client_timing(audio),
-                    );
-                    events.push(BundledUpstreamEvent::Audio(audio.clone()));
-                }
-                if events.is_empty() {
-                    continue;
-                }
-                events.sort_by_key(|event| (event.remote_pts_us(), event.playout_order()));
                 if last_bundle_session_id.is_some_and(|session_id| session_id != bundle.session_id) {
                     warn!(
                         rpc_id,
                         previous_session_id = last_bundle_session_id.unwrap_or_default(),
                         next_session_id = bundle.session_id,
-                        "📦 bundled upstream client session changed inside one gRPC stream; resetting playout epoch"
+                        "📦 v2 bundled client session changed; resetting local media clock"
                     );
-                    clock = BundledPlayoutClock::default();
+                    clock = MediaV2Clock::default();
                     last_bundle_seq = None;
                 }
                 last_bundle_session_id = Some(bundle.session_id);
@@ -362,204 +410,143 @@ impl Relay for Handler {
                         client_bundle_session_id = bundle.session_id,
                         bundle_seq = bundle.seq,
                         previous_bundle_seq = last_bundle_seq.unwrap_or_default(),
-                        "📦 bundled upstream packet sequence moved backwards; dropping duplicate/stale bundle"
+                        "📦 v2 dropping duplicate/stale bundled packet"
                     );
                     continue;
                 }
                 last_bundle_seq = Some(bundle.seq);
-                let Some(timing_summary) = summarize_bundled_timing(&bundle, &events) else {
+
+                let Some(facts) = summarize_media_v2_bundle(&bundle) else {
                     continue;
                 };
-                if !timing_summary.capture_bounds_match {
+                if facts.has_audio && facts.has_video && facts.capture_span_us > MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US {
                     warn!(
                         rpc_id,
                         session_id = camera_lease.session_id,
                         client_bundle_session_id = bundle.session_id,
                         bundle_seq = bundle.seq,
-                        capture_start_us = bundle.capture_start_us,
-                        capture_end_us = bundle.capture_end_us,
-                        event_min_us = timing_summary.min_event_pts_us,
-                        event_max_us = timing_summary.max_event_pts_us,
-                        "📦 bundled upstream capture bounds disagreed with packet timing; using packet sidecar timing"
+                        span_ms = facts.capture_span_us / 1000,
+                        "📦 v2 dropping mixed bundle with impossible A/V capture span"
+                    );
+                    continue;
+                }
+                for audio in &bundle.audio {
+                    upstream_media_rt.record_client_timing(
+                        UpstreamMediaKind::Microphone,
+                        audio_client_timing(audio),
                     );
                 }
-                if timing_summary.mixed_span_too_wide {
-                    if !video_presented_once && retain_startup_video_only(&mut events) {
-                        warn!(
-                            rpc_id,
-                            session_id = camera_lease.session_id,
-                            client_bundle_session_id = bundle.session_id,
-                            bundle_seq = bundle.seq,
-                            span_ms = timing_summary.capture_span_us / 1000,
-                            "📦 bundled startup A/V span is too wide; dropping audio but feeding video to prime the camera device"
-                        );
-                    } else {
-                        warn!(
-                            rpc_id,
-                            session_id = camera_lease.session_id,
-                            client_bundle_session_id = bundle.session_id,
-                            bundle_seq = bundle.seq,
-                            span_ms = timing_summary.capture_span_us / 1000,
-                            "📦 bundled mixed A/V capture span is too wide; dropping the bundle to protect sync"
-                        );
-                        continue;
-                    }
+                if let Some(video) = bundle.video.as_ref() {
+                    upstream_media_rt.record_client_timing(
+                        UpstreamMediaKind::Camera,
+                        video_client_timing(video),
+                    );
                 }
-                let Some((base_remote_pts_us, epoch)) = clock.ensure(&events) else {
+                let (video_offset_us, audio_offset_us) = upstream_media_rt.playout_offsets();
+                let Some(schedule) = media_v2_handoff_schedule(facts, audio_offset_us, video_offset_us) else {
+                    if facts.has_video {
+                        upstream_media_rt.record_video_freeze(
+                            "v2 dropped stale bundled A/V before UVC/UAC handoff",
+                        );
+                    }
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        max_queue_age_ms = facts.max_queue_age_ms,
+                        "📦 v2 dropping whole bundle because it is already outside the freshness budget"
+                    );
                     continue;
                 };
-                let mut mixed_bundle = bundled_events_are_mixed(&events);
-                let startup_video_priming = !video_presented_once
-                    && events
-                        .iter()
-                        .any(|event| matches!(event, BundledUpstreamEvent::Video(_)));
-                let mut planned_events = Vec::with_capacity(events.len());
-                let mut drop_mixed_bundle = false;
-                let mut dropped_audio_for_startup_video = false;
-                for event in events {
-                    let kind = event.kind();
-                    let min_step_us = match kind {
-                        UpstreamMediaKind::Camera => frame_step_us,
-                        UpstreamMediaKind::Microphone => 1,
-                    };
-                    let plan = match upstream_media_rt.plan_bundled_pts(
-                        kind,
-                        event.remote_pts_us(),
-                        min_step_us,
-                        base_remote_pts_us,
-                        epoch,
-                    ) {
-                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan) => plan,
-                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap => {
-                            if startup_video_priming && kind == UpstreamMediaKind::Microphone {
-                                dropped_audio_for_startup_video = true;
-                                continue;
-                            }
-                            if mixed_bundle {
-                                drop_mixed_bundle = true;
-                            }
-                            continue;
-                        }
-                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale(reason) => {
-                            tracing::warn!(
-                                rpc_id,
-                                session_id = camera_lease.session_id,
-                                ?kind,
-                                reason,
-                                "📦 bundled upstream packet dropped by freshness planner"
-                            );
-                            if startup_video_priming && kind == UpstreamMediaKind::Microphone {
-                                dropped_audio_for_startup_video = true;
-                                continue;
-                            }
-                            if mixed_bundle {
-                                drop_mixed_bundle = true;
-                            }
-                            continue;
-                        }
-                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair => continue,
-                        lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed(reason) => {
-                            tracing::error!(
-                                rpc_id,
-                                session_id = camera_lease.session_id,
-                                reason,
-                                "📦 bundled upstream startup failed"
-                            );
-                            break 'bundled_loop;
-                        }
-                    };
-                    if plan.late_by > stale_drop_budget {
-                        tracing::warn!(
+                debug!(
+                    rpc_id,
+                    session_id = camera_lease.session_id,
+                    client_bundle_session_id = bundle.session_id,
+                    bundle_seq = bundle.seq,
+                    max_queue_age_ms = facts.max_queue_age_ms,
+                    common_delay_ms = schedule.common_delay.as_millis(),
+                    relative_audio_delay_ms = schedule.relative_audio_delay.as_millis(),
+                    relative_video_delay_ms = schedule.relative_video_delay.as_millis(),
+                    audio_offset_us,
+                    video_offset_us,
+                    "📦 v2 scheduled bundled UAC/UVC handoff from one capture clock"
+                );
+
+                match (schedule.audio_due_at, schedule.video_due_at) {
+                    (Some(audio_due_at), Some(video_due_at)) if audio_due_at <= video_due_at => {
+                        push_media_v2_audio(
+                            &mut bundle.audio,
+                            &mut clock,
+                            &mut sink,
+                            &upstream_media_rt,
+                            audio_due_at,
+                        )
+                        .await;
+                        feed_media_v2_video(
+                            bundle.video.take(),
+                            &mut clock,
+                            &relay,
+                            &upstream_media_rt,
+                            video_due_at,
+                            &mut video_presented_once,
                             rpc_id,
-                            session_id = camera_lease.session_id,
-                            ?kind,
-                            late_by_ms = plan.late_by.as_millis(),
-                            pts = plan.local_pts_us,
-                            "📦 bundled upstream packet dropped after missing freshness budget"
-                        );
-                        if startup_video_priming && kind == UpstreamMediaKind::Microphone {
-                            dropped_audio_for_startup_video = true;
-                            continue;
-                        }
-                        if mixed_bundle {
-                            drop_mixed_bundle = true;
-                        }
-                        continue;
+                            camera_lease.session_id,
+                            camera_session_id,
+                        )
+                        .await;
                     }
-                    planned_events.push((event, plan));
-                }
-                if dropped_audio_for_startup_video {
-                    mixed_bundle = false;
-                    warn!(
-                        rpc_id,
-                        session_id = camera_lease.session_id,
-                        client_bundle_session_id = bundle.session_id,
-                        bundle_seq = bundle.seq,
-                        "📦 dropped startup audio from a bad bundled packet but kept video-only playout so the camera can start"
-                    );
-                }
-                if drop_mixed_bundle {
-                    warn!(
-                        rpc_id,
-                        session_id = camera_lease.session_id,
-                        client_bundle_session_id = bundle.session_id,
-                        bundle_seq = bundle.seq,
-                        "📦 dropping mixed A/V bundle coherently because one side failed sync/freshness planning"
-                    );
-                    continue;
-                }
-                for (event, plan) in planned_events {
-                    let kind = event.kind();
-                    tokio::time::sleep_until(plan.due_at).await;
-                    let actual_late_by = tokio::time::Instant::now()
-                        .checked_duration_since(plan.due_at)
-                        .unwrap_or_default();
-                    if actual_late_by > stale_drop_budget {
-                        tracing::warn!(
+                    (Some(audio_due_at), Some(video_due_at)) => {
+                        feed_media_v2_video(
+                            bundle.video.take(),
+                            &mut clock,
+                            &relay,
+                            &upstream_media_rt,
+                            video_due_at,
+                            &mut video_presented_once,
                             rpc_id,
-                            session_id = camera_lease.session_id,
-                            ?kind,
-                            late_by_ms = actual_late_by.as_millis(),
-                            pts = plan.local_pts_us,
-                            "📦 bundled upstream packet dropped after waking too late"
-                        );
-                        if mixed_bundle {
-                            warn!(
-                                rpc_id,
-                                session_id = camera_lease.session_id,
-                                client_bundle_session_id = bundle.session_id,
-                                bundle_seq = bundle.seq,
-                                "📦 stopping the rest of this mixed bundle after a late wake to avoid asymmetric playout"
-                            );
-                            break;
-                        }
-                        continue;
+                            camera_lease.session_id,
+                            camera_session_id,
+                        )
+                        .await;
+                        push_media_v2_audio(
+                            &mut bundle.audio,
+                            &mut clock,
+                            &mut sink,
+                            &upstream_media_rt,
+                            audio_due_at,
+                        )
+                        .await;
                     }
-                    match event {
-                        BundledUpstreamEvent::Audio(mut packet) => {
-                            packet.pts = plan.local_pts_us;
-                            sink.push(&packet);
-                            upstream_media_rt.mark_audio_presented(packet.pts, plan.due_at);
-                        }
-                        BundledUpstreamEvent::Video(mut packet) => {
-                            packet.pts = plan.local_pts_us;
-                            let presented_pts = packet.pts;
-                            relay.feed(packet);
-                            if !video_presented_once {
-                                info!(
-                                    rpc_id,
-                                    session_id = camera_lease.session_id,
-                                    camera_session_id,
-                                    pts = presented_pts,
-                                    "📦 first bundled video frame fed to camera sink"
-                                );
-                                video_presented_once = true;
-                            }
-                            upstream_media_rt.mark_video_presented(presented_pts, plan.due_at);
-                        }
+                    (Some(audio_due_at), None) => {
+                        push_media_v2_audio(
+                            &mut bundle.audio,
+                            &mut clock,
+                            &mut sink,
+                            &upstream_media_rt,
+                            audio_due_at,
+                        )
+                        .await;
                     }
+                    (None, Some(video_due_at)) => {
+                        feed_media_v2_video(
+                            bundle.video.take(),
+                            &mut clock,
+                            &relay,
+                            &upstream_media_rt,
+                            video_due_at,
+                            &mut video_presented_once,
+                            rpc_id,
+                            camera_lease.session_id,
+                            camera_session_id,
+                        )
+                        .await;
+                    }
+                    (None, None) => {}
                 }
             }
+
+            outcome = if outcome == "aborted" { "closed" } else { outcome };
             sink.finish();
             upstream_media_rt.close_camera(camera_lease.generation);
             upstream_media_rt.close_microphone(microphone_lease.generation);
@@ -568,7 +555,7 @@ impl Relay for Handler {
                 session_id = camera_lease.session_id,
                 camera_session_id,
                 outcome,
-                "📦 stream_webcam_media lifecycle ended"
+                "📦 stream_webcam_media v2 lifecycle ended"
             );
             tx.send(Ok(Empty {})).await.ok();
             Ok::<(), Status>(())

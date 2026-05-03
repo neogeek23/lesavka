@@ -1,42 +1,41 @@
 # Lesavka Agent Notes
 
-## 0.18.5 Bundled Webcam A/V Migration Checklist
+## 0.19.0 Upstream Media v2 Rebuild Checklist
 
-Context: manual Google Meet and mirrored-probe testing showed the split webcam
-and microphone uplink design is too fragile under real browser/device pressure.
-The new product contract is: when webcam video is present, microphone audio
-travels with it on one client-owned upstream media stream. The server manages
-freshness and smoothness after arrival; it no longer tries to make two racing
-upstream channels look synchronized. Microphone-only remains supported as the
-explicit no-camera path.
+Context: manual Google Meet testing showed the 0.18.x upstream media stack was
+still capable of seconds-scale lag and A/V skew. Treat that implementation as
+quarantined v1, not as something to tune. The v2 contract is deliberately small:
+when webcam video is active, microphone audio and camera frames travel through
+one client-owned bundle path; the server maps that client capture clock onto one
+local epoch, applies only explicit UVC/UAC output-path offsets, and drops stale
+bundles as a unit. Microphone-only remains supported as the explicit no-camera
+path.
 
 ### Product Invariants
 - [x] Webcam-enabled sessions use one bundled upstream media RPC by default.
 - [x] Webcam-enabled sessions imply microphone capture when the server supports UAC.
+- [x] The previous upstream media runtime/planner is quarantined under
+      `quarantine/upstream-media-v1/` with retained-idea notes.
 - [x] The UI-selected camera, camera quality, microphone, speaker, gain, and
       enable switches remain authoritative; defaults may not override visible UI state.
 - [x] Client capture timestamps are the source of A/V sync truth for webcam sessions.
-- [x] Server bundled playout rebases that client timeline onto a fresh local epoch.
-- [x] Server bundled playout may drop stale packets, but must not rebuild sync by
-      independently pairing separate camera and microphone streams.
-- [x] Mic-only sessions keep the existing microphone stream path.
+- [x] Server v2 playout rebases that client timeline onto a fresh local epoch.
+- [x] Server v2 may drop stale bundles, but must not rebuild sync by independently
+      pairing separate camera and microphone streams.
+- [x] Mic-only sessions keep an explicit no-camera audio path.
 - [x] Legacy split webcam/mic uplink is only an explicit compatibility escape hatch.
 - [x] Manual probes and diagnostics clearly label `bundled-webcam-media` versus
       `mic-only` so we never confuse the architectures during debugging.
 - [x] Sync protection takes precedence over freshness and smoothness: bad mixed
       bundle timing is dropped coherently instead of letting one side play alone.
-- [x] Startup video is allowed to prime UVC if a first mixed bundle has bad
-      audio/video timing; the mismatched audio is dropped, preserving sync while
-      avoiding browser `Camera is starting` starvation.
 - [x] An already-attached UVC gadget descriptor is the physical browser contract:
       if it still advertises an older profile, server handshake/capture sizing
       follows that live descriptor until a controlled gadget rebuild is allowed.
-- [x] Bundled webcam sessions enforce freshness before output-path compensation;
-      sync-critical measured UVC/UAC offsets are allowed to add presentation
-      delay because audio/video sync is higher priority than freshness.
-- [x] Bundled webcam sessions use the shared client capture timeline for
-      transit sync, then apply runtime output-path calibration when splitting
-      into UVC/UAC so Meet sees synchronized presentation.
+- [x] Bundled webcam sessions use the shared client capture timeline for transit
+      sync, then apply runtime output-path calibration as explicit per-device
+      handoff delays.
+- [x] Optional common playout delay is only smoothness slack; it cannot clip or
+      replace sync-critical UVC/UAC offsets.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -52,6 +51,12 @@ explicit no-camera path.
 - [x] Spawn one bundled capture/uplink task instead of separate camera and mic
       tasks for webcam sessions.
 - [x] Bundle camera frames and microphone packets into one freshness-bounded queue.
+- [x] With a camera active, do not flush microphone packets as standalone upstream
+      bundles; trim old pending audio and emit with a video frame instead.
+- [x] Add a short video/audio grace window so audio captured beside a frame has
+      a chance to join that frame's bundle before uplink.
+- [x] Keep the microphone-only RPC running as the no-camera path even when the
+      server supports bundled webcam media; it yields while camera is active.
 - [x] Bound the pre-bundle capture handoff channel so camera/mic workers drop
       old events under pressure instead of building unbounded latency.
 - [x] Drop lag-clamped camera and microphone source buffers before bundling;
@@ -70,15 +75,15 @@ explicit no-camera path.
       for one upstream session.
 - [x] Schedule bundled packets by shared client capture timestamp instead of
       startup-pairing independent streams.
+- [x] Replace the old bundled event sorter/reanchor planner with one v2 bundle
+      clock and explicit per-device handoff scheduling.
 - [x] Sanitize packet timestamps before bundling so stale/future source PTS values
       cannot become the server's A/V sync truth.
 - [x] Make server bundled scheduling use the client capture sidecar rather than
       raw packet `pts`, and reset the bundled epoch on client-session changes.
-- [x] Keep server freshness drops/reanchors active for bundled media.
-- [x] Drop mixed A/V bundles coherently when one side fails freshness/sync planning.
-- [x] Reanchor bundled playout when due times drift too far before output-path
-      compensation, and drop packets whose predicted pre-compensation playout
-      age would exceed the one-second freshness budget.
+- [x] Drop bundles coherently when they are already outside the live age budget.
+- [x] Drop mixed A/V bundles coherently when capture timestamps are too far apart
+      to represent one real capture moment.
 - [x] Keep bundled UVC/UAC output-path compensation authoritative; do not clip
       measured offsets just to improve freshness when that would break sync.
 - [x] Activate the camera relay before opening the microphone sink so UVC can

@@ -17,10 +17,8 @@ impl LesavkaClientApp {
         loop {
             let state = media_controls.refresh();
             let camera_requested = state.camera;
-            let microphone_requested = state.microphone || state.camera;
-            if !camera_requested && !microphone_requested {
+            if !camera_requested {
                 camera_telemetry.record_enabled(false);
-                microphone_telemetry.record_enabled(false);
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
@@ -244,6 +242,7 @@ impl LesavkaClientApp {
                                 event_rx,
                                 stop,
                                 queue,
+                                camera.is_some(),
                                 camera_telemetry,
                                 microphone_telemetry,
                                 drop_log,
@@ -298,12 +297,17 @@ impl LesavkaClientApp {
         initial_source: Option<String>,
         telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
         media_controls: crate::live_media_control::LiveMediaControls,
+        pause_when_camera_active: bool,
     ) {
         let mut delay = Duration::from_secs(1);
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
 
         loop {
             let state = media_controls.refresh();
+            if pause_when_camera_active && state.camera {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
             if !state.microphone {
                 telemetry.record_enabled(false);
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -410,6 +414,12 @@ impl LesavkaClientApp {
                             let desired_source = state
                                 .microphone_source
                                 .resolve(initial_source_thread.as_deref());
+                            if pause_when_camera_active && state.camera {
+                                tracing::info!(
+                                    "🎤 microphone-only uplink yielding to bundled webcam A/V"
+                                );
+                                break;
+                            }
                             if desired_source != active_source_thread {
                                 tracing::info!(
                                     from = active_source_thread.as_deref().unwrap_or("auto"),
@@ -780,8 +790,8 @@ const AUDIO_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
 #[cfg(not(coverage))]
 const BUNDLED_MEDIA_UPLINK_QUEUE: crate::uplink_fresh_queue::FreshQueueConfig =
     crate::uplink_fresh_queue::FreshQueueConfig {
-        capacity: 16,
-        max_age: Duration::from_millis(350),
+        capacity: 4,
+        max_age: Duration::from_secs(1),
         policy: crate::uplink_fresh_queue::FreshQueuePolicy::LatestOnly,
     };
 
@@ -790,6 +800,9 @@ const BUNDLED_AUDIO_FLUSH_INTERVAL: Duration = Duration::from_millis(20);
 
 #[cfg(not(coverage))]
 const BUNDLED_AUDIO_MAX_PENDING: usize = 8;
+
+#[cfg(not(coverage))]
+const BUNDLED_VIDEO_AUDIO_GRACE: Duration = Duration::from_millis(30);
 
 #[cfg(not(coverage))]
 const BUNDLED_CAPTURE_EVENT_CHANNEL_CAPACITY: usize = 64;
@@ -807,6 +820,7 @@ fn bundle_captured_media(
     event_rx: std::sync::mpsc::Receiver<BundledCaptureEvent>,
     stop: Arc<AtomicBool>,
     queue: crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle>,
+    video_required: bool,
     camera_telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
     microphone_telemetry: crate::uplink_telemetry::UplinkTelemetryHandle,
     drop_log: Arc<std::sync::Mutex<UplinkDropLogLimiter>>,
@@ -816,18 +830,39 @@ fn bundle_captured_media(
         .fetch_add(1, Ordering::Relaxed)
         .saturating_add(1);
     let mut bundle_seq = 0_u64;
-    let mut pending_audio = Vec::new();
+    let mut pending_audio = Vec::<AudioPacket>::new();
+    let mut pending_video = None::<VideoPacket>;
+    let mut pending_video_deadline = None::<Instant>;
     let mut next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
 
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let timeout = next_audio_flush.saturating_duration_since(Instant::now());
+        let now = Instant::now();
+        let timeout = if video_required {
+            pending_video_deadline
+                .unwrap_or(now + BUNDLED_AUDIO_FLUSH_INTERVAL)
+                .saturating_duration_since(now)
+        } else {
+            next_audio_flush.saturating_duration_since(now)
+        };
         match event_rx.recv_timeout(timeout) {
             Ok(BundledCaptureEvent::Audio(packet)) => {
                 pending_audio.push(packet);
-                if pending_audio.len() >= BUNDLED_AUDIO_MAX_PENDING {
+                if video_required {
+                    let dropped = retain_newest_pending_audio(&mut pending_audio);
+                    if dropped > 0 {
+                        microphone_telemetry.record_stale_drop(dropped as u64);
+                        log_uplink_drop(
+                            &drop_log,
+                            UplinkDropReason::Stale,
+                            dropped as u64,
+                            pending_audio.len(),
+                            0.0,
+                        );
+                    }
+                } else if pending_audio.len() >= BUNDLED_AUDIO_MAX_PENDING {
                     emit_bundled_media(
                         session_id,
                         &mut bundle_seq,
@@ -842,24 +877,72 @@ fn bundle_captured_media(
                 }
             }
             Ok(BundledCaptureEvent::Video(packet)) => {
-                emit_bundled_media(
-                    session_id,
-                    &mut bundle_seq,
-                    Some(packet),
-                    std::mem::take(&mut pending_audio),
-                    &queue,
-                    &camera_telemetry,
-                    &microphone_telemetry,
-                    &drop_log,
-                );
-                next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
+                if let Some(video) = pending_video.take() {
+                    emit_bundled_media(
+                        session_id,
+                        &mut bundle_seq,
+                        Some(video),
+                        std::mem::take(&mut pending_audio),
+                        &queue,
+                        &camera_telemetry,
+                        &microphone_telemetry,
+                        &drop_log,
+                    );
+                }
+                pending_video = Some(packet);
+                pending_video_deadline = Some(Instant::now() + BUNDLED_VIDEO_AUDIO_GRACE);
+                if !video_required {
+                    emit_bundled_media(
+                        session_id,
+                        &mut bundle_seq,
+                        pending_video.take(),
+                        std::mem::take(&mut pending_audio),
+                        &queue,
+                        &camera_telemetry,
+                        &microphone_telemetry,
+                        &drop_log,
+                    );
+                    pending_video_deadline = None;
+                    next_audio_flush = Instant::now() + BUNDLED_AUDIO_FLUSH_INTERVAL;
+                }
             }
             Ok(BundledCaptureEvent::Restart) => {
+                if pending_video.is_some() || (!video_required && !pending_audio.is_empty()) {
+                    emit_bundled_media(
+                        session_id,
+                        &mut bundle_seq,
+                        pending_video.take(),
+                        std::mem::take(&mut pending_audio),
+                        &queue,
+                        &camera_telemetry,
+                        &microphone_telemetry,
+                        &drop_log,
+                    );
+                }
                 stop.store(true, Ordering::Relaxed);
                 break;
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if !pending_audio.is_empty() {
+                if video_required {
+                    if pending_video_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        emit_bundled_media(
+                            session_id,
+                            &mut bundle_seq,
+                            pending_video.take(),
+                            std::mem::take(&mut pending_audio),
+                            &queue,
+                            &camera_telemetry,
+                            &microphone_telemetry,
+                            &drop_log,
+                        );
+                        pending_video_deadline = None;
+                    } else {
+                        let dropped = retain_newest_pending_audio(&mut pending_audio);
+                        if dropped > 0 {
+                            microphone_telemetry.record_stale_drop(dropped as u64);
+                        }
+                    }
+                } else if !pending_audio.is_empty() {
                     emit_bundled_media(
                         session_id,
                         &mut bundle_seq,
@@ -876,7 +959,29 @@ fn bundle_captured_media(
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+    if pending_video.is_some() || (!video_required && !pending_audio.is_empty()) {
+        emit_bundled_media(
+            session_id,
+            &mut bundle_seq,
+            pending_video.take(),
+            std::mem::take(&mut pending_audio),
+            &queue,
+            &camera_telemetry,
+            &microphone_telemetry,
+            &drop_log,
+        );
+    }
     queue.close();
+}
+
+#[cfg(not(coverage))]
+fn retain_newest_pending_audio(pending_audio: &mut Vec<AudioPacket>) -> usize {
+    if pending_audio.len() <= BUNDLED_AUDIO_MAX_PENDING {
+        return 0;
+    }
+    let dropped = pending_audio.len() - BUNDLED_AUDIO_MAX_PENDING;
+    pending_audio.drain(..dropped);
+    dropped
 }
 
 #[cfg(not(coverage))]
