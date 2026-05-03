@@ -6,7 +6,7 @@ use lesavka_common::lesavka::{AudioPacket, OutputDelayProbeRequest, VideoPacket}
 use serde::Serialize;
 use std::f64::consts::TAU;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::audio::Voice;
 use crate::camera::{CameraCodec, CameraConfig};
@@ -95,6 +95,7 @@ struct OutputDelayProbeTimeline {
     audio_chunk_ms: u64,
     audio_delay_us: u64,
     video_delay_us: u64,
+    server_start_unix_ns: u128,
     pulse_period_ms: u64,
     pulse_width_ms: u64,
     warmup_us: u64,
@@ -112,11 +113,13 @@ struct OutputDelayProbeEventTimeline {
     audio_seq: Option<u64>,
     video_feed_monotonic_us: Option<u64>,
     audio_push_monotonic_us: Option<u64>,
+    video_feed_unix_ns: Option<u128>,
+    audio_push_unix_ns: Option<u128>,
     server_feed_delta_ms: Option<f64>,
 }
 
 impl OutputDelayProbeTimeline {
-    fn new(config: &ProbeConfig, camera: &CameraConfig) -> Self {
+    fn new(config: &ProbeConfig, camera: &CameraConfig, server_start_unix_ns: u128) -> Self {
         let event_count = config.event_count();
         let events = (0..event_count)
             .map(|event_id| {
@@ -130,6 +133,8 @@ impl OutputDelayProbeTimeline {
                     audio_seq: None,
                     video_feed_monotonic_us: None,
                     audio_push_monotonic_us: None,
+                    video_feed_unix_ns: None,
+                    audio_push_unix_ns: None,
                     server_feed_delta_ms: None,
                 }
             })
@@ -146,6 +151,7 @@ impl OutputDelayProbeTimeline {
             audio_chunk_ms: AUDIO_CHUNK_MS,
             audio_delay_us: duration_us(config.audio_delay),
             video_delay_us: duration_us(config.video_delay),
+            server_start_unix_ns,
             pulse_period_ms: config.pulse_period.as_millis() as u64,
             pulse_width_ms: config.pulse_width.as_millis() as u64,
             warmup_us: duration_us(config.warmup),
@@ -154,24 +160,26 @@ impl OutputDelayProbeTimeline {
         }
     }
 
-    fn mark_audio(&mut self, slot: ProbeEventSlot, seq: u64, monotonic_us: u64) {
+    fn mark_audio(&mut self, slot: ProbeEventSlot, seq: u64, monotonic_us: u64, unix_ns: u128) {
         let Some(event) = self.events.get_mut(slot.event_id) else {
             return;
         };
         if event.audio_push_monotonic_us.is_none() {
             event.audio_seq = Some(seq);
             event.audio_push_monotonic_us = Some(monotonic_us);
+            event.audio_push_unix_ns = Some(unix_ns);
             event.update_delta();
         }
     }
 
-    fn mark_video(&mut self, slot: ProbeEventSlot, seq: u64, monotonic_us: u64) {
+    fn mark_video(&mut self, slot: ProbeEventSlot, seq: u64, monotonic_us: u64, unix_ns: u128) {
         let Some(event) = self.events.get_mut(slot.event_id) else {
             return;
         };
         if event.video_feed_monotonic_us.is_none() {
             event.video_seq = Some(seq);
             event.video_feed_monotonic_us = Some(monotonic_us);
+            event.video_feed_unix_ns = Some(unix_ns);
             event.update_delta();
         }
     }
@@ -335,8 +343,9 @@ pub async fn run_server_output_delay_probe(
     let audio_chunk = Duration::from_millis(AUDIO_CHUNK_MS);
     let samples_per_chunk = ((u64::from(AUDIO_SAMPLE_RATE) * AUDIO_CHUNK_MS) / 1_000) as usize;
     let frames = EncodedProbeFrames::new(camera)?;
+    let server_start_unix_ns = unix_ns_now();
     let start = tokio::time::Instant::now();
-    let mut timeline = OutputDelayProbeTimeline::new(&config, camera);
+    let mut timeline = OutputDelayProbeTimeline::new(&config, camera, server_start_unix_ns);
     let mut frame_index = 0u64;
     let mut audio_index = 0u64;
     let mut video_frames = 0u64;
@@ -378,7 +387,13 @@ pub async fn run_server_output_delay_probe(
                 client_queue_age_ms: 0,
             });
             if let Some(slot) = event_slot {
-                timeline.mark_audio(slot, seq, monotonic_us_since(start));
+                let monotonic_us = monotonic_us_since(start);
+                timeline.mark_audio(
+                    slot,
+                    seq,
+                    monotonic_us,
+                    unix_ns_from_start(server_start_unix_ns, monotonic_us),
+                );
             }
             audio_packets = audio_packets.saturating_add(1);
             audio_index = audio_index.saturating_add(1);
@@ -402,7 +417,13 @@ pub async fn run_server_output_delay_probe(
                 ..Default::default()
             });
             if let Some(slot) = event_slot {
-                timeline.mark_video(slot, seq, monotonic_us_since(start));
+                let monotonic_us = monotonic_us_since(start);
+                timeline.mark_video(
+                    slot,
+                    seq,
+                    monotonic_us,
+                    unix_ns_from_start(server_start_unix_ns, monotonic_us),
+                );
             }
             video_frames = video_frames.saturating_add(1);
             frame_index = frame_index.saturating_add(1);
@@ -431,8 +452,12 @@ pub async fn run_server_output_delay_probe(
         video_frames: 1,
         audio_packets: 1,
         event_count: config.event_count(),
-        timeline_json: serde_json::to_string(&OutputDelayProbeTimeline::new(&config, camera))
-            .unwrap_or_else(|_| "{}".to_string()),
+        timeline_json: serde_json::to_string(&OutputDelayProbeTimeline::new(
+            &config,
+            camera,
+            unix_ns_now(),
+        ))
+        .unwrap_or_else(|_| "{}".to_string()),
     })
 }
 
@@ -636,6 +661,17 @@ fn duration_us(duration: Duration) -> u64 {
     duration.as_micros().min(u128::from(u64::MAX)) as u64
 }
 
+fn unix_ns_now() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+fn unix_ns_from_start(server_start_unix_ns: u128, monotonic_us: u64) -> u128 {
+    server_start_unix_ns.saturating_add(u128::from(monotonic_us).saturating_mul(1_000))
+}
+
 fn monotonic_us_since(start: tokio::time::Instant) -> u64 {
     duration_us(tokio::time::Instant::now().saturating_duration_since(start))
 }
@@ -650,7 +686,10 @@ fn duration_mul(duration: Duration, count: u64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProbeConfig, render_audio_chunk};
+    use super::{
+        OutputDelayProbeTimeline, ProbeConfig, duration_us, render_audio_chunk, unix_ns_from_start,
+    };
+    use crate::camera::{CameraCodec, CameraConfig, CameraOutput};
     use lesavka_common::lesavka::OutputDelayProbeRequest;
     use std::time::Duration;
 
@@ -694,5 +733,63 @@ mod tests {
 
         assert!(active.iter().any(|byte| *byte != 0));
         assert!(idle.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn timeline_exports_wall_clock_fields_for_freshness() {
+        let config = ProbeConfig::from_request(&OutputDelayProbeRequest {
+            duration_seconds: 6,
+            warmup_seconds: 1,
+            pulse_period_ms: 1_000,
+            pulse_width_ms: 120,
+            event_width_codes: "1".to_string(),
+            audio_delay_us: 0,
+            video_delay_us: 0,
+        })
+        .expect("config");
+        let camera = CameraConfig {
+            output: CameraOutput::Uvc,
+            codec: CameraCodec::Mjpeg,
+            width: 640,
+            height: 480,
+            fps: 20,
+            hdmi: None,
+        };
+        let start_unix_ns = 1_700_000_000_000_000_000u128;
+        let mut timeline = OutputDelayProbeTimeline::new(&config, &camera, start_unix_ns);
+        let slot = config.event_slot_by_id(0);
+        let video_us = duration_us(Duration::from_micros(slot.planned_start_us));
+        let audio_us = video_us.saturating_add(500);
+
+        timeline.mark_video(
+            slot,
+            1,
+            video_us,
+            unix_ns_from_start(start_unix_ns, video_us),
+        );
+        timeline.mark_audio(
+            slot,
+            1,
+            audio_us,
+            unix_ns_from_start(start_unix_ns, audio_us),
+        );
+
+        let json = serde_json::to_value(timeline).expect("timeline json");
+        assert_eq!(
+            json["server_start_unix_ns"].as_u64(),
+            Some(start_unix_ns as u64)
+        );
+        assert_eq!(
+            json["events"][0]["video_feed_unix_ns"].as_u64(),
+            Some(unix_ns_from_start(start_unix_ns, video_us) as u64)
+        );
+        assert_eq!(
+            json["events"][0]["audio_push_unix_ns"].as_u64(),
+            Some(unix_ns_from_start(start_unix_ns, audio_us) as u64)
+        );
+        assert_eq!(
+            json["events"][0]["server_feed_delta_ms"].as_f64(),
+            Some(0.5)
+        );
     }
 }

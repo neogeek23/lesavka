@@ -103,6 +103,8 @@ path.
       freshness can be tightened without changing the bundled sync architecture.
 - [x] Make direct UVC/UAC output-delay application absolute by default so stale
       legacy calibration does not keep a hidden multi-second video delay alive.
+- [x] Make the direct output probe report separate sync and clock-corrected
+      freshness verdicts from the same paired server-generated signatures.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
 - [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
       dropped stale bundles, and bundle queue age.
