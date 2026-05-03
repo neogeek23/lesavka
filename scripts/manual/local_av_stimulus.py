@@ -9,6 +9,7 @@ import json
 import socketserver
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 DEFAULT_EVENT_WIDTH_CODES = "1,2,1,3,2,4,1,1,3,1,4,2,1,2,3,4,1,3,2,2,4,1,2,4,3,1,1,4,2,3,1,2"
@@ -47,6 +48,8 @@ class StimulusState:
         self.args = args
         self.lock = threading.RLock()
         self.start_token = 0
+        self.preview_token = 0
+        self.preview_seconds = 0
         self.status = {
             "booted_at": time.time(),
             "ready": False,
@@ -54,6 +57,15 @@ class StimulusState:
             "completed": False,
             "last_error": None,
             "page_message": "booting",
+            "stimulus_mode": "idle",
+            "audio_state": "not-created",
+            "observed_start_token": None,
+            "completed_start_token": None,
+            "observed_preview_token": None,
+            "completed_preview_token": None,
+            "pulse_active": False,
+            "pulse_index": 0,
+            "pulse_width_code": 0,
             "last_update": time.time(),
         }
         self.write_status()
@@ -75,6 +87,8 @@ class StimulusState:
             snap = dict(self.status)
             snap.update({
                 "start_token": self.start_token,
+                "preview_token": self.preview_token,
+                "preview_seconds": self.preview_seconds,
                 "duration_seconds": self.args.duration_seconds,
                 "warmup_seconds": self.args.warmup_seconds,
                 "pulse_period_ms": self.args.pulse_period_ms,
@@ -93,7 +107,23 @@ class StimulusState:
                 "completed": False,
                 "last_error": None,
                 "page_message": "start requested",
+                "stimulus_mode": "start",
                 "start_requested_at": time.time(),
+            })
+            self.write_status()
+            return self.snapshot()
+
+    def request_preview(self, seconds: int) -> dict:
+        with self.lock:
+            self.preview_token += 1
+            self.preview_seconds = max(1, min(30, seconds))
+            self.status.update({
+                "started": False,
+                "completed": False,
+                "last_error": None,
+                "page_message": "preview requested",
+                "stimulus_mode": "preview",
+                "preview_requested_at": time.time(),
             })
             self.write_status()
             return self.snapshot()
@@ -128,6 +158,9 @@ let audioCtx = null;
 let oscillator = null;
 let gain = null;
 let startedAt = 0;
+let stimulusMode = 'idle';
+let lastPulse = { active: false, pulseIndex: 0, widthCode: 0 };
+let previewToken = 0;
 const pulseColors = {
   1: '#b81d24',
   2: '#007a3d',
@@ -167,16 +200,51 @@ function eventAt(elapsedMs, command) {
   const width = Math.min(command.pulse_period_ms - 1, command.pulse_width_ms * widthCode);
   return { active: offset < width, pulseIndex, widthCode };
 }
-async function runStimulus(command) {
-  if (running) return;
+async function runStimulus(command, mode, token) {
+  if (running) {
+    await postJson('/status', { last_error: `${mode} token ${token} ignored because stimulus is already running`, page_message: 'stimulus already running' });
+    return false;
+  }
   running = true;
-  ensureAudio();
-  await audioCtx.resume();
+  stimulusMode = mode;
+  try {
+    ensureAudio();
+    await audioCtx.resume();
+    if (audioCtx.state !== 'running') {
+      throw new Error(`AudioContext did not start; state=${audioCtx.state}`);
+    }
+  } catch (err) {
+    running = false;
+    stimulusMode = 'idle';
+    stage.classList.remove('active');
+    if (gain) gain.gain.setTargetAtTime(0, audioCtx ? audioCtx.currentTime : 0, 0.005);
+    await postJson('/status', {
+      ready: true,
+      started: false,
+      completed: false,
+      last_error: String(err && (err.stack || err)),
+      stimulus_mode: mode,
+      audio_state: audioCtx ? audioCtx.state : 'not-created',
+      page_message: `stimulus ${mode} failed`,
+    });
+    return false;
+  }
   startedAt = performance.now();
-  await postJson('/status', { ready: true, started: true, completed: false, page_message: 'stimulus running' });
+  const tokenPayload = mode === 'preview' ? { observed_preview_token: token } : { observed_start_token: token };
+  await postJson('/status', {
+    ready: true,
+    started: true,
+    completed: false,
+    last_error: null,
+    stimulus_mode: mode,
+    audio_state: audioCtx.state,
+    page_message: mode === 'preview' ? 'stimulus preview running' : 'stimulus running',
+    ...tokenPayload,
+  });
   const tick = async () => {
     const elapsed = performance.now() - startedAt;
     const event = eventAt(elapsed, command);
+    lastPulse = event;
     const active = event.active;
     const pulseIndex = event.pulseIndex;
     const widthCode = event.widthCode;
@@ -192,25 +260,51 @@ async function runStimulus(command) {
       stage.classList.remove('active');
       gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.005);
       running = false;
-      await postJson('/status', { completed: true, page_message: 'stimulus completed' });
+      stimulusMode = 'idle';
+      lastPulse = { active: false, pulseIndex, widthCode };
+      const completedPayload = mode === 'preview' ? { completed_preview_token: token } : { completed_start_token: token };
+      await postJson('/status', {
+        completed: true,
+        stimulus_mode: mode,
+        audio_state: audioCtx.state,
+        page_message: mode === 'preview' ? 'stimulus preview completed' : 'stimulus completed',
+        ...completedPayload,
+      });
       setStatus('completed');
     }
   };
   requestAnimationFrame(tick);
+  return true;
 }
 async function pollCommand() {
   try {
     const command = await fetch('/command').then(r => r.json());
+    if (command.preview_token !== previewToken) {
+      const requestedPreviewToken = command.preview_token;
+      previewToken = requestedPreviewToken;
+      const previewSeconds = Number(command.preview_seconds || 4);
+      await runStimulus({ ...command, duration_seconds: previewSeconds, warmup_seconds: 0 }, 'preview', requestedPreviewToken);
+      return;
+    }
     if (command.start_token !== startToken) {
-      startToken = command.start_token;
-      await runStimulus(command);
+      const requestedStartToken = command.start_token;
+      const didStart = await runStimulus(command, 'start', requestedStartToken);
+      if (didStart) startToken = requestedStartToken;
     }
   } catch (err) {
     await postJson('/status', { last_error: String(err), page_message: 'command poll failed' });
   }
 }
 setInterval(pollCommand, 200);
-setInterval(() => postJson('/status', { ready: true, page_message: running ? 'running heartbeat' : 'ready heartbeat' }), 1000);
+setInterval(() => postJson('/status', {
+  ready: true,
+  page_message: running ? `${stimulusMode} heartbeat` : 'ready heartbeat',
+  stimulus_mode: stimulusMode,
+  audio_state: audioCtx ? audioCtx.state : 'not-created',
+  pulse_active: Boolean(lastPulse.active),
+  pulse_index: Number(lastPulse.pulseIndex || 0),
+  pulse_width_code: Number(lastPulse.widthCode || 0),
+}), 1000);
 void postJson('/status', { ready: true, page_message: 'page ready' });
 setStatus(`ready
 Point the real webcam at this window.
@@ -231,28 +325,40 @@ class StimulusHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        if self.path in ("/", "/index.html"):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
             self.state.update({"page_message": "html served"})
             self._send(200, page_html().encode("utf-8"), "text/html; charset=utf-8")
             return
-        if self.path == "/command":
+        if parsed.path == "/command":
             self._send(200, json.dumps(self.state.snapshot()).encode("utf-8"))
             return
-        if self.path == "/status":
+        if parsed.path == "/status":
             self._send(200, json.dumps(self.state.snapshot()).encode("utf-8"))
             return
         self._send(404, b"not found", "text/plain; charset=utf-8")
 
     def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if self.path == "/status":
+        if parsed.path == "/status":
             payload = json.loads(body.decode("utf-8"))
             self.state.update(payload)
             self._send(200, json.dumps(self.state.snapshot()).encode("utf-8"))
             return
-        if self.path == "/start":
+        if parsed.path == "/start":
             self._send(200, json.dumps(self.state.request_start()).encode("utf-8"))
+            return
+        if parsed.path == "/preview":
+            query = urllib.parse.parse_qs(parsed.query)
+            seconds = 4
+            if query.get("seconds"):
+                try:
+                    seconds = int(query["seconds"][0])
+                except ValueError:
+                    seconds = 4
+            self._send(200, json.dumps(self.state.request_preview(seconds)).encode("utf-8"))
             return
         self._send(404, b"not found", "text/plain; charset=utf-8")
 

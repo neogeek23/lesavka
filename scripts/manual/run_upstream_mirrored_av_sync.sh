@@ -47,10 +47,12 @@ LESAVKA_SYNC_CONFIRMATION_SEGMENTS=${LESAVKA_SYNC_CONFIRMATION_SEGMENTS:-1}
 LESAVKA_SYNC_REQUIRE_CONFIRMATION_PASS=${LESAVKA_SYNC_REQUIRE_CONFIRMATION_PASS:-${LESAVKA_SYNC_CONFIRM_AFTER_CALIBRATION}}
 STIMULUS_PORT=${STIMULUS_PORT:-18444}
 STIMULUS_SETTLE_SECONDS=${STIMULUS_SETTLE_SECONDS:-10}
+LESAVKA_STIMULUS_PREVIEW_SECONDS=${LESAVKA_STIMULUS_PREVIEW_SECONDS:-4}
 LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-"${REPO_ROOT}/tmp"}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=5"}
 LOCAL_BROWSER=${LOCAL_BROWSER:-firefox}
 LESAVKA_STIMULUS_BROWSER_KIOSK=${LESAVKA_STIMULUS_BROWSER_KIOSK:-1}
+LESAVKA_OPEN_MANUAL_REVIEW_DOLPHIN=${LESAVKA_OPEN_MANUAL_REVIEW_DOLPHIN:-1}
 
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -190,6 +192,71 @@ PY
     sleep 0.5
     status_json="$(curl -fsS "http://127.0.0.1:${STIMULUS_PORT}/status" 2>/dev/null || true)"
   done
+}
+
+wait_for_stimulus_preview_complete() {
+  local preview_token=$1
+  local timeout_seconds=$2
+  local deadline=$(( $(date +%s) + timeout_seconds ))
+  local status_json=""
+  while true; do
+    status_json="$(curl -fsS "http://127.0.0.1:${STIMULUS_PORT}/status" 2>/dev/null || true)"
+    if [[ -n "${status_json}" ]]; then
+      local check_status=0
+      STATUS_JSON="${status_json}" PREVIEW_TOKEN="${preview_token}" python3 - <<'PY' || check_status=$?
+import json
+import os
+import sys
+
+status = json.loads(os.environ["STATUS_JSON"])
+token = int(os.environ["PREVIEW_TOKEN"])
+if status.get("last_error"):
+    print(status.get("last_error"), file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if status.get("completed_preview_token") == token else 1)
+PY
+      if (( check_status == 0 )); then
+        return 0
+      fi
+      if (( check_status == 2 )); then
+        echo "local stimulus preview failed" >&2
+        echo "last stimulus status: ${status_json}" >&2
+        return 1
+      fi
+    fi
+    if (( $(date +%s) >= deadline )); then
+      echo "local stimulus preview did not complete before timeout" >&2
+      [[ -n "${status_json:-}" ]] && echo "last stimulus status: ${status_json}" >&2
+      echo "stimulus server log: ${ARTIFACT_DIR}/stimulus-server.log" >&2
+      echo "stimulus browser log: ${ARTIFACT_DIR}/stimulus-browser.log" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+}
+
+run_stimulus_preview() {
+  if [[ "${LESAVKA_STIMULUS_PREVIEW_SECONDS}" == "0" ]]; then
+    echo "==> local stimulus preview disabled"
+    return 0
+  fi
+  if ! [[ "${LESAVKA_STIMULUS_PREVIEW_SECONDS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "LESAVKA_STIMULUS_PREVIEW_SECONDS must be a non-negative integer" >&2
+    return 2
+  fi
+  echo "==> verifying local stimulus output"
+  echo "    You should see colored flashes and hear test tones for ${LESAVKA_STIMULUS_PREVIEW_SECONDS}s."
+  local preview_json preview_token
+  preview_json="$(curl -fsS -X POST "http://127.0.0.1:${STIMULUS_PORT}/preview?seconds=${LESAVKA_STIMULUS_PREVIEW_SECONDS}")"
+  preview_token="$(PREVIEW_JSON="${preview_json}" python3 - <<'PY'
+import json
+import os
+
+status = json.loads(os.environ["PREVIEW_JSON"])
+print(int(status.get("preview_token") or 0))
+PY
+)"
+  wait_for_stimulus_preview_complete "${preview_token}" "$((LESAVKA_STIMULUS_PREVIEW_SECONDS + 10))"
 }
 
 start_server_tunnel_if_needed() {
@@ -632,6 +699,8 @@ start_local_stimulus() {
   cat >"${STIMULUS_PROFILE}/user.js" <<'PREFS'
 user_pref("media.autoplay.default", 0);
 user_pref("media.autoplay.blocking_policy", 0);
+user_pref("media.autoplay.block-webaudio", false);
+user_pref("media.autoplay.enabled.user-gestures-needed", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.tabs.warnOnClose", false);
@@ -648,9 +717,10 @@ PREFS
   "${LOCAL_BROWSER}" "${browser_args[@]}" >"${ARTIFACT_DIR}/stimulus-browser.log" 2>&1 &
   STIMULUS_BROWSER_PID=$!
   wait_for_stimulus_page_ready 15
+  run_stimulus_preview
 
   echo "==> position check"
-  echo "    Point the real webcam at the stimulus window and keep the selected microphone hearing the tone."
+  echo "    Point the real webcam at the stimulus window and keep the selected microphone hearing the tones."
   echo "    Waiting ${STIMULUS_SETTLE_SECONDS}s before starting the mirrored capture."
   sleep "${STIMULUS_SETTLE_SECONDS}"
 }
@@ -677,13 +747,83 @@ start_real_lesavka_client() {
   fi
 }
 
+write_stimulus_driver_script() {
+  local driver_script=$1
+  local wait_seconds=$2
+  cat >"${driver_script}" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+
+STIMULUS_PORT=${STIMULUS_PORT}
+WAIT_SECONDS=${wait_seconds}
+
+start_json="\$(curl -fsS -X POST "http://127.0.0.1:\${STIMULUS_PORT}/start")"
+start_token="\$(START_JSON="\${start_json}" python3 - <<'PY'
+import json
+import os
+
+status = json.loads(os.environ["START_JSON"])
+print(int(status.get("start_token") or 0))
+PY
+)"
+echo "   ↪ local_stimulus_start_token=\${start_token}"
+
+deadline=\$(( \$(date +%s) + 10 ))
+status_json=""
+while true; do
+  status_json="\$(curl -fsS "http://127.0.0.1:\${STIMULUS_PORT}/status" 2>/dev/null || true)"
+  if [[ -n "\${status_json}" ]]; then
+    check_status=0
+    STATUS_JSON="\${status_json}" START_TOKEN="\${start_token}" python3 - <<'PY' || check_status=\$?
+import json
+import os
+import sys
+
+status = json.loads(os.environ["STATUS_JSON"])
+token = int(os.environ["START_TOKEN"])
+if status.get("last_error"):
+    print(status.get("last_error"), file=sys.stderr)
+    sys.exit(2)
+if status.get("observed_start_token") != token:
+    sys.exit(1)
+if not status.get("started"):
+    sys.exit(1)
+if status.get("audio_state") != "running":
+    sys.exit(1)
+sys.exit(0)
+PY
+    if (( check_status == 0 )); then
+      echo "   ↪ local_stimulus_started=true"
+      break
+    fi
+    if (( check_status == 2 )); then
+      echo "local stimulus failed after /start" >&2
+      echo "last stimulus status: \${status_json}" >&2
+      exit 1
+    fi
+  fi
+  if (( \$(date +%s) >= deadline )); then
+    echo "local stimulus did not observe /start before timeout" >&2
+    [[ -n "\${status_json:-}" ]] && echo "last stimulus status: \${status_json}" >&2
+    exit 1
+  fi
+  sleep 0.2
+done
+
+sleep "\${WAIT_SECONDS}"
+EOF
+  chmod +x "${driver_script}"
+}
+
 run_browser_capture_with_real_driver() {
   local segment_label="$1"
   local segment_output_dir="$2"
   local segment_index="${3:-1}"
   local record_seconds=$((PROBE_DURATION_SECONDS + 3))
   local wait_seconds=$((PROBE_DURATION_SECONDS + 2))
-  local driver_command="curl -fsS -X POST http://127.0.0.1:${STIMULUS_PORT}/start >/dev/null; sleep ${wait_seconds}"
+  local driver_script="${segment_output_dir}/trigger-local-stimulus.sh"
+  write_stimulus_driver_script "${driver_script}" "${wait_seconds}"
+  local driver_command="${driver_script}"
   local reuse_browser_session=0
   local analysis_required=1
   if [[ "${LESAVKA_SYNC_CONTINUOUS_BROWSER}" == "1" && "${segment_index}" != "1" ]]; then
@@ -1442,6 +1582,26 @@ sys.exit(1)
 PY
 }
 
+open_manual_review_in_dolphin() {
+  local review_dir="${ARTIFACT_DIR}/manual-review"
+  if [[ "${LESAVKA_OPEN_MANUAL_REVIEW_DOLPHIN}" != "1" ]]; then
+    return 0
+  fi
+  if [[ ! -d "${review_dir}" ]]; then
+    return 0
+  fi
+  echo "==> opening manual review captures"
+  echo "   ↪ manual_review_dir=${review_dir}"
+  if command -v dolphin >/dev/null 2>&1; then
+    nohup dolphin "${review_dir}" >"${ARTIFACT_DIR}/dolphin.log" 2>&1 &
+  elif command -v xdg-open >/dev/null 2>&1; then
+    echo "   ↪ dolphin not found; using xdg-open fallback"
+    nohup xdg-open "${review_dir}" >"${ARTIFACT_DIR}/dolphin.log" 2>&1 &
+  else
+    echo "   ↪ no graphical file opener found; open ${review_dir} manually"
+  fi
+}
+
 echo "==> prebuilding real client and analyzer"
 (
   cd "${REPO_ROOT}"
@@ -1459,6 +1619,7 @@ run_mirrored_segments || run_status=$?
 print_upstream_sync_state "after mirrored run" "${ARTIFACT_DIR}/planner-after.env"
 print_upstream_calibration_state "after mirrored run" "${ARTIFACT_DIR}/calibration-after.env"
 summarize_adaptive_probe_metrics
+open_manual_review_in_dolphin
 if ! check_confirmation_result; then
   run_status=1
 fi

@@ -30,6 +30,7 @@ REMOTE_RUNTIME_DIR=${REMOTE_RUNTIME_DIR:-/run/user/1000}
 REMOTE_DBUS_ADDRESS=${REMOTE_DBUS_ADDRESS:-}
 REMOTE_XAUTHORITY=${REMOTE_XAUTHORITY:-}
 READY_TIMEOUT_SECONDS=${READY_TIMEOUT_SECONDS:-120}
+BROWSER_START_ATTEMPTS=${BROWSER_START_ATTEMPTS:-5}
 
 mkdir -p "${LOCAL_OUTPUT_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -101,6 +102,8 @@ user_pref("permissions.default.camera", 1);
 user_pref("permissions.default.microphone", 1);
 user_pref("media.autoplay.default", 0);
 user_pref("media.autoplay.blocking_policy", 0);
+user_pref("media.autoplay.block-webaudio", false);
+user_pref("media.autoplay.enabled.user-gestures-needed", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.tabs.warnOnClose", false);
@@ -146,7 +149,16 @@ done
 
 echo "==> triggering browser recording"
 start_json=""
-if ! start_json="$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl --max-time 10 -fsS -X POST http://127.0.0.1:${BROWSER_PORT}/start")"; then
+start_status=1
+for attempt in $(seq 1 "${BROWSER_START_ATTEMPTS}"); do
+  if start_json="$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "curl --max-time 10 -fsS -X POST http://127.0.0.1:${BROWSER_PORT}/start")"; then
+    start_status=0
+    break
+  fi
+  echo "browser consumer start attempt ${attempt}/${BROWSER_START_ATTEMPTS} failed; retrying" >&2
+  sleep 2
+done
+if (( start_status != 0 )); then
   status_json=$(ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_STATUS}' && cat '${REMOTE_STATUS}'" || true)
   echo "browser consumer start request failed or timed out" >&2
   [[ -n "${status_json:-}" ]] && echo "last status: ${status_json}" >&2

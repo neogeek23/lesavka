@@ -630,3 +630,17 @@ stimulus plus environmental noise.
 - [x] Generate a `manual-review/index.html` with embedded segment captures so runs are easy to inspect by eye.
 - [ ] Re-run the mirrored probe and confirm pair counts rise enough for calibration-ready evidence.
 - [ ] If pair counts improve but p95 remains high, move next to server sink handoff jitter and late-run queue pressure.
+
+## 0.17.34 Stimulus Verification Checklist
+
+Context: the first 0.17.33 run did not prove the analyzer changes because the
+browser-control path timed out before the local stimulus was started, and the
+operator did not see colored flashes or hear coded tones. A sync probe must
+verify its own source before asking the analyzer to explain the capture.
+
+- [x] Add a short visible/audible local stimulus preview before the real client starts so framing and audio audibility are human-checkable.
+- [x] Record stimulus start/preview tokens, audio context state, and active pulse metadata in `stimulus-status.json`.
+- [x] Make each mirrored segment fail early if the local page does not observe `/start` or WebAudio is not running.
+- [x] Retry the Tethys browser recording `/start` request to survive transient SSH banner timeouts.
+- [x] Open the manual review capture directory in Dolphin after summarization so copied Tethys captures are immediately inspectable.
+- [ ] Re-run the mirrored probe and confirm the preview is visible/audible before trusting any pairing diagnosis.
