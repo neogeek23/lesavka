@@ -12,10 +12,10 @@ mod state;
 mod types;
 
 use config::{
-    apply_playout_offset, upstream_audio_master_wait_grace, upstream_camera_startup_grace_us,
-    upstream_max_live_lag, upstream_pairing_master_slack, upstream_playout_delay,
-    upstream_playout_offset_us, upstream_reanchor_late_threshold, upstream_require_paired_startup,
-    upstream_startup_timeout, upstream_timing_trace_enabled,
+    apply_playout_offset, upstream_audio_master_wait_grace, upstream_bundled_playout_offset_us,
+    upstream_camera_startup_grace_us, upstream_max_live_lag, upstream_pairing_master_slack,
+    upstream_playout_delay, upstream_playout_offset_us, upstream_reanchor_late_threshold,
+    upstream_require_paired_startup, upstream_startup_timeout, upstream_timing_trace_enabled,
 };
 use state::{UpstreamClockState, UpstreamSyncPhase};
 pub use types::{
@@ -382,7 +382,7 @@ impl UpstreamMediaRuntime {
         }
         *last_slot = Some(local_pts_us);
 
-        let sink_offset_us = self.playout_offset_us(kind);
+        let sink_offset_us = upstream_bundled_playout_offset_us(kind);
         let epoch = state.playout_epoch.unwrap_or(bundle_epoch);
         let mut due_at =
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
@@ -390,8 +390,11 @@ impl UpstreamMediaRuntime {
         let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
         let playout_delay = upstream_playout_delay().min(max_live_lag);
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
-        if late_by > reanchor_threshold {
-            let desired_due_at = now + playout_delay;
+        let max_future_wait = max_live_lag.saturating_sub(source_lag);
+        let due_future_wait = due_at.saturating_duration_since(now);
+        if late_by > reanchor_threshold || due_future_wait > max_future_wait {
+            let desired_delay = playout_delay.min(max_future_wait);
+            let desired_due_at = now + desired_delay;
             let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
             let recovered_epoch = unoffset_due_at
                 .checked_sub(Duration::from_micros(local_pts_us))
@@ -412,8 +415,33 @@ impl UpstreamMediaRuntime {
                 ?kind,
                 local_pts_us,
                 remote_pts_us,
-                recovery_buffer_ms = playout_delay.as_millis(),
+                recovery_buffer_ms = desired_delay.as_millis(),
+                max_live_lag_ms = max_live_lag.as_millis(),
+                source_lag_ms = source_lag.as_millis(),
                 "bundled upstream media playhead reanchored to preserve freshness"
+            );
+        }
+        let predicted_lag_at_playout =
+            source_lag.saturating_add(due_at.saturating_duration_since(now));
+        if predicted_lag_at_playout > max_live_lag {
+            match kind {
+                UpstreamMediaKind::Camera => {
+                    state.stale_video_drops = state.stale_video_drops.saturating_add(1);
+                    state.video_freezes = state.video_freezes.saturating_add(1);
+                    state.last_reason =
+                        "dropped bundled video that would exceed max live lag at playout"
+                            .to_string();
+                }
+                UpstreamMediaKind::Microphone => {
+                    state.stale_audio_drops = state.stale_audio_drops.saturating_add(1);
+                    state.last_reason =
+                        "dropped bundled audio that would exceed max live lag at playout"
+                            .to_string();
+                }
+            }
+            state.phase = UpstreamSyncPhase::Healing;
+            return UpstreamPlanDecision::DropStale(
+                "bundled packet would exceed max live lag at playout",
             );
         }
 

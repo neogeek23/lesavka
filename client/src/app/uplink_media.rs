@@ -160,7 +160,9 @@ impl LesavkaClientApp {
             match cli.stream_webcam_media(Request::new(outbound)).await {
                 Ok(mut resp) => {
                     let stop = Arc::new(AtomicBool::new(false));
-                    let (event_tx, event_rx) = std::sync::mpsc::channel::<BundledCaptureEvent>();
+                    let (event_tx, event_rx) = std::sync::mpsc::sync_channel::<BundledCaptureEvent>(
+                        BUNDLED_CAPTURE_EVENT_CHANNEL_CAPACITY,
+                    );
                     let camera_worker = camera.as_ref().map(|camera| {
                         let camera = Arc::clone(camera);
                         let stop = Arc::clone(&stop);
@@ -181,13 +183,16 @@ impl LesavkaClientApp {
                                     || desired_source != active_camera_source
                                     || desired_profile != active_camera_profile
                                 {
-                                    let _ = event_tx.send(BundledCaptureEvent::Restart);
+                                    stop.store(true, Ordering::Relaxed);
+                                    let _ = event_tx.try_send(BundledCaptureEvent::Restart);
                                     break;
                                 }
                                 if let Some(mut pkt) = camera.pull() {
                                     let _ = stamp_video_timing_metadata_at_enqueue(&mut pkt);
-                                    if event_tx.send(BundledCaptureEvent::Video(pkt)).is_err() {
-                                        break;
+                                    match event_tx.try_send(BundledCaptureEvent::Video(pkt)) {
+                                        Ok(()) => {}
+                                        Err(std::sync::mpsc::TrySendError::Full(_)) => continue,
+                                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
                                     }
                                 }
                             }
@@ -211,13 +216,16 @@ impl LesavkaClientApp {
                                     || !(state.microphone || state.camera)
                                     || desired_source != active_microphone_source
                                 {
-                                    let _ = event_tx.send(BundledCaptureEvent::Restart);
+                                    stop.store(true, Ordering::Relaxed);
+                                    let _ = event_tx.try_send(BundledCaptureEvent::Restart);
                                     break;
                                 }
                                 if let Some(mut pkt) = microphone.pull() {
                                     let _ = stamp_audio_timing_metadata_at_enqueue(&mut pkt);
-                                    if event_tx.send(BundledCaptureEvent::Audio(pkt)).is_err() {
-                                        break;
+                                    match event_tx.try_send(BundledCaptureEvent::Audio(pkt)) {
+                                        Ok(()) => {}
+                                        Err(std::sync::mpsc::TrySendError::Full(_)) => continue,
+                                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
                                     }
                                 }
                             }
@@ -782,6 +790,9 @@ const BUNDLED_AUDIO_FLUSH_INTERVAL: Duration = Duration::from_millis(20);
 
 #[cfg(not(coverage))]
 const BUNDLED_AUDIO_MAX_PENDING: usize = 8;
+
+#[cfg(not(coverage))]
+const BUNDLED_CAPTURE_EVENT_CHANNEL_CAPACITY: usize = 64;
 
 #[cfg(not(coverage))]
 #[derive(Debug)]

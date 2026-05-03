@@ -78,6 +78,71 @@ fn bundled_media_uses_client_epoch_without_pairing_wait() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn bundled_media_ignores_legacy_static_calibration_offsets_by_default() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US", || {
+            temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US", || {
+                let runtime = UpstreamMediaRuntime::new();
+                runtime.set_playout_offsets(1_090_000, 0);
+                let _camera = runtime.activate_camera();
+                let _microphone = runtime.activate_microphone();
+                let epoch = tokio::time::Instant::now();
+
+                let audio = play(runtime.plan_bundled_pts(
+                    super::UpstreamMediaKind::Microphone,
+                    1_000_000,
+                    1,
+                    1_000_000,
+                    epoch,
+                ));
+                let video = play(runtime.plan_bundled_pts(
+                    super::UpstreamMediaKind::Camera,
+                    1_000_000,
+                    16_666,
+                    1_000_000,
+                    epoch,
+                ));
+
+                assert_eq!(audio.due_at, video.due_at);
+                assert_eq!(audio.local_pts_us, video.local_pts_us);
+            });
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn bundled_media_reanchors_future_wait_inside_one_second_freshness_budget() {
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("350"), || {
+        temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("1000"), || {
+            let runtime = runtime_without_offsets();
+            let _camera = runtime.activate_camera();
+            let _microphone = runtime.activate_microphone();
+            let now = tokio::time::Instant::now();
+            let stale_epoch = now + Duration::from_secs(20);
+
+            let video = play(runtime.plan_bundled_pts(
+                super::UpstreamMediaKind::Camera,
+                1_000_000,
+                16_666,
+                1_000_000,
+                stale_epoch,
+            ));
+
+            assert!(
+                video
+                    .due_at
+                    .saturating_duration_since(tokio::time::Instant::now())
+                    <= Duration::from_secs(1),
+                "bundled playout must not preserve a many-second future wait"
+            );
+            assert!(runtime.snapshot().freshness_reanchors >= 1);
+        });
+    });
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn pairing_window_holds_one_sided_playout_by_default() {
     temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
         let runtime = UpstreamMediaRuntime::new();

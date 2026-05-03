@@ -25,6 +25,10 @@ fn upstream_max_live_lag_defaults_to_one_second_and_accepts_overrides() {
     temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("750"), || {
         assert_eq!(super::upstream_max_live_lag(), Duration::from_millis(750));
     });
+
+    temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("5000"), || {
+        assert_eq!(super::upstream_max_live_lag(), Duration::from_secs(1));
+    });
 }
 
 #[test]
@@ -95,6 +99,44 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
                     assert_eq!(
                         super::upstream_playout_offset_us(UpstreamMediaKind::Camera),
                         35_000
+                    );
+                },
+            );
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn bundled_playout_offsets_default_to_zero_and_accept_explicit_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US", || {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US", || {
+            assert_eq!(
+                super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Microphone),
+                0
+            );
+            assert_eq!(
+                super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Camera),
+                0
+            );
+        });
+    });
+
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US",
+        Some("12000"),
+        || {
+            temp_env::with_var(
+                "LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US",
+                Some("-3000"),
+                || {
+                    assert_eq!(
+                        super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Microphone),
+                        12_000
+                    );
+                    assert_eq!(
+                        super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Camera),
+                        -3_000
                     );
                 },
             );

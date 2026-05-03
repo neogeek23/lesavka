@@ -169,6 +169,10 @@ impl MicrophoneCapture {
                     packet_duration_us,
                     crate::live_capture_clock::upstream_source_lag_cap(),
                 );
+                if timing.lag_clamped {
+                    log_microphone_stale_source_drop(timing, map.len());
+                    return None;
+                }
                 let pts = timing.packet_pts_us;
                 let target_bytes = mic_packet_target_bytes();
                 let mut packets = split_audio_sample(pts, map.as_slice(), target_bytes);
@@ -375,6 +379,32 @@ fn pcm_payload_duration_us(bytes: usize) -> u64 {
     let bytes_per_frame = MIC_CHANNELS * MIC_SAMPLE_BYTES;
     let frames = bytes / bytes_per_frame.max(1);
     ((frames as u128 * 1_000_000u128) / MIC_SAMPLE_RATE as u128).min(u64::MAX as u128) as u64
+}
+
+#[cfg(not(coverage))]
+fn log_microphone_stale_source_drop(
+    timing: crate::live_capture_clock::RebasedSourcePts,
+    bytes: usize,
+) {
+    static MIC_STALE_SOURCE_DROPS: AtomicU64 = AtomicU64::new(0);
+    let drop_index = MIC_STALE_SOURCE_DROPS.fetch_add(1, Ordering::Relaxed);
+    if drop_index < 10 || drop_index.is_multiple_of(300) {
+        warn!(
+            drop_index,
+            bytes,
+            source_pts_us = timing.source_pts_us.unwrap_or_default(),
+            capture_now_us = timing.capture_now_us,
+            packet_pts_us = timing.packet_pts_us,
+            "🎤 dropping stale microphone source buffer before bundled uplink"
+        );
+    }
+}
+
+#[cfg(coverage)]
+fn log_microphone_stale_source_drop(
+    _timing: crate::live_capture_clock::RebasedSourcePts,
+    _bytes: usize,
+) {
 }
 
 fn split_audio_sample(base_pts_us: u64, data: &[u8], target_bytes: usize) -> VecDeque<AudioPacket> {

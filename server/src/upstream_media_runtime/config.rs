@@ -30,7 +30,7 @@ pub(super) fn upstream_max_live_lag() -> Duration {
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .unwrap_or(1_000);
-    Duration::from_millis(lag_ms.max(1))
+    Duration::from_millis(lag_ms.clamp(1, 1_000))
 }
 
 pub(super) fn upstream_startup_timeout() -> Duration {
@@ -69,6 +69,17 @@ pub(super) fn upstream_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
         .unwrap_or(default_offset_us)
+}
+
+pub(super) fn upstream_bundled_playout_offset_us(kind: UpstreamMediaKind) -> i64 {
+    let name = match kind {
+        UpstreamMediaKind::Camera => "LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US",
+        UpstreamMediaKind::Microphone => "LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US",
+    };
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(0)
 }
 
 pub(super) fn upstream_pairing_master_slack() -> Duration {

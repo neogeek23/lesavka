@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.18.2 Bundled Webcam A/V Migration Checklist
+## 0.18.3 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.
@@ -31,6 +31,12 @@ explicit no-camera path.
 - [x] An already-attached UVC gadget descriptor is the physical browser contract:
       if it still advertises an older profile, server handshake/capture sizing
       follows that live descriptor until a controlled gadget rebuild is allowed.
+- [x] Bundled webcam sessions enforce a hard one-second freshness ceiling:
+      server-side reanchors may improve smoothness, but stale/future waits over
+      the live budget are dropped instead of preserving lag.
+- [x] Bundled webcam sessions do not inherit legacy split-path static A/V
+      calibration offsets by default; the client-owned capture timeline is the
+      sync source, with only explicit bundled-offset env overrides allowed.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -46,6 +52,10 @@ explicit no-camera path.
 - [x] Spawn one bundled capture/uplink task instead of separate camera and mic
       tasks for webcam sessions.
 - [x] Bundle camera frames and microphone packets into one freshness-bounded queue.
+- [x] Bound the pre-bundle capture handoff channel so camera/mic workers drop
+      old events under pressure instead of building unbounded latency.
+- [x] Drop lag-clamped camera and microphone source buffers before bundling;
+      stale source data may not be relabeled as fresh media.
 - [x] Stamp all packets at capture/uplink enqueue before the async gRPC stream
       can add misleading delay.
 - [x] Preserve live UI device/profile changes by restarting the bundled capture
@@ -66,6 +76,8 @@ explicit no-camera path.
       raw packet `pts`, and reset the bundled epoch on client-session changes.
 - [x] Keep server freshness drops/reanchors active for bundled media.
 - [x] Drop mixed A/V bundles coherently when one side fails freshness/sync planning.
+- [x] Reanchor bundled playout when due times drift too far into the future, and
+      drop packets whose predicted playout age would exceed the one-second budget.
 - [x] Activate the camera relay before opening the microphone sink so UVC can
       become ready even if UAC setup is slow.
 - [x] Log the first bundled video frame handed to the camera sink.

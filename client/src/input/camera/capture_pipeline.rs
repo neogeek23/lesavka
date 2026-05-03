@@ -257,6 +257,10 @@ impl CameraCapture {
             packet_duration_us,
             crate::live_capture_clock::upstream_source_lag_cap(),
         );
+        if timing.lag_clamped {
+            log_camera_stale_source_drop(timing, map.as_slice().len());
+            return None;
+        }
         let pts = timing.packet_pts_us;
         static CAMERA_PACKET_COUNT: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
@@ -334,14 +338,31 @@ fn log_camera_timing_sample(
             source_pts_us = timing.source_pts_us.unwrap_or_default(),
             source_base_us = timing.source_base_us.unwrap_or_default(),
             capture_base_us = timing.capture_base_us.unwrap_or_default(),
-        capture_now_us = timing.capture_now_us,
-        packet_pts_us = timing.packet_pts_us,
-        pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
-        used_source_pts = timing.used_source_pts,
-        lag_clamped = timing.lag_clamped,
-        lead_clamped = timing.lead_clamped,
-        bytes,
-        "📸 upstream webcam timing sample"
-    );
+            capture_now_us = timing.capture_now_us,
+            packet_pts_us = timing.packet_pts_us,
+            pull_path_delay_us = timing.capture_now_us as i128 - timing.packet_pts_us as i128,
+            used_source_pts = timing.used_source_pts,
+            lag_clamped = timing.lag_clamped,
+            lead_clamped = timing.lead_clamped,
+            bytes,
+            "📸 upstream webcam timing sample"
+        );
+    }
 }
+
+fn log_camera_stale_source_drop(timing: crate::live_capture_clock::RebasedSourcePts, bytes: usize) {
+    static CAMERA_STALE_SOURCE_DROPS: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    let drop_index =
+        CAMERA_STALE_SOURCE_DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if drop_index < 10 || drop_index.is_multiple_of(300) {
+        tracing::warn!(
+            drop_index,
+            bytes,
+            source_pts_us = timing.source_pts_us.unwrap_or_default(),
+            capture_now_us = timing.capture_now_us,
+            packet_pts_us = timing.packet_pts_us,
+            "📸 dropping stale webcam source buffer before bundled uplink"
+        );
+    }
 }
