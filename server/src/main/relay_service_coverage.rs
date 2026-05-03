@@ -332,9 +332,13 @@ impl Relay for Handler {
             "server-generated UVC/UAC output-delay probe complete: video_frames={} audio_packets={} events={}",
             summary.video_frames, summary.audio_packets, summary.event_count
         );
-        tx.send(Ok(OutputDelayProbeReply { ok: true, detail }))
-            .await
-            .ok();
+        tx.send(Ok(OutputDelayProbeReply {
+            ok: true,
+            detail,
+            server_timeline_json: summary.timeline_json,
+        }))
+        .await
+        .ok();
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 

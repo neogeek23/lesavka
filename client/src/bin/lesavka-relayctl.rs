@@ -612,6 +612,9 @@ async fn main() -> Result<()> {
         {
             println!("ok={}", reply.ok);
             println!("detail={}", reply.detail);
+            if !reply.server_timeline_json.trim().is_empty() {
+                println!("server_timeline_json={}", reply.server_timeline_json);
+            }
         }
         return Ok(());
     }

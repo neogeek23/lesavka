@@ -76,6 +76,9 @@ message OutputDelayProbeRequest {
 message OutputDelayProbeReply {
   bool ok = 1;
   string detail = 2;
+  // Compact JSON timeline of when the server fed each coded signature into
+  // UVC/UAC. The workstation script joins this with Tethys-observed events.
+  string server_timeline_json = 3;
 }
 
 message ResetUsbReply  { bool ok = 1; } // true = success

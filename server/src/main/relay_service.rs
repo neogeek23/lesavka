@@ -650,9 +650,13 @@ impl Relay for Handler {
                         detail,
                         "🧪 server output-delay probe closed"
                     );
-                    tx.send(Ok(OutputDelayProbeReply { ok: true, detail }))
-                        .await
-                        .ok();
+                    tx.send(Ok(OutputDelayProbeReply {
+                        ok: true,
+                        detail,
+                        server_timeline_json: summary.timeline_json,
+                    }))
+                    .await
+                    .ok();
                 }
                 Err(err) => {
                     warn!(

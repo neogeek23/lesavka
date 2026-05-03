@@ -142,6 +142,8 @@ Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind
   - [x] `report.json`
   - [x] `report.txt`
   - [x] per-event rows with event id, video time, audio time, skew, and confidence
+  - [x] server-output timeline and correlation artifacts that separate Theia
+        feed timing from Tethys-observed UVC/UAC skew
   - [x] pass/fail verdict using preferred/acceptable/catastrophic thresholds
 - [x] Add a deterministic server-output sync beacon source:
   - [x] video flash pattern with event identity or cadence

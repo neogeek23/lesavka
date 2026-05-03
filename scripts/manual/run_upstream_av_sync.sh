@@ -69,6 +69,11 @@ LOCAL_CAPTURE="${LOCAL_REPORT_DIR}/capture.mkv"
 LOCAL_ANALYSIS_JSON="${LOCAL_REPORT_DIR}/report.json"
 LOCAL_REPORT_TXT="${LOCAL_REPORT_DIR}/report.txt"
 LOCAL_EVENTS_CSV="${LOCAL_REPORT_DIR}/events.csv"
+LOCAL_SERVER_PROBE_REPLY="${LOCAL_REPORT_DIR}/server-output-probe-reply.txt"
+LOCAL_SERVER_TIMELINE_JSON="${LOCAL_REPORT_DIR}/server-output-timeline.json"
+LOCAL_OUTPUT_DELAY_CORRELATION_JSON="${LOCAL_REPORT_DIR}/output-delay-correlation.json"
+LOCAL_OUTPUT_DELAY_CORRELATION_CSV="${LOCAL_REPORT_DIR}/output-delay-correlation.csv"
+LOCAL_OUTPUT_DELAY_CORRELATION_TXT="${LOCAL_REPORT_DIR}/output-delay-correlation.txt"
 LOCAL_OUTPUT_DELAY_JSON="${LOCAL_REPORT_DIR}/output-delay-calibration.json"
 LOCAL_OUTPUT_DELAY_ENV="${LOCAL_REPORT_DIR}/output-delay-calibration.env"
 LOCAL_CAPTURE_LOG="${LOCAL_REPORT_DIR}/capture.log"
@@ -258,6 +263,7 @@ write_output_delay_calibration() {
     "${LOCAL_ANALYSIS_JSON}" \
     "${LOCAL_OUTPUT_DELAY_JSON}" \
     "${LOCAL_OUTPUT_DELAY_ENV}" \
+    "${LOCAL_OUTPUT_DELAY_CORRELATION_JSON}" \
     "${LESAVKA_OUTPUT_DELAY_TARGET}" \
     "${LESAVKA_OUTPUT_DELAY_MIN_PAIRS}" \
     "${LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS}" \
@@ -276,6 +282,7 @@ import sys
     report_path,
     output_json_path,
     output_env_path,
+    correlation_path,
     target,
     min_pairs_raw,
     max_abs_skew_raw,
@@ -372,6 +379,7 @@ artifact = {
     "probe_media_origin": "server-generated",
     "probe_media_path": "server generated signatures -> UVC/UAC sinks -> lab host capture",
     "report_json": report_path,
+    "correlation_json": correlation_path if pathlib.Path(correlation_path).exists() else "",
     "audio_after_video_positive": True,
     "target": target,
     "ready": ready,
@@ -411,6 +419,233 @@ env_values = {
 with pathlib.Path(output_env_path).open("w") as handle:
     for key, value in env_values.items():
         handle.write(env_line(key, value))
+PY
+}
+
+extract_server_timeline() {
+  [[ -f "${LOCAL_SERVER_PROBE_REPLY}" ]] || return 0
+
+  python3 - <<'PY' "${LOCAL_SERVER_PROBE_REPLY}" "${LOCAL_SERVER_TIMELINE_JSON}"
+import json
+import pathlib
+import sys
+
+reply_path = pathlib.Path(sys.argv[1])
+timeline_path = pathlib.Path(sys.argv[2])
+prefix = "server_timeline_json="
+raw = ""
+for line in reply_path.read_text(errors="replace").splitlines():
+    if line.startswith(prefix):
+        raw = line[len(prefix):].strip()
+if not raw:
+    raise SystemExit(0)
+timeline = json.loads(raw)
+timeline_path.write_text(json.dumps(timeline, indent=2, sort_keys=True) + "\n")
+PY
+}
+
+write_output_delay_correlation() {
+  [[ -f "${LOCAL_ANALYSIS_JSON}" ]] || return 0
+  [[ -f "${LOCAL_SERVER_TIMELINE_JSON}" ]] || return 0
+
+  echo "==> correlating Theia feed timing with Tethys observations"
+  python3 - <<'PY' \
+    "${LOCAL_ANALYSIS_JSON}" \
+    "${LOCAL_SERVER_TIMELINE_JSON}" \
+    "${LOCAL_OUTPUT_DELAY_CORRELATION_JSON}" \
+    "${LOCAL_OUTPUT_DELAY_CORRELATION_CSV}" \
+    "${LOCAL_OUTPUT_DELAY_CORRELATION_TXT}"
+import csv
+import json
+import math
+import pathlib
+import sys
+
+report_path, timeline_path, output_json_path, output_csv_path, output_txt_path = sys.argv[1:]
+report = json.loads(pathlib.Path(report_path).read_text())
+timeline = json.loads(pathlib.Path(timeline_path).read_text())
+server_events = {int(event["event_id"]): event for event in timeline.get("events", [])}
+
+
+def finite(value):
+    try:
+        result = float(value)
+    except Exception:
+        return None
+    return result if math.isfinite(result) else None
+
+
+def fit_linear(rows, key):
+    points = [(row["event_time_s"], row[key]) for row in rows if row.get(key) is not None]
+    if len(points) < 2:
+        return {
+            "available": False,
+            "intercept_ms": 0.0,
+            "slope_ms_per_s": 0.0,
+            "r2": 0.0,
+            "drift_ms": 0.0,
+        }
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    denom = sum((x - mean_x) ** 2 for x in xs)
+    slope = 0.0 if denom == 0 else sum((x - mean_x) * (y - mean_y) for x, y in points) / denom
+    intercept = mean_y - slope * mean_x
+    predicted = [intercept + slope * x for x in xs]
+    ss_tot = sum((y - mean_y) ** 2 for y in ys)
+    ss_res = sum((y - y_hat) ** 2 for y, y_hat in zip(ys, predicted))
+    r2 = 1.0 if ss_tot == 0.0 else max(0.0, min(1.0, 1.0 - (ss_res / ss_tot)))
+    drift = (intercept + slope * xs[-1]) - (intercept + slope * xs[0])
+    return {
+        "available": True,
+        "intercept_ms": intercept,
+        "slope_ms_per_s": slope,
+        "r2": r2,
+        "drift_ms": drift,
+        "first_fit_ms": intercept + slope * xs[0],
+        "last_fit_ms": intercept + slope * xs[-1],
+    }
+
+
+def correlation(rows, left_key, right_key):
+    pairs = [
+        (row[left_key], row[right_key])
+        for row in rows
+        if row.get(left_key) is not None and row.get(right_key) is not None
+    ]
+    if len(pairs) < 2:
+        return 0.0
+    xs = [pair[0] for pair in pairs]
+    ys = [pair[1] for pair in pairs]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    denom_x = sum((x - mean_x) ** 2 for x in xs)
+    denom_y = sum((y - mean_y) ** 2 for y in ys)
+    if denom_x <= 0.0 or denom_y <= 0.0:
+        return 0.0
+    return sum((x - mean_x) * (y - mean_y) for x, y in pairs) / math.sqrt(denom_x * denom_y)
+
+
+joined = []
+for observed in report.get("paired_events", []):
+    event_id = int(observed.get("event_id", -1))
+    server = server_events.get(event_id)
+    if not server:
+        continue
+    observed_skew_ms = finite(observed.get("skew_ms"))
+    server_feed_delta_ms = finite(server.get("server_feed_delta_ms"))
+    residual_path_skew_ms = (
+        observed_skew_ms - server_feed_delta_ms
+        if observed_skew_ms is not None and server_feed_delta_ms is not None
+        else None
+    )
+    planned_start_us = int(server.get("planned_start_us", 0))
+    joined.append({
+        "event_id": event_id,
+        "code": int(server.get("code", 0)),
+        "event_time_s": planned_start_us / 1_000_000.0,
+        "planned_start_us": planned_start_us,
+        "planned_end_us": int(server.get("planned_end_us", 0)),
+        "tethys_video_time_s": finite(observed.get("video_time_s")),
+        "tethys_audio_time_s": finite(observed.get("audio_time_s")),
+        "observed_skew_ms": observed_skew_ms,
+        "server_video_feed_monotonic_us": server.get("video_feed_monotonic_us"),
+        "server_audio_push_monotonic_us": server.get("audio_push_monotonic_us"),
+        "server_feed_delta_ms": server_feed_delta_ms,
+        "residual_path_skew_ms": residual_path_skew_ms,
+        "confidence": finite(observed.get("confidence")),
+    })
+
+first_event_time_s = joined[0]["event_time_s"] if joined else 0.0
+for row in joined:
+    row["relative_event_time_s"] = row["event_time_s"] - first_event_time_s
+    row["event_time_s"] = row["relative_event_time_s"]
+
+observed_model = fit_linear(joined, "observed_skew_ms")
+server_model = fit_linear(joined, "server_feed_delta_ms")
+residual_model = fit_linear(joined, "residual_path_skew_ms")
+server_observed_correlation = correlation(joined, "server_feed_delta_ms", "observed_skew_ms")
+
+observed_drift = observed_model.get("drift_ms", 0.0)
+server_drift = server_model.get("drift_ms", 0.0)
+residual_drift = residual_model.get("drift_ms", 0.0)
+same_direction = observed_drift == 0.0 or (observed_drift > 0) == (server_drift > 0)
+server_share = 0.0 if abs(observed_drift) < 1e-6 else abs(server_drift) / abs(observed_drift)
+if same_direction and server_share >= 0.5 and abs(server_drift) >= 20.0:
+    dominant_layer = "server_feed_timing"
+else:
+    dominant_layer = "post_server_output_or_tethys_capture"
+
+correction_mode = (
+    "linear_function_candidate"
+    if abs(residual_drift) >= 20.0
+    else "scalar_candidate"
+)
+
+artifact = {
+    "schema": "lesavka.output-delay-correlation.v1",
+    "report_json": report_path,
+    "server_timeline_json": timeline_path,
+    "joined_event_count": len(joined),
+    "audio_after_video_positive": True,
+    "observed_skew_model": observed_model,
+    "server_feed_delta_model": server_model,
+    "residual_path_skew_model": residual_model,
+    "server_observed_correlation": server_observed_correlation,
+    "server_drift_share_of_observed": server_share,
+    "dominant_layer": dominant_layer,
+    "correction_mode": correction_mode,
+    "video_delay_function_candidate": {
+        "units": "microseconds",
+        "end_to_end": {
+            "intercept_us": round(observed_model.get("intercept_ms", 0.0) * 1000.0),
+            "slope_us_per_s": round(observed_model.get("slope_ms_per_s", 0.0) * 1000.0),
+            "formula": "video_delay_us(t) = intercept_us + slope_us_per_s * seconds_since_first_event",
+        },
+        "output_path_only": {
+            "intercept_us": round(residual_model.get("intercept_ms", 0.0) * 1000.0),
+            "slope_us_per_s": round(residual_model.get("slope_ms_per_s", 0.0) * 1000.0),
+            "formula": "video_delay_us(t) = intercept_us + slope_us_per_s * seconds_since_first_event",
+        },
+    },
+    "events": joined,
+}
+
+pathlib.Path(output_json_path).write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n")
+with pathlib.Path(output_csv_path).open("w", newline="", encoding="utf-8") as handle:
+    fieldnames = [
+        "event_id",
+        "code",
+        "event_time_s",
+        "tethys_video_time_s",
+        "tethys_audio_time_s",
+        "observed_skew_ms",
+        "server_feed_delta_ms",
+        "residual_path_skew_ms",
+        "server_video_feed_monotonic_us",
+        "server_audio_push_monotonic_us",
+        "confidence",
+    ]
+    writer = csv.DictWriter(handle, fieldnames=fieldnames)
+    writer.writeheader()
+    for row in joined:
+        writer.writerow({key: row.get(key) for key in fieldnames})
+
+lines = [
+    f"Output-delay correlation for {report_path}",
+    f"- joined events: {len(joined)}",
+    f"- dominant layer: {dominant_layer}",
+    f"- correction mode: {correction_mode}",
+    f"- observed skew model: {observed_model.get('intercept_ms', 0.0):+.3f} ms + {observed_model.get('slope_ms_per_s', 0.0):+.3f} ms/s * t",
+    f"- server feed model: {server_model.get('intercept_ms', 0.0):+.3f} ms + {server_model.get('slope_ms_per_s', 0.0):+.3f} ms/s * t",
+    f"- residual path model: {residual_model.get('intercept_ms', 0.0):+.3f} ms + {residual_model.get('slope_ms_per_s', 0.0):+.3f} ms/s * t",
+    f"- server/observed correlation: {server_observed_correlation:+.3f}",
+    f"- server drift share of observed: {server_share:.3f}",
+]
+summary = "\n".join(lines) + "\n"
+pathlib.Path(output_txt_path).write_text(summary)
+print(summary, end="")
 PY
 }
 
@@ -1032,6 +1267,7 @@ sleep "${LEAD_IN_SECONDS}"
 echo "==> running server-generated UVC/UAC output-delay probe against ${RESOLVED_LESAVKA_SERVER_ADDR}"
 probe_status=0
 probe_timed_out=0
+set +e
 (
   cd "${REPO_ROOT}"
   LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
@@ -1044,10 +1280,13 @@ probe_timed_out=0
       "${PROBE_PULSE_PERIOD_MS}" \
       "${PROBE_PULSE_WIDTH_MS}" \
       "${PROBE_EVENT_WIDTH_CODES}"
-) || probe_status=$?
+) 2>&1 | tee "${LOCAL_SERVER_PROBE_REPLY}"
+probe_status=${PIPESTATUS[0]}
+set -e
 if [[ "${probe_status}" -eq 124 ]]; then
   probe_timed_out=1
 fi
+extract_server_timeline
 
 capture_status=0
 wait "${capture_pid}" || capture_status=$?
@@ -1197,6 +1436,7 @@ else
   )
 fi
 
+write_output_delay_correlation
 write_output_delay_calibration
 maybe_apply_output_delay_calibration
 
@@ -1217,6 +1457,18 @@ if [[ -f "${LOCAL_REPORT_TXT}" ]]; then
 fi
 if [[ -f "${LOCAL_EVENTS_CSV}" ]]; then
   echo "events_csv: ${LOCAL_EVENTS_CSV}"
+fi
+if [[ -f "${LOCAL_SERVER_TIMELINE_JSON}" ]]; then
+  echo "server_timeline_json: ${LOCAL_SERVER_TIMELINE_JSON}"
+fi
+if [[ -f "${LOCAL_OUTPUT_DELAY_CORRELATION_JSON}" ]]; then
+  echo "output_delay_correlation_json: ${LOCAL_OUTPUT_DELAY_CORRELATION_JSON}"
+fi
+if [[ -f "${LOCAL_OUTPUT_DELAY_CORRELATION_CSV}" ]]; then
+  echo "output_delay_correlation_csv: ${LOCAL_OUTPUT_DELAY_CORRELATION_CSV}"
+fi
+if [[ -f "${LOCAL_OUTPUT_DELAY_CORRELATION_TXT}" ]]; then
+  echo "output_delay_correlation_txt: ${LOCAL_OUTPUT_DELAY_CORRELATION_TXT}"
 fi
 if [[ -f "${LOCAL_OUTPUT_DELAY_JSON}" ]]; then
   echo "output_delay_calibration_json: ${LOCAL_OUTPUT_DELAY_JSON}"
