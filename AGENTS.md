@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.17.39 Bundled Webcam A/V Migration Checklist
+## 0.18.0 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.

@@ -35,20 +35,15 @@ struct BundledPlayoutClock {
 
 #[cfg(not(coverage))]
 impl BundledPlayoutClock {
-    fn ensure(
-        &mut self,
-        _bundle: &UpstreamMediaBundle,
-        events: &[BundledUpstreamEvent],
-    ) -> Option<(u64, tokio::time::Instant)> {
+    fn ensure(&mut self, events: &[BundledUpstreamEvent]) -> Option<(u64, tokio::time::Instant)> {
         if self.base_remote_pts_us.is_none() || self.epoch.is_none() {
             let base = events.iter().map(BundledUpstreamEvent::remote_pts_us).min()?;
             self.base_remote_pts_us = Some(base);
             self.epoch = Some(tokio::time::Instant::now() + bundled_upstream_playout_delay());
         }
-        Some((
-            self.base_remote_pts_us.unwrap_or_default(),
-            self.epoch.expect("bundled epoch initialized"),
-        ))
+        let base_remote_pts_us = self.base_remote_pts_us?;
+        let epoch = self.epoch?;
+        Some((base_remote_pts_us, epoch))
     }
 }
 
@@ -383,7 +378,7 @@ impl Relay for Handler {
                     );
                     continue;
                 }
-                let Some((base_remote_pts_us, epoch)) = clock.ensure(&bundle, &events) else {
+                let Some((base_remote_pts_us, epoch)) = clock.ensure(&events) else {
                     continue;
                 };
                 let mixed_bundle = timing_summary.mixed();
