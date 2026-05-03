@@ -17,12 +17,12 @@ fn upstream_playout_delay_defaults_to_freshness_budget_and_accepts_overrides() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn upstream_bundled_playout_delay_defaults_low_and_accepts_overrides() {
+fn upstream_bundled_playout_delay_defaults_to_smooth_sync_buffer_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS", || {
         temp_env::with_var_unset("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", || {
             assert_eq!(
                 super::upstream_bundled_playout_delay(),
-                Duration::from_millis(20)
+                Duration::from_millis(350)
             );
         });
     });

@@ -167,7 +167,7 @@ fn bundled_media_explicit_offsets_can_disable_runtime_output_calibration() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn bundled_media_schedules_audio_early_so_compensated_video_stays_fresh() {
+fn bundled_media_applies_output_compensation_without_clipping_for_freshness() {
     temp_env::with_var(
         "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
         Some("20"),
@@ -214,7 +214,7 @@ fn bundled_media_schedules_audio_early_so_compensated_video_stays_fresh() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn bundled_media_clamps_output_compensation_to_freshness_budget() {
+fn bundled_media_preserves_large_measured_output_compensation_for_sync() {
     temp_env::with_var(
         "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
         Some("20"),
@@ -244,16 +244,62 @@ fn bundled_media_clamps_output_compensation_to_freshness_budget() {
 
                 assert_eq!(
                     video.due_at.saturating_duration_since(audio.due_at),
-                    Duration::from_millis(980),
-                    "factory output compensation should be trimmed only enough to respect freshness"
+                    Duration::from_millis(1090),
+                    "measured output compensation is sync-critical and must not be clipped"
                 );
                 assert!(
-                    video.due_at.saturating_duration_since(now) <= Duration::from_secs(1),
-                    "clamped output compensation should preserve the live ceiling"
+                    video.due_at.saturating_duration_since(now) > Duration::from_secs(1),
+                    "sync wins over freshness when measured UVC/UAC egress latency requires it"
                 );
             });
         },
     );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn bundled_media_keeps_default_smooth_buffer_and_measured_output_compensation() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS", || {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", || {
+            temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("1000"), || {
+                let runtime = UpstreamMediaRuntime::new();
+                runtime.set_playout_offsets(1_090_000, 0);
+                let _camera = runtime.activate_camera();
+                let _microphone = runtime.activate_microphone();
+                let now = tokio::time::Instant::now();
+                let epoch = now + Duration::from_millis(350);
+
+                let audio = play(runtime.plan_bundled_pts(
+                    super::UpstreamMediaKind::Microphone,
+                    1_000_000,
+                    1,
+                    1_000_000,
+                    epoch,
+                ));
+                let video = play(runtime.plan_bundled_pts(
+                    super::UpstreamMediaKind::Camera,
+                    1_000_000,
+                    16_666,
+                    1_000_000,
+                    epoch,
+                ));
+
+                assert!(
+                    audio.due_at.saturating_duration_since(now) >= Duration::from_millis(300),
+                    "the default bundled jitter buffer must remain available for smoothness"
+                );
+                assert_eq!(
+                    video.due_at.saturating_duration_since(audio.due_at),
+                    Duration::from_millis(1090),
+                    "measured UVC/UAC egress compensation remains authoritative after the buffer"
+                );
+                assert!(
+                    video.due_at.saturating_duration_since(now) > Duration::from_secs(1),
+                    "sync-critical output delay may exceed the live budget because sync wins"
+                );
+            });
+        });
+    });
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.18.4 Bundled Webcam A/V Migration Checklist
+## 0.18.5 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.
@@ -31,9 +31,9 @@ explicit no-camera path.
 - [x] An already-attached UVC gadget descriptor is the physical browser contract:
       if it still advertises an older profile, server handshake/capture sizing
       follows that live descriptor until a controlled gadget rebuild is allowed.
-- [x] Bundled webcam sessions enforce a hard one-second freshness ceiling:
-      server-side reanchors may improve smoothness, but stale/future waits over
-      the live budget are dropped instead of preserving lag.
+- [x] Bundled webcam sessions enforce freshness before output-path compensation;
+      sync-critical measured UVC/UAC offsets are allowed to add presentation
+      delay because audio/video sync is higher priority than freshness.
 - [x] Bundled webcam sessions use the shared client capture timeline for
       transit sync, then apply runtime output-path calibration when splitting
       into UVC/UAC so Meet sees synchronized presentation.
@@ -76,12 +76,11 @@ explicit no-camera path.
       raw packet `pts`, and reset the bundled epoch on client-session changes.
 - [x] Keep server freshness drops/reanchors active for bundled media.
 - [x] Drop mixed A/V bundles coherently when one side fails freshness/sync planning.
-- [x] Reanchor bundled playout when due times drift too far into the future, and
-      drop packets whose predicted playout age would exceed the one-second budget.
-- [x] Keep bundled audio scheduled early enough that UVC/UAC output-path
-      compensation can fit inside the one-second freshness budget when possible.
-- [x] Trim bundled output-path offset spans only when the active calibration
-      would otherwise violate the one-second freshness ceiling.
+- [x] Reanchor bundled playout when due times drift too far before output-path
+      compensation, and drop packets whose predicted pre-compensation playout
+      age would exceed the one-second freshness budget.
+- [x] Keep bundled UVC/UAC output-path compensation authoritative; do not clip
+      measured offsets just to improve freshness when that would break sync.
 - [x] Activate the camera relay before opening the microphone sink so UVC can
       become ready even if UAC setup is slow.
 - [x] Log the first bundled video frame handed to the camera sink.

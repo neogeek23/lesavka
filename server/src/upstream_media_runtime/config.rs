@@ -30,7 +30,7 @@ pub(super) fn upstream_bundled_playout_delay() -> Duration {
         .or_else(|_| std::env::var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS"))
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(20);
+        .unwrap_or(350);
     Duration::from_millis(delay_ms)
 }
 

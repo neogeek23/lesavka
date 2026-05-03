@@ -115,39 +115,8 @@ impl UpstreamMediaRuntime {
             .unwrap_or_else(|| self.playout_offset_us(kind))
     }
 
-    fn bundled_playout_offsets_us(&self) -> (i64, i64) {
-        let mut camera_offset_us = self.raw_bundled_playout_offset_us(UpstreamMediaKind::Camera);
-        let mut microphone_offset_us =
-            self.raw_bundled_playout_offset_us(UpstreamMediaKind::Microphone);
-        let max_span_us = upstream_max_live_lag()
-            .saturating_sub(upstream_bundled_playout_delay())
-            .as_micros()
-            .min(i64::MAX as u128) as i64;
-        let span_us = camera_offset_us.saturating_sub(microphone_offset_us);
-        if span_us > max_span_us {
-            camera_offset_us = microphone_offset_us.saturating_add(max_span_us);
-        } else if span_us < -max_span_us {
-            microphone_offset_us = camera_offset_us.saturating_add(max_span_us);
-        }
-        (camera_offset_us, microphone_offset_us)
-    }
-
     fn bundled_playout_offset_us(&self, kind: UpstreamMediaKind) -> i64 {
-        let (camera_offset_us, microphone_offset_us) = self.bundled_playout_offsets_us();
-        match kind {
-            UpstreamMediaKind::Camera => camera_offset_us,
-            UpstreamMediaKind::Microphone => microphone_offset_us,
-        }
-    }
-
-    fn bundled_later_offset_reserve_us(&self, kind: UpstreamMediaKind) -> u64 {
-        let (camera_offset_us, microphone_offset_us) = self.bundled_playout_offsets_us();
-        let slowest_offset_us = camera_offset_us.max(microphone_offset_us);
-        let kind_offset_us = match kind {
-            UpstreamMediaKind::Camera => camera_offset_us,
-            UpstreamMediaKind::Microphone => microphone_offset_us,
-        };
-        slowest_offset_us.saturating_sub(kind_offset_us).max(0) as u64
+        self.raw_bundled_playout_offset_us(kind)
     }
 
     /// Mark one audio chunk as actually handed to the UAC sink.
@@ -432,12 +401,18 @@ impl UpstreamMediaRuntime {
         let playout_delay = upstream_bundled_playout_delay().min(max_live_lag);
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
         let max_future_wait = max_live_lag.saturating_sub(source_lag);
-        let later_offset_reserve =
-            Duration::from_micros(self.bundled_later_offset_reserve_us(kind));
-        let max_kind_future_wait = max_future_wait.saturating_sub(later_offset_reserve);
+        let output_offset = if sink_offset_us >= 0 {
+            Duration::from_micros(sink_offset_us as u64)
+        } else {
+            Duration::ZERO
+        };
         let due_future_wait = due_at.saturating_duration_since(now);
-        if late_by > reanchor_threshold || due_future_wait > max_kind_future_wait {
-            let desired_delay = playout_delay.min(max_kind_future_wait);
+        let due_future_wait_before_output_compensation =
+            due_future_wait.saturating_sub(output_offset);
+        if late_by > reanchor_threshold
+            || due_future_wait_before_output_compensation > max_future_wait
+        {
+            let desired_delay = playout_delay.min(max_future_wait);
             let desired_due_at = now + desired_delay;
             let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
             let recovered_epoch = unoffset_due_at
@@ -462,31 +437,30 @@ impl UpstreamMediaRuntime {
                 recovery_buffer_ms = desired_delay.as_millis(),
                 max_live_lag_ms = max_live_lag.as_millis(),
                 source_lag_ms = source_lag.as_millis(),
-                later_offset_reserve_ms = later_offset_reserve.as_millis(),
+                output_offset_ms = output_offset.as_millis(),
                 "bundled upstream media playhead reanchored to preserve freshness"
             );
         }
-        let predicted_lag_at_playout =
-            source_lag.saturating_add(due_at.saturating_duration_since(now));
-        if predicted_lag_at_playout > max_live_lag {
+        let predicted_lag_before_output_compensation = source_lag.saturating_add(
+            due_at
+                .saturating_duration_since(now)
+                .saturating_sub(output_offset),
+        );
+        if predicted_lag_before_output_compensation > max_live_lag {
             match kind {
                 UpstreamMediaKind::Camera => {
                     state.stale_video_drops = state.stale_video_drops.saturating_add(1);
                     state.video_freezes = state.video_freezes.saturating_add(1);
-                    state.last_reason =
-                        "dropped bundled video that would exceed max live lag at playout"
-                            .to_string();
+                    state.last_reason = "dropped bundled video that would exceed max live lag before output compensation".to_string();
                 }
                 UpstreamMediaKind::Microphone => {
                     state.stale_audio_drops = state.stale_audio_drops.saturating_add(1);
-                    state.last_reason =
-                        "dropped bundled audio that would exceed max live lag at playout"
-                            .to_string();
+                    state.last_reason = "dropped bundled audio that would exceed max live lag before output compensation".to_string();
                 }
             }
             state.phase = UpstreamSyncPhase::Healing;
             return UpstreamPlanDecision::DropStale(
-                "bundled packet would exceed max live lag at playout",
+                "bundled packet would exceed max live lag before output compensation",
             );
         }
 

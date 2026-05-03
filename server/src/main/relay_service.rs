@@ -127,7 +127,7 @@ fn bundled_upstream_playout_delay() -> Duration {
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_millis)
-        .unwrap_or_else(|| Duration::from_millis(20))
+        .unwrap_or_else(|| Duration::from_millis(350))
 }
 
 #[cfg(not(coverage))]
