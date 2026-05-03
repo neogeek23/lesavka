@@ -134,7 +134,8 @@ Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind
 ### Phase 1: Build The Probe
 - [x] Create this tracked checklist in `AGENTS.md`.
 - [x] Inventory existing `client/src/sync_probe/` code and decide what can be reused.
-  - Reuse the existing synthetic beacon in `client/src/sync_probe/`.
+  - Reuse the existing analyzer/coded-pulse model, but keep direct UVC/UAC
+    output-delay media server-generated.
   - Reuse the existing Tethys capture harness in `scripts/manual/run_upstream_av_sync.sh`.
   - Reuse and extend `lesavka-sync-analyze`; current gap is structured evidence output, not capture generation.
 - [x] Define the phase-1 output contract:
@@ -142,7 +143,7 @@ Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind
   - [x] `report.txt`
   - [x] per-event rows with event id, video time, audio time, skew, and confidence
   - [x] pass/fail verdict using preferred/acceptable/catastrophic thresholds
-- [x] Add a deterministic local sync beacon source:
+- [x] Add a deterministic server-output sync beacon source:
   - [x] video flash pattern with event identity or cadence
   - [x] simultaneous audio click/beep
   - [x] stable event schedule suitable for automated detection
@@ -154,7 +155,7 @@ Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind
   - [x] detect audio clicks
   - [x] pair events and compute skew
 - [x] Add a runner that can launch or instruct the Tethys probe safely over SSH without rebooting or restarting the desktop.
-- [x] Store probe artifacts under `/tmp/lesavka-sync-probe-*` by default.
+- [x] Store direct UVC/UAC probe artifacts under `/tmp/lesavka-output-delay-probe-*` by default.
 - [x] Keep the probe usable without Google Meet first; Google Meet validation is a later application-level check.
 
 ### Phase 2: Use Probe To Root-Cause Desync
@@ -162,7 +163,7 @@ Context: Google Meet testing on 2026-04-30 showed audio roughly 8 seconds behind
   - First live run reached the devices but exposed analyzer/tooling gaps instead of a valid skew report.
   - Fixed the manual probe tunnel to preserve HTTPS/mTLS through SSH (`LESAVKA_SERVER_SCHEME=https`, `LESAVKA_TLS_DOMAIN=lesavka-server`).
   - Fixed analyzer handling for MJPEG captures whose FFprobe metadata over-reports frames versus decodable video frames.
-- [x] Compare client-generated event times against Tethys-observed times.
+- [x] Compare server-generated paired output signatures against Tethys-observed device capture times.
   - The preserved Tethys capture had 323 decodable frames with constant brightness, so no video flash reached UVC.
   - Server logs show the probe entered a stale upstream session and dropped audio as ~326 seconds late.
 - [x] Identify whether delay appears before server planning, at server UAC sink, at UVC helper, inside Tethys device capture, or inside browser/WebRTC.

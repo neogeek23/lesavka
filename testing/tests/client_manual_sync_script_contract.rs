@@ -29,7 +29,7 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "tunneled to ${LESAVKA_SERVER_HOST}:127.0.0.1:${SERVER_TUNNEL_REMOTE_PORT}",
         "CAPTURE_READY_MARKER=\"__LESAVKA_CAPTURE_READY__\"",
         "LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-/tmp}",
-        "LOCAL_REPORT_DIR=\"${LOCAL_OUTPUT_DIR%/}/lesavka-sync-probe-${STAMP}\"",
+        "LOCAL_REPORT_DIR=\"${LOCAL_OUTPUT_DIR%/}/lesavka-output-delay-probe-${STAMP}\"",
         "LOCAL_ANALYSIS_JSON=\"${LOCAL_REPORT_DIR}/report.json\"",
         "LOCAL_EVENTS_CSV=\"${LOCAL_REPORT_DIR}/events.csv\"",
         "LOCAL_OUTPUT_DELAY_JSON=\"${LOCAL_REPORT_DIR}/output-delay-calibration.json\"",
@@ -49,14 +49,20 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "scope\": \"server-output-static-baseline\"",
         "applies_to\": \"server UVC/UAC gadget output path\"",
         "measurement_host_role\": \"lab-attached USB host\"",
+        "probe_media_origin\": \"server-generated\"",
+        "probe_media_path\": \"server generated signatures -> UVC/UAC sinks -> lab host capture\"",
         "audio_after_video_positive",
+        "PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,1,3",
+        "REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-gst}",
         "output_delay_calibration_json",
         "direct UVC/UAC output-delay calibration",
         "calibration-save-default",
         "LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}",
         "PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + 20))}",
-        "timeout --signal=INT \"${PROBE_TIMEOUT_SECONDS}\" \"${PROBE_BIN}\"",
-        "sync probe timed out after ${PROBE_TIMEOUT_SECONDS}s",
+        "output-delay-probe",
+        "server-generated UVC/UAC output-delay probe",
+        "server output-delay probe timed out after ${PROBE_TIMEOUT_SECONDS}s",
+        "--event-width-codes '${PROBE_EVENT_WIDTH_CODES}'",
         "VIDIOC_STREAMON.*Connection timed out",
         "the UVC host opened before MJPEG frames reached the gadget",
         "Tethys capture failed before the sync probe could start",
@@ -72,6 +78,7 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "==> Lesavka versions under test",
         "lesavka-relayctl",
         "--bin lesavka-relayctl",
+        "--bin lesavka-sync-analyze",
         "client_revision=",
         "server_version=",
         "server_revision=",
@@ -88,6 +95,16 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         ),
         "auto server resolution should not guess a public gRPC host when SSH is already required"
     );
+    for forbidden in [
+        "LOCAL_AUDIO_SANITY",
+        "run_local_audio_sanity.sh",
+        "lesavka-sync-probe",
+    ] {
+        assert!(
+            !SYNC_SCRIPT.contains(forbidden),
+            "direct UVC/UAC output-delay probe must not run workstation/client-side probe behavior: {forbidden}"
+        );
+    }
 }
 
 #[test]

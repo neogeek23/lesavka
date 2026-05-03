@@ -5,8 +5,9 @@ use super::super::{
 use futures::stream;
 use lesavka_common::lesavka::{
     AudioPacket, CalibrationRequest, CalibrationState, CapturePowerState, Empty, KeyboardReport,
-    MonitorRequest, MouseReport, PasteReply, PasteRequest, ResetUsbReply, SetCapturePowerRequest,
-    UpstreamMediaBundle, UpstreamSyncState, VideoPacket,
+    MonitorRequest, MouseReport, OutputDelayProbeReply, OutputDelayProbeRequest, PasteReply,
+    PasteRequest, ResetUsbReply, SetCapturePowerRequest, UpstreamMediaBundle, UpstreamSyncState,
+    VideoPacket,
     relay_server::{Relay, RelayServer},
 };
 use serial_test::serial;
@@ -22,6 +23,8 @@ type MouseStream = Pin<Box<dyn futures::Stream<Item = Result<MouseReport, Status
 type VideoStream = Pin<Box<dyn futures::Stream<Item = Result<VideoPacket, Status>> + Send>>;
 type AudioStream = Pin<Box<dyn futures::Stream<Item = Result<AudioPacket, Status>> + Send>>;
 type EmptyStream = Pin<Box<dyn futures::Stream<Item = Result<Empty, Status>> + Send>>;
+type OutputDelayProbeStream =
+    Pin<Box<dyn futures::Stream<Item = Result<OutputDelayProbeReply, Status>> + Send>>;
 
 #[derive(Clone)]
 struct UtilityRelay {
@@ -49,6 +52,7 @@ impl Relay for UtilityRelay {
     type StreamMicrophoneStream = EmptyStream;
     type StreamCameraStream = EmptyStream;
     type StreamWebcamMediaStream = EmptyStream;
+    type RunOutputDelayProbeStream = OutputDelayProbeStream;
 
     async fn stream_keyboard(
         &self,
@@ -96,6 +100,13 @@ impl Relay for UtilityRelay {
         &self,
         _request: Request<tonic::Streaming<UpstreamMediaBundle>>,
     ) -> Result<Response<Self::StreamWebcamMediaStream>, Status> {
+        Ok(Response::new(Box::pin(stream::empty())))
+    }
+
+    async fn run_output_delay_probe(
+        &self,
+        _request: Request<OutputDelayProbeRequest>,
+    ) -> Result<Response<Self::RunOutputDelayProbeStream>, Status> {
         Ok(Response::new(Box::pin(stream::empty())))
     }
 

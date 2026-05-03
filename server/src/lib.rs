@@ -13,6 +13,7 @@ pub mod capture_power;
 pub mod gadget;
 pub mod handshake;
 pub(crate) mod media_timing;
+pub mod output_delay_probe;
 pub mod paste;
 pub mod runtime_support;
 pub mod security;

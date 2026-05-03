@@ -47,6 +47,13 @@ impl Relay for ProbeRelay {
         Pin<Box<dyn futures::Stream<Item = Result<lesavka_common::lesavka::Empty, Status>> + Send>>;
     type StreamWebcamMediaStream =
         Pin<Box<dyn futures::Stream<Item = Result<lesavka_common::lesavka::Empty, Status>> + Send>>;
+    type RunOutputDelayProbeStream = Pin<
+        Box<
+            dyn futures::Stream<
+                    Item = Result<lesavka_common::lesavka::OutputDelayProbeReply, Status>,
+                > + Send,
+        >,
+    >;
 
     async fn stream_keyboard(
         &self,
@@ -96,6 +103,13 @@ impl Relay for ProbeRelay {
         &self,
         _request: Request<tonic::Streaming<lesavka_common::lesavka::UpstreamMediaBundle>>,
     ) -> Result<Response<Self::StreamWebcamMediaStream>, Status> {
+        Ok(Response::new(Box::pin(stream::empty())))
+    }
+
+    async fn run_output_delay_probe(
+        &self,
+        _request: Request<lesavka_common::lesavka::OutputDelayProbeRequest>,
+    ) -> Result<Response<Self::RunOutputDelayProbeStream>, Status> {
         Ok(Response::new(Box::pin(stream::empty())))
     }
 

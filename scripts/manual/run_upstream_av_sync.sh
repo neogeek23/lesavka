@@ -2,8 +2,9 @@
 # scripts/manual/run_upstream_av_sync.sh
 # Manual: upstream A/V sync hardware probe; not part of CI.
 #
-# Manual: capture the real Tethys webcam/mic endpoints while the shared-clock
-# sync probe streams upstream media through Lesavka, then analyze the skew.
+# Manual: capture the real Tethys UVC/UAC endpoints while the Lesavka server
+# generates paired probe media locally and feeds its own UVC/UAC output sinks.
+# This intentionally measures only the server-to-host output-device skew.
 
 set -euo pipefail
 
@@ -16,9 +17,12 @@ LESAVKA_SERVER_CONNECT_HOST=${LESAVKA_SERVER_CONNECT_HOST:-38.28.125.112}
 LESAVKA_SERVER_ADDR=${LESAVKA_SERVER_ADDR:-auto}
 LESAVKA_SERVER_SCHEME=${LESAVKA_SERVER_SCHEME:-https}
 LESAVKA_TLS_DOMAIN=${LESAVKA_TLS_DOMAIN:-lesavka-server}
-PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-10}
+PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-20}
 PROBE_WARMUP_SECONDS=${PROBE_WARMUP_SECONDS:-4}
 PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + 20))}
+PROBE_PULSE_PERIOD_MS=${PROBE_PULSE_PERIOD_MS:-1000}
+PROBE_PULSE_WIDTH_MS=${PROBE_PULSE_WIDTH_MS:-120}
+PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,1,3,2,4,1,1,3,1,4,2,1,2,3,4,1,3,2,2,4,1,2,4,3,1,1,4,2,3,1,2}
 # Do not open the UVC host capture far ahead of the probe. The gadget side only
 # has frames once the sync probe is feeding the server, and some hosts time out
 # VIDIOC_STREAMON if the camera is starved during pre-roll.
@@ -31,21 +35,19 @@ VIDEO_SIZE=${VIDEO_SIZE:-auto}
 VIDEO_FPS=${VIDEO_FPS:-auto}
 VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
 REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
-REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-ffmpeg}
+REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-gst}
 REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-copy}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
 ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-0}
 ANALYSIS_SCALE_WIDTH=${ANALYSIS_SCALE_WIDTH:-1280}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
-LOCAL_AUDIO_SANITY=${LOCAL_AUDIO_SANITY:-1}
 PROBE_PREBUILD=${PROBE_PREBUILD:-1}
-PROBE_BIN=${PROBE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-probe"}
 ANALYZE_BIN=${ANALYZE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-analyze"}
 REMOTE_ANALYZE=${REMOTE_ANALYZE:-1}
 REMOTE_ANALYZE_BIN=${REMOTE_ANALYZE_BIN:-/tmp/lesavka-sync-analyze}
 REMOTE_ANALYZE_COPY=${REMOTE_ANALYZE_COPY:-1}
-FETCH_CAPTURE=${FETCH_CAPTURE:-0}
+FETCH_CAPTURE=${FETCH_CAPTURE:-1}
 REMOTE_SERVER_PREFLIGHT=${REMOTE_SERVER_PREFLIGHT:-1}
 REMOTE_EXPECT_CAM_OUTPUT=${REMOTE_EXPECT_CAM_OUTPUT:-uvc}
 REMOTE_EXPECT_UVC_CODEC=${REMOTE_EXPECT_UVC_CODEC:-mjpeg}
@@ -61,8 +63,8 @@ LESAVKA_OUTPUT_DELAY_MAX_STEP_US=${LESAVKA_OUTPUT_DELAY_MAX_STEP_US:-1500000}
 CAPTURE_READY_MARKER="__LESAVKA_CAPTURE_READY__"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
-REMOTE_CAPTURE=${REMOTE_CAPTURE:-"/tmp/lesavka-sync-probe-${STAMP}.mkv"}
-LOCAL_REPORT_DIR="${LOCAL_OUTPUT_DIR%/}/lesavka-sync-probe-${STAMP}"
+REMOTE_CAPTURE=${REMOTE_CAPTURE:-"/tmp/lesavka-output-delay-probe-${STAMP}.mkv"}
+LOCAL_REPORT_DIR="${LOCAL_OUTPUT_DIR%/}/lesavka-output-delay-probe-${STAMP}"
 LOCAL_CAPTURE="${LOCAL_REPORT_DIR}/capture.mkv"
 LOCAL_ANALYSIS_JSON="${LOCAL_REPORT_DIR}/report.json"
 LOCAL_REPORT_TXT="${LOCAL_REPORT_DIR}/report.txt"
@@ -367,6 +369,8 @@ artifact = {
     "scope": "server-output-static-baseline",
     "applies_to": "server UVC/UAC gadget output path",
     "measurement_host_role": "lab-attached USB host",
+    "probe_media_origin": "server-generated",
+    "probe_media_path": "server generated signatures -> UVC/UAC sinks -> lab host capture",
     "report_json": report_path,
     "audio_after_video_positive": True,
     "target": target,
@@ -457,23 +461,14 @@ maybe_apply_output_delay_calibration() {
   fi
 }
 
-if [[ "${LOCAL_AUDIO_SANITY}" != "0" ]]; then
-  echo "==> verifying local speaker-to-mic sanity before upstream sync run"
-  "${SCRIPT_DIR}/run_local_audio_sanity.sh"
-fi
-
 if [[ "${PROBE_PREBUILD}" != "0" ]]; then
-  echo "==> prebuilding sync probe/analyzer before opening the capture window"
+  echo "==> prebuilding relay control/analyzer before opening the capture window"
   (
     cd "${REPO_ROOT}"
-    cargo build -p lesavka_client --bin lesavka-sync-probe --bin lesavka-sync-analyze --bin lesavka-relayctl
+    cargo build -p lesavka_client --bin lesavka-sync-analyze --bin lesavka-relayctl
   )
 fi
 
-if [[ ! -x "${PROBE_BIN}" ]]; then
-  echo "sync probe binary not found at ${PROBE_BIN}" >&2
-  exit 1
-fi
 if [[ ! -x "${ANALYZE_BIN}" ]]; then
   echo "sync analyzer binary not found at ${ANALYZE_BIN}" >&2
   exit 1
@@ -1034,16 +1029,21 @@ wait_for_capture_ready
 
 sleep "${LEAD_IN_SECONDS}"
 
-echo "==> running local Lesavka sync probe against ${RESOLVED_LESAVKA_SERVER_ADDR}"
+echo "==> running server-generated UVC/UAC output-delay probe against ${RESOLVED_LESAVKA_SERVER_ADDR}"
 probe_status=0
 probe_timed_out=0
 (
   cd "${REPO_ROOT}"
   LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
-    timeout --signal=INT "${PROBE_TIMEOUT_SECONDS}" "${PROBE_BIN}" \
-    --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
-    --duration-seconds "${PROBE_DURATION_SECONDS}" \
-    --warmup-seconds "${PROBE_WARMUP_SECONDS}"
+    timeout --signal=INT "${PROBE_TIMEOUT_SECONDS}" \
+      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+      output-delay-probe \
+      "${PROBE_DURATION_SECONDS}" \
+      "${PROBE_WARMUP_SECONDS}" \
+      "${PROBE_PULSE_PERIOD_MS}" \
+      "${PROBE_PULSE_WIDTH_MS}" \
+      "${PROBE_EVENT_WIDTH_CODES}"
 ) || probe_status=$?
 if [[ "${probe_status}" -eq 124 ]]; then
   probe_timed_out=1
@@ -1098,7 +1098,7 @@ REMOTE_NORMALIZE_SCRIPT
     fi
     echo "==> analyzing capture on ${TETHYS_HOST}"
     ssh ${SSH_OPTS} "${TETHYS_HOST}" \
-      "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json" \
+      "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json --event-width-codes '${PROBE_EVENT_WIDTH_CODES}'" \
       > "${LOCAL_ANALYSIS_JSON}"
   fi
 
@@ -1110,9 +1110,9 @@ fi
 
 if [[ "${probe_status}" -ne 0 ]]; then
   if [[ "${probe_timed_out}" -eq 1 ]]; then
-    echo "sync probe timed out after ${PROBE_TIMEOUT_SECONDS}s; this usually means one upstream stream did not close cleanly after capture starvation." >&2
+    echo "server output-delay probe timed out after ${PROBE_TIMEOUT_SECONDS}s; this usually means one UVC/UAC output sink did not close cleanly." >&2
   fi
-  echo "sync probe failed with status ${probe_status}" >&2
+  echo "server output-delay probe failed with status ${probe_status}" >&2
   [[ -f "${LOCAL_CAPTURE}" ]] && echo "partial capture preserved at ${LOCAL_CAPTURE}" >&2
   exit "${probe_status}"
 fi
@@ -1193,7 +1193,7 @@ else
   echo "==> analyzing capture"
   (
     cd "${REPO_ROOT}"
-    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}" --report-dir "${LOCAL_REPORT_DIR}"
+    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}" --report-dir "${LOCAL_REPORT_DIR}" --event-width-codes "${PROBE_EVENT_WIDTH_CODES}"
   )
 fi
 

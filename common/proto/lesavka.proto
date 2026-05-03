@@ -63,6 +63,21 @@ message UpstreamMediaBundle {
   uint32 video_fps = 11;
 }
 
+message OutputDelayProbeRequest {
+  // The server generates the probe locally and feeds UVC/UAC directly. This
+  // measures the output-device path only, not client capture or uplink transit.
+  uint32 duration_seconds = 1;
+  uint32 warmup_seconds = 2;
+  uint32 pulse_period_ms = 3;
+  uint32 pulse_width_ms = 4;
+  string event_width_codes = 5;
+}
+
+message OutputDelayProbeReply {
+  bool ok = 1;
+  string detail = 2;
+}
+
 message ResetUsbReply  { bool ok = 1; } // true = success
 
 message PasteRequest   {
@@ -187,6 +202,7 @@ service Relay {
   rpc StreamMicrophone (stream AudioPacket)      returns (stream Empty);
   rpc StreamCamera     (stream VideoPacket)      returns (stream Empty);
   rpc StreamWebcamMedia(stream UpstreamMediaBundle) returns (stream Empty);
+  rpc RunOutputDelayProbe(OutputDelayProbeRequest) returns (stream OutputDelayProbeReply);
 
   rpc PasteText        (PasteRequest)            returns (PasteReply);
   rpc RecoverUsb       (Empty)                   returns (ResetUsbReply);

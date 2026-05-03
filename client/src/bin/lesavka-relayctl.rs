@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use lesavka_common::lesavka::{
     CalibrationAction, CalibrationRequest, CalibrationState, CapturePowerCommand, HandshakeSet,
-    SetCapturePowerRequest, relay_client::RelayClient,
+    OutputDelayProbeRequest, SetCapturePowerRequest, relay_client::RelayClient,
 };
 #[cfg(not(coverage))]
 use lesavka_common::lesavka::{Empty, handshake_client::HandshakeClient};
@@ -28,6 +28,7 @@ enum CommandKind {
     RecoverUvc,
     ResetUsb,
     UpstreamSync,
+    OutputDelayProbe,
 }
 
 impl CommandKind {
@@ -53,6 +54,7 @@ impl CommandKind {
             "recover-uvc" => Some(Self::RecoverUvc),
             "reset-usb" | "hard-reset-usb" => Some(Self::ResetUsb),
             "upstream-sync" | "sync" => Some(Self::UpstreamSync),
+            "output-delay-probe" | "probe-output-delay" => Some(Self::OutputDelayProbe),
             _ => None,
         }
     }
@@ -65,6 +67,23 @@ struct Config {
     audio_delta_us: i64,
     video_delta_us: i64,
     note: String,
+    probe_duration_seconds: u32,
+    probe_warmup_seconds: u32,
+    probe_pulse_period_ms: u32,
+    probe_pulse_width_ms: u32,
+    probe_event_width_codes: String,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+struct ParsedCommandArgs {
+    audio_delta_us: i64,
+    video_delta_us: i64,
+    note: String,
+    probe_duration_seconds: u32,
+    probe_warmup_seconds: u32,
+    probe_pulse_period_ms: u32,
+    probe_pulse_width_ms: u32,
+    probe_event_width_codes: String,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -74,7 +93,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|output-delay-probe [duration_s warmup_s period_ms width_ms codes]|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
 }
 
 fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -110,22 +129,31 @@ where
     }
 
     let command = command.unwrap_or(CommandKind::Status);
-    let (audio_delta_us, video_delta_us, note) = parse_command_args(command, command_args)?;
+    let parsed = parse_command_args(command, command_args)?;
     Ok(ParseOutcome::Run(Config {
         server,
         command,
-        audio_delta_us,
-        video_delta_us,
-        note,
+        audio_delta_us: parsed.audio_delta_us,
+        video_delta_us: parsed.video_delta_us,
+        note: parsed.note,
+        probe_duration_seconds: parsed.probe_duration_seconds,
+        probe_warmup_seconds: parsed.probe_warmup_seconds,
+        probe_pulse_period_ms: parsed.probe_pulse_period_ms,
+        probe_pulse_width_ms: parsed.probe_pulse_width_ms,
+        probe_event_width_codes: parsed.probe_event_width_codes,
     }))
 }
 
-fn parse_command_args(command: CommandKind, args: Vec<String>) -> Result<(i64, i64, String)> {
+fn parse_command_args(command: CommandKind, args: Vec<String>) -> Result<ParsedCommandArgs> {
+    if command == CommandKind::OutputDelayProbe {
+        return parse_output_delay_probe_args(args);
+    }
+
     if command != CommandKind::CalibrationAdjust {
         if let Some(arg) = args.first() {
             bail!("unexpected argument `{arg}`\n{}", usage());
         }
-        return Ok((0, 0, String::new()));
+        return Ok(ParsedCommandArgs::default());
     }
 
     if args.len() < 2 {
@@ -142,7 +170,39 @@ fn parse_command_args(command: CommandKind, args: Vec<String>) -> Result<(i64, i
         .parse::<i64>()
         .with_context(|| format!("parsing video_delta_us `{}`", args[1]))?;
     let note = args[2..].join(" ");
-    Ok((audio_delta_us, video_delta_us, note))
+    Ok(ParsedCommandArgs {
+        audio_delta_us,
+        video_delta_us,
+        note,
+        ..ParsedCommandArgs::default()
+    })
+}
+
+fn parse_output_delay_probe_args(args: Vec<String>) -> Result<ParsedCommandArgs> {
+    if args.len() > 5 {
+        bail!(
+            "output-delay-probe accepts at most five arguments\n{}",
+            usage()
+        );
+    }
+    let parse_u32 = |index: usize, name: &str| -> Result<u32> {
+        args.get(index)
+            .map(|value| {
+                value
+                    .parse::<u32>()
+                    .with_context(|| format!("parsing {name} `{value}`"))
+            })
+            .transpose()
+            .map(|value| value.unwrap_or(0))
+    };
+    Ok(ParsedCommandArgs {
+        probe_duration_seconds: parse_u32(0, "duration_s")?,
+        probe_warmup_seconds: parse_u32(1, "warmup_s")?,
+        probe_pulse_period_ms: parse_u32(2, "period_ms")?,
+        probe_pulse_width_ms: parse_u32(3, "width_ms")?,
+        probe_event_width_codes: args.get(4).cloned().unwrap_or_default(),
+        ..ParsedCommandArgs::default()
+    })
 }
 
 #[cfg(test)]
@@ -174,7 +234,8 @@ fn capture_power_request(command: CommandKind) -> Option<SetCapturePowerRequest>
         | CommandKind::RecoverUac
         | CommandKind::RecoverUvc
         | CommandKind::ResetUsb
-        | CommandKind::UpstreamSync => return None,
+        | CommandKind::UpstreamSync
+        | CommandKind::OutputDelayProbe => return None,
         CommandKind::Auto => (false, CapturePowerCommand::Auto),
         CommandKind::On => (true, CapturePowerCommand::ForceOn),
         CommandKind::Off => (false, CapturePowerCommand::ForceOff),
@@ -461,7 +522,8 @@ fn calibration_request_for(config: &Config) -> Option<CalibrationRequest> {
         | CommandKind::RecoverUac
         | CommandKind::RecoverUvc
         | CommandKind::ResetUsb
-        | CommandKind::UpstreamSync => return None,
+        | CommandKind::UpstreamSync
+        | CommandKind::OutputDelayProbe => return None,
     };
     Some(CalibrationRequest {
         action: action as i32,
@@ -508,7 +570,8 @@ async fn main() -> Result<()> {
             | CommandKind::RecoverUac
             | CommandKind::RecoverUvc
             | CommandKind::ResetUsb
-            | CommandKind::UpstreamSync => unreachable!(),
+            | CommandKind::UpstreamSync
+            | CommandKind::OutputDelayProbe => unreachable!(),
         };
         let reply = client
             .set_capture_power(Request::new(request))
@@ -526,6 +589,30 @@ async fn main() -> Result<()> {
             .context("applying upstream A/V calibration")?
             .into_inner();
         print_calibration_state(reply);
+        return Ok(());
+    }
+
+    if config.command == CommandKind::OutputDelayProbe {
+        let request = OutputDelayProbeRequest {
+            duration_seconds: config.probe_duration_seconds,
+            warmup_seconds: config.probe_warmup_seconds,
+            pulse_period_ms: config.probe_pulse_period_ms,
+            pulse_width_ms: config.probe_pulse_width_ms,
+            event_width_codes: config.probe_event_width_codes.clone(),
+        };
+        let mut stream = client
+            .run_output_delay_probe(Request::new(request))
+            .await
+            .context("running server-generated UVC/UAC output-delay probe")?
+            .into_inner();
+        while let Some(reply) = stream
+            .message()
+            .await
+            .context("reading output-delay probe reply")?
+        {
+            println!("ok={}", reply.ok);
+            println!("detail={}", reply.detail);
+        }
         return Ok(());
     }
 
@@ -592,6 +679,7 @@ async fn main() -> Result<()> {
         CommandKind::Version | CommandKind::Auto | CommandKind::On | CommandKind::Off => {
             unreachable!()
         }
+        CommandKind::OutputDelayProbe => unreachable!(),
         CommandKind::CalibrationAdjust
         | CommandKind::CalibrationRestoreDefault
         | CommandKind::CalibrationRestoreFactory
@@ -647,6 +735,14 @@ mod tests {
             Some(CommandKind::UpstreamSync)
         );
         assert_eq!(CommandKind::parse("sync"), Some(CommandKind::UpstreamSync));
+        assert_eq!(
+            CommandKind::parse("output-delay-probe"),
+            Some(CommandKind::OutputDelayProbe)
+        );
+        assert_eq!(
+            CommandKind::parse("probe-output-delay"),
+            Some(CommandKind::OutputDelayProbe)
+        );
         assert_eq!(CommandKind::parse("force-on"), Some(CommandKind::On));
         assert_eq!(CommandKind::parse("force-off"), Some(CommandKind::Off));
         assert_eq!(
@@ -687,6 +783,28 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_accepts_output_delay_probe_config() {
+        let config = parse_args_from([
+            "--server",
+            "http://lab:50051",
+            "output-delay-probe",
+            "20",
+            "4",
+            "1000",
+            "120",
+            "1,2,3,4",
+        ])
+        .expect("probe config");
+
+        assert_eq!(config.command, CommandKind::OutputDelayProbe);
+        assert_eq!(config.probe_duration_seconds, 20);
+        assert_eq!(config.probe_warmup_seconds, 4);
+        assert_eq!(config.probe_pulse_period_ms, 1000);
+        assert_eq!(config.probe_pulse_width_ms, 120);
+        assert_eq!(config.probe_event_width_codes, "1,2,3,4");
+    }
+
+    #[test]
     fn parse_args_accepts_calibration_adjustment() {
         let config = parse_args_from([
             "--server",
@@ -711,6 +829,7 @@ mod tests {
         assert!(parse_args_from(["status", "extra"]).is_err());
         assert!(parse_args_from(["calibrate"]).is_err());
         assert!(parse_args_from(["calibrate", "0", "not-int"]).is_err());
+        assert!(parse_args_from(["output-delay-probe", "1", "2", "3", "4", "1", "extra"]).is_err());
     }
 
     #[test]
@@ -770,6 +889,7 @@ mod tests {
         assert!(capture_power_request(CommandKind::RecoverUvc).is_none());
         assert!(capture_power_request(CommandKind::ResetUsb).is_none());
         assert!(capture_power_request(CommandKind::UpstreamSync).is_none());
+        assert!(capture_power_request(CommandKind::OutputDelayProbe).is_none());
     }
 
     #[test]
@@ -810,6 +930,11 @@ mod tests {
             audio_delta_us: 0,
             video_delta_us: 71_600,
             note: "probe".to_string(),
+            probe_duration_seconds: 0,
+            probe_warmup_seconds: 0,
+            probe_pulse_period_ms: 0,
+            probe_pulse_width_ms: 0,
+            probe_event_width_codes: String::new(),
         };
         let request = calibration_request_for(&config).expect("request");
         assert_eq!(request.action, CalibrationAction::AdjustActive as i32);

@@ -46,6 +46,7 @@ impl Relay for Handler {
     type StreamMicrophoneStream = ReceiverStream<Result<Empty, Status>>;
     type StreamCameraStream = ReceiverStream<Result<Empty, Status>>;
     type StreamWebcamMediaStream = ReceiverStream<Result<Empty, Status>>;
+    type RunOutputDelayProbeStream = ReceiverStream<Result<OutputDelayProbeReply, Status>>;
 
     async fn stream_keyboard(
         &self,
@@ -306,6 +307,34 @@ impl Relay for Handler {
             Ok::<(), Status>(())
         });
 
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn run_output_delay_probe(
+        &self,
+        req: Request<OutputDelayProbeRequest>,
+    ) -> Result<Response<Self::RunOutputDelayProbeStream>, Status> {
+        let cfg = camera::current_camera_config();
+        let (_session_id, relay, _relay_reused) = self.camera_rt.activate(&cfg).await?;
+        let mut sink = lesavka_server::audio::Voice::new("coverage-uac")
+            .await
+            .map_err(|e| Status::internal(format!("{e:#}")))?;
+        let summary = lesavka_server::output_delay_probe::run_server_output_delay_probe(
+            relay,
+            &mut sink,
+            &cfg,
+            &req.into_inner(),
+        )
+        .await
+        .map_err(|e| Status::internal(format!("{e:#}")))?;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let detail = format!(
+            "server-generated UVC/UAC output-delay probe complete: video_frames={} audio_packets={} events={}",
+            summary.video_frames, summary.audio_packets, summary.event_count
+        );
+        tx.send(Ok(OutputDelayProbeReply { ok: true, detail }))
+            .await
+            .ok();
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
