@@ -172,9 +172,11 @@ pub async fn eye_ball_with_request(
     let queue_peak_depth = Arc::new(AtomicU32::new(0));
     let last_telemetry_sec = Arc::new(AtomicU64::new(0));
     let packet_seq = Arc::new(AtomicU64::new(0));
+    let first_sample_seen = Arc::new(AtomicBool::new(false));
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 4).max(1);
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 4).max(1);
+    let first_frame_timeout_ms = env_u32("LESAVKA_EYE_FIRST_FRAME_TIMEOUT_MS", 5_000).max(500);
     let keyframe_interval = env_u32("LESAVKA_EYE_KEYFRAME_INTERVAL", request.fps.clamp(1, 5))
         .clamp(1, request.fps.max(1));
     let use_test_src =
@@ -225,6 +227,7 @@ pub async fn eye_ball_with_request(
 
     let chan_capacity = env_usize("LESAVKA_EYE_CHAN_CAPACITY", 32).max(8);
     let (tx, rx) = tokio::sync::mpsc::channel(chan_capacity);
+    let tx_for_bus = tx.clone();
 
     if let Some(src_pad) = pipeline
         .by_name(&format!("cam_{eye}"))
@@ -252,6 +255,7 @@ pub async fn eye_ball_with_request(
     let last_telemetry_sec_for_cb = Arc::clone(&last_telemetry_sec);
     let server_encoder_label_for_cb = server_encoder_label.clone();
     let server_process_cpu_tenths_for_cb = Arc::clone(&server_process_cpu_tenths);
+    let first_sample_seen_for_cb = Arc::clone(&first_sample_seen);
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -259,6 +263,7 @@ pub async fn eye_ball_with_request(
                 let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                 let is_idr = contains_idr(map.as_slice());
+                first_sample_seen_for_cb.store(true, Ordering::Relaxed);
 
                 static FRAME: AtomicU64 = AtomicU64::new(0);
                 let frame = FRAME.fetch_add(1, Ordering::Relaxed);
@@ -406,7 +411,21 @@ pub async fn eye_ball_with_request(
 
     let bus = pipeline.bus().expect("bus");
     start_eye_pipeline(&pipeline, &bus, eye)?;
-    let bus_watch = BusWatchHandle::spawn(bus, eye.to_owned());
+    let first_sample_seen_for_watchdog = Arc::clone(&first_sample_seen);
+    let tx_for_first_frame_watchdog = tx_for_bus.clone();
+    let first_frame_eye = eye.to_string();
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(first_frame_timeout_ms as u64)).await;
+        if !first_sample_seen_for_watchdog.load(Ordering::Relaxed) {
+            let detail = format!(
+                "eye-{first_frame_eye} capture produced no frames within {first_frame_timeout_ms} ms"
+            );
+            let _ = tx_for_first_frame_watchdog
+                .send(Err(Status::internal(detail)))
+                .await;
+        }
+    });
+    let bus_watch = BusWatchHandle::spawn(bus, eye.to_owned(), tx_for_bus);
 
     Ok(VideoStream {
         _pipeline: pipeline,

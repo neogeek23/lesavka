@@ -80,7 +80,11 @@ struct BusWatchHandle {
 
 #[cfg(not(coverage))]
 impl BusWatchHandle {
-    fn spawn(bus: gst::Bus, eye: String) -> Self {
+    fn spawn(
+        bus: gst::Bus,
+        eye: String,
+        stream_errors: tokio::sync::mpsc::Sender<Result<VideoPacket, Status>>,
+    ) -> Self {
         let alive = Arc::new(AtomicBool::new(true));
         let alive_flag = Arc::clone(&alive);
         let join = std::thread::spawn(move || {
@@ -97,6 +101,12 @@ impl BusWatchHandle {
                             err.error(),
                             err.debug().unwrap_or_default()
                         );
+                        let detail = format!(
+                            "eye-{eye} capture pipeline error: {} ({})",
+                            err.error(),
+                            err.debug().unwrap_or_default()
+                        );
+                        let _ = stream_errors.blocking_send(Err(Status::internal(detail)));
                         break;
                     }
                     Warning(warning) => {

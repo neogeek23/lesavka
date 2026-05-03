@@ -644,3 +644,14 @@ verify its own source before asking the analyzer to explain the capture.
 - [x] Retry the Tethys browser recording `/start` request to survive transient SSH banner timeouts.
 - [x] Open the manual review capture directory in Dolphin after summarization so copied Tethys captures are immediately inspectable.
 - [ ] Re-run the mirrored probe and confirm the preview is visible/audible before trusting any pairing diagnosis.
+
+## 0.17.35 Right-Eye Capture Diagnostics Checklist
+
+Context: manual Tethys testing showed the desktop was awake and HDMI was on, but the right-eye feed stayed black. Server logs showed `eye=r` reached `PLAYING` and then hit a V4L2/GStreamer `Invalid argument (22)` poll error before any frame was pushed, while the left eye streamed normally.
+
+- [x] Confirm Tethys was not asleep: X11 reported HDMI connected at 1920x1080 and `Monitor is On`.
+- [x] Remove stale Tethys browser-probe processes after mirrored probe runs so manual Google Meet testing does not compete with old recorder sessions.
+- [x] Propagate late eye-capture GStreamer bus errors into the gRPC video stream so the launcher reports a preview stream error instead of a silent black window.
+- [x] Add a first-frame watchdog for eye capture streams so opened-but-empty sources surface as explicit diagnostics.
+- [ ] Re-run a manual two-eye session and confirm right-eye failures now appear in the session log with the concrete source error.
+- [ ] If `eye-r` still reports `poll error ... EINVAL`, recover/reseat the right HDMI capture path or add a dedicated eye-capture soft recovery path separate from UVC/UAC.
