@@ -109,6 +109,11 @@ path.
       confirmation probe that must pass sync before the run can be trusted.
 - [x] Refuse freshness passes when Theia/Tethys clock alignment is too uncertain
       or would imply impossible negative media age.
+- [x] Use persistent SSH midpoint clock sampling for freshness checks so SSH
+      startup latency does not masquerade as seconds of timing uncertainty.
+- [x] Measure freshness clock alignment from the server host to Tethys directly
+      instead of routing both clock samples through the client laptop.
+- [x] Include clock uncertainty as a margin in freshness pass/fail decisions.
 - [ ] Keep UI/profile controls authoritative for UVC output profiles beyond
       `640x480@20`; validate `1280x720@30` and `1920x1080@20/30` after sync is
       locked.
