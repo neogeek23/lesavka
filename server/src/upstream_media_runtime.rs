@@ -12,10 +12,11 @@ mod state;
 mod types;
 
 use config::{
-    apply_playout_offset, upstream_audio_master_wait_grace, upstream_bundled_playout_offset_us,
-    upstream_camera_startup_grace_us, upstream_max_live_lag, upstream_pairing_master_slack,
-    upstream_playout_delay, upstream_playout_offset_us, upstream_reanchor_late_threshold,
-    upstream_require_paired_startup, upstream_startup_timeout, upstream_timing_trace_enabled,
+    apply_playout_offset, upstream_audio_master_wait_grace, upstream_bundled_playout_delay,
+    upstream_bundled_playout_offset_override_us, upstream_camera_startup_grace_us,
+    upstream_max_live_lag, upstream_pairing_master_slack, upstream_playout_delay,
+    upstream_playout_offset_us, upstream_reanchor_late_threshold, upstream_require_paired_startup,
+    upstream_startup_timeout, upstream_timing_trace_enabled,
 };
 use state::{UpstreamClockState, UpstreamSyncPhase};
 pub use types::{
@@ -107,6 +108,46 @@ impl UpstreamMediaRuntime {
             UpstreamMediaKind::Camera => self.audio_ahead_video_allowance_us(),
             UpstreamMediaKind::Microphone => self.positive_audio_delay_allowance_us(),
         }
+    }
+
+    fn raw_bundled_playout_offset_us(&self, kind: UpstreamMediaKind) -> i64 {
+        upstream_bundled_playout_offset_override_us(kind)
+            .unwrap_or_else(|| self.playout_offset_us(kind))
+    }
+
+    fn bundled_playout_offsets_us(&self) -> (i64, i64) {
+        let mut camera_offset_us = self.raw_bundled_playout_offset_us(UpstreamMediaKind::Camera);
+        let mut microphone_offset_us =
+            self.raw_bundled_playout_offset_us(UpstreamMediaKind::Microphone);
+        let max_span_us = upstream_max_live_lag()
+            .saturating_sub(upstream_bundled_playout_delay())
+            .as_micros()
+            .min(i64::MAX as u128) as i64;
+        let span_us = camera_offset_us.saturating_sub(microphone_offset_us);
+        if span_us > max_span_us {
+            camera_offset_us = microphone_offset_us.saturating_add(max_span_us);
+        } else if span_us < -max_span_us {
+            microphone_offset_us = camera_offset_us.saturating_add(max_span_us);
+        }
+        (camera_offset_us, microphone_offset_us)
+    }
+
+    fn bundled_playout_offset_us(&self, kind: UpstreamMediaKind) -> i64 {
+        let (camera_offset_us, microphone_offset_us) = self.bundled_playout_offsets_us();
+        match kind {
+            UpstreamMediaKind::Camera => camera_offset_us,
+            UpstreamMediaKind::Microphone => microphone_offset_us,
+        }
+    }
+
+    fn bundled_later_offset_reserve_us(&self, kind: UpstreamMediaKind) -> u64 {
+        let (camera_offset_us, microphone_offset_us) = self.bundled_playout_offsets_us();
+        let slowest_offset_us = camera_offset_us.max(microphone_offset_us);
+        let kind_offset_us = match kind {
+            UpstreamMediaKind::Camera => camera_offset_us,
+            UpstreamMediaKind::Microphone => microphone_offset_us,
+        };
+        slowest_offset_us.saturating_sub(kind_offset_us).max(0) as u64
     }
 
     /// Mark one audio chunk as actually handed to the UAC sink.
@@ -382,18 +423,21 @@ impl UpstreamMediaRuntime {
         }
         *last_slot = Some(local_pts_us);
 
-        let sink_offset_us = upstream_bundled_playout_offset_us(kind);
+        let sink_offset_us = self.bundled_playout_offset_us(kind);
         let epoch = state.playout_epoch.unwrap_or(bundle_epoch);
         let mut due_at =
             apply_playout_offset(epoch + Duration::from_micros(local_pts_us), sink_offset_us);
         let now = Instant::now();
         let mut late_by = now.checked_duration_since(due_at).unwrap_or_default();
-        let playout_delay = upstream_playout_delay().min(max_live_lag);
+        let playout_delay = upstream_bundled_playout_delay().min(max_live_lag);
         let reanchor_threshold = upstream_reanchor_late_threshold(playout_delay);
         let max_future_wait = max_live_lag.saturating_sub(source_lag);
+        let later_offset_reserve =
+            Duration::from_micros(self.bundled_later_offset_reserve_us(kind));
+        let max_kind_future_wait = max_future_wait.saturating_sub(later_offset_reserve);
         let due_future_wait = due_at.saturating_duration_since(now);
-        if late_by > reanchor_threshold || due_future_wait > max_future_wait {
-            let desired_delay = playout_delay.min(max_future_wait);
+        if late_by > reanchor_threshold || due_future_wait > max_kind_future_wait {
+            let desired_delay = playout_delay.min(max_kind_future_wait);
             let desired_due_at = now + desired_delay;
             let unoffset_due_at = apply_playout_offset(desired_due_at, -sink_offset_us);
             let recovered_epoch = unoffset_due_at
@@ -418,6 +462,7 @@ impl UpstreamMediaRuntime {
                 recovery_buffer_ms = desired_delay.as_millis(),
                 max_live_lag_ms = max_live_lag.as_millis(),
                 source_lag_ms = source_lag.as_millis(),
+                later_offset_reserve_ms = later_offset_reserve.as_millis(),
                 "bundled upstream media playhead reanchored to preserve freshness"
             );
         }

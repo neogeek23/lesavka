@@ -17,6 +17,39 @@ fn upstream_playout_delay_defaults_to_freshness_budget_and_accepts_overrides() {
 
 #[test]
 #[serial(upstream_media_runtime)]
+fn upstream_bundled_playout_delay_defaults_low_and_accepts_overrides() {
+    temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS", || {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", || {
+            assert_eq!(
+                super::upstream_bundled_playout_delay(),
+                Duration::from_millis(20)
+            );
+        });
+    });
+
+    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("250"), || {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS", || {
+            assert_eq!(
+                super::upstream_bundled_playout_delay(),
+                Duration::from_millis(250)
+            );
+        });
+    });
+
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
+        Some("40"),
+        || {
+            assert_eq!(
+                super::upstream_bundled_playout_delay(),
+                Duration::from_millis(40)
+            );
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
 fn upstream_max_live_lag_defaults_to_one_second_and_accepts_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", || {
         assert_eq!(super::upstream_max_live_lag(), Duration::from_secs(1));
@@ -108,16 +141,16 @@ fn upstream_playout_offsets_default_to_mjpeg_calibration_and_accept_overrides() 
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn bundled_playout_offsets_default_to_zero_and_accept_explicit_overrides() {
+fn bundled_playout_offsets_default_to_runtime_calibration_and_accept_explicit_overrides() {
     temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US", || {
         temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US", || {
             assert_eq!(
-                super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Microphone),
-                0
+                super::upstream_bundled_playout_offset_override_us(UpstreamMediaKind::Microphone),
+                None
             );
             assert_eq!(
-                super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Camera),
-                0
+                super::upstream_bundled_playout_offset_override_us(UpstreamMediaKind::Camera),
+                None
             );
         });
     });
@@ -131,12 +164,16 @@ fn bundled_playout_offsets_default_to_zero_and_accept_explicit_overrides() {
                 Some("-3000"),
                 || {
                     assert_eq!(
-                        super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Microphone),
-                        12_000
+                        super::upstream_bundled_playout_offset_override_us(
+                            UpstreamMediaKind::Microphone
+                        ),
+                        Some(12_000)
                     );
                     assert_eq!(
-                        super::upstream_bundled_playout_offset_us(UpstreamMediaKind::Camera),
-                        -3_000
+                        super::upstream_bundled_playout_offset_override_us(
+                            UpstreamMediaKind::Camera
+                        ),
+                        Some(-3_000)
                     );
                 },
             );

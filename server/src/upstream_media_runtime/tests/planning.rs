@@ -78,15 +78,107 @@ fn bundled_media_uses_client_epoch_without_pairing_wait() {
 
 #[test]
 #[serial(upstream_media_runtime)]
-fn bundled_media_ignores_legacy_static_calibration_offsets_by_default() {
-    temp_env::with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
-        temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US", || {
-            temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US", || {
+fn bundled_media_uses_runtime_output_calibration_offsets_by_default() {
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
+        Some("0"),
+        || {
+            temp_env::with_var_unset("LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US", || {
+                temp_env::with_var_unset(
+                    "LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US",
+                    || {
+                        let runtime = UpstreamMediaRuntime::new();
+                        runtime.set_playout_offsets(120_000, 0);
+                        let _camera = runtime.activate_camera();
+                        let _microphone = runtime.activate_microphone();
+                        let epoch = tokio::time::Instant::now();
+
+                        let audio = play(runtime.plan_bundled_pts(
+                            super::UpstreamMediaKind::Microphone,
+                            1_000_000,
+                            1,
+                            1_000_000,
+                            epoch,
+                        ));
+                        let video = play(runtime.plan_bundled_pts(
+                            super::UpstreamMediaKind::Camera,
+                            1_000_000,
+                            16_666,
+                            1_000_000,
+                            epoch,
+                        ));
+
+                        assert_eq!(audio.local_pts_us, video.local_pts_us);
+                        assert_eq!(
+                            video.due_at.saturating_duration_since(audio.due_at),
+                            Duration::from_millis(120)
+                        );
+                    },
+                );
+            });
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn bundled_media_explicit_offsets_can_disable_runtime_output_calibration() {
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
+        Some("0"),
+        || {
+            temp_env::with_var(
+                "LESAVKA_UPSTREAM_BUNDLED_AUDIO_PLAYOUT_OFFSET_US",
+                Some("0"),
+                || {
+                    temp_env::with_var(
+                        "LESAVKA_UPSTREAM_BUNDLED_VIDEO_PLAYOUT_OFFSET_US",
+                        Some("0"),
+                        || {
+                            let runtime = UpstreamMediaRuntime::new();
+                            runtime.set_playout_offsets(120_000, 0);
+                            let _camera = runtime.activate_camera();
+                            let _microphone = runtime.activate_microphone();
+                            let epoch = tokio::time::Instant::now();
+
+                            let audio = play(runtime.plan_bundled_pts(
+                                super::UpstreamMediaKind::Microphone,
+                                1_000_000,
+                                1,
+                                1_000_000,
+                                epoch,
+                            ));
+                            let video = play(runtime.plan_bundled_pts(
+                                super::UpstreamMediaKind::Camera,
+                                1_000_000,
+                                16_666,
+                                1_000_000,
+                                epoch,
+                            ));
+
+                            assert_eq!(audio.due_at, video.due_at);
+                        },
+                    );
+                },
+            );
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn bundled_media_schedules_audio_early_so_compensated_video_stays_fresh() {
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
+        Some("20"),
+        || {
+            temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("1000"), || {
                 let runtime = UpstreamMediaRuntime::new();
-                runtime.set_playout_offsets(1_090_000, 0);
+                runtime.set_playout_offsets(950_000, 0);
                 let _camera = runtime.activate_camera();
                 let _microphone = runtime.activate_microphone();
-                let epoch = tokio::time::Instant::now();
+                let now = tokio::time::Instant::now();
+                let epoch = now + Duration::from_millis(20);
 
                 let audio = play(runtime.plan_bundled_pts(
                     super::UpstreamMediaKind::Microphone,
@@ -103,11 +195,65 @@ fn bundled_media_ignores_legacy_static_calibration_offsets_by_default() {
                     epoch,
                 ));
 
-                assert_eq!(audio.due_at, video.due_at);
-                assert_eq!(audio.local_pts_us, video.local_pts_us);
+                assert!(
+                    audio.due_at.saturating_duration_since(now) <= Duration::from_millis(50),
+                    "audio should be released promptly when video needs nearly the full freshness budget"
+                );
+                assert_eq!(
+                    video.due_at.saturating_duration_since(audio.due_at),
+                    Duration::from_millis(950)
+                );
+                assert!(
+                    video.due_at.saturating_duration_since(now) <= Duration::from_secs(1),
+                    "compensated video should still land within the one-second live budget"
+                );
             });
-        });
-    });
+        },
+    );
+}
+
+#[test]
+#[serial(upstream_media_runtime)]
+fn bundled_media_clamps_output_compensation_to_freshness_budget() {
+    temp_env::with_var(
+        "LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS",
+        Some("20"),
+        || {
+            temp_env::with_var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS", Some("1000"), || {
+                let runtime = UpstreamMediaRuntime::new();
+                runtime.set_playout_offsets(1_090_000, 0);
+                let _camera = runtime.activate_camera();
+                let _microphone = runtime.activate_microphone();
+                let now = tokio::time::Instant::now();
+                let epoch = now + Duration::from_millis(20);
+
+                let audio = play(runtime.plan_bundled_pts(
+                    super::UpstreamMediaKind::Microphone,
+                    1_000_000,
+                    1,
+                    1_000_000,
+                    epoch,
+                ));
+                let video = play(runtime.plan_bundled_pts(
+                    super::UpstreamMediaKind::Camera,
+                    1_000_000,
+                    16_666,
+                    1_000_000,
+                    epoch,
+                ));
+
+                assert_eq!(
+                    video.due_at.saturating_duration_since(audio.due_at),
+                    Duration::from_millis(980),
+                    "factory output compensation should be trimmed only enough to respect freshness"
+                );
+                assert!(
+                    video.due_at.saturating_duration_since(now) <= Duration::from_secs(1),
+                    "clamped output compensation should preserve the live ceiling"
+                );
+            });
+        },
+    );
 }
 
 #[test]

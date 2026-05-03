@@ -1,6 +1,6 @@
 # Lesavka Agent Notes
 
-## 0.18.3 Bundled Webcam A/V Migration Checklist
+## 0.18.4 Bundled Webcam A/V Migration Checklist
 
 Context: manual Google Meet and mirrored-probe testing showed the split webcam
 and microphone uplink design is too fragile under real browser/device pressure.
@@ -34,9 +34,9 @@ explicit no-camera path.
 - [x] Bundled webcam sessions enforce a hard one-second freshness ceiling:
       server-side reanchors may improve smoothness, but stale/future waits over
       the live budget are dropped instead of preserving lag.
-- [x] Bundled webcam sessions do not inherit legacy split-path static A/V
-      calibration offsets by default; the client-owned capture timeline is the
-      sync source, with only explicit bundled-offset env overrides allowed.
+- [x] Bundled webcam sessions use the shared client capture timeline for
+      transit sync, then apply runtime output-path calibration when splitting
+      into UVC/UAC so Meet sees synchronized presentation.
 
 ### Wire Protocol
 - [x] Add `UpstreamMediaBundle` containing one optional video frame plus zero or
@@ -78,6 +78,10 @@ explicit no-camera path.
 - [x] Drop mixed A/V bundles coherently when one side fails freshness/sync planning.
 - [x] Reanchor bundled playout when due times drift too far into the future, and
       drop packets whose predicted playout age would exceed the one-second budget.
+- [x] Keep bundled audio scheduled early enough that UVC/UAC output-path
+      compensation can fit inside the one-second freshness budget when possible.
+- [x] Trim bundled output-path offset spans only when the active calibration
+      would otherwise violate the one-second freshness ceiling.
 - [x] Activate the camera relay before opening the microphone sink so UVC can
       become ready even if UAC setup is slow.
 - [x] Log the first bundled video frame handed to the camera sink.

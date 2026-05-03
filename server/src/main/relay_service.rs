@@ -24,6 +24,13 @@ impl BundledUpstreamEvent {
             Self::Video(_) => UpstreamMediaKind::Camera,
         }
     }
+
+    fn playout_order(&self) -> u8 {
+        match self {
+            Self::Audio(_) => 0,
+            Self::Video(_) => 1,
+        }
+    }
 }
 
 #[cfg(not(coverage))]
@@ -120,7 +127,7 @@ fn bundled_upstream_playout_delay() -> Duration {
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_millis)
-        .unwrap_or_else(|| Duration::from_millis(350))
+        .unwrap_or_else(|| Duration::from_millis(20))
 }
 
 #[cfg(not(coverage))]
@@ -336,7 +343,7 @@ impl Relay for Handler {
                 if events.is_empty() {
                     continue;
                 }
-                events.sort_by_key(BundledUpstreamEvent::remote_pts_us);
+                events.sort_by_key(|event| (event.remote_pts_us(), event.playout_order()));
                 if last_bundle_session_id.is_some_and(|session_id| session_id != bundle.session_id) {
                     warn!(
                         rpc_id,
