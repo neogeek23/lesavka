@@ -105,6 +105,15 @@ path.
       legacy calibration does not keep a hidden multi-second video delay alive.
 - [x] Make the direct output probe report separate sync and clock-corrected
       freshness verdicts from the same paired server-generated signatures.
+- [x] Make applied direct output-delay calibrations run a fixed-delay
+      confirmation probe that must pass sync before the run can be trusted.
+- [x] Refuse freshness passes when Theia/Tethys clock alignment is too uncertain
+      or would imply impossible negative media age.
+- [ ] Keep UI/profile controls authoritative for UVC output profiles beyond
+      `640x480@20`; validate `1280x720@30` and `1920x1080@20/30` after sync is
+      locked.
+- [ ] Keep the UI +/-5ms calibration nudges available as small post-baseline
+      operator trims for future non-probeable remote hosts.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
 - [ ] Add bundled-mode counters for first bundle, first audio push, first video feed,
       dropped stale bundles, and bundle queue age.
@@ -118,6 +127,8 @@ path.
 - [ ] Focused server upstream-media tests including bundled stream acceptance.
 - [x] Direct UVC/UAC probe can derive, gate, apply, and optionally save measured
       output-delay calibration without using the fragile webcam-at-screen path.
+- [x] Direct UVC/UAC probe confirms a newly applied static delay with a second
+      pass/fail sync run before moving on to freshness or smoothness claims.
 - [x] Saved output-delay calibration is a static server-side baseline for the
       UVC/UAC gadget path, not a dependency on probing every future attached host.
 - [ ] Install on both ends and verify diagnostics show bundled webcam media.

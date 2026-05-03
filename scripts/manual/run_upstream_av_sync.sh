@@ -56,7 +56,9 @@ REMOTE_EXPECT_UVC_CODEC=${REMOTE_EXPECT_UVC_CODEC:-mjpeg}
 LESAVKA_OUTPUT_DELAY_CALIBRATION=${LESAVKA_OUTPUT_DELAY_CALIBRATION:-1}
 LESAVKA_OUTPUT_DELAY_APPLY=${LESAVKA_OUTPUT_DELAY_APPLY:-0}
 LESAVKA_OUTPUT_DELAY_APPLY_MODE=${LESAVKA_OUTPUT_DELAY_APPLY_MODE:-absolute}
+LESAVKA_OUTPUT_DELAY_CONFIRM=${LESAVKA_OUTPUT_DELAY_CONFIRM:-1}
 LESAVKA_OUTPUT_DELAY_SAVE=${LESAVKA_OUTPUT_DELAY_SAVE:-0}
+LESAVKA_OUTPUT_REQUIRE_SYNC_PASS=${LESAVKA_OUTPUT_REQUIRE_SYNC_PASS:-0}
 LESAVKA_OUTPUT_DELAY_TARGET=${LESAVKA_OUTPUT_DELAY_TARGET:-video}
 LESAVKA_OUTPUT_DELAY_MIN_PAIRS=${LESAVKA_OUTPUT_DELAY_MIN_PAIRS:-8}
 LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS=${LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS:-5000}
@@ -65,6 +67,8 @@ LESAVKA_OUTPUT_DELAY_GAIN=${LESAVKA_OUTPUT_DELAY_GAIN:-1.0}
 LESAVKA_OUTPUT_DELAY_MAX_STEP_US=${LESAVKA_OUTPUT_DELAY_MAX_STEP_US:-1500000}
 LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS:-1000}
 LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS:-100}
+LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS:-100}
+LESAVKA_CLOCK_ALIGNMENT_SAMPLES=${LESAVKA_CLOCK_ALIGNMENT_SAMPLES:-5}
 CAPTURE_READY_MARKER="__LESAVKA_CAPTURE_READY__"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -126,15 +130,46 @@ print(f"{remote_ns - local_mid_ns} {(after_ns - before_ns) // 2} {after_ns - bef
 PY
 }
 
+sample_best_host_clock_offset_ns() {
+  local host=$1
+  local samples=$2
+  local tmp
+  tmp="$(mktemp)"
+  local i=0
+  while (( i < samples )); do
+    sample_host_clock_offset_ns "${host}" >>"${tmp}" 2>/dev/null || true
+    ((i += 1))
+  done
+  python3 - <<'PY' "${tmp}"
+import pathlib
+import sys
+
+rows = []
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    try:
+        offset_ns, uncertainty_ns, rtt_ns = (int(value) for value in line.split())
+    except Exception:
+        continue
+    rows.append((uncertainty_ns, offset_ns, rtt_ns))
+if not rows:
+    raise SystemExit(1)
+uncertainty_ns, offset_ns, rtt_ns = min(rows)
+print(f"{offset_ns} {uncertainty_ns} {rtt_ns} {len(rows)}")
+PY
+  local rc=$?
+  rm -f "${tmp}"
+  return "${rc}"
+}
+
 write_clock_alignment() {
   echo "==> sampling Theia/Tethys clock alignment for freshness"
   local theia_sample tethys_sample
-  if ! theia_sample="$(sample_host_clock_offset_ns "${LESAVKA_SERVER_HOST}")"; then
+  if ! theia_sample="$(sample_best_host_clock_offset_ns "${LESAVKA_SERVER_HOST}" "${LESAVKA_CLOCK_ALIGNMENT_SAMPLES}")"; then
     echo "   ↪ clock alignment unavailable: failed to sample ${LESAVKA_SERVER_HOST}"
     printf '{"schema":"lesavka.clock-alignment.v1","available":false,"reason":"failed to sample server host"}\n' >"${LOCAL_CLOCK_ALIGNMENT_JSON}"
     return 0
   fi
-  if ! tethys_sample="$(sample_host_clock_offset_ns "${TETHYS_HOST}")"; then
+  if ! tethys_sample="$(sample_best_host_clock_offset_ns "${TETHYS_HOST}" "${LESAVKA_CLOCK_ALIGNMENT_SAMPLES}")"; then
     echo "   ↪ clock alignment unavailable: failed to sample ${TETHYS_HOST}"
     printf '{"schema":"lesavka.clock-alignment.v1","available":false,"reason":"failed to sample capture host"}\n' >"${LOCAL_CLOCK_ALIGNMENT_JSON}"
     return 0
@@ -151,8 +186,8 @@ import pathlib
 import sys
 
 server_host, capture_host, server_sample, capture_sample, output_path = sys.argv[1:]
-server_offset_ns, server_uncertainty_ns, server_rtt_ns = (int(value) for value in server_sample.split())
-capture_offset_ns, capture_uncertainty_ns, capture_rtt_ns = (int(value) for value in capture_sample.split())
+server_offset_ns, server_uncertainty_ns, server_rtt_ns, server_samples = (int(value) for value in server_sample.split())
+capture_offset_ns, capture_uncertainty_ns, capture_rtt_ns, capture_samples = (int(value) for value in capture_sample.split())
 theia_to_tethys_offset_ns = capture_offset_ns - server_offset_ns
 uncertainty_ns = server_uncertainty_ns + capture_uncertainty_ns
 artifact = {
@@ -168,6 +203,8 @@ artifact = {
     "uncertainty_ms": uncertainty_ns / 1_000_000.0,
     "server_sample_rtt_ns": server_rtt_ns,
     "capture_sample_rtt_ns": capture_rtt_ns,
+    "server_samples": server_samples,
+    "capture_samples": capture_samples,
 }
 pathlib.Path(output_path).write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n")
 print(
@@ -544,7 +581,8 @@ write_output_delay_correlation() {
     "${LOCAL_CAPTURE_LOG}" \
     "${LOCAL_CLOCK_ALIGNMENT_JSON}" \
     "${LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS}" \
-    "${LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS}"
+    "${LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS}" \
+    "${LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS}"
 import csv
 import json
 import math
@@ -561,6 +599,7 @@ import sys
     clock_alignment_path,
     max_freshness_age_raw,
     max_freshness_drift_raw,
+    max_clock_uncertainty_raw,
 ) = sys.argv[1:]
 report = json.loads(pathlib.Path(report_path).read_text())
 timeline = json.loads(pathlib.Path(timeline_path).read_text())
@@ -821,6 +860,7 @@ correction_mode = (
 
 max_freshness_age_ms = max(1.0, as_float(max_freshness_age_raw, 1000.0))
 max_freshness_drift_ms = max(0.0, as_float(max_freshness_drift_raw, 100.0))
+max_clock_uncertainty_ms = max(0.0, as_float(max_clock_uncertainty_raw, 100.0))
 freshness_p95_values = [
     value
     for value in [
@@ -842,6 +882,19 @@ freshness_worst_drift_ms = max(freshness_drift_values) if freshness_drift_values
 if not freshness_p95_values:
     freshness_status = "unknown"
     freshness_reason = "clock-aligned server feed and Tethys capture timestamps were not available"
+elif not clock_alignment_available or clock_uncertainty_ms > max_clock_uncertainty_ms:
+    freshness_status = "unknown"
+    freshness_reason = (
+        f"clock uncertainty {clock_uncertainty_ms:.1f} ms exceeds "
+        f"{max_clock_uncertainty_ms:.1f} ms freshness measurement limit"
+    )
+elif freshness_worst_p95_ms < -clock_uncertainty_ms:
+    freshness_status = "invalid"
+    freshness_reason = (
+        f"freshness was negative beyond clock uncertainty: "
+        f"worst p95 {freshness_worst_p95_ms:.1f} ms, uncertainty "
+        f"{clock_uncertainty_ms:.1f} ms"
+    )
 elif freshness_worst_p95_ms <= max_freshness_age_ms and (
     freshness_worst_drift_ms is None or freshness_worst_drift_ms <= max_freshness_drift_ms
 ):
@@ -880,6 +933,7 @@ artifact = {
         "clock_uncertainty_ms": clock_uncertainty_ms,
         "max_age_limit_ms": max_freshness_age_ms,
         "max_drift_limit_ms": max_freshness_drift_ms,
+        "max_clock_uncertainty_ms": max_clock_uncertainty_ms,
         "worst_p95_freshness_ms": freshness_worst_p95_ms,
         "worst_freshness_drift_ms": freshness_worst_drift_ms,
         "video_freshness_stats": video_freshness_stats,
@@ -1045,6 +1099,59 @@ maybe_apply_output_delay_calibration() {
         --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
         calibration-save-default
   fi
+}
+
+maybe_run_output_delay_confirmation() {
+  [[ "${LESAVKA_OUTPUT_DELAY_CONFIRM}" != "0" ]] || return 0
+  [[ "${LESAVKA_OUTPUT_DELAY_APPLY}" != "0" ]] || return 0
+  [[ "${LESAVKA_OUTPUT_DELAY_CONFIRMING:-0}" != "1" ]] || return 0
+  [[ "${output_delay_ready:-false}" == "true" ]] || return 0
+
+  local confirm_audio_delay="${output_delay_audio_target_offset_us:-0}"
+  local confirm_video_delay="${output_delay_video_target_offset_us:-0}"
+  local confirm_output_dir="${LOCAL_REPORT_DIR}/confirmation"
+  mkdir -p "${confirm_output_dir}"
+
+  echo "==> confirming fixed UVC/UAC output-delay calibration"
+  echo "   ↪ confirmation_audio_delay_us=${confirm_audio_delay}"
+  echo "   ↪ confirmation_video_delay_us=${confirm_video_delay}"
+  echo "   ↪ confirmation_requires_sync_pass=1"
+
+  LESAVKA_OUTPUT_DELAY_CONFIRMING=1 \
+  LESAVKA_OUTPUT_DELAY_CONFIRM=0 \
+  LESAVKA_OUTPUT_DELAY_APPLY=0 \
+  LESAVKA_OUTPUT_DELAY_SAVE=0 \
+  LESAVKA_OUTPUT_REQUIRE_SYNC_PASS=1 \
+  LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US="${confirm_audio_delay}" \
+  LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US="${confirm_video_delay}" \
+  PROBE_PREBUILD=0 \
+  LOCAL_OUTPUT_DIR="${confirm_output_dir}" \
+    "${SCRIPT_DIR}/run_upstream_av_sync.sh"
+}
+
+enforce_sync_verdict() {
+  [[ "${LESAVKA_OUTPUT_REQUIRE_SYNC_PASS}" != "0" ]] || return 0
+  [[ -f "${LOCAL_ANALYSIS_JSON}" ]] || {
+    echo "required sync pass unavailable: missing ${LOCAL_ANALYSIS_JSON}" >&2
+    exit 94
+  }
+
+  python3 - <<'PY' "${LOCAL_ANALYSIS_JSON}"
+import json
+import pathlib
+import sys
+
+report = json.loads(pathlib.Path(sys.argv[1]).read_text())
+verdict = report.get("verdict") or {}
+if verdict.get("passed") is True:
+    raise SystemExit(0)
+print(
+    "required sync pass failed: "
+    f"{verdict.get('status', 'unknown')} - {verdict.get('reason', '')}",
+    file=sys.stderr,
+)
+raise SystemExit(94)
+PY
 }
 
 if [[ "${PROBE_PREBUILD}" != "0" ]]; then
@@ -1795,6 +1902,8 @@ fi
 write_output_delay_correlation
 write_output_delay_calibration
 maybe_apply_output_delay_calibration
+maybe_run_output_delay_confirmation
+enforce_sync_verdict
 
 if [[ "${capture_v4l2_fault}" -eq 1 ]]; then
   echo "warning: Tethys video capture reported VIDIOC_QBUF / Bad file descriptor; treat unstable skew or analyzer failures as host-capture suspect" >&2
