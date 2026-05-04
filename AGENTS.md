@@ -120,6 +120,9 @@ path.
 - [x] Split freshness reporting into fixed sync delay, last-hop device
       overhead, and total RC target event age so freshness work cannot hide
       the sync cost.
+- [x] Add dense server-generated smoothness evidence on the normal UVC/UAC
+      path: per-frame video continuity watermark, quiet audio pilot, cadence
+      jitter, duplicate/missing frame estimates, and low-RMS audio gap counts.
 - [ ] Keep UI/profile controls authoritative for UVC output profiles beyond
       `640x480@20`; validate `1280x720@30` and `1920x1080@20/30` after sync is
       locked.

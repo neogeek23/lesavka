@@ -23,7 +23,11 @@ const AUDIO_SAMPLE_RATE: u32 = 48_000;
 const AUDIO_CHANNELS: usize = 2;
 const AUDIO_CHUNK_MS: u64 = 10;
 const AUDIO_AMPLITUDE: f64 = 24_000.0;
+const AUDIO_PILOT_AMPLITUDE: f64 = 700.0;
+const AUDIO_PILOT_FREQUENCY_HZ: f64 = 180.0;
 const DARK_FRAME_RGB: Rgb = Rgb { r: 4, g: 8, b: 12 };
+const VIDEO_CONTINUITY_BLOCKS: usize = 20;
+const VIDEO_CONTINUITY_DATA_BITS: usize = 16;
 const EVENT_COLORS: [Rgb; 4] = [
     Rgb {
         r: 255,
@@ -342,7 +346,7 @@ pub async fn run_server_output_delay_probe(
     let frame_step = Duration::from_nanos(1_000_000_000u64 / u64::from(camera.fps.max(1)));
     let audio_chunk = Duration::from_millis(AUDIO_CHUNK_MS);
     let samples_per_chunk = ((u64::from(AUDIO_SAMPLE_RATE) * AUDIO_CHUNK_MS) / 1_000) as usize;
-    let frames = EncodedProbeFrames::new(camera)?;
+    let frames = EncodedProbeFrames::new(camera, &config, frame_step)?;
     let server_start_unix_ns = unix_ns_now();
     let start = tokio::time::Instant::now();
     let mut timeline = OutputDelayProbeTimeline::new(&config, camera, server_start_unix_ns);
@@ -402,12 +406,11 @@ pub async fn run_server_output_delay_probe(
         if frame_active && next_frame_due <= next_audio_due {
             let pts_us = duration_us(next_frame_pts);
             let event_slot = config.event_slot_at(next_frame_pts);
-            let code = event_slot.map(|slot| slot.code);
             let seq = frame_index.saturating_add(1);
             relay.feed(VideoPacket {
                 id: 0,
                 pts: pts_us,
-                data: frames.packet_for_code(code)?.to_vec(),
+                data: frames.packet_for_frame(frame_index)?.to_vec(),
                 seq,
                 effective_fps: camera.fps,
                 client_capture_pts_us: pts_us,
@@ -463,13 +466,12 @@ pub async fn run_server_output_delay_probe(
 
 #[cfg(not(coverage))]
 struct EncodedProbeFrames {
-    dark: Vec<u8>,
-    events: [Vec<u8>; 4],
+    frames: Vec<Vec<u8>>,
 }
 
 #[cfg(not(coverage))]
 impl EncodedProbeFrames {
-    fn new(camera: &CameraConfig) -> Result<Self> {
+    fn new(camera: &CameraConfig, config: &ProbeConfig, frame_step: Duration) -> Result<Self> {
         if !matches!(camera.codec, CameraCodec::Mjpeg) {
             bail!(
                 "server-generated output-delay probe currently requires MJPEG UVC output, got {}",
@@ -478,26 +480,31 @@ impl EncodedProbeFrames {
         }
 
         let mut encoder = MjpegFrameEncoder::new(camera)?;
-        let dark = encoder.encode_solid(DARK_FRAME_RGB, 0)?;
-        let events = [
-            encoder.encode_solid(EVENT_COLORS[0], 1)?,
-            encoder.encode_solid(EVENT_COLORS[1], 2)?,
-            encoder.encode_solid(EVENT_COLORS[2], 3)?,
-            encoder.encode_solid(EVENT_COLORS[3], 4)?,
-        ];
-        Ok(Self { dark, events })
+        let mut frames = Vec::new();
+        let mut frame_index = 0u64;
+        loop {
+            let pts = duration_mul(frame_step, frame_index);
+            if pts > config.duration {
+                break;
+            }
+            let code = config.event_code_at(pts);
+            frames.push(encoder.encode_probe_frame(probe_color_for_code(code), frame_index)?);
+            frame_index = frame_index.saturating_add(1);
+        }
+        Ok(Self { frames })
     }
 
-    fn packet_for_code(&self, code: Option<u32>) -> Result<&[u8]> {
-        let Some(code) = code else {
-            return Ok(&self.dark);
-        };
-        let index = usize::try_from(code.saturating_sub(1)).unwrap_or(usize::MAX);
-        self.events
-            .get(index)
+    fn packet_for_frame(&self, frame_index: u64) -> Result<&[u8]> {
+        self.frames
+            .get(usize::try_from(frame_index).unwrap_or(usize::MAX))
             .map(Vec::as_slice)
-            .with_context(|| format!("unsupported event code {code}"))
+            .with_context(|| format!("missing pre-encoded probe frame {frame_index}"))
     }
+}
+
+fn probe_color_for_code(code: Option<u32>) -> Rgb {
+    code.and_then(|code| EVENT_COLORS.get(code.checked_sub(1)? as usize).copied())
+        .unwrap_or(DARK_FRAME_RGB)
 }
 
 #[cfg(not(coverage))]
@@ -582,9 +589,9 @@ impl MjpegFrameEncoder {
         })
     }
 
-    fn encode_solid(&mut self, color: Rgb, sequence: u64) -> Result<Vec<u8>> {
+    fn encode_probe_frame(&mut self, color: Rgb, sequence: u64) -> Result<Vec<u8>> {
         let pts_us = sequence.saturating_mul(self.frame_step_us);
-        let frame = solid_rgb_frame(self.width, self.height, color);
+        let frame = probe_rgb_frame(self.width, self.height, color, sequence);
         let mut buffer = gst::Buffer::from_slice(frame);
         if let Some(meta) = buffer.get_mut() {
             let pts = gst::ClockTime::from_useconds(pts_us);
@@ -616,14 +623,55 @@ impl Drop for MjpegFrameEncoder {
 }
 
 #[cfg(not(coverage))]
-fn solid_rgb_frame(width: usize, height: usize, color: Rgb) -> Vec<u8> {
+fn probe_rgb_frame(width: usize, height: usize, color: Rgb, sequence: u64) -> Vec<u8> {
     let mut frame = vec![0u8; width.saturating_mul(height).saturating_mul(3)];
     for pixel in frame.chunks_exact_mut(3) {
         pixel[0] = color.r;
         pixel[1] = color.g;
         pixel[2] = color.b;
     }
+    draw_frame_continuity_watermark(&mut frame, width, height, sequence);
     frame
+}
+
+fn draw_frame_continuity_watermark(frame: &mut [u8], width: usize, height: usize, sequence: u64) {
+    if width < VIDEO_CONTINUITY_BLOCKS || height < 8 {
+        return;
+    }
+    let stripe_height = (height / 18).clamp(8, 48);
+    let stripe_top = height.saturating_sub(stripe_height);
+    let block_width = (width / VIDEO_CONTINUITY_BLOCKS).max(1);
+    let seq = (sequence & 0xffff) as u16;
+    let parity = (seq.count_ones() & 1) != 0;
+    for block in 0..VIDEO_CONTINUITY_BLOCKS {
+        let white = match block {
+            0 => true,
+            1 => false,
+            2..=17 => {
+                let bit = VIDEO_CONTINUITY_DATA_BITS - 1 - (block - 2);
+                ((seq >> bit) & 1) != 0
+            }
+            18 => parity,
+            _ => !parity,
+        };
+        let value = if white { 255 } else { 0 };
+        let x_start = block * block_width;
+        let x_end = if block + 1 == VIDEO_CONTINUITY_BLOCKS {
+            width
+        } else {
+            ((block + 1) * block_width).min(width)
+        };
+        for y in stripe_top..height {
+            for x in x_start..x_end {
+                let offset = (y * width + x) * 3;
+                if let Some(pixel) = frame.get_mut(offset..offset + 3) {
+                    pixel[0] = value;
+                    pixel[1] = value;
+                    pixel[2] = value;
+                }
+            }
+        }
+    }
 }
 
 fn render_audio_chunk(
@@ -636,14 +684,17 @@ fn render_audio_chunk(
         Vec::with_capacity(samples_per_chunk * AUDIO_CHANNELS * std::mem::size_of::<i16>());
     for sample_index in 0..samples_per_chunk {
         let sample_pts = chunk_pts + duration_mul(sample_step, sample_index as u64);
-        let sample = config
+        let pilot_phase = TAU * AUDIO_PILOT_FREQUENCY_HZ * sample_pts.as_secs_f64();
+        let pilot = pilot_phase.sin() * AUDIO_PILOT_AMPLITUDE;
+        let event = config
             .event_code_at(sample_pts)
             .and_then(event_frequency_hz)
             .map(|frequency| {
                 let phase = TAU * frequency * sample_pts.as_secs_f64();
-                (phase.sin() * AUDIO_AMPLITUDE) as i16
+                phase.sin() * AUDIO_AMPLITUDE
             })
-            .unwrap_or(0);
+            .unwrap_or(0.0);
+        let sample = (pilot + event).clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
         for _ in 0..AUDIO_CHANNELS {
             pcm.extend_from_slice(&sample.to_le_bytes());
         }
@@ -732,7 +783,8 @@ mod tests {
         let idle = render_audio_chunk(&config, Duration::from_millis(500), 480);
 
         assert!(active.iter().any(|byte| *byte != 0));
-        assert!(idle.iter().all(|byte| *byte == 0));
+        assert!(idle.iter().any(|byte| *byte != 0));
+        assert!(rms_i16_le(&active) > rms_i16_le(&idle) * 10.0);
     }
 
     #[test]
@@ -791,5 +843,15 @@ mod tests {
             json["events"][0]["server_feed_delta_ms"].as_f64(),
             Some(0.5)
         );
+    }
+
+    fn rms_i16_le(bytes: &[u8]) -> f64 {
+        let samples = bytes
+            .chunks_exact(2)
+            .map(|chunk| f64::from(i16::from_le_bytes([chunk[0], chunk[1]])))
+            .collect::<Vec<_>>();
+        let mean_square =
+            samples.iter().map(|sample| sample * sample).sum::<f64>() / samples.len().max(1) as f64;
+        mean_square.sqrt()
     }
 }
