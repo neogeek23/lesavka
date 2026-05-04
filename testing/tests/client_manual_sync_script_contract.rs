@@ -363,6 +363,7 @@ fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
         "LESAVKA_SERVER_RC_ALLOW_GADGET_RESET=${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET:-1}",
         "LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE=${LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE:-0}",
         "LESAVKA_SERVER_RC_PROMPT_SUDO_EARLY=${LESAVKA_SERVER_RC_PROMPT_SUDO_EARLY:-1}",
+        "LESAVKA_SERVER_RC_START_DELAY_SECONDS=${LESAVKA_SERVER_RC_START_DELAY_SECONDS:-0}",
         "LESAVKA_SERVER_RC_WAIT_TETHYS_READY=${LESAVKA_SERVER_RC_WAIT_TETHYS_READY:-1}",
         "LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS=${LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS:-60}",
         "LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS=${LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS:-6}",
@@ -376,6 +377,11 @@ fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
         "LESAVKA_SERVER_RC_TUNE_MIN_CHANGE_US=${LESAVKA_SERVER_RC_TUNE_MIN_CHANGE_US:-5000}",
         "Theia sudo password for %s",
         "==> priming remote sudo on ${LESAVKA_SERVER_HOST}",
+        "sleep_start_delay",
+        "==> delaying server-to-RC matrix start for ${LESAVKA_SERVER_RC_START_DELAY_SECONDS}s",
+        "remote sudo has already been primed; sleeping before prebuild/reconfigure/capture",
+        "LESAVKA_SERVER_RC_START_DELAY_SECONDS must be a non-negative number",
+        "start_delay=${LESAVKA_SERVER_RC_START_DELAY_SECONDS}s",
         "==> prebuilding relay control/analyzer once for the mode matrix",
         "LESAVKA_SERVER_RC_MODES=auto",
         "discover_local_webcam_modes",
@@ -451,6 +457,16 @@ fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
             "server-to-RC mode matrix script should contain {expected}"
         );
     }
+    let prime = SERVER_RC_MODE_MATRIX_SCRIPT
+        .find("prime_remote_sudo\nsleep_start_delay\nprebuild_probe_tools")
+        .expect("matrix should prime remote sudo before delayed start and prebuild");
+    let prompt = SERVER_RC_MODE_MATRIX_SCRIPT
+        .find("Theia sudo password for %s")
+        .expect("matrix should contain the immediate Theia password prompt");
+    assert!(
+        prompt < prime,
+        "password prompt machinery should be defined before the matrix startup sequence"
+    );
 }
 
 #[test]
