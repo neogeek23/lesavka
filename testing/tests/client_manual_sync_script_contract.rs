@@ -56,6 +56,7 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS:-1000}",
         "LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS:-100}",
         "LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS:-250}",
+        "LESAVKA_OUTPUT_FRESHNESS_MIN_PAIRS=${LESAVKA_OUTPUT_FRESHNESS_MIN_PAIRS:-${LESAVKA_OUTPUT_DELAY_MIN_PAIRS}}",
         "REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS=${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS:-0}",
         "REMOTE_CAPTURE_READY_SETTLE_SECONDS=${REMOTE_CAPTURE_READY_SETTLE_SECONDS:-1}",
         "remote_capture_ready_settle_seconds=${15}",
@@ -111,9 +112,21 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "clock-corrected server pipeline reference to Tethys observed playback",
         "capture timebase",
         "capture timebase invalid",
+        "capture_timebase_warnings = []",
+        "capture timebase warning",
+        "treating whole-file media span as recorder coverage, not event freshness",
         "intentional sync delays",
         "sink handoff overhead",
         "pipeline freshness",
+        "Freshness timeline",
+        "capture duration",
+        "observed_capture_duration_s",
+        "configured_capture_duration_s",
+        "recorder coverage, not media latency",
+        "active probe media",
+        "setup before probe",
+        "measured event freshness",
+        "freshness verdict",
         "freshness budget",
         "Output smoothness",
         "capture media timeline",
@@ -131,6 +144,9 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "minimum_pipeline_freshness_ms",
         "worst_event_age_with_uncertainty_ms",
         "minimum_event_age_ms",
+        "min_paired_events",
+        "paired_event_count",
+        "non_monotonic_event_timestamps",
         "sync_passed",
         "sync did not pass, so freshness from paired signatures is not trustworthy",
         "impossible negative pipeline freshness",
@@ -178,7 +194,8 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}",
         "PROBE_START_GRACE_SECONDS=${PROBE_START_GRACE_SECONDS:-20}",
         "PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + PROBE_START_GRACE_SECONDS))}",
-        "CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + PROBE_START_GRACE_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}",
+        "CAPTURE_START_GRACE_SECONDS=${CAPTURE_START_GRACE_SECONDS:-12}",
+        "CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + CAPTURE_START_GRACE_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}",
         "ANALYSIS_TIMELINE_WINDOW=${ANALYSIS_TIMELINE_WINDOW:-0}",
         "compute_analysis_window_arg",
         "analyzer timeline window:",
@@ -238,6 +255,94 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
 }
 
 #[test]
+fn output_freshness_is_event_level_not_capture_container_duration() {
+    for expected in [
+        "\"freshness_clock_starts_at\": \"server pipeline reference before intentional sync delay\"",
+        "video_freshness_ms = (",
+        "audio_freshness_ms = (",
+        "\"video_freshness_stats\": video_freshness_stats",
+        "\"audio_freshness_stats\": audio_freshness_stats",
+        "\"worst_p95_pipeline_freshness_ms\": freshness_worst_p95_ms",
+        "\"worst_event_age_with_uncertainty_ms\": freshness_worst_event_with_uncertainty_ms",
+        "\"configured_capture_duration_s\": configured_capture_duration_s",
+        "\"observed_capture_duration_s\": observed_capture_duration_s",
+        "\"min_paired_events\": min_freshness_pairs",
+        "\"paired_event_count\": len(joined)",
+        "\"warnings\": capture_timebase_warnings",
+        "treating whole-file media span as recorder coverage, not event freshness",
+        "Freshness timeline",
+        "measured event freshness",
+    ] {
+        assert!(
+            SYNC_SCRIPT.contains(expected),
+            "freshness contract should contain event-level timing marker {expected}"
+        );
+    }
+
+    let span_gap_start = SYNC_SCRIPT
+        .find("span_gap_s = finite(media_timeline.get(\"audio_video_span_gap_s\"))")
+        .expect("manual sync script should compute media span gap diagnostics");
+    let span_gap_end = SYNC_SCRIPT[span_gap_start..]
+        .find("if capture_timebase_reasons:")
+        .map(|offset| span_gap_start + offset)
+        .expect("span gap diagnostic block should end before reason folding");
+    let span_gap_block = &SYNC_SCRIPT[span_gap_start..span_gap_end];
+
+    assert!(
+        span_gap_block.contains("capture_timebase_warnings.append("),
+        "whole-file media span mismatch should be recorded as a warning"
+    );
+    assert!(
+        !span_gap_block.contains("capture_timebase_status = \"invalid\""),
+        "whole-file media span mismatch must not invalidate freshness; freshness is event-level"
+    );
+    assert!(
+        !span_gap_block.contains("capture_timebase_reasons.append("),
+        "whole-file media span mismatch must not become a hard invalidation reason"
+    );
+}
+
+#[test]
+fn output_freshness_still_invalidates_real_event_timing_contradictions() {
+    let negative_rows_start = SYNC_SCRIPT
+        .find("elif video_negative_rows or audio_negative_rows:")
+        .expect("manual sync script should detect observed-before-injection rows");
+    let negative_rows_end = SYNC_SCRIPT[negative_rows_start..]
+        .find("span_gap_s = finite")
+        .map(|offset| negative_rows_start + offset)
+        .expect("negative-row invalidation should precede span diagnostics");
+    let negative_rows_block = &SYNC_SCRIPT[negative_rows_start..negative_rows_end];
+
+    for expected in [
+        "capture_timebase_status = \"invalid\"",
+        "video observed before server pipeline injection",
+        "audio observed before server pipeline injection",
+        "capture_timebase_reasons.append(",
+    ] {
+        assert!(
+            negative_rows_block.contains(expected),
+            "real event timing contradictions must remain hard failures: {expected}"
+        );
+    }
+
+    for expected in [
+        "elif capture_timebase_status == \"invalid\":",
+        "freshness_reason = f\"capture timebase invalid: {capture_timebase_reason}\"",
+        "paired coded events {len(joined)} < {min_freshness_pairs}",
+        "freshness requires enough matched injected/observed events",
+        "server/capture clock alignment unavailable or too uncertain",
+        "non-monotonic event timestamps",
+        "minimum freshness",
+        "freshness was negative beyond clock uncertainty",
+    ] {
+        assert!(
+            SYNC_SCRIPT.contains(expected),
+            "freshness should still fail on impossible event timing: {expected}"
+        );
+    }
+}
+
+#[test]
 fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
     for expected in [
         "LESAVKA_SERVER_RC_CORE_WEBCAM_MODES=${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES:-1280x720@20,1280x720@30,1920x1080@20,1920x1080@30}",
@@ -289,6 +394,7 @@ fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
         "Tethys media ready: video=%s mode=%s audio_stack=%s",
         "timed out waiting for Tethys Lesavka media endpoints",
         "LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS=${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS:-350}",
+        "LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS=${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS:-${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS}}",
         "LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS=${LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS:-0}",
         "LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS=${LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS:-0}",
         "LESAVKA_SERVER_RC_MAX_VIDEO_MISSING_FRAMES=${LESAVKA_SERVER_RC_MAX_VIDEO_MISSING_FRAMES:-12}",
@@ -333,6 +439,7 @@ fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
         "LESAVKA_OUTPUT_DELAY_SAVE=0",
         "LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS=\"${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS}\"",
         "LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS=\"${LESAVKA_SERVER_RC_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS}\"",
+        "LESAVKA_OUTPUT_FRESHNESS_MIN_PAIRS=\"${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}\"",
         "sync did not pass",
         "freshness did not pass",
         "video hiccups",
