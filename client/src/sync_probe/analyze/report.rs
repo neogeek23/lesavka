@@ -5,7 +5,7 @@ const DEFAULT_MAX_PAIR_GAP_S: f64 = 0.5;
 const DEFAULT_PULSE_PERIOD_S: f64 = 1.0;
 const DEFAULT_PULSE_WIDTH_S: f64 = 0.12;
 const DEFAULT_MARKER_TICK_PERIOD: u32 = 5;
-const CALIBRATION_MIN_PAIRED_EVENTS: usize = 8;
+const CALIBRATION_MIN_PAIRED_EVENTS: usize = 13;
 const CALIBRATION_MAX_DRIFT_MS: f64 = 40.0;
 const CALIBRATION_MAX_START_MEDIAN_DISAGREEMENT_MS: f64 = 250.0;
 const CALIBRATION_SETTLED_SKEW_MS: f64 = 5.0;
@@ -370,7 +370,7 @@ mod tests {
         assert!(
             recommendation
                 .note
-                .contains("need at least 8 paired pulses")
+                .contains("need at least 13 paired pulses")
         );
     }
 
@@ -379,7 +379,7 @@ mod tests {
         let report = SyncAnalysisReport {
             video_event_count: 12,
             audio_event_count: 12,
-            paired_event_count: 12,
+            paired_event_count: 14,
             coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
@@ -407,7 +407,7 @@ mod tests {
         let report = SyncAnalysisReport {
             video_event_count: 14,
             audio_event_count: 14,
-            paired_event_count: 12,
+            paired_event_count: 14,
             coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,
@@ -492,7 +492,7 @@ mod tests {
         let report = SyncAnalysisReport {
             video_event_count: 14,
             audio_event_count: 14,
-            paired_event_count: 10,
+            paired_event_count: 13,
             coded_events: true,
             activity_start_delta_ms: -3_620.7,
             raw_first_video_activity_s: 9.361,
@@ -520,7 +520,7 @@ mod tests {
         let report = SyncAnalysisReport {
             video_event_count: 14,
             audio_event_count: 14,
-            paired_event_count: 12,
+            paired_event_count: 14,
             coded_events: false,
             activity_start_delta_ms: 0.0,
             raw_first_video_activity_s: 0.0,

@@ -60,7 +60,7 @@ LESAVKA_SERVER_RC_PROBE_PREBUILD=${LESAVKA_SERVER_RC_PROBE_PREBUILD:-1}
 LESAVKA_SERVER_RC_CONTINUE_ON_FAIL=${LESAVKA_SERVER_RC_CONTINUE_ON_FAIL:-1}
 LESAVKA_SERVER_RC_TUNE_DELAYS=${LESAVKA_SERVER_RC_TUNE_DELAYS:-1}
 LESAVKA_SERVER_RC_TUNE_CONFIRM=${LESAVKA_SERVER_RC_TUNE_CONFIRM:-1}
-LESAVKA_SERVER_RC_TUNE_MIN_PAIRS=${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS:-8}
+LESAVKA_SERVER_RC_TUNE_MIN_PAIRS=${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS:-13}
 LESAVKA_SERVER_RC_TUNE_MAX_ABS_SKEW_MS=${LESAVKA_SERVER_RC_TUNE_MAX_ABS_SKEW_MS:-1000}
 LESAVKA_SERVER_RC_TUNE_MAX_DRIFT_MS=${LESAVKA_SERVER_RC_TUNE_MAX_DRIFT_MS:-80}
 LESAVKA_SERVER_RC_TUNE_MAX_STEP_US=${LESAVKA_SERVER_RC_TUNE_MAX_STEP_US:-500000}
@@ -253,7 +253,7 @@ def as_float(value, default=0.0):
 result = json.loads(pathlib.Path(result_path).read_text())
 calibration = result.get("output_delay_calibration") or {}
 sync = result.get("sync") or {}
-min_pairs = max(1, as_int(min_pairs_raw, 8))
+min_pairs = max(1, as_int(min_pairs_raw, 13))
 max_abs_skew_ms = max(1.0, as_float(max_abs_skew_raw, 1000.0))
 max_drift_ms = max(0.0, as_float(max_drift_raw, 80.0))
 max_step_us = max(1, as_int(max_step_raw, 500_000))
@@ -1109,7 +1109,7 @@ for result in results:
         continue
     sync = result.get("sync") or {}
     calibration = result.get("output_delay_calibration") or {}
-    required_pairs = calibration.get("min_pairs") or 8
+    required_pairs = calibration.get("min_pairs") or 13
     confirmed = (
         sync.get("passed") is True
         and (sync.get("paired_event_count") or 0) >= required_pairs
