@@ -23,7 +23,7 @@ PROBE_START_GRACE_SECONDS=${PROBE_START_GRACE_SECONDS:-20}
 PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + PROBE_START_GRACE_SECONDS))}
 PROBE_PULSE_PERIOD_MS=${PROBE_PULSE_PERIOD_MS:-1000}
 PROBE_PULSE_WIDTH_MS=${PROBE_PULSE_WIDTH_MS:-120}
-PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,1,3,2,4,1,1,3,1,4,2,1,2,3,4,1,3,2,2,4,1,2,4,3,1,1,4,2,3,1,2}
+PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}
 LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US:-0}
 LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US:-0}
 # Do not open the UVC host capture far ahead of the probe. The gadget side only
@@ -992,7 +992,8 @@ import sys
 ) = sys.argv[1:]
 report = json.loads(pathlib.Path(report_path).read_text())
 timeline = json.loads(pathlib.Path(timeline_path).read_text())
-server_events = {int(event["event_id"]): event for event in timeline.get("events", [])}
+server_event_list = timeline.get("events", [])
+server_events = {int(event["event_id"]): event for event in server_event_list}
 
 
 def finite(value):
@@ -1016,6 +1017,17 @@ def as_int_or_none(value):
         return int(str(value).strip())
     except Exception:
         return None
+
+
+server_events_by_code = {}
+for event in server_event_list:
+    code = as_int_or_none(event.get("code"))
+    if code is None:
+        continue
+    server_events_by_code.setdefault(code, []).append(event)
+unique_server_events_by_code = {
+    code: events[0] for code, events in server_events_by_code.items() if len(events) == 1
+}
 
 
 def load_json_or_empty(path):
@@ -1479,12 +1491,75 @@ clock_uncertainty_ms = as_float(clock_alignment.get("uncertainty_ms"), 0.0)
 audio_delay_ms = as_float(timeline.get("audio_delay_us"), 0.0) / 1000.0
 video_delay_ms = as_float(timeline.get("video_delay_us"), 0.0) / 1000.0
 
+
+def corrected_server_capture_time_s(server, key):
+    server_unix_ns = as_int_or_none(server.get(key))
+    if (
+        server_unix_ns is None
+        or theia_to_tethys_offset_ns is None
+        or capture_start_unix_ns is None
+    ):
+        return None
+    return (server_unix_ns + theia_to_tethys_offset_ns - capture_start_unix_ns) / 1_000_000_000.0
+
+
+def nearest_server_event_for_observation(observed, used_event_ids):
+    observed_video_s = finite(observed.get("video_time_s"))
+    observed_audio_s = finite(observed.get("audio_time_s"))
+    if observed_video_s is None and observed_audio_s is None:
+        return None, None, None
+    best = None
+    for server in server_event_list:
+        event_id = as_int_or_none(server.get("event_id"))
+        if event_id in used_event_ids:
+            continue
+        expected_video_s = corrected_server_capture_time_s(server, "video_feed_unix_ns")
+        expected_audio_s = corrected_server_capture_time_s(server, "audio_push_unix_ns")
+        score = 0.0
+        parts = 0
+        if observed_video_s is not None and expected_video_s is not None:
+            score += abs(observed_video_s - expected_video_s)
+            parts += 1
+        if observed_audio_s is not None and expected_audio_s is not None:
+            score += abs(observed_audio_s - expected_audio_s)
+            parts += 1
+        if parts == 0:
+            continue
+        normalized_score = score / parts
+        if best is None or normalized_score < best[0]:
+            best = (normalized_score, event_id, server)
+    if best is None:
+        return None, None, None
+    return best[2], "nearest_clocked_time", best[0] * 1000.0
+
+
 joined = []
+used_server_event_ids = set()
 for observed in report.get("paired_events", []):
-    event_id = int(observed.get("event_id", -1))
-    server = server_events.get(event_id)
+    observed_event_id = as_int_or_none(observed.get("event_id"))
+    observed_server_event_id = as_int_or_none(observed.get("server_event_id"))
+    observed_event_code = as_int_or_none(observed.get("event_code"))
+    server = None
+    match_method = None
+    match_score_ms = None
+    if observed_server_event_id is not None:
+        server = server_events.get(observed_server_event_id)
+        match_method = "analyzer_server_event_id" if server else None
+    if server is None and observed_event_code is not None:
+        server = unique_server_events_by_code.get(observed_event_code)
+        match_method = "unique_event_code" if server else None
+    if server is None:
+        server, match_method, match_score_ms = nearest_server_event_for_observation(
+            observed,
+            used_server_event_ids,
+        )
+    if server is None and observed_event_code is None and observed_event_id is not None:
+        server = server_events.get(observed_event_id)
+        match_method = "legacy_pair_event_id" if server else None
     if not server:
         continue
+    event_id = int(server.get("event_id", -1))
+    used_server_event_ids.add(event_id)
     observed_skew_ms = finite(observed.get("skew_ms"))
     server_feed_delta_ms = finite(server.get("server_feed_delta_ms"))
     tethys_video_time_s = finite(observed.get("video_time_s"))
@@ -1541,6 +1616,11 @@ for observed in report.get("paired_events", []):
     planned_start_us = int(server.get("planned_start_us", 0))
     joined.append({
         "event_id": event_id,
+        "observed_event_id": observed_event_id,
+        "observed_server_event_id": observed_server_event_id,
+        "observed_event_code": observed_event_code,
+        "match_method": match_method,
+        "match_score_ms": match_score_ms,
         "code": int(server.get("code", 0)),
         "event_time_s": planned_start_us / 1_000_000.0,
         "planned_start_us": planned_start_us,
@@ -1759,6 +1839,11 @@ pathlib.Path(output_json_path).write_text(json.dumps(artifact, indent=2, sort_ke
 with pathlib.Path(output_csv_path).open("w", newline="", encoding="utf-8") as handle:
     fieldnames = [
         "event_id",
+        "observed_event_id",
+        "observed_server_event_id",
+        "observed_event_code",
+        "match_method",
+        "match_score_ms",
         "code",
         "event_time_s",
         "tethys_video_time_s",
@@ -2653,6 +2738,7 @@ fi
 
 if ssh ${SSH_OPTS} "${TETHYS_HOST}" "test -f '${REMOTE_CAPTURE}'"; then
   remote_fetch_capture="${REMOTE_CAPTURE}"
+  analysis_status=0
   if [[ "${ANALYSIS_NORMALIZE}" != "0" ]]; then
     remote_fetch_capture="${REMOTE_CAPTURE%.mkv}-analysis.mkv"
     echo "==> normalizing remote capture to CFR for analysis"
@@ -2690,14 +2776,21 @@ REMOTE_NORMALIZE_SCRIPT
       echo "   ↪ analyzer timeline window: ${analysis_window_arg#--analysis-window-s }"
     fi
     echo "==> analyzing capture on ${TETHYS_HOST}"
+    set +e
     ssh ${SSH_OPTS} "${TETHYS_HOST}" \
       "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json --event-width-codes '${PROBE_EVENT_WIDTH_CODES}' ${analysis_window_arg}" \
       > "${LOCAL_ANALYSIS_JSON}"
+    analysis_status=$?
+    set -e
   fi
 
   if [[ "${FETCH_CAPTURE}" != "0" ]]; then
     echo "==> fetching capture back to ${LOCAL_CAPTURE}"
     scp ${SSH_OPTS} "${TETHYS_HOST}:${remote_fetch_capture}" "${LOCAL_CAPTURE}"
+  fi
+  if [[ "${analysis_status}" -ne 0 ]]; then
+    echo "remote analysis failed with status ${analysis_status}; capture preserved at ${LOCAL_CAPTURE}" >&2
+    exit "${analysis_status}"
   fi
 fi
 
@@ -2765,12 +2858,22 @@ pathlib.Path(sys.argv[2]).write_text(summary)
 with pathlib.Path(sys.argv[3]).open("w", newline="") as handle:
     writer = csv.DictWriter(
         handle,
-        fieldnames=["event_id", "video_time_s", "audio_time_s", "skew_ms", "confidence"],
+        fieldnames=[
+            "event_id",
+            "server_event_id",
+            "event_code",
+            "video_time_s",
+            "audio_time_s",
+            "skew_ms",
+            "confidence",
+        ],
     )
     writer.writeheader()
     for event in report.get("paired_events", []):
         writer.writerow({
             "event_id": event.get("event_id"),
+            "server_event_id": event.get("server_event_id"),
+            "event_code": event.get("event_code"),
             "video_time_s": event.get("video_time_s"),
             "audio_time_s": event.get("audio_time_s"),
             "skew_ms": event.get("skew_ms"),

@@ -481,6 +481,8 @@ mod tests {
             audio_onsets_s: vec![9.135, 11.146, 13.135],
             paired_events: vec![SyncEventPair {
                 event_id: 0,
+                server_event_id: None,
+                event_code: None,
                 video_time_s: 11.420,
                 audio_time_s: 11.146,
                 skew_ms: -188.4,

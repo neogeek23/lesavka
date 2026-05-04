@@ -12,7 +12,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-DEFAULT_EVENT_WIDTH_CODES = "1,2,1,3,2,4,1,1,3,1,4,2,1,2,3,4,1,3,2,2,4,1,2,4,3,1,1,4,2,3,1,2"
+DEFAULT_EVENT_WIDTH_CODES = "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"
 
 
 def parse_args() -> argparse.Namespace:
@@ -165,13 +165,37 @@ const pulseColors = {
   1: '#b81d24',
   2: '#007a3d',
   3: '#1456b8',
-  4: '#b56b00'
+  4: '#b56b00',
+  5: '#d81b60',
+  6: '#00bcd4',
+  7: '#cddc39',
+  8: '#7e57c2',
+  9: '#ff7043',
+  10: '#26a69a',
+  11: '#ff4081',
+  12: '#5c6bc0',
+  13: '#ffeb3b',
+  14: '#69f0ae',
+  15: '#ab47bc',
+  16: '#03a9f4'
 };
 const pulseFrequencies = {
-  1: 660,
-  2: 880,
-  3: 1100,
-  4: 1320
+  1: 620,
+  2: 780,
+  3: 940,
+  4: 1120,
+  5: 1320,
+  6: 1540,
+  7: 1780,
+  8: 2040,
+  9: 2320,
+  10: 2620,
+  11: 2960,
+  12: 3340,
+  13: 3760,
+  14: 4220,
+  15: 4740,
+  16: 5320
 };
 
 function setStatus(message) { statusEl.textContent = message; }
@@ -197,7 +221,7 @@ function eventAt(elapsedMs, command) {
   const offset = sinceWarmup % command.pulse_period_ms;
   const codes = command.event_width_codes && command.event_width_codes.length ? command.event_width_codes : [1];
   const widthCode = codes[pulseIndex % codes.length];
-  const width = Math.min(command.pulse_period_ms - 1, command.pulse_width_ms * widthCode);
+  const width = Math.min(command.pulse_period_ms - 1, command.pulse_width_ms);
   return { active: offset < width, pulseIndex, widthCode };
 }
 async function runStimulus(command, mode, token) {

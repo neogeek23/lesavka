@@ -23,7 +23,10 @@ const MAX_AUDIO_PULSE_INTERNAL_GAP_S: f64 = 0.16;
 const MIN_AUDIO_PROBE_PEAK: f64 = 25.0;
 const AUDIO_ENVELOPE_THRESHOLD_FRACTION: f64 = 0.30;
 const AUDIO_SAMPLE_THRESHOLD_FRACTION: f64 = 0.22;
-const AUDIO_TONE_FREQUENCIES_HZ: [f64; 4] = [660.0, 880.0, 1100.0, 1320.0];
+const AUDIO_TONE_FREQUENCIES_HZ: [f64; 16] = [
+    620.0, 780.0, 940.0, 1120.0, 1320.0, 1540.0, 1780.0, 2040.0, 2320.0, 2620.0, 2960.0, 3340.0,
+    3760.0, 4220.0, 4740.0, 5320.0,
+];
 const MIN_TONE_ENVELOPE_PEAK: f64 = 18.0;
 const MIN_TONE_CONTRAST_FRACTION_OF_AMPLITUDE: f64 = 0.12;
 const MIN_TONE_CODE_DOMINANCE_RATIO: f64 = 1.35;
@@ -147,7 +150,6 @@ pub(crate) fn detect_color_coded_video_segments(
     }
 
     let frame_step_s = median_frame_step_seconds(&timestamps_s[..frame_count]).max(1.0 / 120.0);
-    let max_event_code = event_codes.iter().copied().max().unwrap_or(1);
     let mut segments = Vec::new();
     let mut previous_code = None::<u32>;
     let mut segment_start = 0.0_f64;
@@ -156,7 +158,7 @@ pub(crate) fn detect_color_coded_video_segments(
     let mut segment_codes = Vec::<u32>::new();
 
     for (timestamp, frame) in timestamps_s.iter().copied().zip(frames.iter().copied()) {
-        let code = color_event_code(frame).filter(|code| event_codes.contains(code));
+        let code = color_event_code_for_codes(frame, event_codes);
         if code.is_some() && previous_code.is_none() {
             segment_start = previous_timestamp
                 .map(|prior| edge_midpoint(prior, timestamp))
@@ -176,7 +178,6 @@ pub(crate) fn detect_color_coded_video_segments(
                     timestamp,
                 ),
                 pulse_width_s,
-                max_event_code,
                 &segment_codes,
                 frame_step_s,
             );
@@ -192,7 +193,6 @@ pub(crate) fn detect_color_coded_video_segments(
             segment_start,
             last_timestamp + frame_step_s / 2.0,
             pulse_width_s,
-            max_event_code,
             &segment_codes,
             frame_step_s,
         );
@@ -224,7 +224,6 @@ fn push_color_segment(
     start_s: f64,
     observed_end_s: f64,
     pulse_width_s: f64,
-    max_event_code: u32,
     codes: &[u32],
     frame_step_s: f64,
 ) {
@@ -232,9 +231,8 @@ fn push_color_segment(
         return;
     };
     let observed_duration_s = observed_end_s - start_s;
-    let max_observed_duration_s =
-        (pulse_width_s * f64::from(max_event_code) * MAX_COLOR_OBSERVED_DURATION_MULTIPLIER)
-            + MAX_COLOR_OBSERVED_DURATION_SLACK_S;
+    let max_observed_duration_s = (pulse_width_s * MAX_COLOR_OBSERVED_DURATION_MULTIPLIER)
+        + MAX_COLOR_OBSERVED_DURATION_SLACK_S;
     if observed_duration_s > max_observed_duration_s {
         return;
     }
@@ -261,19 +259,22 @@ fn dominant_event_code(codes: &[u32]) -> Option<u32> {
         .map(|(code, _)| code)
 }
 
-fn color_event_code(frame: VideoColorFrame) -> Option<u32> {
+fn color_event_code_for_codes(frame: VideoColorFrame, event_codes: &[u32]) -> Option<u32> {
     let max = frame.r.max(frame.g).max(frame.b);
     let min = frame.r.min(frame.g).min(frame.b);
     if max < MIN_COLOR_PULSE_VALUE || max.saturating_sub(min) < MIN_COLOR_PULSE_SATURATION {
         return None;
     }
 
-    color_palette()
-        .into_iter()
-        .map(|(code, color)| (code, color_distance_squared(frame, color)))
+    event_codes
+        .iter()
+        .copied()
+        .filter_map(|code| {
+            color_for_event_code(code).map(|color| (code, color_distance_squared(frame, color)))
+        })
         .min_by_key(|(_, distance)| *distance)
         .and_then(|(code, distance)| (distance <= MAX_COLOR_DISTANCE_SQUARED).then_some(code))
-        .or_else(|| dominant_color_event_code(frame))
+        .or_else(|| dominant_color_event_code(frame).filter(|code| event_codes.contains(code)))
 }
 
 fn dominant_color_event_code(frame: VideoColorFrame) -> Option<u32> {
@@ -305,7 +306,7 @@ fn color_for_event_code(code: u32) -> Option<VideoColorFrame> {
         .find_map(|(palette_code, color)| (palette_code == code).then_some(color))
 }
 
-fn color_palette() -> [(u32, VideoColorFrame); 4] {
+fn color_palette() -> [(u32, VideoColorFrame); 16] {
     [
         (
             1,
@@ -337,6 +338,102 @@ fn color_palette() -> [(u32, VideoColorFrame); 4] {
                 r: 255,
                 g: 179,
                 b: 0,
+            },
+        ),
+        (
+            5,
+            VideoColorFrame {
+                r: 216,
+                g: 27,
+                b: 96,
+            },
+        ),
+        (
+            6,
+            VideoColorFrame {
+                r: 0,
+                g: 188,
+                b: 212,
+            },
+        ),
+        (
+            7,
+            VideoColorFrame {
+                r: 205,
+                g: 220,
+                b: 57,
+            },
+        ),
+        (
+            8,
+            VideoColorFrame {
+                r: 126,
+                g: 87,
+                b: 194,
+            },
+        ),
+        (
+            9,
+            VideoColorFrame {
+                r: 255,
+                g: 112,
+                b: 67,
+            },
+        ),
+        (
+            10,
+            VideoColorFrame {
+                r: 38,
+                g: 166,
+                b: 154,
+            },
+        ),
+        (
+            11,
+            VideoColorFrame {
+                r: 255,
+                g: 64,
+                b: 129,
+            },
+        ),
+        (
+            12,
+            VideoColorFrame {
+                r: 92,
+                g: 107,
+                b: 192,
+            },
+        ),
+        (
+            13,
+            VideoColorFrame {
+                r: 255,
+                g: 235,
+                b: 59,
+            },
+        ),
+        (
+            14,
+            VideoColorFrame {
+                r: 105,
+                g: 240,
+                b: 174,
+            },
+        ),
+        (
+            15,
+            VideoColorFrame {
+                r: 171,
+                g: 71,
+                b: 188,
+            },
+        ),
+        (
+            16,
+            VideoColorFrame {
+                r: 3,
+                g: 169,
+                b: 244,
             },
         ),
     ]

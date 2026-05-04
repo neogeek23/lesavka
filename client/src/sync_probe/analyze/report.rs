@@ -40,6 +40,10 @@ pub struct SyncAnalysisReport {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SyncEventPair {
     pub event_id: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_event_id: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_code: Option<u32>,
     pub video_time_s: f64,
     pub audio_time_s: f64,
     pub skew_ms: f64,

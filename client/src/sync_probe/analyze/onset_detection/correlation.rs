@@ -286,6 +286,7 @@ pub(crate) fn correlate_coded_segments(
         &video_indexed,
         &audio_indexed,
         &offset_candidates,
+        event_width_codes,
         max_pair_gap_s,
         expected_start_skew_ms,
     );
@@ -364,6 +365,7 @@ pub(crate) fn correlate_coded_segments(
             &raw_full_video_indexed,
             &raw_full_audio_indexed,
             &candidate_coded_index_offsets(&raw_full_video_indexed, &raw_full_audio_indexed),
+            event_width_codes,
             DIAGNOSTIC_CODED_MAX_PAIR_GAP_S,
             activity_start_delta_ms,
         );
@@ -468,6 +470,7 @@ fn best_coded_pairs_for_raw_segments(
         &video_indexed,
         &audio_indexed,
         &candidate_coded_index_offsets(&video_indexed, &audio_indexed),
+        event_width_codes,
         max_pair_gap_s,
         expected_start_skew_ms,
     );
@@ -756,6 +759,8 @@ struct MatchedOnsetPair {
     audio_time_s: f64,
     skew_ms: f64,
     confidence: f64,
+    server_event_id: Option<usize>,
+    event_code: Option<u32>,
 }
 
 impl MatchedOnsetPair {
@@ -771,7 +776,15 @@ impl MatchedOnsetPair {
             audio_time_s,
             skew_ms,
             confidence,
+            server_event_id: None,
+            event_code: None,
         }
+    }
+
+    fn with_identity(mut self, event_width_codes: &[u32], event_code: u32) -> Self {
+        self.server_event_id = unique_event_id_for_code(event_width_codes, event_code);
+        self.event_code = Some(event_code);
+        self
     }
 }
 
@@ -842,6 +855,7 @@ fn best_coded_pairs_for_index_offsets(
     video_indexed: &BTreeMap<i64, CodedPulseSegment>,
     audio_indexed: &BTreeMap<i64, CodedPulseSegment>,
     offset_candidates: &[i64],
+    event_width_codes: &[u32],
     max_pair_gap_s: f64,
     expected_start_skew_ms: f64,
 ) -> Vec<MatchedOnsetPair> {
@@ -860,6 +874,7 @@ fn best_coded_pairs_for_index_offsets(
                     .map(|audio| {
                         let skew_ms = (audio.start_s - video.start_s) * 1000.0;
                         MatchedOnsetPair::new(video.start_s, audio.start_s, skew_ms, max_pair_gap_s)
+                            .with_identity(event_width_codes, video.code)
                     })
             })
             .filter(|pair| pair.skew_ms.abs() <= max_pair_gap_ms)
@@ -935,12 +950,10 @@ fn best_coded_pairs_by_time(
 
         if let Some((audio_index, audio, skew_ms)) = best_audio {
             used_audio[audio_index] = true;
-            pairs.push(MatchedOnsetPair::new(
-                video.start_s,
-                audio.start_s,
-                skew_ms,
-                max_pair_gap_s,
-            ));
+            pairs.push(
+                MatchedOnsetPair::new(video.start_s, audio.start_s, skew_ms, max_pair_gap_s)
+                    .with_identity(event_width_codes, video_code),
+            );
         }
     }
 
@@ -951,6 +964,7 @@ fn diagnostic_coded_pairs_for_index_offsets(
     video_indexed: &BTreeMap<i64, CodedPulseSegment>,
     audio_indexed: &BTreeMap<i64, CodedPulseSegment>,
     offset_candidates: &[i64],
+    event_width_codes: &[u32],
     max_pair_gap_s: f64,
     expected_start_skew_ms: f64,
 ) -> Vec<MatchedOnsetPair> {
@@ -967,6 +981,7 @@ fn diagnostic_coded_pairs_for_index_offsets(
                     .map(|audio| {
                         let skew_ms = (audio.start_s - video.start_s) * 1000.0;
                         MatchedOnsetPair::new(video.start_s, audio.start_s, skew_ms, max_pair_gap_s)
+                            .with_identity(event_width_codes, video.code)
                     })
             })
             .filter(|pair| pair.skew_ms.abs() <= max_pair_gap_ms)
@@ -1019,7 +1034,9 @@ fn sync_report_from_pairs(
         .iter()
         .enumerate()
         .map(|(event_id, pair)| SyncEventPair {
-            event_id,
+            event_id: pair.server_event_id.unwrap_or(event_id),
+            server_event_id: pair.server_event_id,
+            event_code: pair.event_code,
             video_time_s: pair.video_time_s,
             audio_time_s: pair.audio_time_s,
             skew_ms: pair.skew_ms,
@@ -1061,4 +1078,14 @@ fn sync_report_from_pairs(
         audio_onsets_s: audio_onsets_s.to_vec(),
         paired_events,
     }
+}
+
+fn unique_event_id_for_code(event_width_codes: &[u32], event_code: u32) -> Option<usize> {
+    let mut matches = event_width_codes
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, code)| *code == event_code);
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
 }

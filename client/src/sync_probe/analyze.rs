@@ -249,17 +249,14 @@ mod tests {
             .enumerate()
             .map(|(index, _)| match index {
                 10 | 11 => (255, 45, 45),
-                20 | 21 | 22 | 23 => (0, 230, 118),
-                30 | 31 | 32 => (41, 121, 255),
+                20 | 21 => (0, 230, 118),
+                30 | 31 => (41, 121, 255),
                 _ => (0, 0, 0),
             })
             .collect::<Vec<_>>();
         let mut audio = vec![0i16; 220_000];
-        for (start_s, code) in [(1.05, 1usize), (2.05, 2usize), (3.05, 3usize)] {
-            let start = (start_s * 48_000.0) as usize;
-            for sample in audio.iter_mut().skip(start).take(5_760 * code) {
-                *sample = 18_000;
-            }
+        for (start_s, frequency_hz) in [(1.05, 620.0), (2.05, 780.0), (3.05, 940.0)] {
+            add_sine(&mut audio, 48_000, start_s, 0.12, frequency_hz, 18_000.0);
         }
 
         with_fake_media_tools(
@@ -288,5 +285,24 @@ mod tests {
         let reconciled = reconcile_video_timestamps(vec![0.0, 0.004, 0.008, 1.0], 3)
             .expect("reconciled timestamps");
         assert_eq!(reconciled, vec![0.0, 0.5, 1.0]);
+    }
+
+    fn add_sine(
+        samples: &mut [i16],
+        sample_rate_hz: u32,
+        start_s: f64,
+        duration_s: f64,
+        frequency_hz: f64,
+        amplitude: f64,
+    ) {
+        let start = (start_s * f64::from(sample_rate_hz)).round() as usize;
+        let len = (duration_s * f64::from(sample_rate_hz)).round() as usize;
+        for (offset, sample) in samples.iter_mut().skip(start).take(len).enumerate() {
+            let t = offset as f64 / f64::from(sample_rate_hz);
+            let value = amplitude * (2.0 * std::f64::consts::PI * frequency_hz * t).sin();
+            *sample = value
+                .round()
+                .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+        }
     }
 }

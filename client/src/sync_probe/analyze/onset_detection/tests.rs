@@ -96,7 +96,7 @@ fn detect_color_coded_video_segments_ignores_generic_bright_changes() {
                 g: 45,
                 b: 45,
             },
-            40..=45 => VideoColorFrame {
+            40..=42 => VideoColorFrame {
                 r: 0,
                 g: 230,
                 b: 118,
@@ -224,8 +224,8 @@ fn detect_audio_segments_locks_onto_probe_tone_over_background_hum() {
 fn detect_coded_audio_segments_uses_probe_tone_frequency_for_event_code() {
     let mut samples = vec![0i16; 96_000];
     add_sine(&mut samples, 48_000, 0.0, 2.0, 120.0, 7_000.0);
-    add_sine(&mut samples, 48_000, 0.25, 0.07, 660.0, 2_000.0);
-    add_sine(&mut samples, 48_000, 1.25, 0.07, 1320.0, 2_000.0);
+    add_sine(&mut samples, 48_000, 0.25, 0.07, 620.0, 2_000.0);
+    add_sine(&mut samples, 48_000, 1.25, 0.07, 1120.0, 2_000.0);
 
     let segments =
         detect_coded_audio_segments(&samples, 48_000, 10, &[1, 2, 3, 4], 0.12).expect("segments");

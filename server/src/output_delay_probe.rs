@@ -16,9 +16,7 @@ const DEFAULT_DURATION_SECONDS: u32 = 20;
 const DEFAULT_WARMUP_SECONDS: u32 = 4;
 const DEFAULT_PULSE_PERIOD_MS: u32 = 1_000;
 const DEFAULT_PULSE_WIDTH_MS: u32 = 120;
-const DEFAULT_EVENT_WIDTH_CODES: &[u32] = &[
-    1, 2, 1, 3, 2, 4, 1, 1, 3, 1, 4, 2, 1, 2, 3, 4, 1, 3, 2, 2, 4, 1, 2, 4, 3, 1, 1, 4, 2, 3, 1, 2,
-];
+const DEFAULT_EVENT_WIDTH_CODES: &[u32] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
 const AUDIO_CHANNELS: usize = 2;
 const AUDIO_CHUNK_MS: u64 = 10;
@@ -28,7 +26,7 @@ const AUDIO_PILOT_FREQUENCY_HZ: f64 = 180.0;
 const DARK_FRAME_RGB: Rgb = Rgb { r: 4, g: 8, b: 12 };
 const VIDEO_CONTINUITY_BLOCKS: usize = 20;
 const VIDEO_CONTINUITY_DATA_BITS: usize = 16;
-const EVENT_COLORS: [Rgb; 4] = [
+const EVENT_COLORS: [Rgb; 16] = [
     Rgb {
         r: 255,
         g: 45,
@@ -49,8 +47,71 @@ const EVENT_COLORS: [Rgb; 4] = [
         g: 179,
         b: 0,
     },
+    Rgb {
+        r: 216,
+        g: 27,
+        b: 96,
+    },
+    Rgb {
+        r: 0,
+        g: 188,
+        b: 212,
+    },
+    Rgb {
+        r: 205,
+        g: 220,
+        b: 57,
+    },
+    Rgb {
+        r: 126,
+        g: 87,
+        b: 194,
+    },
+    Rgb {
+        r: 255,
+        g: 112,
+        b: 67,
+    },
+    Rgb {
+        r: 38,
+        g: 166,
+        b: 154,
+    },
+    Rgb {
+        r: 255,
+        g: 64,
+        b: 129,
+    },
+    Rgb {
+        r: 92,
+        g: 107,
+        b: 192,
+    },
+    Rgb {
+        r: 255,
+        g: 235,
+        b: 59,
+    },
+    Rgb {
+        r: 105,
+        g: 240,
+        b: 174,
+    },
+    Rgb {
+        r: 171,
+        g: 71,
+        b: 188,
+    },
+    Rgb {
+        r: 3,
+        g: 169,
+        b: 244,
+    },
 ];
-const EVENT_FREQUENCIES_HZ: [f64; 4] = [660.0, 880.0, 1_100.0, 1_320.0];
+const EVENT_FREQUENCIES_HZ: [f64; 16] = [
+    620.0, 780.0, 940.0, 1_120.0, 1_320.0, 1_540.0, 1_780.0, 2_040.0, 2_320.0, 2_620.0, 2_960.0,
+    3_340.0, 3_760.0, 4_220.0, 4_740.0, 5_320.0,
+];
 
 #[derive(Clone, Copy, Debug)]
 struct Rgb {
@@ -250,8 +311,7 @@ impl ProbeConfig {
         let period_ns = self.pulse_period.as_nanos().max(1);
         let pulse_index = (since_warmup.as_nanos() / period_ns) as usize;
         let pulse_offset_ns = since_warmup.as_nanos() % period_ns;
-        let code = self.event_width_codes[pulse_index % self.event_width_codes.len()];
-        let active_ns = self.pulse_width.as_nanos().saturating_mul(u128::from(code));
+        let active_ns = self.pulse_width.as_nanos();
         (pulse_offset_ns < active_ns).then(|| self.event_slot_by_id(pulse_index))
     }
 
@@ -260,8 +320,7 @@ impl ProbeConfig {
         let planned_start = self
             .warmup
             .saturating_add(duration_mul(self.pulse_period, event_id as u64));
-        let planned_end =
-            planned_start.saturating_add(duration_mul(self.pulse_width, u64::from(code)));
+        let planned_end = planned_start.saturating_add(self.pulse_width);
         ProbeEventSlot {
             event_id,
             code,
@@ -312,8 +371,8 @@ fn parse_event_width_codes(raw: &str) -> Result<Vec<u32>> {
             let code = part
                 .parse::<u32>()
                 .with_context(|| format!("parsing event width code `{part}`"))?;
-            if !(1..=4).contains(&code) {
-                bail!("event width code {code} is unsupported; use values 1..4");
+            if !(1..=16).contains(&code) {
+                bail!("event signature code {code} is unsupported; use values 1..16");
             }
             Ok(code)
         })
@@ -760,7 +819,7 @@ mod tests {
     #[test]
     fn event_codes_reject_unsupported_signatures() {
         let request = OutputDelayProbeRequest {
-            event_width_codes: "1,5".to_string(),
+            event_width_codes: "1,17".to_string(),
             ..Default::default()
         };
 
