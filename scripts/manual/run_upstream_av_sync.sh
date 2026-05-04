@@ -19,7 +19,8 @@ LESAVKA_SERVER_SCHEME=${LESAVKA_SERVER_SCHEME:-https}
 LESAVKA_TLS_DOMAIN=${LESAVKA_TLS_DOMAIN:-lesavka-server}
 PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-20}
 PROBE_WARMUP_SECONDS=${PROBE_WARMUP_SECONDS:-4}
-PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + 20))}
+PROBE_START_GRACE_SECONDS=${PROBE_START_GRACE_SECONDS:-20}
+PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + PROBE_START_GRACE_SECONDS))}
 PROBE_PULSE_PERIOD_MS=${PROBE_PULSE_PERIOD_MS:-1000}
 PROBE_PULSE_WIDTH_MS=${PROBE_PULSE_WIDTH_MS:-120}
 PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,1,3,2,4,1,1,3,1,4,2,1,2,3,4,1,3,2,2,4,1,2,4,3,1,1,4,2,3,1,2}
@@ -30,7 +31,7 @@ LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DEL
 # VIDIOC_STREAMON if the camera is starved during pre-roll.
 LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}
 TAIL_SECONDS=${TAIL_SECONDS:-2}
-CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}
+CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + PROBE_START_GRACE_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}
 LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-/tmp}
 REMOTE_VIDEO_DEVICE=${REMOTE_VIDEO_DEVICE:-auto}
 VIDEO_SIZE=${VIDEO_SIZE:-auto}
@@ -41,6 +42,7 @@ REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-gst}
 REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-copy}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
+REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK=${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK:-0}
 REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS=${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS:-0}
 ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-0}
 ANALYSIS_SCALE_WIDTH=${ANALYSIS_SCALE_WIDTH:-1280}
@@ -533,11 +535,11 @@ preflight_server_path() {
     "${REMOTE_EXPECT_UVC_HEIGHT}" \
     "${REMOTE_EXPECT_UVC_FPS}" <<'REMOTE_PREFLIGHT'
 set -euo pipefail
-expect_cam_output=$1
-expect_uvc_codec=$2
-expect_uvc_width=$3
-expect_uvc_height=$4
-expect_uvc_fps=$5
+expect_cam_output=${1:-}
+expect_uvc_codec=${2:-}
+expect_uvc_width=${3:-}
+expect_uvc_height=${4:-}
+expect_uvc_fps=${5:-}
 
 read_env_value() {
   local key=$1
@@ -1978,6 +1980,7 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${REMOTE_PULSE_VIDEO_MODE}" \
   "${REMOTE_AUDIO_SOURCE}" \
   "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" \
+  "${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK}" \
   "${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS}" \
   > >(tee "${LOCAL_CAPTURE_LOG}") \
   2> >(tee -a "${LOCAL_CAPTURE_LOG}" >&2) <<'REMOTE_CAPTURE_SCRIPT' &
@@ -1993,7 +1996,8 @@ remote_pulse_capture_tool=$8
 remote_pulse_video_mode=$9
 remote_audio_source=${10}
 remote_audio_quiesce_user_audio=${11}
-remote_capture_preroll_discard_seconds=${12}
+remote_capture_allow_alsa_fallback=${12}
+remote_capture_preroll_discard_seconds=${13}
 
 rm -f "${remote_capture}"
 
@@ -2252,7 +2256,7 @@ raise SystemExit(1)
 '
 }
 
-capture_mode="alsa"
+capture_mode=""
 alsa_audio_dev="hw:3,0"
 pulse_source=""
 pw_audio_target=""
@@ -2262,21 +2266,23 @@ case "${remote_capture_stack}" in
     if [[ "${remote_audio_source}" == "auto" ]]; then
       if pulse_source="$(resolve_pulse_source)"; then
         capture_mode="pulse"
-      elif alsa_audio_dev="$(resolve_alsa_audio_device)"; then
-        capture_mode="alsa"
-        printf 'PipeWire Lesavka source not found; falling back to ALSA device %s\n' "${alsa_audio_dev}" >&2
       elif command -v pw-record >/dev/null 2>&1 \
         && command -v pw-v4l2 >/dev/null 2>&1 \
         && pw_audio_target="$(resolve_pw_audio_target)"; then
         capture_mode="pwpipe"
+      elif [[ "${remote_capture_allow_alsa_fallback}" == "1" ]] && alsa_audio_dev="$(resolve_alsa_audio_device)"; then
+        capture_mode="alsa"
+        printf 'PipeWire Lesavka source not found; using explicit diagnostic ALSA fallback device %s\n' "${alsa_audio_dev}" >&2
       else
-        printf 'Lesavka audio source not found in PipeWire or ALSA; capture host does not currently expose the gadget microphone.\n' >&2
+        printf 'Lesavka Pulse/PipeWire audio source not found; refusing raw ALSA fallback for timing-sensitive capture.\n' >&2
+        printf 'Set REMOTE_CAPTURE_STACK=alsa or REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK=1 only for diagnostic signal-presence checks.\n' >&2
         exit 64
       fi
     elif [[ "${remote_audio_source}" == pulse:* ]]; then
       capture_mode="pulse"
       pulse_source="${remote_audio_source#pulse:}"
     elif [[ "${remote_audio_source}" == alsa:* ]]; then
+      capture_mode="alsa"
       alsa_audio_dev="${remote_audio_source#alsa:}"
     else
       printf 'unsupported REMOTE_AUDIO_SOURCE=%s\n' "${remote_audio_source}" >&2
@@ -2452,11 +2458,8 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             -thread_queue_size 1024 \
             -f pulse \
             -i "${pulse_source}" \
-            -f lavfi \
-            -i anullsrc=channel_layout=stereo:sample_rate=48000 \
-            -filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]" \
             -map 0:v:0 \
-            -map "[aout]" \
+            -map 1:a:0 \
             -t "${capture_seconds}" \
             -c:v copy \
             -c:a pcm_s16le \
@@ -2470,11 +2473,8 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             -thread_queue_size 1024 \
             -f pulse \
             -i "${pulse_source}" \
-            -f lavfi \
-            -i anullsrc=channel_layout=stereo:sample_rate=48000 \
-            -filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]" \
             -map 0:v:0 \
-            -map "[aout]" \
+            -map 1:a:0 \
             -t "${capture_seconds}" \
             -vf "fps=${resolved_video_fps}" \
             -c:v libx264 -preset ultrafast -crf 12 -g 1 -pix_fmt yuv420p \
@@ -2500,13 +2500,8 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
               v4l2src device="${resolved_video_device}" do-timestamp=true ! \
                 ${gst_source_caps} ! \
                 queue ! mux. \
-              audiotestsrc wave=silence is-live=true samplesperbuffer=480 ! \
-                audio/x-raw,rate=48000,channels=2 ! \
-                queue ! mix. \
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
-                audioconvert ! audioresample ! queue ! mix. \
-              audiomixer name=mix ! \
                 audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
                 queue ! mux. || true
           ;;
@@ -2521,13 +2516,8 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
                 x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
                 h264parse ! \
                 queue ! mux. \
-              audiotestsrc wave=silence is-live=true samplesperbuffer=480 ! \
-                audio/x-raw,rate=48000,channels=2 ! \
-                queue ! mix. \
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
-                audioconvert ! audioresample ! queue ! mix. \
-              audiomixer name=mix ! \
                 audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
                 queue ! mux. || true
           ;;
@@ -2543,17 +2533,39 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
       ;;
   esac
 else
-  run_ffmpeg_capture ffmpeg -hide_banner -loglevel error -y \
-    -thread_queue_size 1024 \
-    "${video_args[@]}" \
-    -i "${resolved_video_device}" \
-    -thread_queue_size 1024 \
-    -f alsa -ac 2 -ar 48000 \
-    -i "${alsa_audio_dev}" \
-    -t "${capture_seconds}" \
-    -c:v ffv1 -level 3 -g 1 \
-    -c:a pcm_s16le \
-    "${remote_capture}"
+  case "${remote_pulse_video_mode}" in
+    copy)
+      run_ffmpeg_capture ffmpeg -hide_banner -loglevel error -y \
+        -thread_queue_size 1024 \
+        "${video_args[@]}" \
+        -i "${resolved_video_device}" \
+        -thread_queue_size 1024 \
+        -f alsa -ac 2 -ar 48000 \
+        -i "${alsa_audio_dev}" \
+        -t "${capture_seconds}" \
+        -c:v copy \
+        -c:a pcm_s16le \
+        "${remote_capture}"
+      ;;
+    cfr)
+      run_ffmpeg_capture ffmpeg -hide_banner -loglevel error -y \
+        -thread_queue_size 1024 \
+        "${video_args[@]}" \
+        -i "${resolved_video_device}" \
+        -thread_queue_size 1024 \
+        -f alsa -ac 2 -ar 48000 \
+        -i "${alsa_audio_dev}" \
+        -t "${capture_seconds}" \
+        -vf "fps=${resolved_video_fps}" \
+        -c:v libx264 -preset ultrafast -crf 12 -g 1 -pix_fmt yuv420p \
+        -c:a pcm_s16le \
+        "${remote_capture}"
+      ;;
+    *)
+      printf 'unsupported REMOTE_PULSE_VIDEO_MODE=%s\n' "${remote_pulse_video_mode}" >&2
+      exit 64
+      ;;
+  esac
 fi
 REMOTE_CAPTURE_SCRIPT
 capture_pid=$!
