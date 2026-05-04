@@ -16,7 +16,7 @@ LESAVKA_SERVER_CONNECT_HOST=${LESAVKA_SERVER_CONNECT_HOST:-38.28.125.112}
 LESAVKA_SERVER_ADDR=${LESAVKA_SERVER_ADDR:-auto}
 LESAVKA_SERVER_SCHEME=${LESAVKA_SERVER_SCHEME:-https}
 LESAVKA_TLS_DOMAIN=${LESAVKA_TLS_DOMAIN:-lesavka-server}
-LESAVKA_SERVER_REPO=${LESAVKA_SERVER_REPO:-/home/brad/Development/lesavka}
+LESAVKA_SERVER_REPO=${LESAVKA_SERVER_REPO:-auto}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 
 LESAVKA_SERVER_RC_MODES=${LESAVKA_SERVER_RC_MODES:-640x480@20,1280x720@30,1920x1080@20,1920x1080@30}
@@ -117,6 +117,28 @@ ref=$2
 width=$3
 height=$4
 fps=$5
+if [[ "${repo}" == "auto" ]]; then
+  for candidate in \
+    "${HOME}/Development/lesavka" \
+    /home/theia/Development/lesavka \
+    /home/brad/Development/lesavka \
+    "${HOME}/lesavka" \
+    /opt/lesavka \
+    /srv/lesavka \
+    /tmp/lesavka-server-rc-matrix-source
+  do
+    if [[ -d "${candidate}/.git" && -f "${candidate}/scripts/install/server.sh" ]]; then
+      repo="${candidate}"
+      break
+    fi
+  done
+fi
+if [[ "${repo}" == "auto" || ! -f "${repo}/scripts/install/server.sh" ]]; then
+  printf 'could not find a Lesavka checkout on this server host.\n' >&2
+  printf 'Set LESAVKA_SERVER_REPO=/path/to/lesavka, or create one of the standard checkout paths.\n' >&2
+  exit 65
+fi
+printf '   ↪ using server repo: %s\n' "${repo}"
 cd "${repo}"
 git fetch --all --prune
 git checkout "${ref}"
