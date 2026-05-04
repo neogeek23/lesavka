@@ -152,6 +152,10 @@ struct OutputDelayProbeTimeline {
     schema: &'static str,
     origin: &'static str,
     media_path: &'static str,
+    injection_scope: &'static str,
+    server_pipeline_reference: &'static str,
+    sink_handoff_path: &'static str,
+    client_uplink_included: bool,
     camera_width: u32,
     camera_height: u32,
     camera_fps: u32,
@@ -208,6 +212,10 @@ impl OutputDelayProbeTimeline {
             schema: "lesavka.output-delay-server-timeline.v1",
             origin: "theia-server-generated",
             media_path: "server generator -> UVC/UAC sinks",
+            injection_scope: "server-final-output-handoff",
+            server_pipeline_reference: "generated media PTS before intentional sync delay",
+            sink_handoff_path: "video CameraRelay::feed; audio Voice::push",
+            client_uplink_included: false,
             camera_width: camera.width,
             camera_height: camera.height,
             camera_fps: camera.fps,
@@ -388,8 +396,9 @@ fn parse_event_width_codes(raw: &str) -> Result<Vec<u32>> {
 /// Inputs: the active camera relay, active UAC voice sink, camera profile, and
 /// probe request timing.
 /// Outputs: a small count summary after the last generated packet.
-/// Why: this probe intentionally bypasses client capture/uplink so the measured
-/// skew is the static output-path difference between server UVC and UAC.
+/// Why: this probe intentionally bypasses client capture/uplink but uses the
+/// same final server output handoff calls as received client media, so the
+/// measured skew/freshness is the server final-handoff-to-RCT path.
 #[cfg(not(coverage))]
 pub async fn run_server_output_delay_probe(
     relay: Arc<CameraRelay>,
@@ -797,11 +806,12 @@ fn duration_mul(duration: Duration, count: u64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{
-        DARK_FRAME_RGB, OutputDelayProbeTimeline, ProbeConfig, duration_us, probe_color_for_code,
-        render_audio_chunk, unix_ns_from_start,
+        DARK_FRAME_RGB, EVENT_COLORS, EVENT_FREQUENCIES_HZ, OutputDelayProbeTimeline, ProbeConfig,
+        duration_us, probe_color_for_code, render_audio_chunk, unix_ns_from_start,
     };
     use crate::camera::{CameraCodec, CameraConfig, CameraOutput};
     use lesavka_common::lesavka::OutputDelayProbeRequest;
+    use std::collections::BTreeSet;
     use std::time::Duration;
 
     #[test]
@@ -824,6 +834,24 @@ mod tests {
         };
 
         assert!(ProbeConfig::from_request(&request).is_err());
+    }
+
+    #[test]
+    fn default_probe_signatures_are_unique_for_all_coded_pairs() {
+        assert_eq!(EVENT_COLORS.len(), 16);
+        assert_eq!(EVENT_FREQUENCIES_HZ.len(), 16);
+
+        let colors = EVENT_COLORS
+            .iter()
+            .map(|color| (color.r, color.g, color.b))
+            .collect::<BTreeSet<_>>();
+        let frequencies = EVENT_FREQUENCIES_HZ
+            .iter()
+            .map(|frequency| (*frequency * 10.0).round() as i64)
+            .collect::<BTreeSet<_>>();
+
+        assert_eq!(colors.len(), EVENT_COLORS.len());
+        assert_eq!(frequencies.len(), EVENT_FREQUENCIES_HZ.len());
     }
 
     #[test]
@@ -918,6 +946,15 @@ mod tests {
         );
 
         let json = serde_json::to_value(timeline).expect("timeline json");
+        assert_eq!(
+            json["injection_scope"].as_str(),
+            Some("server-final-output-handoff")
+        );
+        assert_eq!(
+            json["sink_handoff_path"].as_str(),
+            Some("video CameraRelay::feed; audio Voice::push")
+        );
+        assert_eq!(json["client_uplink_included"].as_bool(), Some(false));
         assert_eq!(
             json["server_start_unix_ns"].as_u64(),
             Some(start_unix_ns as u64)

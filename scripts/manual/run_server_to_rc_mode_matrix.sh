@@ -910,7 +910,9 @@ artifact_dir = pathlib.Path(artifact_dir_raw) if artifact_dir_raw else pathlib.P
 report = load_json(artifact_dir / "report.json")
 correlation = load_json(artifact_dir / "output-delay-correlation.json")
 calibration = load_json(artifact_dir / "output-delay-calibration.json")
+timing_map = correlation.get("timing_map") or {}
 freshness = correlation.get("freshness") or {}
+capture_timebase = freshness.get("capture_timebase") or {}
 smoothness = correlation.get("smoothness") or {}
 video = smoothness.get("video") or {}
 audio = smoothness.get("audio") or {}
@@ -972,6 +974,11 @@ if as_bool(require_sync_raw) and not sync_pass:
     reasons.append(f"sync did not pass: {verdict.get('status', 'unknown')}")
 if as_bool(require_freshness_raw) and not freshness_pass:
     reasons.append(f"freshness did not pass: {freshness_status}")
+if capture_timebase and capture_timebase.get("valid") is False:
+    reasons.append(
+        "capture timebase invalid: "
+        f"{capture_timebase.get('reason', capture_timebase.get('status', 'invalid'))}"
+    )
 if signature_expected > 0:
     if signature_paired < signature_expected:
         reasons.append(f"paired coded signatures {signature_paired} < expected {signature_expected}")
@@ -1010,6 +1017,7 @@ artifact = {
     "report_json": str(artifact_dir / "report.json"),
     "correlation_json": str(artifact_dir / "output-delay-correlation.json"),
     "calibration_json": str(artifact_dir / "output-delay-calibration.json"),
+    "timing_map": timing_map,
     "passed": not reasons,
     "failure_reasons": reasons,
     "sync": {
@@ -1037,10 +1045,15 @@ artifact = {
         "status": freshness_status,
         "reason": freshness.get("reason", ""),
         "worst_event_age_p95_ms": freshness.get("worst_event_age_p95_ms"),
+        "worst_p95_pipeline_freshness_ms": freshness.get("worst_p95_pipeline_freshness_ms"),
+        "minimum_pipeline_freshness_ms": freshness.get("minimum_pipeline_freshness_ms"),
         "clock_uncertainty_ms": freshness.get("clock_uncertainty_ms"),
         "worst_event_age_with_uncertainty_ms": freshness.get("worst_event_age_with_uncertainty_ms"),
         "worst_freshness_drift_ms": freshness.get("worst_freshness_drift_ms"),
         "max_age_limit_ms": freshness.get("max_age_limit_ms"),
+        "capture_timebase_status": capture_timebase.get("status"),
+        "capture_timebase_valid": capture_timebase.get("valid"),
+        "capture_timebase_reason": capture_timebase.get("reason"),
     },
     "smoothness": {
         "video_frames": as_int(video.get("timestamps"), 0),
@@ -1221,6 +1234,7 @@ fieldnames = [
     "freshness_status",
     "freshness_budget_ms",
     "freshness_drift_ms",
+    "capture_timebase_status",
     "video_hiccups",
     "video_missing",
     "video_undecodable",
@@ -1252,6 +1266,7 @@ with summary_csv.open("w", newline="", encoding="utf-8") as handle:
             "freshness_status": (result.get("freshness") or {}).get("status"),
             "freshness_budget_ms": (result.get("freshness") or {}).get("worst_event_age_with_uncertainty_ms"),
             "freshness_drift_ms": (result.get("freshness") or {}).get("worst_freshness_drift_ms"),
+            "capture_timebase_status": (result.get("freshness") or {}).get("capture_timebase_status"),
             "video_hiccups": (result.get("smoothness") or {}).get("video_hiccups"),
             "video_missing": (result.get("smoothness") or {}).get("video_estimated_missing_frames"),
             "video_undecodable": (result.get("smoothness") or {}).get("video_undecodable_frames"),
@@ -1301,6 +1316,13 @@ for result in results:
         f"pair_conf_median={sync.get('paired_confidence_median', 0.0):.3f} "
         f"raw_pair_disagreement={sync.get('activity_pair_disagreement_ms', 0.0):+.1f}ms"
     )
+    if freshness.get("capture_timebase_status"):
+        lines.append(
+            "  capture timing: "
+            f"{freshness.get('capture_timebase_status')} "
+            f"valid={freshness.get('capture_timebase_valid')} "
+            f"reason={freshness.get('capture_timebase_reason', '')}"
+        )
     if "seed_video_delay_us" in result or "seed_audio_delay_us" in result:
         lines.append(
             "  tuning: "

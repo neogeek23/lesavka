@@ -40,6 +40,7 @@ VIDEO_FORMAT=${VIDEO_FORMAT:-mjpeg}
 REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
 REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-gst}
 REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-copy}
+REMOTE_PULSE_AUDIO_ANCHOR_SILENCE=${REMOTE_PULSE_AUDIO_ANCHOR_SILENCE:-1}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
 REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK=${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK:-0}
@@ -729,6 +730,12 @@ def env_line(key, value):
 
 report = json.loads(pathlib.Path(report_path).read_text())
 verdict = report.get("verdict") or {}
+try:
+    correlation = json.loads(pathlib.Path(correlation_path).read_text())
+except Exception:
+    correlation = {}
+freshness = correlation.get("freshness") or {}
+capture_timebase = freshness.get("capture_timebase") or {}
 
 target = target.strip().lower()
 apply_mode = apply_mode_raw.strip().lower()
@@ -777,6 +784,15 @@ if max_abs_observed_ms > max_abs_skew_ms:
     )
 if abs(drift_ms) > max_drift_ms:
     refusal_reasons.append(f"abs(drift_ms) {abs(drift_ms):.1f} > {max_drift_ms:.1f}")
+if capture_timebase and capture_timebase.get("valid") is not True:
+    refusal_reasons.append(
+        "capture timebase invalid for calibration: "
+        f"{capture_timebase.get('status', 'unknown')} - {capture_timebase.get('reason', '')}"
+    )
+elif freshness.get("status") == "invalid":
+    refusal_reasons.append(
+        f"freshness invalid for calibration: {freshness.get('reason', '')}"
+    )
 
 audio_target_offset_us = active_audio_offset_us + audio_delta_us
 video_target_offset_us = active_video_offset_us + video_delta_us
@@ -801,6 +817,10 @@ artifact = {
     "measurement_host_role": "lab-attached USB host",
     "probe_media_origin": "server-generated",
     "probe_media_path": "server generated signatures -> UVC/UAC sinks -> lab host capture",
+    "injection_scope": "server-final-output-handoff",
+    "server_pipeline_reference": "generated media PTS before intentional sync delay",
+    "sink_handoff_path": "video CameraRelay::feed; audio Voice::push",
+    "client_uplink_included": False,
     "report_json": report_path,
     "correlation_json": correlation_path if pathlib.Path(correlation_path).exists() else "",
     "audio_after_video_positive": True,
@@ -1444,6 +1464,27 @@ def analyze_smoothness(path, report, timeline):
     video_timestamps = ffprobe_frame_timestamps(path)
     audio_packets = ffprobe_packet_times(path, "a:0")
     audio_packet_timestamps = [pts for pts, _duration in audio_packets]
+    media_timeline = {
+        "video_first_s": min(video_timestamps) if video_timestamps else None,
+        "video_last_s": max(video_timestamps) if video_timestamps else None,
+        "audio_first_s": min(audio_packet_timestamps) if audio_packet_timestamps else None,
+        "audio_last_s": max(audio_packet_timestamps) if audio_packet_timestamps else None,
+    }
+    media_timeline["video_span_s"] = (
+        media_timeline["video_last_s"] - media_timeline["video_first_s"]
+        if media_timeline["video_first_s"] is not None and media_timeline["video_last_s"] is not None
+        else None
+    )
+    media_timeline["audio_span_s"] = (
+        media_timeline["audio_last_s"] - media_timeline["audio_first_s"]
+        if media_timeline["audio_first_s"] is not None and media_timeline["audio_last_s"] is not None
+        else None
+    )
+    media_timeline["audio_video_span_gap_s"] = (
+        media_timeline["video_span_s"] - media_timeline["audio_span_s"]
+        if media_timeline["video_span_s"] is not None and media_timeline["audio_span_s"] is not None
+        else None
+    )
     video_ids = continuity_frame_ids(path)
     if window_start_s is not None and window_end_s is not None and len(video_ids) == len(video_timestamps):
         video_ids = [
@@ -1464,6 +1505,7 @@ def analyze_smoothness(path, report, timeline):
         "scope": "captured RC target media cadence and continuity over the server-generated probe window",
         "window_start_s": window_start_s,
         "window_end_s": window_end_s,
+        "media_timeline": media_timeline,
         "video": {
             **interval_smoothness(video_timestamps, expected_video_ms, window_start_s, window_end_s),
             **sequence_smoothness(video_ids),
@@ -1502,6 +1544,22 @@ def corrected_server_capture_time_s(server, key):
     ):
         return None
     return (server_unix_ns + theia_to_tethys_offset_ns - capture_start_unix_ns) / 1_000_000_000.0
+
+
+def corrected_capture_time_s_from_unix_ns(server_unix_ns):
+    if (
+        server_unix_ns is None
+        or theia_to_tethys_offset_ns is None
+        or capture_start_unix_ns is None
+    ):
+        return None
+    return (server_unix_ns + theia_to_tethys_offset_ns - capture_start_unix_ns) / 1_000_000_000.0
+
+
+def shifted_unix_ns(unix_ns, delta_ms):
+    if unix_ns is None:
+        return None
+    return unix_ns + int(round(delta_ms * 1_000_000.0))
 
 
 def nearest_server_event_for_observation(observed, used_event_ids):
@@ -1573,6 +1631,14 @@ for observed in report.get("paired_events", []):
         server_audio_push_s /= 1_000_000.0
     server_video_feed_unix_ns = as_int_or_none(server.get("video_feed_unix_ns"))
     server_audio_push_unix_ns = as_int_or_none(server.get("audio_push_unix_ns"))
+    server_video_pipeline_unix_ns = shifted_unix_ns(
+        server_video_feed_unix_ns,
+        -video_delay_ms,
+    )
+    server_audio_pipeline_unix_ns = shifted_unix_ns(
+        server_audio_push_unix_ns,
+        -audio_delay_ms,
+    )
     tethys_video_unix_ns = (
         capture_start_unix_ns + int(round(tethys_video_time_s * 1_000_000_000.0))
         if capture_start_unix_ns is not None and tethys_video_time_s is not None
@@ -1593,22 +1659,38 @@ for observed in report.get("paired_events", []):
         if server_audio_push_unix_ns is not None and theia_to_tethys_offset_ns is not None
         else None
     )
-    video_freshness_ms = (
+    corrected_server_video_pipeline_unix_ns = (
+        server_video_pipeline_unix_ns + theia_to_tethys_offset_ns
+        if server_video_pipeline_unix_ns is not None and theia_to_tethys_offset_ns is not None
+        else None
+    )
+    corrected_server_audio_pipeline_unix_ns = (
+        server_audio_pipeline_unix_ns + theia_to_tethys_offset_ns
+        if server_audio_pipeline_unix_ns is not None and theia_to_tethys_offset_ns is not None
+        else None
+    )
+    video_sink_handoff_overhead_ms = (
         (tethys_video_unix_ns - corrected_server_video_feed_unix_ns) / 1_000_000.0
         if tethys_video_unix_ns is not None and corrected_server_video_feed_unix_ns is not None
         else None
     )
-    audio_freshness_ms = (
+    audio_sink_handoff_overhead_ms = (
         (tethys_audio_unix_ns - corrected_server_audio_push_unix_ns) / 1_000_000.0
         if tethys_audio_unix_ns is not None and corrected_server_audio_push_unix_ns is not None
         else None
     )
-    video_event_age_ms = (
-        video_freshness_ms + video_delay_ms if video_freshness_ms is not None else None
+    video_freshness_ms = (
+        (tethys_video_unix_ns - corrected_server_video_pipeline_unix_ns) / 1_000_000.0
+        if tethys_video_unix_ns is not None and corrected_server_video_pipeline_unix_ns is not None
+        else None
     )
-    audio_event_age_ms = (
-        audio_freshness_ms + audio_delay_ms if audio_freshness_ms is not None else None
+    audio_freshness_ms = (
+        (tethys_audio_unix_ns - corrected_server_audio_pipeline_unix_ns) / 1_000_000.0
+        if tethys_audio_unix_ns is not None and corrected_server_audio_pipeline_unix_ns is not None
+        else None
     )
+    video_event_age_ms = video_freshness_ms
+    audio_event_age_ms = audio_freshness_ms
     residual_path_skew_ms = (
         observed_skew_ms - server_feed_delta_ms
         if observed_skew_ms is not None and server_feed_delta_ms is not None
@@ -1633,12 +1715,16 @@ for observed in report.get("paired_events", []):
         "server_audio_push_monotonic_us": server.get("audio_push_monotonic_us"),
         "server_video_feed_unix_ns": server_video_feed_unix_ns,
         "server_audio_push_unix_ns": server_audio_push_unix_ns,
+        "server_video_pipeline_unix_ns": server_video_pipeline_unix_ns,
+        "server_audio_pipeline_unix_ns": server_audio_pipeline_unix_ns,
         "tethys_video_unix_ns": tethys_video_unix_ns,
         "tethys_audio_unix_ns": tethys_audio_unix_ns,
         "server_video_feed_s": server_video_feed_s,
         "server_audio_push_s": server_audio_push_s,
         "video_freshness_ms": video_freshness_ms,
         "audio_freshness_ms": audio_freshness_ms,
+        "video_sink_handoff_overhead_ms": video_sink_handoff_overhead_ms,
+        "audio_sink_handoff_overhead_ms": audio_sink_handoff_overhead_ms,
         "video_event_age_ms": video_event_age_ms,
         "audio_event_age_ms": audio_event_age_ms,
         "server_feed_delta_ms": server_feed_delta_ms,
@@ -1656,12 +1742,18 @@ server_model = fit_linear(joined, "server_feed_delta_ms")
 residual_model = fit_linear(joined, "residual_path_skew_ms")
 video_freshness_model = fit_linear(joined, "video_freshness_ms")
 audio_freshness_model = fit_linear(joined, "audio_freshness_ms")
+video_sink_handoff_model = fit_linear(joined, "video_sink_handoff_overhead_ms")
+audio_sink_handoff_model = fit_linear(joined, "audio_sink_handoff_overhead_ms")
 video_event_age_model = fit_linear(joined, "video_event_age_ms")
 audio_event_age_model = fit_linear(joined, "audio_event_age_ms")
 video_freshness_stats = stats(joined, "video_freshness_ms")
 audio_freshness_stats = stats(joined, "audio_freshness_ms")
-video_event_age_stats = shift_stats(video_freshness_stats, video_delay_ms)
-audio_event_age_stats = shift_stats(audio_freshness_stats, audio_delay_ms)
+video_sink_handoff_stats = stats(joined, "video_sink_handoff_overhead_ms")
+audio_sink_handoff_stats = stats(joined, "audio_sink_handoff_overhead_ms")
+video_event_age_stats = dict(video_freshness_stats)
+audio_event_age_stats = dict(audio_freshness_stats)
+video_event_age_stats["intentional_delay_ms"] = video_delay_ms
+audio_event_age_stats["intentional_delay_ms"] = audio_delay_ms
 server_observed_correlation = correlation(joined, "server_feed_delta_ms", "observed_skew_ms")
 sync_verdict = report.get("verdict") or {}
 sync_passed = sync_verdict.get("passed") is True
@@ -1726,6 +1818,103 @@ event_age_min_values = [
     if value is not None and math.isfinite(value)
 ]
 freshness_min_event_age_ms = min(event_age_min_values) if event_age_min_values else None
+smoothness = analyze_smoothness(capture_path, report, timeline)
+media_timeline = smoothness.get("media_timeline") or {}
+
+
+def negative_rows(rows, key, limit_ms):
+    return [
+        row
+        for row in rows
+        if row.get(key) is not None
+        and math.isfinite(row[key])
+        and row[key] < -limit_ms
+    ]
+
+
+video_negative_rows = negative_rows(joined, "video_freshness_ms", clock_uncertainty_ms)
+audio_negative_rows = negative_rows(joined, "audio_freshness_ms", clock_uncertainty_ms)
+capture_timebase_status = "valid"
+capture_timebase_reason = "Tethys observation timestamps are monotonic against server pipeline references"
+capture_timebase_reasons = []
+if not joined:
+    capture_timebase_status = "unknown"
+    capture_timebase_reason = "no joined coded events are available"
+elif not clock_alignment_available:
+    capture_timebase_status = "unknown"
+    capture_timebase_reason = "server/capture clock alignment is unavailable"
+elif video_negative_rows or audio_negative_rows:
+    capture_timebase_status = "invalid"
+    if video_negative_rows:
+        capture_timebase_reasons.append(
+            f"video observed before server pipeline injection {len(video_negative_rows)} time(s)"
+        )
+    if audio_negative_rows:
+        capture_timebase_reasons.append(
+            f"audio observed before server pipeline injection {len(audio_negative_rows)} time(s)"
+        )
+
+span_gap_s = finite(media_timeline.get("audio_video_span_gap_s"))
+if span_gap_s is not None and abs(span_gap_s) > 1.0:
+    relation = "shorter" if span_gap_s > 0 else "longer"
+    capture_timebase_status = "invalid"
+    capture_timebase_reasons.append(
+        f"captured audio stream is {abs(span_gap_s):.3f}s {relation} than video; "
+        "the recording cannot place audio events on the video capture timeline"
+    )
+if capture_timebase_reasons:
+    capture_timebase_reason = "; ".join(capture_timebase_reasons)
+
+server_start_capture_time_s = corrected_capture_time_s_from_unix_ns(
+    as_int_or_none(timeline.get("server_start_unix_ns"))
+)
+first_timing_row = joined[0] if joined else {}
+first_event_timing = {
+    "event_id": first_timing_row.get("event_id"),
+    "code": first_timing_row.get("code"),
+    "server_audio_pipeline_capture_s": corrected_capture_time_s_from_unix_ns(
+        first_timing_row.get("server_audio_pipeline_unix_ns")
+    ),
+    "server_video_pipeline_capture_s": corrected_capture_time_s_from_unix_ns(
+        first_timing_row.get("server_video_pipeline_unix_ns")
+    ),
+    "server_audio_sink_push_capture_s": corrected_capture_time_s_from_unix_ns(
+        first_timing_row.get("server_audio_push_unix_ns")
+    ),
+    "server_video_sink_feed_capture_s": corrected_capture_time_s_from_unix_ns(
+        first_timing_row.get("server_video_feed_unix_ns")
+    ),
+    "tethys_audio_observed_s": first_timing_row.get("tethys_audio_time_s"),
+    "tethys_video_observed_s": first_timing_row.get("tethys_video_time_s"),
+    "audio_pipeline_freshness_ms": first_timing_row.get("audio_freshness_ms"),
+    "video_pipeline_freshness_ms": first_timing_row.get("video_freshness_ms"),
+}
+timing_map = {
+    "schema": "lesavka.output-timing-map.v1",
+    "scope": "capture-relative map of server pipeline reference, sink handoff, and Tethys observation times",
+    "injection_scope": timeline.get("injection_scope", "server-final-output-handoff"),
+    "server_pipeline_reference": timeline.get(
+        "server_pipeline_reference",
+        "generated media PTS before intentional sync delay",
+    ),
+    "sink_handoff_path": timeline.get(
+        "sink_handoff_path",
+        "video CameraRelay::feed; audio Voice::push",
+    ),
+    "client_uplink_included": bool(timeline.get("client_uplink_included", False)),
+    "freshness_clock_starts_at": "server pipeline reference before intentional sync delay",
+    "capture_start_unix_ns": capture_start_unix_ns,
+    "server_start_unix_ns": as_int_or_none(timeline.get("server_start_unix_ns")),
+    "server_start_capture_time_s": server_start_capture_time_s,
+    "capture_to_server_start_ms": (
+        server_start_capture_time_s * 1000.0 if server_start_capture_time_s is not None else None
+    ),
+    "probe_warmup_ms": as_float(timeline.get("warmup_us"), 0.0) / 1000.0,
+    "probe_duration_ms": as_float(timeline.get("duration_us"), 0.0) / 1000.0,
+    "intentional_audio_delay_ms": audio_delay_ms,
+    "intentional_video_delay_ms": video_delay_ms,
+    "first_event": first_event_timing,
+}
 if not event_age_p95_values:
     freshness_status = "unknown"
     freshness_reason = "clock-aligned server feed and Tethys capture timestamps were not available"
@@ -1735,18 +1924,21 @@ elif not clock_alignment_available or clock_uncertainty_ms > max_clock_uncertain
         f"clock uncertainty {clock_uncertainty_ms:.1f} ms exceeds "
         f"{max_clock_uncertainty_ms:.1f} ms freshness measurement limit"
     )
+elif capture_timebase_status == "invalid":
+    freshness_status = "invalid"
+    freshness_reason = f"capture timebase invalid: {capture_timebase_reason}"
 elif freshness_min_event_age_ms is not None and freshness_min_event_age_ms < -clock_uncertainty_ms:
     freshness_status = "invalid"
     freshness_reason = (
-        f"one media stream has impossible negative RC event age beyond clock uncertainty: "
-        f"minimum event age {freshness_min_event_age_ms:.1f} ms, uncertainty "
+        f"one media stream has impossible negative pipeline freshness beyond clock uncertainty: "
+        f"minimum freshness {freshness_min_event_age_ms:.1f} ms, uncertainty "
         f"{clock_uncertainty_ms:.1f} ms"
     )
 elif freshness_worst_event_p95_ms < -clock_uncertainty_ms:
     freshness_status = "invalid"
     freshness_reason = (
         f"freshness was negative beyond clock uncertainty: "
-        f"worst RC event-age p95 {freshness_worst_event_p95_ms:.1f} ms, uncertainty "
+        f"worst pipeline p95 {freshness_worst_event_p95_ms:.1f} ms, uncertainty "
         f"{clock_uncertainty_ms:.1f} ms"
     )
 elif not sync_passed:
@@ -1760,14 +1952,14 @@ elif freshness_worst_event_with_uncertainty_ms <= max_freshness_age_ms and (
 ):
     freshness_status = "pass"
     freshness_reason = (
-        f"worst RC event-age p95 {freshness_worst_event_p95_ms:.1f} ms + clock uncertainty "
+        f"worst pipeline p95 {freshness_worst_event_p95_ms:.1f} ms + clock uncertainty "
         f"{clock_uncertainty_ms:.1f} ms <= {max_freshness_age_ms:.1f} ms and worst freshness drift "
         f"{(freshness_worst_drift_ms or 0.0):.1f} ms <= {max_freshness_drift_ms:.1f} ms"
     )
 else:
     freshness_status = "fail"
     freshness_reason = (
-        f"worst RC event-age p95 "
+        f"worst pipeline p95 "
         f"{freshness_worst_event_p95_ms if freshness_worst_event_p95_ms is not None else 0.0:.1f} ms "
         f"+ clock uncertainty {clock_uncertainty_ms:.1f} ms "
         f"(limit {max_freshness_age_ms:.1f} ms), worst freshness drift "
@@ -1775,14 +1967,13 @@ else:
         f"(limit {max_freshness_drift_ms:.1f} ms)"
     )
 
-smoothness = analyze_smoothness(capture_path, report, timeline)
-
 artifact = {
     "schema": "lesavka.output-delay-correlation.v1",
     "report_json": report_path,
     "server_timeline_json": timeline_path,
     "joined_event_count": len(joined),
     "audio_after_video_positive": True,
+    "timing_map": timing_map,
     "observed_skew_model": observed_model,
     "server_feed_delta_model": server_model,
     "residual_path_skew_model": residual_model,
@@ -1790,8 +1981,15 @@ artifact = {
         "schema": "lesavka.output-freshness-summary.v1",
         "status": freshness_status,
         "reason": freshness_reason,
-        "scope": "clock-corrected server feed to Tethys capture event from the same paired signatures",
+        "scope": "clock-corrected server pipeline reference to Tethys observed playback from the same paired signatures",
         "capture_start_unix_ns": capture_start_unix_ns,
+        "capture_timebase": {
+            "status": capture_timebase_status,
+            "reason": capture_timebase_reason,
+            "valid": capture_timebase_status == "valid",
+            "video_observed_before_injection_count": len(video_negative_rows),
+            "audio_observed_before_injection_count": len(audio_negative_rows),
+        },
         "clock_alignment": clock_alignment,
         "clock_uncertainty_ms": clock_uncertainty_ms,
         "max_age_limit_ms": max_freshness_age_ms,
@@ -1799,19 +1997,35 @@ artifact = {
         "max_clock_uncertainty_ms": max_clock_uncertainty_ms,
         "intentional_audio_delay_ms": audio_delay_ms,
         "intentional_video_delay_ms": video_delay_ms,
-        "worst_p95_path_freshness_ms": freshness_worst_p95_ms,
+        "worst_p95_sink_handoff_overhead_ms": max(
+            [
+                value
+                for value in [
+                    video_sink_handoff_stats.get("p95_ms"),
+                    audio_sink_handoff_stats.get("p95_ms"),
+                ]
+                if value is not None
+            ],
+            default=None,
+        ),
+        "worst_p95_pipeline_freshness_ms": freshness_worst_p95_ms,
         "worst_event_age_p95_ms": freshness_worst_event_p95_ms,
         "worst_event_age_with_uncertainty_ms": freshness_worst_event_with_uncertainty_ms,
         "minimum_event_age_ms": freshness_min_event_age_ms,
+        "minimum_pipeline_freshness_ms": freshness_min_event_age_ms,
         "sync_passed": sync_passed,
         "worst_p95_freshness_ms": freshness_worst_event_p95_ms,
         "worst_freshness_drift_ms": freshness_worst_drift_ms,
         "video_freshness_stats": video_freshness_stats,
         "audio_freshness_stats": audio_freshness_stats,
+        "video_sink_handoff_overhead_stats": video_sink_handoff_stats,
+        "audio_sink_handoff_overhead_stats": audio_sink_handoff_stats,
         "video_event_age_stats": video_event_age_stats,
         "audio_event_age_stats": audio_event_age_stats,
         "video_freshness_model": video_freshness_model,
         "audio_freshness_model": audio_freshness_model,
+        "video_sink_handoff_overhead_model": video_sink_handoff_model,
+        "audio_sink_handoff_overhead_model": audio_sink_handoff_model,
         "video_event_age_model": video_event_age_model,
         "audio_event_age_model": audio_event_age_model,
     },
@@ -1854,10 +2068,14 @@ with pathlib.Path(output_csv_path).open("w", newline="", encoding="utf-8") as ha
         "server_audio_push_s",
         "server_video_feed_unix_ns",
         "server_audio_push_unix_ns",
+        "server_video_pipeline_unix_ns",
+        "server_audio_pipeline_unix_ns",
         "tethys_video_unix_ns",
         "tethys_audio_unix_ns",
         "video_freshness_ms",
         "audio_freshness_ms",
+        "video_sink_handoff_overhead_ms",
+        "audio_sink_handoff_overhead_ms",
         "video_event_age_ms",
         "audio_event_age_ms",
         "server_feed_delta_ms",
@@ -1871,6 +2089,19 @@ with pathlib.Path(output_csv_path).open("w", newline="", encoding="utf-8") as ha
     for row in joined:
         writer.writerow({key: row.get(key) for key in fieldnames})
 
+
+def fmt_number(value, unit="", precision=1):
+    if value is None:
+        return "n/a"
+    try:
+        value = float(value)
+    except Exception:
+        return "n/a"
+    if not math.isfinite(value):
+        return "n/a"
+    return f"{value:.{precision}f}{unit}"
+
+
 lines = [
     f"Output-delay correlation for {report_path}",
     f"- joined events: {len(joined)}",
@@ -1882,19 +2113,32 @@ lines = [
     f"- server/observed correlation: {server_observed_correlation:+.3f}",
     f"- server drift share of observed: {server_share:.3f}",
     "",
+    "Timing map",
+    "- scope: capture-relative server pipeline reference, sink handoff, and Tethys observation",
+    f"- injection point: {timing_map.get('injection_scope')} ({timing_map.get('sink_handoff_path')}); client uplink included={timing_map.get('client_uplink_included')}",
+    f"- freshness clock starts at: {timing_map.get('freshness_clock_starts_at')}",
+    f"- capture to server probe start: {fmt_number(timing_map.get('capture_to_server_start_ms'), ' ms')} (setup/pre-roll, not media latency)",
+    f"- probe warmup before first coded event: {fmt_number(timing_map.get('probe_warmup_ms'), ' ms')}",
+    f"- first event server pipeline refs: audio {fmt_number(first_event_timing.get('server_audio_pipeline_capture_s'), 's', 3)}, video {fmt_number(first_event_timing.get('server_video_pipeline_capture_s'), 's', 3)}",
+    f"- first event sink handoff: audio {fmt_number(first_event_timing.get('server_audio_sink_push_capture_s'), 's', 3)}, video {fmt_number(first_event_timing.get('server_video_sink_feed_capture_s'), 's', 3)}",
+    f"- first event Tethys observation: audio {fmt_number(first_event_timing.get('tethys_audio_observed_s'), 's', 3)}, video {fmt_number(first_event_timing.get('tethys_video_observed_s'), 's', 3)}",
+    f"- first event pipeline freshness: audio {fmt_number(first_event_timing.get('audio_pipeline_freshness_ms'), ' ms')}, video {fmt_number(first_event_timing.get('video_pipeline_freshness_ms'), ' ms')}",
+    "",
     f"Output freshness for {report_path}",
-    "- scope: clock-corrected server feed to Tethys capture event from the same paired signatures",
+    "- scope: clock-corrected server pipeline reference to Tethys observed playback from the same paired signatures",
     f"- freshness status: {freshness_status} ({freshness_reason})",
+    f"- capture timebase: {capture_timebase_status} ({capture_timebase_reason})",
     f"- clock uncertainty: +/-{clock_uncertainty_ms:.1f} ms",
     f"- intentional sync delays: audio {audio_delay_ms:+.1f} ms, video {video_delay_ms:+.1f} ms",
-    f"- media timestamp path offset: video median {video_freshness_stats.get('median_ms') or 0.0:.1f} ms / p95 {video_freshness_stats.get('p95_ms') or 0.0:.1f} ms / max {video_freshness_stats.get('max_ms') or 0.0:.1f} ms; audio median {audio_freshness_stats.get('median_ms') or 0.0:.1f} ms / p95 {audio_freshness_stats.get('p95_ms') or 0.0:.1f} ms / max {audio_freshness_stats.get('max_ms') or 0.0:.1f} ms",
-    f"- RC target event age: video median {video_event_age_stats.get('median_ms') or 0.0:.1f} ms / p95 {video_event_age_stats.get('p95_ms') or 0.0:.1f} ms / max {video_event_age_stats.get('max_ms') or 0.0:.1f} ms; audio median {audio_event_age_stats.get('median_ms') or 0.0:.1f} ms / p95 {audio_event_age_stats.get('p95_ms') or 0.0:.1f} ms / max {audio_event_age_stats.get('max_ms') or 0.0:.1f} ms",
-    f"- freshness budget: worst RC event-age p95 {(freshness_worst_event_p95_ms or 0.0):.1f} ms + clock uncertainty {clock_uncertainty_ms:.1f} ms = {(freshness_worst_event_with_uncertainty_ms or 0.0):.1f} ms vs limit {max_freshness_age_ms:.1f} ms",
-    f"- video event-age drift: {video_event_age_model.get('drift_ms', 0.0):+.1f} ms over paired events ({video_event_age_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
-    f"- audio event-age drift: {audio_event_age_model.get('drift_ms', 0.0):+.1f} ms over paired events ({audio_event_age_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
+    f"- sink handoff overhead: video median {fmt_number(video_sink_handoff_stats.get('median_ms'), ' ms')} / p95 {fmt_number(video_sink_handoff_stats.get('p95_ms'), ' ms')} / max {fmt_number(video_sink_handoff_stats.get('max_ms'), ' ms')}; audio median {fmt_number(audio_sink_handoff_stats.get('median_ms'), ' ms')} / p95 {fmt_number(audio_sink_handoff_stats.get('p95_ms'), ' ms')} / max {fmt_number(audio_sink_handoff_stats.get('max_ms'), ' ms')}",
+    f"- pipeline freshness: video median {fmt_number(video_freshness_stats.get('median_ms'), ' ms')} / p95 {fmt_number(video_freshness_stats.get('p95_ms'), ' ms')} / max {fmt_number(video_freshness_stats.get('max_ms'), ' ms')}; audio median {fmt_number(audio_freshness_stats.get('median_ms'), ' ms')} / p95 {fmt_number(audio_freshness_stats.get('p95_ms'), ' ms')} / max {fmt_number(audio_freshness_stats.get('max_ms'), ' ms')}",
+    f"- freshness budget: worst pipeline p95 {fmt_number(freshness_worst_event_p95_ms, ' ms')} + clock uncertainty {clock_uncertainty_ms:.1f} ms = {fmt_number(freshness_worst_event_with_uncertainty_ms, ' ms')} vs limit {max_freshness_age_ms:.1f} ms",
+    f"- video freshness drift: {video_event_age_model.get('drift_ms', 0.0):+.1f} ms over paired events ({video_event_age_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
+    f"- audio freshness drift: {audio_event_age_model.get('drift_ms', 0.0):+.1f} ms over paired events ({audio_event_age_model.get('slope_ms_per_s', 0.0):+.3f} ms/s)",
     "",
     "Output smoothness",
     f"- window: {smoothness.get('window_start_s') or 0.0:.3f}s to {smoothness.get('window_end_s') or 0.0:.3f}s",
+    f"- capture media timeline: video span {fmt_number(media_timeline.get('video_span_s'), 's', 3)}, audio span {fmt_number(media_timeline.get('audio_span_s'), 's', 3)}, audio/video span gap {fmt_number(media_timeline.get('audio_video_span_gap_s'), 's', 3)}",
     f"- video cadence: frames {smoothness.get('video', {}).get('timestamps', 0)}, expected interval {(smoothness.get('video', {}).get('expected_interval_ms') or 0.0):.1f} ms, p95 jitter {(smoothness.get('video', {}).get('jitter_stats', {}).get('p95_jitter_ms') or 0.0):.1f} ms, max interval {(smoothness.get('video', {}).get('interval_stats', {}).get('max_interval_ms') or 0.0):.1f} ms, hiccups {smoothness.get('video', {}).get('hiccup_count', 0)}",
     f"- video continuity: decoded {smoothness.get('video', {}).get('decoded_frames', 0)}, duplicates {smoothness.get('video', {}).get('duplicate_frames', 0)}, estimated missing {smoothness.get('video', {}).get('estimated_missing_frames', 0)}, undecodable {smoothness.get('video', {}).get('undecodable_frames', 0)}",
     f"- audio packet cadence: packets {smoothness.get('audio', {}).get('packet_cadence', {}).get('timestamps', 0)}, p95 jitter {(smoothness.get('audio', {}).get('packet_cadence', {}).get('jitter_stats', {}).get('p95_jitter_ms') or 0.0):.1f} ms, max interval {(smoothness.get('audio', {}).get('packet_cadence', {}).get('interval_stats', {}).get('max_interval_ms') or 0.0):.1f} ms, hiccups {smoothness.get('audio', {}).get('packet_cadence', {}).get('hiccup_count', 0)}",
@@ -2081,6 +2325,7 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${REMOTE_CAPTURE_STACK}" \
   "${REMOTE_PULSE_CAPTURE_TOOL}" \
   "${REMOTE_PULSE_VIDEO_MODE}" \
+  "${REMOTE_PULSE_AUDIO_ANCHOR_SILENCE}" \
   "${REMOTE_AUDIO_SOURCE}" \
   "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" \
   "${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK}" \
@@ -2098,11 +2343,12 @@ video_format=$6
 remote_capture_stack=$7
 remote_pulse_capture_tool=$8
 remote_pulse_video_mode=$9
-remote_audio_source=${10}
-remote_audio_quiesce_user_audio=${11}
-remote_capture_allow_alsa_fallback=${12}
-remote_capture_preroll_discard_seconds=${13}
-remote_capture_ready_settle_seconds=${14}
+remote_pulse_audio_anchor_silence=${10}
+remote_audio_source=${11}
+remote_audio_quiesce_user_audio=${12}
+remote_capture_allow_alsa_fallback=${13}
+remote_capture_preroll_discard_seconds=${14}
+remote_capture_ready_settle_seconds=${15}
 
 rm -f "${remote_capture}"
 
@@ -2232,6 +2478,14 @@ gst_video_decode_chain() {
       exit 64
       ;;
   esac
+}
+
+gst_audio_mixer_element() {
+  if gst-inspect-1.0 audiomixer 2>/dev/null | grep -q 'ignore-inactive-pads'; then
+    printf 'audiomixer name=amix ignore-inactive-pads=true'
+  else
+    printf 'audiomixer name=amix'
+  fi
 }
 
 current_video_profile() {
@@ -2443,6 +2697,7 @@ if [[ -n "${video_format}" ]]; then
 fi
 gst_source_caps="$(gst_video_source_caps)"
 gst_decode_chain="$(gst_video_decode_chain)"
+gst_audio_mixer="$(gst_audio_mixer_element)"
 
 run_ffmpeg_capture() {
   local rc=0
@@ -2618,40 +2873,85 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
           ;;
       esac
       ;;
-    gst)
-      case "${remote_pulse_video_mode}" in
-        copy)
-          if [[ "${video_format}" != "mjpeg" && "${video_format}" != "MJPG" && -n "${video_format}" ]]; then
-            printf 'gst copy mode only supports mjpeg input, got %s\n' "${video_format}" >&2
-            exit 64
-          fi
-          run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
-            gst-launch-1.0 -q -e \
-              matroskamux name=mux ! filesink location="${remote_capture}" \
-              v4l2src device="${resolved_video_device}" do-timestamp=true ! \
-                ${gst_source_caps} ! \
-                queue ! mux. \
-              pulsesrc device="${pulse_source}" do-timestamp=true ! \
-                audio/x-raw,rate=48000,channels=2 ! \
-                audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
-                queue ! mux.
-          ;;
-        cfr)
-          run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
-            gst-launch-1.0 -q -e \
-              matroskamux name=mux ! filesink location="${remote_capture}" \
-              v4l2src device="${resolved_video_device}" do-timestamp=true ! \
-                ${gst_source_caps} ! \
-                ${gst_decode_chain} \
-                videoconvert ! videorate ! video/x-raw,framerate="${resolved_video_fps}"/1 ! \
-                x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
-                h264parse ! \
-                queue ! mux. \
-              pulsesrc device="${pulse_source}" do-timestamp=true ! \
-                audio/x-raw,rate=48000,channels=2 ! \
-                audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
-                queue ! mux.
-          ;;
+      gst)
+        if [[ "${remote_pulse_audio_anchor_silence}" == "1" ]]; then
+          printf 'anchoring Pulse capture audio timeline with generated silence\n' >&2
+        fi
+        case "${remote_pulse_video_mode}" in
+          copy)
+            if [[ "${video_format}" != "mjpeg" && "${video_format}" != "MJPG" && -n "${video_format}" ]]; then
+              printf 'gst copy mode only supports mjpeg input, got %s\n' "${video_format}" >&2
+              exit 64
+            fi
+            if [[ "${remote_pulse_audio_anchor_silence}" == "1" ]]; then
+              run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+                gst-launch-1.0 -q -e \
+                  matroskamux name=mux ! filesink location="${remote_capture}" \
+                  v4l2src device="${resolved_video_device}" do-timestamp=true ! \
+                    ${gst_source_caps} ! \
+                    queue ! mux. \
+                  ${gst_audio_mixer} ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! mux. \
+                  audiotestsrc wave=silence is-live=true do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! amix. \
+                  pulsesrc device="${pulse_source}" do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! amix.
+            else
+              run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+                gst-launch-1.0 -q -e \
+                  matroskamux name=mux ! filesink location="${remote_capture}" \
+                  v4l2src device="${resolved_video_device}" do-timestamp=true ! \
+                    ${gst_source_caps} ! \
+                    queue ! mux. \
+                  pulsesrc device="${pulse_source}" do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! mux.
+            fi
+            ;;
+          cfr)
+            if [[ "${remote_pulse_audio_anchor_silence}" == "1" ]]; then
+              run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+                gst-launch-1.0 -q -e \
+                  matroskamux name=mux ! filesink location="${remote_capture}" \
+                  v4l2src device="${resolved_video_device}" do-timestamp=true ! \
+                    ${gst_source_caps} ! \
+                    ${gst_decode_chain} \
+                    videoconvert ! videorate ! video/x-raw,framerate="${resolved_video_fps}"/1 ! \
+                    x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
+                    h264parse ! \
+                    queue ! mux. \
+                  ${gst_audio_mixer} ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! mux. \
+                  audiotestsrc wave=silence is-live=true do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! amix. \
+                  pulsesrc device="${pulse_source}" do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! amix.
+            else
+              run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+                gst-launch-1.0 -q -e \
+                  matroskamux name=mux ! filesink location="${remote_capture}" \
+                  v4l2src device="${resolved_video_device}" do-timestamp=true ! \
+                    ${gst_source_caps} ! \
+                    ${gst_decode_chain} \
+                    videoconvert ! videorate ! video/x-raw,framerate="${resolved_video_fps}"/1 ! \
+                    x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
+                    h264parse ! \
+                    queue ! mux. \
+                  pulsesrc device="${pulse_source}" do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! mux.
+            fi
+            ;;
         *)
           printf 'unsupported REMOTE_PULSE_VIDEO_MODE=%s\n' "${remote_pulse_video_mode}" >&2
           exit 64
