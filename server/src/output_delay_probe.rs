@@ -738,7 +738,8 @@ fn duration_mul(duration: Duration, count: u64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{
-        OutputDelayProbeTimeline, ProbeConfig, duration_us, render_audio_chunk, unix_ns_from_start,
+        DARK_FRAME_RGB, OutputDelayProbeTimeline, ProbeConfig, duration_us, probe_color_for_code,
+        render_audio_chunk, unix_ns_from_start,
     };
     use crate::camera::{CameraCodec, CameraConfig, CameraOutput};
     use lesavka_common::lesavka::OutputDelayProbeRequest;
@@ -785,6 +786,37 @@ mod tests {
         assert!(active.iter().any(|byte| *byte != 0));
         assert!(idle.iter().any(|byte| *byte != 0));
         assert!(rms_i16_le(&active) > rms_i16_le(&idle) * 10.0);
+    }
+
+    #[test]
+    fn generated_video_and_audio_share_the_same_event_schedule() {
+        let config = ProbeConfig::from_request(&OutputDelayProbeRequest {
+            duration_seconds: 6,
+            warmup_seconds: 1,
+            pulse_period_ms: 1_000,
+            pulse_width_ms: 120,
+            event_width_codes: "2".to_string(),
+            audio_delay_us: 0,
+            video_delay_us: 0,
+        })
+        .expect("config");
+        let idle_pts = Duration::from_millis(500);
+        let active_pts = Duration::from_secs(1);
+
+        let idle_color = probe_color_for_code(config.event_code_at(idle_pts));
+        let active_color = probe_color_for_code(config.event_code_at(active_pts));
+        let idle_audio = render_audio_chunk(&config, idle_pts, 480);
+        let active_audio = render_audio_chunk(&config, active_pts, 480);
+
+        assert_eq!(
+            (idle_color.r, idle_color.g, idle_color.b),
+            (DARK_FRAME_RGB.r, DARK_FRAME_RGB.g, DARK_FRAME_RGB.b)
+        );
+        assert_ne!(
+            (active_color.r, active_color.g, active_color.b),
+            (DARK_FRAME_RGB.r, DARK_FRAME_RGB.g, DARK_FRAME_RGB.b)
+        );
+        assert!(rms_i16_le(&active_audio) > rms_i16_le(&idle_audio) * 10.0);
     }
 
     #[test]
