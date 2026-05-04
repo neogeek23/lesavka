@@ -53,6 +53,9 @@ FETCH_CAPTURE=${FETCH_CAPTURE:-1}
 REMOTE_SERVER_PREFLIGHT=${REMOTE_SERVER_PREFLIGHT:-1}
 REMOTE_EXPECT_CAM_OUTPUT=${REMOTE_EXPECT_CAM_OUTPUT:-uvc}
 REMOTE_EXPECT_UVC_CODEC=${REMOTE_EXPECT_UVC_CODEC:-mjpeg}
+REMOTE_EXPECT_UVC_WIDTH=${REMOTE_EXPECT_UVC_WIDTH:-}
+REMOTE_EXPECT_UVC_HEIGHT=${REMOTE_EXPECT_UVC_HEIGHT:-}
+REMOTE_EXPECT_UVC_FPS=${REMOTE_EXPECT_UVC_FPS:-}
 LESAVKA_OUTPUT_DELAY_CALIBRATION=${LESAVKA_OUTPUT_DELAY_CALIBRATION:-1}
 LESAVKA_OUTPUT_DELAY_APPLY=${LESAVKA_OUTPUT_DELAY_APPLY:-0}
 LESAVKA_OUTPUT_DELAY_APPLY_MODE=${LESAVKA_OUTPUT_DELAY_APPLY_MODE:-absolute}
@@ -522,10 +525,16 @@ preflight_server_path() {
   echo "==> verifying Lesavka server path on ${LESAVKA_SERVER_HOST}"
   ssh ${SSH_OPTS} "${LESAVKA_SERVER_HOST}" bash -s -- \
     "${REMOTE_EXPECT_CAM_OUTPUT}" \
-    "${REMOTE_EXPECT_UVC_CODEC}" <<'REMOTE_PREFLIGHT'
+    "${REMOTE_EXPECT_UVC_CODEC}" \
+    "${REMOTE_EXPECT_UVC_WIDTH}" \
+    "${REMOTE_EXPECT_UVC_HEIGHT}" \
+    "${REMOTE_EXPECT_UVC_FPS}" <<'REMOTE_PREFLIGHT'
 set -euo pipefail
 expect_cam_output=$1
 expect_uvc_codec=$2
+expect_uvc_width=$3
+expect_uvc_height=$4
+expect_uvc_fps=$5
 
 read_env_value() {
   local key=$1
@@ -538,10 +547,18 @@ read_env_value() {
 cam_output=$(read_env_value "LESAVKA_CAM_OUTPUT" /etc/lesavka/server.env)
 server_uvc_codec=$(read_env_value "LESAVKA_UVC_CODEC" /etc/lesavka/server.env)
 runtime_uvc_codec=$(read_env_value "LESAVKA_UVC_CODEC" /etc/lesavka/uvc.env)
+server_uvc_width=$(read_env_value "LESAVKA_UVC_WIDTH" /etc/lesavka/server.env)
+server_uvc_height=$(read_env_value "LESAVKA_UVC_HEIGHT" /etc/lesavka/server.env)
+server_uvc_fps=$(read_env_value "LESAVKA_UVC_FPS" /etc/lesavka/server.env)
+runtime_uvc_width=$(read_env_value "LESAVKA_UVC_WIDTH" /etc/lesavka/uvc.env)
+runtime_uvc_height=$(read_env_value "LESAVKA_UVC_HEIGHT" /etc/lesavka/uvc.env)
+runtime_uvc_fps=$(read_env_value "LESAVKA_UVC_FPS" /etc/lesavka/uvc.env)
 
 printf '   ↪ server.env CAM_OUTPUT=%s\n' "${cam_output:-<unset>}"
 printf '   ↪ server.env UVC_CODEC=%s\n' "${server_uvc_codec:-<unset>}"
 printf '   ↪ uvc.env    UVC_CODEC=%s\n' "${runtime_uvc_codec:-<unset>}"
+printf '   ↪ server.env UVC_MODE=%sx%s@%s\n' "${server_uvc_width:-<unset>}" "${server_uvc_height:-<unset>}" "${server_uvc_fps:-<unset>}"
+printf '   ↪ uvc.env    UVC_MODE=%sx%s@%s\n' "${runtime_uvc_width:-<unset>}" "${runtime_uvc_height:-<unset>}" "${runtime_uvc_fps:-<unset>}"
 
 if [[ -n "${expect_cam_output}" && "${cam_output}" != "${expect_cam_output}" ]]; then
   printf 'expected CAM_OUTPUT=%s but found %s\n' "${expect_cam_output}" "${cam_output:-<unset>}" >&2
@@ -554,6 +571,30 @@ fi
 if [[ -n "${expect_uvc_codec}" && "${runtime_uvc_codec}" != "${expect_uvc_codec}" ]]; then
   printf 'expected uvc.env UVC_CODEC=%s but found %s\n' "${expect_uvc_codec}" "${runtime_uvc_codec:-<unset>}" >&2
   exit 66
+fi
+if [[ -n "${expect_uvc_width}" && "${server_uvc_width}" != "${expect_uvc_width}" ]]; then
+  printf 'expected server.env UVC_WIDTH=%s but found %s\n' "${expect_uvc_width}" "${server_uvc_width:-<unset>}" >&2
+  exit 67
+fi
+if [[ -n "${expect_uvc_height}" && "${server_uvc_height}" != "${expect_uvc_height}" ]]; then
+  printf 'expected server.env UVC_HEIGHT=%s but found %s\n' "${expect_uvc_height}" "${server_uvc_height:-<unset>}" >&2
+  exit 68
+fi
+if [[ -n "${expect_uvc_fps}" && "${server_uvc_fps}" != "${expect_uvc_fps}" ]]; then
+  printf 'expected server.env UVC_FPS=%s but found %s\n' "${expect_uvc_fps}" "${server_uvc_fps:-<unset>}" >&2
+  exit 69
+fi
+if [[ -n "${expect_uvc_width}" && "${runtime_uvc_width}" != "${expect_uvc_width}" ]]; then
+  printf 'expected uvc.env UVC_WIDTH=%s but found %s\n' "${expect_uvc_width}" "${runtime_uvc_width:-<unset>}" >&2
+  exit 70
+fi
+if [[ -n "${expect_uvc_height}" && "${runtime_uvc_height}" != "${expect_uvc_height}" ]]; then
+  printf 'expected uvc.env UVC_HEIGHT=%s but found %s\n' "${expect_uvc_height}" "${runtime_uvc_height:-<unset>}" >&2
+  exit 71
+fi
+if [[ -n "${expect_uvc_fps}" && "${runtime_uvc_fps}" != "${expect_uvc_fps}" ]]; then
+  printf 'expected uvc.env UVC_FPS=%s but found %s\n' "${expect_uvc_fps}" "${runtime_uvc_fps:-<unset>}" >&2
+  exit 72
 fi
 
 systemctl is-active lesavka-server lesavka-uvc lesavka-core >/dev/null

@@ -6,6 +6,8 @@
 //! port is not exposed on the public SSH endpoint.
 
 const SYNC_SCRIPT: &str = include_str!("../../scripts/manual/run_upstream_av_sync.sh");
+const SERVER_RC_MODE_MATRIX_SCRIPT: &str =
+    include_str!("../../scripts/manual/run_server_to_rc_mode_matrix.sh");
 const BROWSER_SYNC_SCRIPT: &str =
     include_str!("../../scripts/manual/run_upstream_browser_av_sync.sh");
 const MIRRORED_SYNC_SCRIPT: &str =
@@ -54,6 +56,13 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         "LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS:-1000}",
         "LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS:-100}",
         "LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS=${LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS:-250}",
+        "REMOTE_EXPECT_UVC_WIDTH=${REMOTE_EXPECT_UVC_WIDTH:-}",
+        "REMOTE_EXPECT_UVC_HEIGHT=${REMOTE_EXPECT_UVC_HEIGHT:-}",
+        "REMOTE_EXPECT_UVC_FPS=${REMOTE_EXPECT_UVC_FPS:-}",
+        "server.env UVC_MODE=",
+        "uvc.env    UVC_MODE=",
+        "expected server.env UVC_WIDTH",
+        "expected uvc.env UVC_FPS",
         "server-to-capture clock alignment unavailable; falling back to client-mediated SSH samples",
         "LESAVKA_CLOCK_ALIGNMENT_SAMPLES=${LESAVKA_CLOCK_ALIGNMENT_SAMPLES:-5}",
         "sample_best_host_clock_offset_ns",
@@ -170,6 +179,47 @@ fn upstream_sync_script_tunnels_auto_server_addr_through_ssh() {
         assert!(
             !SYNC_SCRIPT.contains(forbidden),
             "direct UVC/UAC output-delay probe must not run workstation/client-side probe behavior: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
+    for expected in [
+        "LESAVKA_SERVER_RC_MODES=${LESAVKA_SERVER_RC_MODES:-640x480@20,1280x720@30,1920x1080@20,1920x1080@30}",
+        "LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US:-170000}",
+        "LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-640x480@20=170000,1280x720@30=170000,1920x1080@20=170000,1920x1080@30=170000}",
+        "LESAVKA_SERVER_RC_RECONFIGURE=${LESAVKA_SERVER_RC_RECONFIGURE:-0}",
+        "LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS=${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS:-350}",
+        "LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS=${LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS:-0}",
+        "LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS=${LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS:-0}",
+        "LESAVKA_SERVER_RC_MAX_VIDEO_MISSING_FRAMES=${LESAVKA_SERVER_RC_MAX_VIDEO_MISSING_FRAMES:-12}",
+        "mode-matrix-summary.json",
+        "mode-matrix-summary.csv",
+        "mode-matrix-summary.txt",
+        "schema\": \"lesavka.server-rc-mode-result.v1\"",
+        "schema\": \"lesavka.server-rc-mode-matrix-summary.v1\"",
+        "REMOTE_PULSE_CAPTURE_TOOL=\"${REMOTE_PULSE_CAPTURE_TOOL}\"",
+        "REMOTE_PULSE_VIDEO_MODE=\"${REMOTE_PULSE_VIDEO_MODE}\"",
+        "VIDEO_SIZE=\"${width}x${height}\"",
+        "VIDEO_FPS=\"${fps}\"",
+        "REMOTE_EXPECT_UVC_WIDTH=\"${width}\"",
+        "REMOTE_EXPECT_UVC_HEIGHT=\"${height}\"",
+        "REMOTE_EXPECT_UVC_FPS=\"${fps}\"",
+        "LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US=\"${video_delay_us}\"",
+        "LESAVKA_OUTPUT_DELAY_APPLY=0",
+        "LESAVKA_OUTPUT_DELAY_SAVE=0",
+        "LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS=\"${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS}\"",
+        "LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS=\"${LESAVKA_SERVER_RC_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS}\"",
+        "sync did not pass",
+        "freshness did not pass",
+        "video hiccups",
+        "estimated missing video frames",
+        "audio hiccups",
+    ] {
+        assert!(
+            SERVER_RC_MODE_MATRIX_SCRIPT.contains(expected),
+            "server-to-RC mode matrix script should contain {expected}"
         );
     }
 }

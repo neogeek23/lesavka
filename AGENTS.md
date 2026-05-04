@@ -126,6 +126,11 @@ path.
 - [ ] Keep UI/profile controls authoritative for UVC output profiles beyond
       `640x480@20`; validate `1280x720@30` and `1920x1080@20/30` after sync is
       locked.
+  - [x] Add a server-to-RC mode-matrix harness so the same sync/freshness/
+        smoothness contract can be run against `640x480@20`, `1280x720@30`,
+        `1920x1080@20`, and `1920x1080@30`.
+  - [ ] Run the mode matrix on Theia/Tethys and record per-mode static delay
+        center points before changing the normal advertised profiles.
 - [ ] Keep the UI +/-5ms calibration nudges available as small post-baseline
       operator trims for future non-probeable remote hosts.
 - [x] Continue reporting client timing and sink handoff diagnostics from bundled packets.
