@@ -24,6 +24,7 @@ LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY
 LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-640x480@20=170000,1280x720@30=170000,1920x1080@20=170000,1920x1080@30=170000}
 LESAVKA_SERVER_RC_RECONFIGURE=${LESAVKA_SERVER_RC_RECONFIGURE:-0}
 LESAVKA_SERVER_RC_RECONFIGURE_REF=${LESAVKA_SERVER_RC_RECONFIGURE_REF:-master}
+LESAVKA_SERVER_RC_RECONFIGURE_UPDATE=${LESAVKA_SERVER_RC_RECONFIGURE_UPDATE:-0}
 LESAVKA_SERVER_RC_RECONFIGURE_COMMAND=${LESAVKA_SERVER_RC_RECONFIGURE_COMMAND:-}
 LESAVKA_SERVER_RC_CONTINUE_ON_FAIL=${LESAVKA_SERVER_RC_CONTINUE_ON_FAIL:-1}
 
@@ -108,15 +109,17 @@ reconfigure_server_mode() {
   ssh ${SSH_OPTS} "${LESAVKA_SERVER_HOST}" bash -s -- \
     "${LESAVKA_SERVER_REPO}" \
     "${LESAVKA_SERVER_RC_RECONFIGURE_REF}" \
+    "${LESAVKA_SERVER_RC_RECONFIGURE_UPDATE}" \
     "${width}" \
     "${height}" \
     "${fps}" <<'REMOTE_RECONFIGURE'
 set -euo pipefail
 repo=$1
 ref=$2
-width=$3
-height=$4
-fps=$5
+update_checkout=$3
+width=$4
+height=$5
+fps=$6
 if [[ "${repo}" == "auto" ]]; then
   for candidate in \
     "${HOME}/Development/lesavka" \
@@ -140,9 +143,18 @@ if [[ "${repo}" == "auto" || ! -f "${repo}/scripts/install/server.sh" ]]; then
 fi
 printf '   ↪ using server repo: %s\n' "${repo}"
 cd "${repo}"
-git fetch --all --prune
-git checkout "${ref}"
-git pull --ff-only
+if [[ "${update_checkout}" != "0" ]]; then
+  if [[ -n "$(git status --porcelain)" ]]; then
+    printf 'server checkout has local changes; refusing to update it for the mode matrix.\n' >&2
+    printf 'Run with LESAVKA_SERVER_RC_RECONFIGURE_UPDATE=0, or clean/update the checkout intentionally.\n' >&2
+    exit 66
+  fi
+  git fetch --all --prune
+  git checkout "${ref}"
+  git pull --ff-only
+else
+  printf '   ↪ leaving server checkout untouched; set LESAVKA_SERVER_RC_RECONFIGURE_UPDATE=1 to update it first\n'
+fi
 sudo env \
   LESAVKA_REF="${ref}" \
   LESAVKA_INSTALL_UVC_CODEC=mjpeg \
