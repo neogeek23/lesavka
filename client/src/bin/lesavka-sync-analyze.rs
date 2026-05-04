@@ -68,7 +68,7 @@ where
     let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
     if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: lesavka-sync-analyze <capture.mkv> [--json] [--report-dir <dir>] [--event-width-codes 1,2,1,3]"
+            "Usage: lesavka-sync-analyze <capture.mkv> [--json] [--report-dir <dir>] [--event-width-codes 1,2,1,3] [--analysis-window-s START:END]"
         );
         std::process::exit(0);
     }
@@ -111,6 +111,48 @@ where
             options.event_width_codes = parse_event_width_codes(raw_codes)?;
             continue;
         }
+        if arg == "--analysis-window-s" {
+            let Some(raw_window) = iter.next() else {
+                bail!("--analysis-window-s requires START:END seconds");
+            };
+            parse_analysis_window(&raw_window, &mut options)?;
+            continue;
+        }
+        if let Some(raw_window) = arg.strip_prefix("--analysis-window-s=") {
+            if raw_window.is_empty() {
+                bail!("--analysis-window-s requires START:END seconds");
+            }
+            parse_analysis_window(raw_window, &mut options)?;
+            continue;
+        }
+        if arg == "--analysis-start-s" {
+            let Some(raw_start) = iter.next() else {
+                bail!("--analysis-start-s requires seconds");
+            };
+            options.analysis_start_s = Some(parse_analysis_seconds(&raw_start, "analysis start")?);
+            continue;
+        }
+        if let Some(raw_start) = arg.strip_prefix("--analysis-start-s=") {
+            if raw_start.is_empty() {
+                bail!("--analysis-start-s requires seconds");
+            }
+            options.analysis_start_s = Some(parse_analysis_seconds(raw_start, "analysis start")?);
+            continue;
+        }
+        if arg == "--analysis-end-s" {
+            let Some(raw_end) = iter.next() else {
+                bail!("--analysis-end-s requires seconds");
+            };
+            options.analysis_end_s = Some(parse_analysis_seconds(&raw_end, "analysis end")?);
+            continue;
+        }
+        if let Some(raw_end) = arg.strip_prefix("--analysis-end-s=") {
+            if raw_end.is_empty() {
+                bail!("--analysis-end-s requires seconds");
+            }
+            options.analysis_end_s = Some(parse_analysis_seconds(raw_end, "analysis end")?);
+            continue;
+        }
         if capture_path.is_some() {
             bail!("unexpected extra argument `{arg}`");
         }
@@ -148,6 +190,36 @@ fn parse_event_width_codes(raw: &str) -> Result<Vec<u32>> {
         bail!("event width code list must not be empty");
     }
     Ok(codes)
+}
+
+#[cfg(any(not(coverage), test))]
+fn parse_analysis_window(raw: &str, options: &mut SyncAnalysisOptions) -> Result<()> {
+    let Some((start, end)) = raw.split_once(':') else {
+        bail!("--analysis-window-s requires START:END seconds");
+    };
+    options.analysis_start_s = if start.trim().is_empty() {
+        None
+    } else {
+        Some(parse_analysis_seconds(start, "analysis start")?)
+    };
+    options.analysis_end_s = if end.trim().is_empty() {
+        None
+    } else {
+        Some(parse_analysis_seconds(end, "analysis end")?)
+    };
+    Ok(())
+}
+
+#[cfg(any(not(coverage), test))]
+fn parse_analysis_seconds(raw: &str, label: &str) -> Result<f64> {
+    let value = raw
+        .trim()
+        .parse::<f64>()
+        .with_context(|| format!("parsing {label} `{raw}`"))?;
+    if !value.is_finite() || value < 0.0 {
+        bail!("{label} must be a finite non-negative timestamp");
+    }
+    Ok(value)
 }
 
 #[cfg(not(coverage))]
@@ -359,10 +431,19 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_accepts_analysis_window() {
+        let args = parse_args(["capture.mkv", "--analysis-window-s", "8.25:26.5"]).expect("args");
+        assert_eq!(args.options.analysis_start_s, Some(8.25));
+        assert_eq!(args.options.analysis_end_s, Some(26.5));
+    }
+
+    #[test]
     fn parse_args_rejects_extra_positional_arguments() {
         assert!(parse_args(["one.mkv", "two.mkv"]).is_err());
         assert!(parse_args(["one.mkv", "--event-width-codes", ""]).is_err());
         assert!(parse_args(["one.mkv", "--event-width-codes", "0"]).is_err());
+        assert!(parse_args(["one.mkv", "--analysis-window-s", "wat:10"]).is_err());
+        assert!(parse_args(["one.mkv", "--analysis-start-s", "-1"]).is_err());
     }
 
     #[test]

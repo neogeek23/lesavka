@@ -123,12 +123,12 @@ path.
 - [x] Add dense server-generated smoothness evidence on the normal UVC/UAC
       path: per-frame video continuity watermark, quiet audio pilot, cadence
       jitter, duplicate/missing frame estimates, and low-RMS audio gap counts.
-- [ ] Keep UI/profile controls authoritative for UVC output profiles beyond
-      `640x480@20`; validate `1280x720@30` and `1920x1080@20/30` after sync is
+- [ ] Keep UI/profile controls authoritative for webcam-backed UVC output
+      profiles; validate `1280x720@20/30` and `1920x1080@20/30` after sync is
       locked.
   - [x] Add a server-to-RC mode-matrix harness so the same sync/freshness/
-        smoothness contract can be run against `640x480@20`, `1280x720@30`,
-        `1920x1080@20`, and `1920x1080@30`.
+        smoothness contract can be run against the core Logitech-backed modes:
+        `1280x720@20`, `1280x720@30`, `1920x1080@20`, and `1920x1080@30`.
   - [ ] Run the mode matrix on Theia/Tethys and record per-mode static delay
         center points before changing the normal advertised profiles.
 - [ ] Keep the UI +/-5ms calibration nudges available as small post-baseline

@@ -4,6 +4,10 @@
 # the UVC modes the UI advertises. This is still a hardware-in-the-loop probe:
 # it captures the real Tethys UVC/UAC endpoints and summarizes sync,
 # freshness, and smoothness for each mode.
+#
+# Reconfigure mode is intentionally a fast runtime path: it updates the remote
+# Lesavka env files and cycles the UVC gadget, but it does not rebuild or
+# reinstall the server binary for each mode.
 
 set -euo pipefail
 
@@ -25,13 +29,34 @@ LESAVKA_TLS_DOMAIN=${LESAVKA_TLS_DOMAIN:-lesavka-server}
 LESAVKA_SERVER_REPO=${LESAVKA_SERVER_REPO:-auto}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 
-LESAVKA_SERVER_RC_MODES=${LESAVKA_SERVER_RC_MODES:-640x480@20,1280x720@30,1920x1080@20,1920x1080@30}
+LESAVKA_SERVER_RC_CORE_WEBCAM_MODES=${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES:-1280x720@20,1280x720@30,1920x1080@20,1920x1080@30}
+LESAVKA_SERVER_RC_MODES=${LESAVKA_SERVER_RC_MODES:-${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES}}
+LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US:-${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US:-0}}
 LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US:-170000}
-LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-640x480@20=170000,1280x720@30=170000,1920x1080@20=170000,1920x1080@30=170000}
+LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US:-1280x720@20=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1280x720@30=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1920x1080@20=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1920x1080@30=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US}}
+LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-1280x720@20=170000,1280x720@30=170000,1920x1080@20=170000,1920x1080@30=170000}
+LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES=${LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES:-1280x720,1920x1080}
+LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS=${LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS:-20,30}
+LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX=${LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX:-Logitech|BRIO|C9[0-9]+|HD UVC WebCam|USB2[.]0 HD|Integrated Camera|Webcam|Camera}
+LESAVKA_SERVER_RC_MODE_DISCOVERY_EXCLUDE_REGEX=${LESAVKA_SERVER_RC_MODE_DISCOVERY_EXCLUDE_REGEX:-Lesavka|UGREEN|MACROSILICON|Composite|Capture}
+LESAVKA_SERVER_RC_MODE_SOURCE=${LESAVKA_SERVER_RC_MODE_SOURCE:-configured}
 LESAVKA_SERVER_RC_RECONFIGURE=${LESAVKA_SERVER_RC_RECONFIGURE:-0}
 LESAVKA_SERVER_RC_RECONFIGURE_REF=${LESAVKA_SERVER_RC_RECONFIGURE_REF:-master}
 LESAVKA_SERVER_RC_RECONFIGURE_UPDATE=${LESAVKA_SERVER_RC_RECONFIGURE_UPDATE:-0}
 LESAVKA_SERVER_RC_RECONFIGURE_COMMAND=${LESAVKA_SERVER_RC_RECONFIGURE_COMMAND:-}
+LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY=${LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY:-runtime}
+LESAVKA_SERVER_RC_RECONFIGURE_CODEC=${LESAVKA_SERVER_RC_RECONFIGURE_CODEC:-mjpeg}
+LESAVKA_SERVER_RC_ALLOW_GADGET_RESET=${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET:-1}
+LESAVKA_SERVER_RC_FORCE_GADGET_REBUILD=${LESAVKA_SERVER_RC_FORCE_GADGET_REBUILD:-1}
+LESAVKA_SERVER_RC_RECONFIGURE_SETTLE_SECONDS=${LESAVKA_SERVER_RC_RECONFIGURE_SETTLE_SECONDS:-4}
+LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE=${LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE:-0}
+LESAVKA_SERVER_RC_PROMPT_SUDO_EARLY=${LESAVKA_SERVER_RC_PROMPT_SUDO_EARLY:-1}
+LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD=${LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD:-}
+LESAVKA_SERVER_RC_WAIT_TETHYS_READY=${LESAVKA_SERVER_RC_WAIT_TETHYS_READY:-1}
+LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS=${LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS:-60}
+LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS=${LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS:-6}
+LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS=${LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS:-3}
+LESAVKA_SERVER_RC_PROBE_PREBUILD=${LESAVKA_SERVER_RC_PROBE_PREBUILD:-1}
 LESAVKA_SERVER_RC_CONTINUE_ON_FAIL=${LESAVKA_SERVER_RC_CONTINUE_ON_FAIL:-1}
 
 LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS=${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS:-350}
@@ -80,10 +105,12 @@ parse_mode() {
   printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
 }
 
-lookup_video_delay_us() {
+lookup_mode_delay_us() {
   local mode=$1
+  local delay_map=$2
+  local default_value=$3
   local entry key value
-  IFS=',' read -r -a delay_entries <<<"${LESAVKA_SERVER_RC_MODE_DELAYS_US}"
+  IFS=',' read -r -a delay_entries <<<"${delay_map}"
   for entry in "${delay_entries[@]}"; do
     key=${entry%%=*}
     value=${entry#*=}
@@ -92,7 +119,212 @@ lookup_video_delay_us() {
       return 0
     fi
   done
-  printf '%s\n' "${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US}"
+  printf '%s\n' "${default_value}"
+}
+
+lookup_audio_delay_us() {
+  lookup_mode_delay_us "$1" "${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}" "${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US}"
+}
+
+lookup_video_delay_us() {
+  lookup_mode_delay_us "$1" "${LESAVKA_SERVER_RC_MODE_DELAYS_US}" "${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US}"
+}
+
+discover_local_webcam_modes() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'LESAVKA_SERVER_RC_MODES=auto requires python3 for local webcam mode discovery.\n' >&2
+    exit 64
+  fi
+  if ! command -v v4l2-ctl >/dev/null 2>&1; then
+    printf 'LESAVKA_SERVER_RC_MODES=auto requires v4l2-ctl for local webcam mode discovery.\n' >&2
+    exit 64
+  fi
+  python3 - <<'PY' \
+    "${LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES}" \
+    "${LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS}" \
+    "${LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX}" \
+    "${LESAVKA_SERVER_RC_MODE_DISCOVERY_EXCLUDE_REGEX}"
+import glob
+import re
+import subprocess
+import sys
+
+sizes_raw, fps_raw, include_raw, exclude_raw = sys.argv[1:5]
+
+def parse_sizes(raw):
+    sizes = set()
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        match = re.fullmatch(r"(\d+)x(\d+)", entry)
+        if not match:
+            raise SystemExit(f"invalid discovery size {entry!r}; expected WIDTHxHEIGHT")
+        sizes.add((int(match.group(1)), int(match.group(2))))
+    return sizes
+
+def parse_fps(raw):
+    values = set()
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        if not entry.isdigit():
+            raise SystemExit(f"invalid discovery fps {entry!r}; expected integer FPS")
+        values.add(int(entry))
+    return values
+
+allowed_sizes = parse_sizes(sizes_raw)
+allowed_fps = parse_fps(fps_raw)
+include = re.compile(include_raw, re.IGNORECASE) if include_raw else None
+exclude = re.compile(exclude_raw, re.IGNORECASE) if exclude_raw else None
+all_modes = set()
+camera_modes = []
+
+for dev in sorted(glob.glob("/dev/video*")):
+    try:
+        info = subprocess.run(
+            ["v4l2-ctl", "-d", dev, "--info"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).stdout
+        formats = subprocess.run(
+            ["v4l2-ctl", "-d", dev, "--list-formats-ext"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).stdout
+    except Exception:
+        continue
+
+    card = dev
+    for line in info.splitlines():
+        if "Card type" in line:
+            card = line.split(":", 1)[1].strip()
+            break
+    label = f"{card} {dev}"
+    if exclude and exclude.search(label):
+        continue
+    if include and not include.search(label):
+        continue
+
+    current_size = None
+    modes = set()
+    for line in formats.splitlines():
+        size_match = re.search(r"Size:\s+Discrete\s+(\d+)x(\d+)", line)
+        if size_match:
+            current_size = (int(size_match.group(1)), int(size_match.group(2)))
+            continue
+        fps_match = re.search(r"Interval:\s+Discrete\s+[^()]+\((\d+(?:\.\d+)?) fps\)", line)
+        if not fps_match or current_size not in allowed_sizes:
+            continue
+        fps_float = float(fps_match.group(1))
+        fps = int(round(fps_float))
+        if abs(fps_float - fps) > 0.05 or fps not in allowed_fps:
+            continue
+        modes.add((current_size[0], current_size[1], fps))
+
+    if modes:
+        all_modes.update(modes)
+        camera_modes.append((label, modes))
+
+if not all_modes:
+    print(
+        "no matching local webcam modes found; "
+        f"sizes={sizes_raw} fps={fps_raw} include={include_raw!r} exclude={exclude_raw!r}",
+        file=sys.stderr,
+    )
+    raise SystemExit(64)
+
+for label, modes in camera_modes:
+    rendered = ",".join(f"{w}x{h}@{fps}" for w, h, fps in sorted(modes))
+    print(f"   -> local webcam {label}: {rendered}", file=sys.stderr)
+
+print(",".join(f"{w}x{h}@{fps}" for w, h, fps in sorted(all_modes)), end="")
+PY
+}
+
+clear_remote_sudo_password() {
+  LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD=""
+}
+trap clear_remote_sudo_password EXIT
+
+ensure_remote_sudo_password() {
+  [[ "${LESAVKA_SERVER_RC_RECONFIGURE}" != "0" ]] || return 0
+  [[ -z "${LESAVKA_SERVER_RC_RECONFIGURE_COMMAND}" ]] || return 0
+  [[ -n "${LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD}" ]] && return 0
+
+  if [[ "${LESAVKA_SERVER_RC_PROMPT_SUDO_EARLY}" == "0" ]]; then
+    printf 'remote sudo password is required for automatic reconfigure; set LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD or leave LESAVKA_SERVER_RC_PROMPT_SUDO_EARLY=1.\n' >&2
+    exit 64
+  fi
+  if [[ ! -t 0 ]]; then
+    printf 'remote sudo password is required, but stdin is not a terminal.\n' >&2
+    printf 'Re-run from a terminal or set LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD in the environment.\n' >&2
+    exit 64
+  fi
+
+  printf 'Theia sudo password for %s: ' "${LESAVKA_SERVER_HOST}" >&2
+  IFS= read -r -s LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD
+  printf '\n' >&2
+}
+
+run_remote_root_script() {
+  local description=$1
+  shift
+  local script_file remote_wrapper ssh_cmd status
+  script_file="$(mktemp)"
+  cat >"${script_file}"
+
+  remote_wrapper='set -euo pipefail
+read -r __lesavka_sudo_password
+__lesavka_script=$(mktemp)
+cleanup() { rm -f "$__lesavka_script"; }
+trap cleanup EXIT
+cat >"$__lesavka_script"
+printf "%s\n" "$__lesavka_sudo_password" | sudo -S -p "" -v
+printf "%s\n" "$__lesavka_sudo_password" | sudo -S -p "" bash "$__lesavka_script" "$@"
+'
+  printf -v ssh_cmd 'bash -c %q _' "${remote_wrapper}"
+  for arg in "$@"; do
+    printf -v ssh_cmd '%s %q' "${ssh_cmd}" "${arg}"
+  done
+
+  set +e
+  {
+    printf '%s\n' "${LESAVKA_SERVER_RC_REMOTE_SUDO_PASSWORD}"
+    cat "${script_file}"
+  } | ssh ${SSH_OPTS} "${LESAVKA_SERVER_HOST}" "${ssh_cmd}"
+  status=$?
+  set -e
+  rm -f "${script_file}"
+  if [[ "${status}" -ne 0 ]]; then
+    printf '%s failed on %s with exit %s\n' "${description}" "${LESAVKA_SERVER_HOST}" "${status}" >&2
+  fi
+  return "${status}"
+}
+
+prime_remote_sudo() {
+  [[ "${LESAVKA_SERVER_RC_RECONFIGURE}" != "0" ]] || return 0
+  [[ -z "${LESAVKA_SERVER_RC_RECONFIGURE_COMMAND}" ]] || return 0
+  ensure_remote_sudo_password
+  echo "==> priming remote sudo on ${LESAVKA_SERVER_HOST}"
+  run_remote_root_script "remote sudo prime" <<'REMOTE_SUDO_PRIME'
+set -euo pipefail
+true
+REMOTE_SUDO_PRIME
+}
+
+prebuild_probe_tools() {
+  [[ "${LESAVKA_SERVER_RC_PROBE_PREBUILD}" != "0" ]] || return 0
+  echo "==> prebuilding relay control/analyzer once for the mode matrix"
+  (
+    cd "${REPO_ROOT}"
+    cargo build -p lesavka_client --bin lesavka-sync-analyze --bin lesavka-relayctl
+  )
 }
 
 reconfigure_server_mode() {
@@ -112,71 +344,281 @@ reconfigure_server_mode() {
     return 0
   fi
 
-  local prepare_output repo interval remote_cmd
-  prepare_output="$(
-    ssh ${SSH_OPTS} "${LESAVKA_SERVER_HOST}" bash -s -- \
-    "${LESAVKA_SERVER_REPO}" \
-    "${LESAVKA_SERVER_RC_RECONFIGURE_REF}" \
-    "${LESAVKA_SERVER_RC_RECONFIGURE_UPDATE}" <<'REMOTE_PREPARE'
-set -euo pipefail
-repo=$1
-ref=$2
-update_checkout=$3
-if [[ "${repo}" == "auto" ]]; then
-  for candidate in \
-    "${HOME}/Development/lesavka" \
-    /home/theia/Development/lesavka \
-    /home/brad/Development/lesavka \
-    "${HOME}/lesavka" \
-    /opt/lesavka \
-    /srv/lesavka \
-    /tmp/lesavka-server-rc-matrix-source
-  do
-    if [[ -d "${candidate}/.git" && -f "${candidate}/scripts/install/server.sh" ]]; then
-      repo="${candidate}"
-      break
-    fi
-  done
-fi
-if [[ "${repo}" == "auto" || ! -f "${repo}/scripts/install/server.sh" ]]; then
-  printf 'could not find a Lesavka checkout on this server host.\n' >&2
-  printf 'Set LESAVKA_SERVER_REPO=/path/to/lesavka, or create one of the standard checkout paths.\n' >&2
-  exit 65
-fi
-printf '   ↪ using server repo: %s\n' "${repo}"
-cd "${repo}"
-if [[ "${update_checkout}" != "0" ]]; then
-  if [[ -n "$(git status --porcelain)" ]]; then
-    printf 'server checkout has local changes; refusing to update it for the mode matrix.\n' >&2
-    printf 'Run with LESAVKA_SERVER_RC_RECONFIGURE_UPDATE=0, or clean/update the checkout intentionally.\n' >&2
-    exit 66
-  fi
-  git fetch --all --prune
-  git checkout "${ref}"
-  git pull --ff-only
-else
-  printf '   ↪ leaving server checkout untouched; set LESAVKA_SERVER_RC_RECONFIGURE_UPDATE=1 to update it first\n'
-fi
-printf '__LESAVKA_SERVER_REPO__=%s\n' "${repo}"
-REMOTE_PREPARE
-  )"
-  printf '%s\n' "${prepare_output}" | sed '/^__LESAVKA_SERVER_REPO__=/d'
-  repo="$(awk -F= '/^__LESAVKA_SERVER_REPO__=/{print $2; exit}' <<<"${prepare_output}")"
-  if [[ -z "${repo}" ]]; then
-    printf 'could not determine the prepared server repo path on %s\n' "${LESAVKA_SERVER_HOST}" >&2
-    return 65
+  if [[ "${LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY}" != "runtime" ]]; then
+    printf 'unsupported LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY=%s\n' "${LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY}" >&2
+    printf 'Use runtime for fast mode changes, or LESAVKA_SERVER_RC_RECONFIGURE_COMMAND for a custom install/reconfigure command.\n' >&2
+    return 64
   fi
 
+  local interval
   interval=$((10000000 / fps))
-  printf -v remote_cmd \
-    'cd %q && sudo env LESAVKA_REF=%q LESAVKA_INSTALL_UVC_CODEC=mjpeg LESAVKA_UVC_WIDTH=%q LESAVKA_UVC_HEIGHT=%q LESAVKA_UVC_FPS=%q LESAVKA_UVC_INTERVAL=%q ./scripts/install/server.sh' \
-    "${repo}" \
-    "${LESAVKA_SERVER_RC_RECONFIGURE_REF}" \
+  run_remote_root_script "runtime UVC reconfigure for ${mode}" \
+    "${mode}" \
     "${width}" \
     "${height}" \
     "${fps}" \
-    "${interval}"
-  ssh -tt ${SSH_OPTS} "${LESAVKA_SERVER_HOST}" "${remote_cmd}"
+    "${interval}" \
+    "${LESAVKA_SERVER_RC_RECONFIGURE_CODEC}" \
+    "${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET}" \
+    "${LESAVKA_SERVER_RC_FORCE_GADGET_REBUILD}" \
+    "${LESAVKA_SERVER_RC_RECONFIGURE_SETTLE_SECONDS}" \
+    "${LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE}" <<'REMOTE_RECONFIGURE'
+set -euo pipefail
+mode=$1
+width=$2
+height=$3
+fps=$4
+interval=$5
+codec=$6
+allow_gadget_reset=$7
+force_gadget_rebuild=$8
+settle_seconds=$9
+verbose=${10}
+
+set_env_value() {
+  local file=$1
+  local key=$2
+  local value=$3
+  local tmp
+  tmp=$(mktemp)
+  if [[ -f "${file}" ]]; then
+    awk -v key="${key}" -v value="${value}" '
+      BEGIN { wrote = 0 }
+      $0 ~ "^" key "=" {
+        print key "=" value
+        wrote = 1
+        next
+      }
+      { print }
+      END {
+        if (!wrote) {
+          print key "=" value
+        }
+      }
+    ' "${file}" >"${tmp}"
+  else
+    printf '%s=%s\n' "${key}" "${value}" >"${tmp}"
+  fi
+  install -m 0644 "${tmp}" "${file}"
+  rm -f "${tmp}"
+}
+
+if [[ ! -x /usr/local/bin/lesavka-core.sh ]]; then
+  printf 'missing /usr/local/bin/lesavka-core.sh; run the server installer once before using fast runtime reconfigure.\n' >&2
+  exit 65
+fi
+if [[ ! -x /usr/local/bin/lesavka-server || ! -x /usr/local/bin/lesavka-uvc ]]; then
+  printf 'missing installed Lesavka binaries; run the server installer once before using fast runtime reconfigure.\n' >&2
+  exit 65
+fi
+
+install -d -m 0755 /etc/lesavka
+touch /etc/lesavka/server.env /etc/lesavka/uvc.env
+
+set_env_value /etc/lesavka/server.env LESAVKA_CAM_OUTPUT uvc
+set_env_value /etc/lesavka/server.env LESAVKA_UVC_CODEC "${codec}"
+set_env_value /etc/lesavka/server.env LESAVKA_UVC_WIDTH "${width}"
+set_env_value /etc/lesavka/server.env LESAVKA_UVC_HEIGHT "${height}"
+set_env_value /etc/lesavka/server.env LESAVKA_UVC_FPS "${fps}"
+set_env_value /etc/lesavka/server.env LESAVKA_UVC_INTERVAL "${interval}"
+
+set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_CODEC "${codec}"
+set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_WIDTH "${width}"
+set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_HEIGHT "${height}"
+set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_FPS "${fps}"
+set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_INTERVAL "${interval}"
+
+printf '   ↪ fast runtime env updated: CAM_OUTPUT=uvc UVC_MODE=%s codec=%s\n' "${mode}" "${codec}"
+systemctl daemon-reload
+systemctl stop lesavka-server >/dev/null 2>&1 || true
+systemctl stop lesavka-uvc >/dev/null 2>&1 || true
+systemctl reset-failed lesavka-core lesavka-uvc lesavka-server >/dev/null 2>&1 || true
+
+if [[ "${allow_gadget_reset}" != "0" && "${force_gadget_rebuild}" != "0" ]]; then
+  printf '   ↪ cycling UVC gadget descriptors for %s\n' "${mode}"
+  mode_log_id=$(printf '%s' "${mode}" | tr -c '[:alnum:]_.-' '_')
+  core_log="/tmp/lesavka-core-reconfigure-${mode_log_id}.log"
+  core_cmd=(
+    env
+    LESAVKA_ALLOW_GADGET_RESET=1 \
+    LESAVKA_FORCE_GADGET_REBUILD=1 \
+    LESAVKA_ATTACH_WRITE_UDC=1 \
+    LESAVKA_DETACH_CLEAR_UDC=1 \
+    LESAVKA_UVC_FALLBACK=0 \
+    LESAVKA_UVC_CODEC="${codec}" \
+    LESAVKA_UVC_WIDTH="${width}" \
+    LESAVKA_UVC_HEIGHT="${height}" \
+    LESAVKA_UVC_FPS="${fps}" \
+    LESAVKA_UVC_INTERVAL="${interval}" \
+    /usr/local/bin/lesavka-core.sh
+  )
+  if [[ "${verbose}" != "0" ]]; then
+    "${core_cmd[@]}"
+  else
+    if "${core_cmd[@]}" >"${core_log}" 2>&1; then
+      printf '   ↪ lesavka-core reconfigure log: %s\n' "${core_log}"
+    else
+      rc=$?
+      printf 'lesavka-core reconfigure failed; tail of %s follows\n' "${core_log}" >&2
+      tail -n 80 "${core_log}" >&2 || true
+      exit "${rc}"
+    fi
+  fi
+elif [[ "${allow_gadget_reset}" != "0" ]]; then
+  printf '   ↪ gadget reset allowed, but force rebuild disabled; refreshing services only\n'
+else
+  printf '   ↪ preserving attached UVC gadget; descriptors may remain on the previous mode\n'
+fi
+
+systemctl start lesavka-uvc
+systemctl restart lesavka-server
+sleep "${settle_seconds}"
+systemctl is-active lesavka-core lesavka-uvc lesavka-server >/dev/null
+printf '   ↪ services active after %s reconfigure\n' "${mode}"
+REMOTE_RECONFIGURE
+}
+
+wait_tethys_media_ready() {
+  local mode=$1
+  local width=$2
+  local height=$3
+  local fps=$4
+  [[ "${LESAVKA_SERVER_RC_WAIT_TETHYS_READY}" != "0" ]] || return 0
+
+  echo "==> waiting for Tethys media endpoints for ${mode}"
+  ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
+    "${mode}" \
+    "${width}" \
+    "${height}" \
+    "${fps}" \
+    "${LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS}" \
+    "${LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS}" \
+    "${REMOTE_CAPTURE_STACK}" \
+    "${REMOTE_AUDIO_SOURCE}" <<'REMOTE_TETHYS_READY'
+set -euo pipefail
+mode=$1
+width=$2
+height=$3
+fps=$4
+timeout_seconds=$5
+settle_seconds=$6
+capture_stack=$7
+audio_source=$8
+
+sleep "${settle_seconds}"
+
+find_lesavka_video_device() {
+  if [[ -d /dev/v4l/by-id ]]; then
+    while IFS= read -r path; do
+      [[ -e "${path}" ]] || continue
+      printf '%s\n' "${path}"
+      return 0
+    done < <(find /dev/v4l/by-id -maxdepth 1 -type l -name '*Lesavka*video-index0' 2>/dev/null | sort)
+  fi
+
+  if command -v v4l2-ctl >/dev/null 2>&1; then
+    v4l2-ctl --list-devices 2>/dev/null \
+      | awk '
+          BEGIN { want=0 }
+          /Lesavka Composite|Lesavka.*UVC/ { want=1; next }
+          /^[^ \t]/ { want=0 }
+          want && /^[ \t]+\/dev\/video[0-9]+/ {
+            gsub(/^[ \t]+/, "", $0)
+            print
+            exit
+          }
+        '
+  fi
+}
+
+video_ready() {
+  local dev=$1
+  [[ -n "${dev}" ]] || return 1
+  [[ -e "${dev}" ]] || return 1
+  if ! command -v v4l2-ctl >/dev/null 2>&1; then
+    return 0
+  fi
+
+  local listing
+  listing="$(v4l2-ctl -d "${dev}" --list-formats-ext 2>/dev/null || true)"
+  grep -q "Size: Discrete ${width}x${height}" <<<"${listing}" || return 1
+  grep -Eq "(^|[^0-9])${fps}(\\.0+)? fps" <<<"${listing}" || return 1
+}
+
+pulse_ready() {
+  if ! command -v pactl >/dev/null 2>&1; then
+    return 1
+  fi
+  if [[ "${audio_source}" == pulse:* ]]; then
+    local requested=${audio_source#pulse:}
+    pactl list short sources 2>/dev/null | awk -v requested="${requested}" '$2 == requested { found=1 } END { exit found ? 0 : 1 }'
+    return
+  fi
+  pactl list short sources 2>/dev/null | grep -Eq 'alsa_input\..*Lesavka_Composite|Lesavka_Composite'
+}
+
+alsa_ready() {
+  if [[ "${audio_source}" == alsa:* ]]; then
+    [[ -e "${audio_source#alsa:}" ]] || return 1
+    return 0
+  fi
+  command -v arecord >/dev/null 2>&1 || return 1
+  arecord -l 2>/dev/null | grep -Eq 'Lesavka|UAC2_Gadget|UAC2Gadget|Composite'
+}
+
+audio_ready() {
+  case "${capture_stack}" in
+    pulse)
+      pulse_ready
+      ;;
+    alsa)
+      alsa_ready
+      ;;
+    auto)
+      pulse_ready || alsa_ready
+      ;;
+    pwpipe)
+      command -v pw-dump >/dev/null 2>&1 && pw-dump 2>/dev/null | grep -Eq 'Lesavka_Composite|Lesavka Composite'
+      ;;
+    *)
+      pulse_ready || alsa_ready
+      ;;
+  esac
+}
+
+deadline=$((SECONDS + timeout_seconds))
+last_video='none'
+last_audio='none'
+while (( SECONDS <= deadline )); do
+  video_dev="$(find_lesavka_video_device || true)"
+  last_video="${video_dev:-none}"
+  if [[ -n "${video_dev}" ]] && video_ready "${video_dev}"; then
+    if audio_ready; then
+      printf '   ↪ Tethys media ready: video=%s mode=%s audio_stack=%s\n' "${video_dev}" "${mode}" "${capture_stack}"
+      exit 0
+    fi
+    last_audio='not-ready'
+  fi
+  sleep 0.5
+done
+
+printf 'timed out waiting for Tethys Lesavka media endpoints for %s after %ss\n' "${mode}" "${timeout_seconds}" >&2
+printf 'last video candidate: %s\n' "${last_video}" >&2
+printf 'last audio candidate: %s\n' "${last_audio}" >&2
+if command -v v4l2-ctl >/dev/null 2>&1; then
+  v4l2-ctl --list-devices >&2 || true
+  if [[ "${last_video}" != "none" ]]; then
+    v4l2-ctl -d "${last_video}" --list-formats-ext >&2 || true
+  fi
+fi
+if command -v pactl >/dev/null 2>&1; then
+  pactl list short sources | grep -iE 'lesavka|uac|composite' >&2 || true
+fi
+if command -v arecord >/dev/null 2>&1; then
+  arecord -l >&2 || true
+fi
+exit 70
+REMOTE_TETHYS_READY
 }
 
 write_mode_result() {
@@ -185,10 +627,11 @@ write_mode_result() {
   local height=$3
   local fps=$4
   local video_delay_us=$5
-  local run_status=$6
-  local run_log=$7
-  local artifact_dir=$8
-  local output_json=$9
+  local audio_delay_us=$6
+  local run_status=$7
+  local run_log=$8
+  local artifact_dir=$9
+  local output_json=${10}
 
   python3 - <<'PY' \
     "${mode}" \
@@ -196,6 +639,7 @@ write_mode_result() {
     "${height}" \
     "${fps}" \
     "${video_delay_us}" \
+    "${audio_delay_us}" \
     "${run_status}" \
     "${run_log}" \
     "${artifact_dir}" \
@@ -221,6 +665,7 @@ import sys
     height_raw,
     fps_raw,
     video_delay_raw,
+    audio_delay_raw,
     run_status_raw,
     run_log,
     artifact_dir_raw,
@@ -276,6 +721,7 @@ def nested(mapping, *keys, default=None):
 artifact_dir = pathlib.Path(artifact_dir_raw) if artifact_dir_raw else pathlib.Path()
 report = load_json(artifact_dir / "report.json")
 correlation = load_json(artifact_dir / "output-delay-correlation.json")
+calibration = load_json(artifact_dir / "output-delay-calibration.json")
 freshness = correlation.get("freshness") or {}
 smoothness = correlation.get("smoothness") or {}
 video = smoothness.get("video") or {}
@@ -328,13 +774,14 @@ artifact = {
     "width": as_int(width_raw),
     "height": as_int(height_raw),
     "fps": as_int(fps_raw),
-    "audio_delay_us": 0,
+    "audio_delay_us": as_int(audio_delay_raw),
     "video_delay_us": as_int(video_delay_raw),
     "run_status": run_status,
     "run_log": run_log,
     "artifact_dir": str(artifact_dir),
     "report_json": str(artifact_dir / "report.json"),
     "correlation_json": str(artifact_dir / "output-delay-correlation.json"),
+    "calibration_json": str(artifact_dir / "output-delay-calibration.json"),
     "passed": not reasons,
     "failure_reasons": reasons,
     "sync": {
@@ -370,6 +817,21 @@ artifact = {
         "audio_hiccups": audio_hiccups,
         "audio_low_rms_windows": low_rms,
         "audio_median_rms": as_float(nested(audio_rms, "rms_stats", "median_rms"), 0.0),
+    },
+    "output_delay_calibration": {
+        "ready": calibration.get("ready") is True,
+        "decision": calibration.get("decision", "unknown"),
+        "target": calibration.get("target", ""),
+        "paired_event_count": as_int(calibration.get("paired_event_count"), 0),
+        "measured_device_skew_ms": as_float(calibration.get("measured_device_skew_ms"), 0.0),
+        "p95_abs_skew_ms": as_float(calibration.get("p95_abs_skew_ms"), 0.0),
+        "max_abs_skew_ms": as_float(calibration.get("max_abs_skew_ms"), 0.0),
+        "drift_ms": as_float(calibration.get("drift_ms"), 0.0),
+        "audio_offset_adjust_us": as_int(calibration.get("audio_offset_adjust_us"), 0),
+        "video_offset_adjust_us": as_int(calibration.get("video_offset_adjust_us"), 0),
+        "audio_target_offset_us": as_int(calibration.get("audio_target_offset_us"), 0),
+        "video_target_offset_us": as_int(calibration.get("video_target_offset_us"), 0),
+        "note": calibration.get("note", ""),
     },
 }
 pathlib.Path(output_json).write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n")
@@ -407,6 +869,7 @@ fieldnames = [
     "mode",
     "passed",
     "video_delay_us",
+    "audio_delay_us",
     "sync_status",
     "p95_abs_skew_ms",
     "median_skew_ms",
@@ -419,6 +882,12 @@ fieldnames = [
     "video_undecodable",
     "audio_hiccups",
     "audio_low_rms",
+    "calibration_ready",
+    "calibration_decision",
+    "calibration_target",
+    "calibration_measured_skew_ms",
+    "calibration_video_target_offset_us",
+    "calibration_audio_target_offset_us",
     "artifact_dir",
 ]
 with summary_csv.open("w", newline="", encoding="utf-8") as handle:
@@ -429,6 +898,7 @@ with summary_csv.open("w", newline="", encoding="utf-8") as handle:
             "mode": result.get("mode"),
             "passed": result.get("passed"),
             "video_delay_us": result.get("video_delay_us"),
+            "audio_delay_us": result.get("audio_delay_us"),
             "sync_status": (result.get("sync") or {}).get("status"),
             "p95_abs_skew_ms": (result.get("sync") or {}).get("p95_abs_skew_ms"),
             "median_skew_ms": (result.get("sync") or {}).get("median_skew_ms"),
@@ -441,6 +911,12 @@ with summary_csv.open("w", newline="", encoding="utf-8") as handle:
             "video_undecodable": (result.get("smoothness") or {}).get("video_undecodable_frames"),
             "audio_hiccups": (result.get("smoothness") or {}).get("audio_hiccups"),
             "audio_low_rms": (result.get("smoothness") or {}).get("audio_low_rms_windows"),
+            "calibration_ready": (result.get("output_delay_calibration") or {}).get("ready"),
+            "calibration_decision": (result.get("output_delay_calibration") or {}).get("decision"),
+            "calibration_target": (result.get("output_delay_calibration") or {}).get("target"),
+            "calibration_measured_skew_ms": (result.get("output_delay_calibration") or {}).get("measured_device_skew_ms"),
+            "calibration_video_target_offset_us": (result.get("output_delay_calibration") or {}).get("video_target_offset_us"),
+            "calibration_audio_target_offset_us": (result.get("output_delay_calibration") or {}).get("audio_target_offset_us"),
             "artifact_dir": result.get("artifact_dir"),
         })
 
@@ -453,12 +929,21 @@ for result in results:
     sync = result.get("sync") or {}
     freshness = result.get("freshness") or {}
     smooth = result.get("smoothness") or {}
+    calibration = result.get("output_delay_calibration") or {}
     marker = "PASS" if result.get("passed") else "FAIL"
     lines.append(
         f"- {marker} {result.get('mode')}: "
+        f"delays video={result.get('video_delay_us', 0)}us audio={result.get('audio_delay_us', 0)}us; "
         f"sync {sync.get('status')} p95={sync.get('p95_abs_skew_ms', 0.0):.1f}ms median={sync.get('median_skew_ms', 0.0):+.1f}ms; "
         f"freshness {freshness.get('status')} budget={freshness.get('worst_event_age_with_uncertainty_ms') or 0.0:.1f}ms; "
         f"smooth video hiccups={smooth.get('video_hiccups', 0)} missing={smooth.get('video_estimated_missing_frames', 0)} undecodable={smooth.get('video_undecodable_frames', 0)} audio hiccups={smooth.get('audio_hiccups', 0)}"
+    )
+    lines.append(
+        "  calibration: "
+        f"{calibration.get('decision', 'unknown')} ready={calibration.get('ready', False)} "
+        f"target={calibration.get('target', '')} measured={calibration.get('measured_device_skew_ms', 0.0):+.1f}ms "
+        f"video_target={calibration.get('video_target_offset_us', 0)}us "
+        f"audio_target={calibration.get('audio_target_offset_us', 0)}us"
     )
     for reason in result.get("failure_reasons") or []:
         lines.append(f"  reason: {reason}")
@@ -467,11 +952,24 @@ print("\n".join(lines))
 PY
 }
 
+if [[ "${LESAVKA_SERVER_RC_MODES}" == "auto" ]]; then
+  echo "==> discovering local webcam-backed Lesavka modes"
+  LESAVKA_SERVER_RC_MODES="$(discover_local_webcam_modes)"
+  LESAVKA_SERVER_RC_MODE_SOURCE=local-v4l2
+fi
+
 echo "==> server-to-RC mode matrix"
 echo "   ↪ modes=${LESAVKA_SERVER_RC_MODES}"
-echo "   ↪ delays=${LESAVKA_SERVER_RC_MODE_DELAYS_US}"
+echo "   ↪ mode_source=${LESAVKA_SERVER_RC_MODE_SOURCE}"
+echo "   ↪ video_delays=${LESAVKA_SERVER_RC_MODE_DELAYS_US}"
+echo "   ↪ audio_delays=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}"
 echo "   ↪ freshness_limit_ms=${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS}"
+echo "   ↪ reconfigure=${LESAVKA_SERVER_RC_RECONFIGURE} strategy=${LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY} allow_gadget_reset=${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET}"
+echo "   ↪ tethys_ready=${LESAVKA_SERVER_RC_WAIT_TETHYS_READY} settle=${LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS}s timeout=${LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS}s preroll_discard=${LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS}s"
 echo "   ↪ artifact_dir=${MATRIX_REPORT_DIR}"
+
+prime_remote_sudo
+prebuild_probe_tools
 
 IFS=',' read -r -a modes <<<"${LESAVKA_SERVER_RC_MODES}"
 for mode in "${modes[@]}"; do
@@ -479,14 +977,16 @@ for mode in "${modes[@]}"; do
   [[ -n "${mode}" ]] || continue
   read -r width height fps < <(parse_mode "${mode}")
   video_delay_us="$(lookup_video_delay_us "${mode}")"
+  audio_delay_us="$(lookup_audio_delay_us "${mode}")"
   id="$(mode_id "${mode}")"
   mode_dir="${MATRIX_REPORT_DIR}/${id}"
   mode_log="${mode_dir}/mode-run.log"
   mode_result="${mode_dir}/mode-result.json"
   mkdir -p "${mode_dir}"
 
-  echo "==> mode ${mode}: video_delay_us=${video_delay_us}"
+  echo "==> mode ${mode}: video_delay_us=${video_delay_us} audio_delay_us=${audio_delay_us}"
   reconfigure_server_mode "${mode}" "${width}" "${height}" "${fps}"
+  wait_tethys_media_ready "${mode}" "${width}" "${height}" "${fps}"
 
   set +e
   TETHYS_HOST="${TETHYS_HOST}" \
@@ -500,13 +1000,15 @@ for mode in "${modes[@]}"; do
   REMOTE_PULSE_VIDEO_MODE="${REMOTE_PULSE_VIDEO_MODE}" \
   REMOTE_CAPTURE_STACK="${REMOTE_CAPTURE_STACK}" \
   REMOTE_AUDIO_SOURCE="${REMOTE_AUDIO_SOURCE}" \
+  REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS="${LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS}" \
+  PROBE_PREBUILD=0 \
   VIDEO_SIZE="${width}x${height}" \
   VIDEO_FPS="${fps}" \
   VIDEO_FORMAT=mjpeg \
   REMOTE_EXPECT_UVC_WIDTH="${width}" \
   REMOTE_EXPECT_UVC_HEIGHT="${height}" \
   REMOTE_EXPECT_UVC_FPS="${fps}" \
-  LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US="${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US}" \
+  LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US="${audio_delay_us}" \
   LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US="${video_delay_us}" \
   LESAVKA_OUTPUT_DELAY_APPLY=0 \
   LESAVKA_OUTPUT_DELAY_SAVE=0 \
@@ -526,7 +1028,7 @@ for mode in "${modes[@]}"; do
   if [[ -z "${artifact_dir}" ]]; then
     artifact_dir="$(find "${mode_dir}" -mindepth 1 -maxdepth 1 -type d -name 'lesavka-output-delay-probe-*' | sort | tail -n1 || true)"
   fi
-  write_mode_result "${mode}" "${width}" "${height}" "${fps}" "${video_delay_us}" "${run_status}" "${mode_log}" "${artifact_dir}" "${mode_result}"
+  write_mode_result "${mode}" "${width}" "${height}" "${fps}" "${video_delay_us}" "${audio_delay_us}" "${run_status}" "${mode_log}" "${artifact_dir}" "${mode_result}"
 
   if [[ "${run_status}" -ne 0 && "${LESAVKA_SERVER_RC_CONTINUE_ON_FAIL}" == "0" ]]; then
     break

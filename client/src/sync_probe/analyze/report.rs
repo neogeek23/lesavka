@@ -304,6 +304,8 @@ pub struct SyncAnalysisOptions {
     pub pulse_width_s: f64,
     pub marker_tick_period: u32,
     pub event_width_codes: Vec<u32>,
+    pub analysis_start_s: Option<f64>,
+    pub analysis_end_s: Option<f64>,
 }
 
 impl Default for SyncAnalysisOptions {
@@ -315,6 +317,8 @@ impl Default for SyncAnalysisOptions {
             pulse_width_s: DEFAULT_PULSE_WIDTH_S,
             marker_tick_period: DEFAULT_MARKER_TICK_PERIOD,
             event_width_codes: Vec::new(),
+            analysis_start_s: None,
+            analysis_end_s: None,
         }
     }
 }

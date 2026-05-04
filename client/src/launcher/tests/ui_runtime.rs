@@ -780,7 +780,9 @@ fn realistic_device_catalog() -> DeviceCatalog {
             "usb-046d_Logitech_BRIO_5F6EB379-video-index0".to_string(),
             vec![
                 CameraMode::new(1920, 1080, 30),
+                CameraMode::new(1920, 1080, 20),
                 CameraMode::new(1280, 720, 30),
+                CameraMode::new(1280, 720, 20),
             ],
         )]
         .into_iter()

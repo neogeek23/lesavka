@@ -275,7 +275,9 @@ fn camera_quality_tracks_selected_camera_supported_modes() {
                 "cam-a".to_string(),
                 vec![
                     CameraMode::new(1920, 1080, 30),
+                    CameraMode::new(1920, 1080, 20),
                     CameraMode::new(1280, 720, 30),
+                    CameraMode::new(1280, 720, 20),
                 ],
             ),
             ("cam-b".to_string(), vec![CameraMode::new(1280, 720, 30)]),
@@ -292,7 +294,9 @@ fn camera_quality_tracks_selected_camera_supported_modes() {
         state.camera_quality_options(&catalog),
         vec![
             CameraMode::new(1920, 1080, 30),
-            CameraMode::new(1280, 720, 30)
+            CameraMode::new(1920, 1080, 20),
+            CameraMode::new(1280, 720, 30),
+            CameraMode::new(1280, 720, 20)
         ]
     );
 

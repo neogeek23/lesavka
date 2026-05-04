@@ -83,9 +83,12 @@ ioctl: VIDIOC_ENUM_FMT
     [0]: 'MJPG' (Motion-JPEG, compressed)
             Size: Discrete 1920x1080
                     Interval: Discrete 0.033s (30.000 fps)
+                    Interval: Discrete 0.050s (20.000 fps)
                     Interval: Discrete 0.067s (15.000 fps)
             Size: Discrete 1280x720
                     Interval: Discrete 0.017s (60.000 fps)
+                    Interval: Discrete 0.033s (30.000 fps)
+                    Interval: Discrete 0.050s (20.000 fps)
             Size: Discrete 640x480
                     Interval: Discrete 0.033s (30.000 fps)
     [1]: 'YUYV' (YUYV 4:2:2)
@@ -97,7 +100,41 @@ ioctl: VIDIOC_ENUM_FMT
         parse_supported_camera_modes(stdout),
         vec![
             CameraMode::new(1920, 1080, 30),
-            CameraMode::new(1280, 720, 30)
+            CameraMode::new(1920, 1080, 20),
+            CameraMode::new(1280, 720, 30),
+            CameraMode::new(1280, 720, 20)
+        ]
+    );
+}
+
+#[test]
+fn camera_mode_parser_requires_exact_fps_for_supported_qualities() {
+    let stdout = r#"
+ioctl: VIDIOC_ENUM_FMT
+    Type: Video Capture
+
+    [0]: 'MJPG' (Motion-JPEG, compressed)
+            Size: Discrete 1280x720
+                    Interval: Discrete 0.033s (30.000 fps)
+            Size: Discrete 1920x1080
+                    Interval: Discrete 0.017s (60.000 fps)
+"#;
+
+    assert_eq!(
+        parse_supported_camera_modes(stdout),
+        vec![CameraMode::new(1280, 720, 30)]
+    );
+}
+
+#[test]
+fn supported_camera_modes_match_the_core_logitech_profiles() {
+    assert_eq!(
+        lesavka_supported_camera_modes(),
+        vec![
+            CameraMode::new(1920, 1080, 30),
+            CameraMode::new(1920, 1080, 20),
+            CameraMode::new(1280, 720, 30),
+            CameraMode::new(1280, 720, 20)
         ]
     );
 }

@@ -13,7 +13,7 @@ use media_extract::{
     extract_audio_samples, extract_video_brightness, extract_video_colors, extract_video_timestamps,
 };
 use onset_detection::{
-    DEFAULT_AUDIO_SAMPLE_RATE_HZ, correlate_coded_segments, correlate_segments,
+    DEFAULT_AUDIO_SAMPLE_RATE_HZ, PulseSegment, correlate_coded_segments, correlate_segments,
     detect_audio_segments, detect_coded_audio_segments, detect_color_coded_video_segments,
     detect_video_segments,
 };
@@ -75,6 +75,9 @@ pub fn analyze_capture(
         )?
     };
 
+    let video_segments = filter_segments_to_analysis_window(video_segments, options, "video")?;
+    let audio_segments = filter_segments_to_analysis_window(audio_segments, options, "audio")?;
+
     if !coded_video_events {
         correlate_segments(
             &video_segments,
@@ -94,6 +97,45 @@ pub fn analyze_capture(
             options.max_pair_gap_s,
         )
     }
+}
+
+fn filter_segments_to_analysis_window(
+    segments: Vec<PulseSegment>,
+    options: &SyncAnalysisOptions,
+    stream_name: &str,
+) -> Result<Vec<PulseSegment>> {
+    let start_s = options.analysis_start_s;
+    let end_s = options.analysis_end_s;
+    if start_s.is_none() && end_s.is_none() {
+        return Ok(segments);
+    }
+    if let Some(start_s) = start_s
+        && (!start_s.is_finite() || start_s < 0.0)
+    {
+        bail!("{stream_name} analysis start must be a finite non-negative timestamp");
+    }
+    if let Some(end_s) = end_s
+        && (!end_s.is_finite() || end_s < 0.0)
+    {
+        bail!("{stream_name} analysis end must be a finite non-negative timestamp");
+    }
+    if let (Some(start_s), Some(end_s)) = (start_s, end_s)
+        && end_s <= start_s
+    {
+        bail!("{stream_name} analysis window end must be after its start");
+    }
+
+    let filtered = segments
+        .into_iter()
+        .filter(|segment| {
+            start_s.is_none_or(|start_s| segment.start_s >= start_s)
+                && end_s.is_none_or(|end_s| segment.start_s <= end_s)
+        })
+        .collect::<Vec<_>>();
+    if filtered.is_empty() {
+        bail!("{stream_name} analysis window removed all detected sync pulses");
+    }
+    Ok(filtered)
 }
 
 fn reconcile_video_timestamps(timestamps: Vec<f64>, frame_count: usize) -> Result<Vec<f64>> {

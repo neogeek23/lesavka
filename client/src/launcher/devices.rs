@@ -196,7 +196,9 @@ fn discover_camera_modes_for(camera: &str) -> Vec<CameraMode> {
 pub fn lesavka_supported_camera_modes() -> Vec<CameraMode> {
     vec![
         CameraMode::new(1920, 1080, 30),
+        CameraMode::new(1920, 1080, 20),
         CameraMode::new(1280, 720, 30),
+        CameraMode::new(1280, 720, 20),
     ]
 }
 
@@ -224,7 +226,7 @@ pub fn parse_supported_camera_modes(stdout: &str) -> Vec<CameraMode> {
             discovered.iter().any(|actual| {
                 actual.width == supported.width
                     && actual.height == supported.height
-                    && actual.fps >= supported.fps
+                    && actual.fps == supported.fps
             })
         })
         .collect()

@@ -41,8 +41,11 @@ REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-gst}
 REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-copy}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
+REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS=${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS:-0}
 ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-0}
 ANALYSIS_SCALE_WIDTH=${ANALYSIS_SCALE_WIDTH:-1280}
+ANALYSIS_TIMELINE_WINDOW=${ANALYSIS_TIMELINE_WINDOW:-1}
+ANALYSIS_TIMELINE_WINDOW_PADDING_SECONDS=${ANALYSIS_TIMELINE_WINDOW_PADDING_SECONDS:-1.0}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 PROBE_PREBUILD=${PROBE_PREBUILD:-1}
 ANALYZE_BIN=${ANALYZE_BIN:-"${REPO_ROOT}/target/debug/lesavka-sync-analyze"}
@@ -553,35 +556,40 @@ server_uvc_fps=$(read_env_value "LESAVKA_UVC_FPS" /etc/lesavka/server.env)
 runtime_uvc_width=$(read_env_value "LESAVKA_UVC_WIDTH" /etc/lesavka/uvc.env)
 runtime_uvc_height=$(read_env_value "LESAVKA_UVC_HEIGHT" /etc/lesavka/uvc.env)
 runtime_uvc_fps=$(read_env_value "LESAVKA_UVC_FPS" /etc/lesavka/uvc.env)
+effective_uvc_codec=${server_uvc_codec:-$runtime_uvc_codec}
+effective_uvc_width=${server_uvc_width:-$runtime_uvc_width}
+effective_uvc_height=${server_uvc_height:-$runtime_uvc_height}
+effective_uvc_fps=${server_uvc_fps:-$runtime_uvc_fps}
 
 printf '   ↪ server.env CAM_OUTPUT=%s\n' "${cam_output:-<unset>}"
 printf '   ↪ server.env UVC_CODEC=%s\n' "${server_uvc_codec:-<unset>}"
 printf '   ↪ uvc.env    UVC_CODEC=%s\n' "${runtime_uvc_codec:-<unset>}"
 printf '   ↪ server.env UVC_MODE=%sx%s@%s\n' "${server_uvc_width:-<unset>}" "${server_uvc_height:-<unset>}" "${server_uvc_fps:-<unset>}"
 printf '   ↪ uvc.env    UVC_MODE=%sx%s@%s\n' "${runtime_uvc_width:-<unset>}" "${runtime_uvc_height:-<unset>}" "${runtime_uvc_fps:-<unset>}"
+printf '   ↪ effective UVC_MODE=%sx%s@%s\n' "${effective_uvc_width:-<unset>}" "${effective_uvc_height:-<unset>}" "${effective_uvc_fps:-<unset>}"
 
 if [[ -n "${expect_cam_output}" && "${cam_output}" != "${expect_cam_output}" ]]; then
   printf 'expected CAM_OUTPUT=%s but found %s\n' "${expect_cam_output}" "${cam_output:-<unset>}" >&2
   exit 64
 fi
-if [[ -n "${expect_uvc_codec}" && "${server_uvc_codec}" != "${expect_uvc_codec}" ]]; then
-  printf 'expected server.env UVC_CODEC=%s but found %s\n' "${expect_uvc_codec}" "${server_uvc_codec:-<unset>}" >&2
+if [[ -n "${expect_uvc_codec}" && "${effective_uvc_codec}" != "${expect_uvc_codec}" ]]; then
+  printf 'expected effective UVC_CODEC=%s but found %s\n' "${expect_uvc_codec}" "${effective_uvc_codec:-<unset>}" >&2
   exit 65
 fi
 if [[ -n "${expect_uvc_codec}" && "${runtime_uvc_codec}" != "${expect_uvc_codec}" ]]; then
   printf 'expected uvc.env UVC_CODEC=%s but found %s\n' "${expect_uvc_codec}" "${runtime_uvc_codec:-<unset>}" >&2
   exit 66
 fi
-if [[ -n "${expect_uvc_width}" && "${server_uvc_width}" != "${expect_uvc_width}" ]]; then
-  printf 'expected server.env UVC_WIDTH=%s but found %s\n' "${expect_uvc_width}" "${server_uvc_width:-<unset>}" >&2
+if [[ -n "${expect_uvc_width}" && "${effective_uvc_width}" != "${expect_uvc_width}" ]]; then
+  printf 'expected effective UVC_WIDTH=%s but found %s\n' "${expect_uvc_width}" "${effective_uvc_width:-<unset>}" >&2
   exit 67
 fi
-if [[ -n "${expect_uvc_height}" && "${server_uvc_height}" != "${expect_uvc_height}" ]]; then
-  printf 'expected server.env UVC_HEIGHT=%s but found %s\n' "${expect_uvc_height}" "${server_uvc_height:-<unset>}" >&2
+if [[ -n "${expect_uvc_height}" && "${effective_uvc_height}" != "${expect_uvc_height}" ]]; then
+  printf 'expected effective UVC_HEIGHT=%s but found %s\n' "${expect_uvc_height}" "${effective_uvc_height:-<unset>}" >&2
   exit 68
 fi
-if [[ -n "${expect_uvc_fps}" && "${server_uvc_fps}" != "${expect_uvc_fps}" ]]; then
-  printf 'expected server.env UVC_FPS=%s but found %s\n' "${expect_uvc_fps}" "${server_uvc_fps:-<unset>}" >&2
+if [[ -n "${expect_uvc_fps}" && "${effective_uvc_fps}" != "${expect_uvc_fps}" ]]; then
+  printf 'expected effective UVC_FPS=%s but found %s\n' "${expect_uvc_fps}" "${effective_uvc_fps:-<unset>}" >&2
   exit 69
 fi
 if [[ -n "${expect_uvc_width}" && "${runtime_uvc_width}" != "${expect_uvc_width}" ]]; then
@@ -851,6 +859,81 @@ timeline_path.write_text(json.dumps(timeline, indent=2, sort_keys=True) + "\n")
 PY
 }
 
+compute_analysis_window_arg() {
+  [[ "${ANALYSIS_TIMELINE_WINDOW}" != "0" ]] || return 0
+  [[ -f "${LOCAL_SERVER_TIMELINE_JSON}" ]] || return 0
+  [[ -f "${LOCAL_CAPTURE_LOG}" ]] || return 0
+  [[ -f "${LOCAL_CLOCK_ALIGNMENT_JSON}" ]] || return 0
+
+  python3 - <<'PY' \
+    "${LOCAL_SERVER_TIMELINE_JSON}" \
+    "${LOCAL_CAPTURE_LOG}" \
+    "${LOCAL_CLOCK_ALIGNMENT_JSON}" \
+    "${ANALYSIS_TIMELINE_WINDOW_PADDING_SECONDS}" || true
+import json
+import math
+import pathlib
+import sys
+
+timeline_path, capture_log_path, clock_path, padding_raw = sys.argv[1:]
+
+
+def as_int(value):
+    try:
+        return int(str(value).strip())
+    except Exception:
+        return None
+
+
+def as_float(value, default):
+    try:
+        parsed = float(str(value).strip())
+    except Exception:
+        return default
+    return parsed if math.isfinite(parsed) else default
+
+
+def capture_start_ns(path):
+    try:
+        lines = pathlib.Path(path).read_text(errors="replace").splitlines()
+    except Exception:
+        return None
+    for line in lines:
+        if line.startswith("capture_start_unix_ns="):
+            return as_int(line.split("=", 1)[1])
+    return None
+
+
+try:
+    timeline = json.loads(pathlib.Path(timeline_path).read_text())
+    clock = json.loads(pathlib.Path(clock_path).read_text())
+except Exception:
+    raise SystemExit(0)
+
+capture_start = capture_start_ns(capture_log_path)
+offset = as_int(clock.get("theia_to_tethys_offset_ns")) if clock.get("available") else None
+if capture_start is None or offset is None:
+    raise SystemExit(0)
+
+times = []
+for event in timeline.get("events", []):
+    for key in ("audio_push_unix_ns", "video_feed_unix_ns"):
+        event_ns = as_int(event.get(key))
+        if event_ns is not None:
+            times.append((event_ns + offset - capture_start) / 1_000_000_000.0)
+
+if not times:
+    raise SystemExit(0)
+
+padding = max(0.0, as_float(padding_raw, 1.0))
+start = max(0.0, min(times) - padding)
+end = max(times) + padding
+if end <= start:
+    raise SystemExit(0)
+print(f"--analysis-window-s {start:.3f}:{end:.3f}")
+PY
+}
+
 write_output_delay_correlation() {
   [[ -f "${LOCAL_ANALYSIS_JSON}" ]] || return 0
   [[ -f "${LOCAL_SERVER_TIMELINE_JSON}" ]] || return 0
@@ -998,6 +1081,7 @@ def stats(rows, key):
             "first_ms": None,
             "last_ms": None,
             "mean_ms": None,
+            "min_ms": None,
             "median_ms": None,
             "p95_ms": None,
             "max_ms": None,
@@ -1008,6 +1092,7 @@ def stats(rows, key):
         "first_ms": values[0],
         "last_ms": values[-1],
         "mean_ms": sum(values) / len(values),
+        "min_ms": min(values),
         "median_ms": percentile(values, 50.0),
         "p95_ms": percentile(values, 95.0),
         "max_ms": max(values),
@@ -1018,7 +1103,7 @@ def shift_stats(base, delta_ms):
     shifted = dict(base)
     if not shifted.get("available"):
         return shifted
-    for key in ["first_ms", "last_ms", "mean_ms", "median_ms", "p95_ms", "max_ms"]:
+    for key in ["first_ms", "last_ms", "mean_ms", "min_ms", "median_ms", "p95_ms", "max_ms"]:
         value = shifted.get(key)
         shifted[key] = value + delta_ms if value is not None else None
     shifted["intentional_delay_ms"] = delta_ms
@@ -1480,6 +1565,8 @@ audio_freshness_stats = stats(joined, "audio_freshness_ms")
 video_event_age_stats = shift_stats(video_freshness_stats, video_delay_ms)
 audio_event_age_stats = shift_stats(audio_freshness_stats, audio_delay_ms)
 server_observed_correlation = correlation(joined, "server_feed_delta_ms", "observed_skew_ms")
+sync_verdict = report.get("verdict") or {}
+sync_passed = sync_verdict.get("passed") is True
 
 observed_drift = observed_model.get("drift_ms", 0.0)
 server_drift = server_model.get("drift_ms", 0.0)
@@ -1532,14 +1619,36 @@ freshness_worst_event_with_uncertainty_ms = (
     if freshness_worst_event_p95_ms is not None
     else None
 )
+event_age_min_values = [
+    value
+    for value in [
+        video_event_age_stats.get("min_ms"),
+        audio_event_age_stats.get("min_ms"),
+    ]
+    if value is not None and math.isfinite(value)
+]
+freshness_min_event_age_ms = min(event_age_min_values) if event_age_min_values else None
 if not event_age_p95_values:
     freshness_status = "unknown"
     freshness_reason = "clock-aligned server feed and Tethys capture timestamps were not available"
+elif not sync_passed:
+    freshness_status = "unknown"
+    freshness_reason = (
+        "sync did not pass, so freshness from paired signatures is not trustworthy: "
+        f"{sync_verdict.get('status', 'unknown')} - {sync_verdict.get('reason', '')}"
+    )
 elif not clock_alignment_available or clock_uncertainty_ms > max_clock_uncertainty_ms:
     freshness_status = "unknown"
     freshness_reason = (
         f"clock uncertainty {clock_uncertainty_ms:.1f} ms exceeds "
         f"{max_clock_uncertainty_ms:.1f} ms freshness measurement limit"
+    )
+elif freshness_min_event_age_ms is not None and freshness_min_event_age_ms < -clock_uncertainty_ms:
+    freshness_status = "invalid"
+    freshness_reason = (
+        f"one media stream has impossible negative RC event age beyond clock uncertainty: "
+        f"minimum event age {freshness_min_event_age_ms:.1f} ms, uncertainty "
+        f"{clock_uncertainty_ms:.1f} ms"
     )
 elif freshness_worst_event_p95_ms < -clock_uncertainty_ms:
     freshness_status = "invalid"
@@ -1595,6 +1704,8 @@ artifact = {
         "worst_p95_path_freshness_ms": freshness_worst_p95_ms,
         "worst_event_age_p95_ms": freshness_worst_event_p95_ms,
         "worst_event_age_with_uncertainty_ms": freshness_worst_event_with_uncertainty_ms,
+        "minimum_event_age_ms": freshness_min_event_age_ms,
+        "sync_passed": sync_passed,
         "worst_p95_freshness_ms": freshness_worst_event_p95_ms,
         "worst_freshness_drift_ms": freshness_worst_drift_ms,
         "video_freshness_stats": video_freshness_stats,
@@ -1867,6 +1978,7 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${REMOTE_PULSE_VIDEO_MODE}" \
   "${REMOTE_AUDIO_SOURCE}" \
   "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" \
+  "${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS}" \
   > >(tee "${LOCAL_CAPTURE_LOG}") \
   2> >(tee -a "${LOCAL_CAPTURE_LOG}" >&2) <<'REMOTE_CAPTURE_SCRIPT' &
 set -euo pipefail
@@ -1881,6 +1993,7 @@ remote_pulse_capture_tool=$8
 remote_pulse_video_mode=$9
 remote_audio_source=${10}
 remote_audio_quiesce_user_audio=${11}
+remote_capture_preroll_discard_seconds=${12}
 
 rm -f "${remote_capture}"
 
@@ -2213,7 +2326,6 @@ resolved_video_size="$(resolve_video_size "${video_size}")"
 resolved_video_fps="$(resolve_video_fps "${video_fps}")"
 printf 'using video device: %s\n' "${resolved_video_device}" >&2
 printf 'using video mode: %s @ %s fps (%s)\n' "${resolved_video_size}" "${resolved_video_fps}" "${video_format:-driver-default}" >&2
-printf '%s\n' "__LESAVKA_CAPTURE_READY__"
 video_args=(-f video4linux2 -framerate "${resolved_video_fps}" -video_size "${resolved_video_size}")
 if [[ -n "${video_format}" ]]; then
   video_args+=(-input_format "${video_format}")
@@ -2223,7 +2335,7 @@ gst_decode_chain="$(gst_video_decode_chain)"
 
 run_ffmpeg_capture() {
   local rc=0
-  timeout --signal=INT "$((capture_seconds + 5))" "$@" || rc=$?
+  timeout --kill-after=5 --signal=INT "$((capture_seconds + 5))" "$@" </dev/null || rc=$?
   case "${rc}" in
     0|124|130)
       return 0
@@ -2259,6 +2371,53 @@ if [[ "${capture_mode}" == "alsa" && "${quiesce_for_alsa}" == "1" ]]; then
   trap restore_user_audio EXIT
 fi
 
+discard_preroll_capture() {
+  local seconds=$1
+  [[ "${seconds}" =~ ^[0-9]+$ ]] || return 0
+  [[ "${seconds}" -gt 0 ]] || return 0
+  local discard="/tmp/lesavka-output-delay-preroll-discard-$RANDOM.mkv"
+  printf 'discarding %ss of post-enumeration capture before probe\n' "${seconds}" >&2
+  case "${capture_mode}" in
+    pulse)
+      if command -v ffmpeg >/dev/null 2>&1; then
+        timeout --kill-after=3 --signal=INT "$((seconds + 5))" ffmpeg -nostdin -hide_banner -loglevel error -y \
+          -thread_queue_size 1024 \
+          "${video_args[@]}" \
+          -i "${resolved_video_device}" \
+          -thread_queue_size 1024 \
+          -f pulse \
+          -i "${pulse_source}" \
+          -t "${seconds}" \
+          -c:v copy \
+          -c:a pcm_s16le \
+          "${discard}" </dev/null >/dev/null 2>&1 || true
+      fi
+      ;;
+    alsa)
+      if command -v ffmpeg >/dev/null 2>&1; then
+        timeout --kill-after=3 --signal=INT "$((seconds + 5))" ffmpeg -nostdin -hide_banner -loglevel error -y \
+          -thread_queue_size 1024 \
+          "${video_args[@]}" \
+          -i "${resolved_video_device}" \
+          -thread_queue_size 1024 \
+          -f alsa -ac 2 -ar 48000 \
+          -i "${alsa_audio_dev}" \
+          -t "${seconds}" \
+          -c:v copy \
+          -c:a pcm_s16le \
+          "${discard}" </dev/null >/dev/null 2>&1 || true
+      fi
+      ;;
+    *)
+      sleep "${seconds}"
+      ;;
+  esac
+  rm -f "${discard}"
+}
+
+discard_preroll_capture "${remote_capture_preroll_discard_seconds}"
+
+printf '%s\n' "__LESAVKA_CAPTURE_READY__"
 printf 'capture_start_unix_ns=%s\n' "$(date +%s%N)" >&2
 
 if [[ "${capture_mode}" == "pwpipe" ]]; then
@@ -2293,6 +2452,11 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             -thread_queue_size 1024 \
             -f pulse \
             -i "${pulse_source}" \
+            -f lavfi \
+            -i anullsrc=channel_layout=stereo:sample_rate=48000 \
+            -filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]" \
+            -map 0:v:0 \
+            -map "[aout]" \
             -t "${capture_seconds}" \
             -c:v copy \
             -c:a pcm_s16le \
@@ -2306,6 +2470,11 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             -thread_queue_size 1024 \
             -f pulse \
             -i "${pulse_source}" \
+            -f lavfi \
+            -i anullsrc=channel_layout=stereo:sample_rate=48000 \
+            -filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]" \
+            -map 0:v:0 \
+            -map "[aout]" \
             -t "${capture_seconds}" \
             -vf "fps=${resolved_video_fps}" \
             -c:v libx264 -preset ultrafast -crf 12 -g 1 -pix_fmt yuv420p \
@@ -2325,18 +2494,24 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             printf 'gst copy mode only supports mjpeg input, got %s\n' "${video_format}" >&2
             exit 64
           fi
-          timeout --signal=INT "$((capture_seconds + 3))" \
+          timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
             gst-launch-1.0 -q -e \
               matroskamux name=mux ! filesink location="${remote_capture}" \
               v4l2src device="${resolved_video_device}" do-timestamp=true ! \
                 ${gst_source_caps} ! \
                 queue ! mux. \
+              audiotestsrc wave=silence is-live=true samplesperbuffer=480 ! \
+                audio/x-raw,rate=48000,channels=2 ! \
+                queue ! mix. \
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
-                audioconvert ! audioresample ! queue ! mux. || true
+                audioconvert ! audioresample ! queue ! mix. \
+              audiomixer name=mix ! \
+                audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                queue ! mux. || true
           ;;
         cfr)
-          timeout --signal=INT "$((capture_seconds + 3))" \
+          timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
             gst-launch-1.0 -q -e \
               matroskamux name=mux ! filesink location="${remote_capture}" \
               v4l2src device="${resolved_video_device}" do-timestamp=true ! \
@@ -2346,9 +2521,15 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
                 x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
                 h264parse ! \
                 queue ! mux. \
+              audiotestsrc wave=silence is-live=true samplesperbuffer=480 ! \
+                audio/x-raw,rate=48000,channels=2 ! \
+                queue ! mix. \
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
-                audioconvert ! audioresample ! queue ! mux. || true
+                audioconvert ! audioresample ! queue ! mix. \
+              audiomixer name=mix ! \
+                audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                queue ! mux. || true
           ;;
         *)
           printf 'unsupported REMOTE_PULSE_VIDEO_MODE=%s\n' "${remote_pulse_video_mode}" >&2
@@ -2475,9 +2656,13 @@ REMOTE_NORMALIZE_SCRIPT
       echo "==> copying sync analyzer to ${TETHYS_HOST}:${REMOTE_ANALYZE_BIN}"
       scp ${SSH_OPTS} "${ANALYZE_BIN}" "${TETHYS_HOST}:${REMOTE_ANALYZE_BIN}"
     fi
+    analysis_window_arg="$(compute_analysis_window_arg)"
+    if [[ -n "${analysis_window_arg}" ]]; then
+      echo "   ↪ analyzer timeline window: ${analysis_window_arg#--analysis-window-s }"
+    fi
     echo "==> analyzing capture on ${TETHYS_HOST}"
     ssh ${SSH_OPTS} "${TETHYS_HOST}" \
-      "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json --event-width-codes '${PROBE_EVENT_WIDTH_CODES}'" \
+      "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json --event-width-codes '${PROBE_EVENT_WIDTH_CODES}' ${analysis_window_arg}" \
       > "${LOCAL_ANALYSIS_JSON}"
   fi
 
@@ -2570,9 +2755,14 @@ else
     exit 93
   fi
   echo "==> analyzing capture"
+  analysis_window_arg="$(compute_analysis_window_arg)"
+  if [[ -n "${analysis_window_arg}" ]]; then
+    echo "   ↪ analyzer timeline window: ${analysis_window_arg#--analysis-window-s }"
+  fi
   (
     cd "${REPO_ROOT}"
-    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}" --report-dir "${LOCAL_REPORT_DIR}" --event-width-codes "${PROBE_EVENT_WIDTH_CODES}"
+    # shellcheck disable=SC2086
+    "${ANALYZE_BIN}" "${LOCAL_CAPTURE}" --report-dir "${LOCAL_REPORT_DIR}" --event-width-codes "${PROBE_EVENT_WIDTH_CODES}" ${analysis_window_arg}
   )
 fi
 
