@@ -44,9 +44,10 @@ REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_AUDIO_QUIESCE_USER_AUDIO=${REMOTE_AUDIO_QUIESCE_USER_AUDIO:-auto}
 REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK=${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK:-0}
 REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS=${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS:-0}
+REMOTE_CAPTURE_READY_SETTLE_SECONDS=${REMOTE_CAPTURE_READY_SETTLE_SECONDS:-1}
 ANALYSIS_NORMALIZE=${ANALYSIS_NORMALIZE:-0}
 ANALYSIS_SCALE_WIDTH=${ANALYSIS_SCALE_WIDTH:-1280}
-ANALYSIS_TIMELINE_WINDOW=${ANALYSIS_TIMELINE_WINDOW:-1}
+ANALYSIS_TIMELINE_WINDOW=${ANALYSIS_TIMELINE_WINDOW:-0}
 ANALYSIS_TIMELINE_WINDOW_PADDING_SECONDS=${ANALYSIS_TIMELINE_WINDOW_PADDING_SECONDS:-1.0}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 PROBE_PREBUILD=${PROBE_PREBUILD:-1}
@@ -1728,12 +1729,6 @@ freshness_min_event_age_ms = min(event_age_min_values) if event_age_min_values e
 if not event_age_p95_values:
     freshness_status = "unknown"
     freshness_reason = "clock-aligned server feed and Tethys capture timestamps were not available"
-elif not sync_passed:
-    freshness_status = "unknown"
-    freshness_reason = (
-        "sync did not pass, so freshness from paired signatures is not trustworthy: "
-        f"{sync_verdict.get('status', 'unknown')} - {sync_verdict.get('reason', '')}"
-    )
 elif not clock_alignment_available or clock_uncertainty_ms > max_clock_uncertainty_ms:
     freshness_status = "unknown"
     freshness_reason = (
@@ -1753,6 +1748,12 @@ elif freshness_worst_event_p95_ms < -clock_uncertainty_ms:
         f"freshness was negative beyond clock uncertainty: "
         f"worst RC event-age p95 {freshness_worst_event_p95_ms:.1f} ms, uncertainty "
         f"{clock_uncertainty_ms:.1f} ms"
+    )
+elif not sync_passed:
+    freshness_status = "unknown"
+    freshness_reason = (
+        "sync did not pass, so freshness from paired signatures is not trustworthy: "
+        f"{sync_verdict.get('status', 'unknown')} - {sync_verdict.get('reason', '')}"
     )
 elif freshness_worst_event_with_uncertainty_ms <= max_freshness_age_ms and (
     freshness_worst_drift_ms is None or freshness_worst_drift_ms <= max_freshness_drift_ms
@@ -2084,6 +2085,7 @@ ssh ${SSH_OPTS} "${TETHYS_HOST}" bash -s -- \
   "${REMOTE_AUDIO_QUIESCE_USER_AUDIO}" \
   "${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK}" \
   "${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS}" \
+  "${REMOTE_CAPTURE_READY_SETTLE_SECONDS}" \
   > >(tee "${LOCAL_CAPTURE_LOG}") \
   2> >(tee -a "${LOCAL_CAPTURE_LOG}" >&2) <<'REMOTE_CAPTURE_SCRIPT' &
 set -euo pipefail
@@ -2100,6 +2102,7 @@ remote_audio_source=${10}
 remote_audio_quiesce_user_audio=${11}
 remote_capture_allow_alsa_fallback=${12}
 remote_capture_preroll_discard_seconds=${13}
+remote_capture_ready_settle_seconds=${14}
 
 rm -f "${remote_capture}"
 
@@ -2443,7 +2446,11 @@ gst_decode_chain="$(gst_video_decode_chain)"
 
 run_ffmpeg_capture() {
   local rc=0
-  timeout --kill-after=5 --signal=INT "$((capture_seconds + 5))" "$@" </dev/null || rc=$?
+  announce_capture_start
+  timeout --kill-after=5 --signal=INT "$((capture_seconds + 5))" "$@" </dev/null &
+  local capture_pid=$!
+  signal_capture_ready
+  wait "${capture_pid}" || rc=$?
   case "${rc}" in
     0|124|130)
       return 0
@@ -2452,6 +2459,25 @@ run_ffmpeg_capture() {
       return "${rc}"
       ;;
   esac
+}
+
+announce_capture_start() {
+  printf 'capture_start_unix_ns=%s\n' "$(date +%s%N)" >&2
+}
+
+signal_capture_ready() {
+  if [[ "${remote_capture_ready_settle_seconds}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    sleep "${remote_capture_ready_settle_seconds}"
+  fi
+  printf '%s\n' "__LESAVKA_CAPTURE_READY__"
+}
+
+run_tolerant_capture() {
+  announce_capture_start
+  "$@" &
+  local capture_pid=$!
+  signal_capture_ready
+  wait "${capture_pid}" || true
 }
 
 quiesce_for_alsa=0
@@ -2525,28 +2551,31 @@ discard_preroll_capture() {
 
 discard_preroll_capture "${remote_capture_preroll_discard_seconds}"
 
-printf '%s\n' "__LESAVKA_CAPTURE_READY__"
-printf 'capture_start_unix_ns=%s\n' "$(date +%s%N)" >&2
-
 if [[ "${capture_mode}" == "pwpipe" ]]; then
   printf 'using PipeWire-native mux capture target serial: %s\n' "${pw_audio_target}" >&2
-  timeout "${capture_seconds}" pw-record \
-    --target "${pw_audio_target}" \
-    --rate 48000 \
-    --channels 2 \
-    --format s16 \
-    --raw - \
-    | pw-v4l2 ffmpeg -hide_banner -loglevel error -y \
-      -thread_queue_size 1024 \
-      "${video_args[@]}" \
-      -i "${resolved_video_device}" \
-      -thread_queue_size 1024 \
-      -f s16le -ar 48000 -ac 2 \
-      -i pipe:0 \
-      -t "${capture_seconds}" \
-      -c:v copy \
-      -c:a pcm_s16le \
-      "${remote_capture}"
+  announce_capture_start
+  (
+    timeout "${capture_seconds}" pw-record \
+      --target "${pw_audio_target}" \
+      --rate 48000 \
+      --channels 2 \
+      --format s16 \
+      --raw - \
+      | pw-v4l2 ffmpeg -hide_banner -loglevel error -y \
+        -thread_queue_size 1024 \
+        "${video_args[@]}" \
+        -i "${resolved_video_device}" \
+        -thread_queue_size 1024 \
+        -f s16le -ar 48000 -ac 2 \
+        -i pipe:0 \
+        -t "${capture_seconds}" \
+        -c:v copy \
+        -c:a pcm_s16le \
+        "${remote_capture}"
+  ) &
+  capture_pid=$!
+  signal_capture_ready
+  wait "${capture_pid}"
 elif [[ "${capture_mode}" == "pulse" ]]; then
   printf 'using Pulse source: %s\n' "${pulse_source}" >&2
   case "${remote_pulse_capture_tool}" in
@@ -2596,7 +2625,7 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
             printf 'gst copy mode only supports mjpeg input, got %s\n' "${video_format}" >&2
             exit 64
           fi
-          timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+          run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
             gst-launch-1.0 -q -e \
               matroskamux name=mux ! filesink location="${remote_capture}" \
               v4l2src device="${resolved_video_device}" do-timestamp=true ! \
@@ -2605,10 +2634,10 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
                 audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
-                queue ! mux. || true
+                queue ! mux.
           ;;
         cfr)
-          timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+          run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
             gst-launch-1.0 -q -e \
               matroskamux name=mux ! filesink location="${remote_capture}" \
               v4l2src device="${resolved_video_device}" do-timestamp=true ! \
@@ -2621,7 +2650,7 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
               pulsesrc device="${pulse_source}" do-timestamp=true ! \
                 audio/x-raw,rate=48000,channels=2 ! \
                 audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
-                queue ! mux. || true
+                queue ! mux.
           ;;
         *)
           printf 'unsupported REMOTE_PULSE_VIDEO_MODE=%s\n' "${remote_pulse_video_mode}" >&2

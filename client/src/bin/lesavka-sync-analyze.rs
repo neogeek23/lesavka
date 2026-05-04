@@ -2,6 +2,8 @@
 use anyhow::{Context, Result, bail};
 #[cfg(not(coverage))]
 use serde::Serialize;
+#[cfg(not(coverage))]
+use std::collections::BTreeSet;
 #[cfg(any(not(coverage), test))]
 use std::path::PathBuf;
 
@@ -16,8 +18,23 @@ use lesavka_client::sync_probe::analyze::{
 struct SyncAnalyzeOutput<'a> {
     #[serde(flatten)]
     report: &'a SyncAnalysisReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_coverage: Option<SignatureCoverage>,
     calibration: SyncCalibrationRecommendation,
     verdict: SyncAnalysisVerdict,
+}
+
+#[cfg(not(coverage))]
+#[derive(Serialize)]
+struct SignatureCoverage {
+    expected_event_count: usize,
+    expected_codes: Vec<u32>,
+    paired_event_count: usize,
+    paired_server_event_ids: Vec<usize>,
+    paired_codes: Vec<u32>,
+    missing_event_ids: Vec<usize>,
+    missing_codes: Vec<u32>,
+    unknown_pair_identity_count: usize,
 }
 
 #[cfg(not(coverage))]
@@ -27,9 +44,17 @@ fn main() -> Result<()> {
         .with_context(|| format!("analyzing sync capture {}", args.capture_path.display()))?;
     let calibration = report.calibration_recommendation();
     let verdict = report.verdict();
-    let human_report = format_human_report(&args.capture_path, &report, &calibration, &verdict);
+    let signature_coverage = signature_coverage(&args.options.event_width_codes, &report);
+    let human_report = format_human_report(
+        &args.capture_path,
+        &report,
+        signature_coverage.as_ref(),
+        &calibration,
+        &verdict,
+    );
     let output = SyncAnalyzeOutput {
         report: &report,
+        signature_coverage,
         calibration,
         verdict,
     };
@@ -226,6 +251,7 @@ fn parse_analysis_seconds(raw: &str, label: &str) -> Result<f64> {
 fn format_human_report(
     capture_path: &std::path::Path,
     report: &SyncAnalysisReport,
+    signature_coverage: Option<&SignatureCoverage>,
     calibration: &SyncCalibrationRecommendation,
     verdict: &SyncAnalysisVerdict,
 ) -> String {
@@ -246,6 +272,7 @@ fn format_human_report(
     } else {
         "reported only; ignored for verdict/calibration because it disagrees with paired pulses"
     };
+    let signature_coverage = format_signature_coverage(signature_coverage);
     format!(
         "\
 A/V sync report for {capture}
@@ -264,6 +291,7 @@ A/V sync report for {capture}
 - paired window first video/audio: {paired_video:.3} s / {paired_audio:.3} s
 - unpaired video onsets: {unpaired_video}
 - unpaired audio onsets: {unpaired_audio}
+{signature_coverage}\
 - first skew: {first_skew:+.1} ms (audio after video is positive)
 - last skew: {last_skew:+.1} ms
 - mean skew: {mean_skew:+.1} ms
@@ -297,6 +325,7 @@ A/V sync report for {capture}
         paired_audio = first_paired_audio,
         unpaired_video = unpaired_video,
         unpaired_audio = unpaired_audio,
+        signature_coverage = signature_coverage,
         first_skew = report.first_skew_ms,
         last_skew = report.last_skew_ms,
         mean_skew = report.mean_skew_ms,
@@ -307,6 +336,69 @@ A/V sync report for {capture}
         audio_adjust = calibration.recommended_audio_offset_adjust_us,
         video_adjust = calibration.recommended_video_offset_adjust_us,
         cal_note = calibration.note,
+    )
+}
+
+#[cfg(not(coverage))]
+fn signature_coverage(
+    expected_codes: &[u32],
+    report: &SyncAnalysisReport,
+) -> Option<SignatureCoverage> {
+    if expected_codes.is_empty() {
+        return None;
+    }
+    let paired_server_event_ids = report
+        .paired_events
+        .iter()
+        .filter_map(|event| event.server_event_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let paired_codes = paired_server_event_ids
+        .iter()
+        .filter_map(|index| expected_codes.get(*index).copied())
+        .collect::<Vec<_>>();
+    let missing_event_ids = expected_codes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, _)| (!paired_server_event_ids.contains(&index)).then_some(index))
+        .collect::<Vec<_>>();
+    let missing_codes = missing_event_ids
+        .iter()
+        .filter_map(|index| expected_codes.get(*index).copied())
+        .collect::<Vec<_>>();
+    let unknown_pair_identity_count = report
+        .paired_events
+        .iter()
+        .filter(|event| event.server_event_id.is_none() || event.event_code.is_none())
+        .count();
+    Some(SignatureCoverage {
+        expected_event_count: expected_codes.len(),
+        expected_codes: expected_codes.to_vec(),
+        paired_event_count: paired_server_event_ids.len(),
+        paired_server_event_ids,
+        paired_codes,
+        missing_event_ids,
+        missing_codes,
+        unknown_pair_identity_count,
+    })
+}
+
+#[cfg(not(coverage))]
+fn format_signature_coverage(coverage: Option<&SignatureCoverage>) -> String {
+    let Some(coverage) = coverage else {
+        return String::new();
+    };
+    let missing_ids = format_usize_list(&coverage.missing_event_ids);
+    let missing_codes = format_u32_list(&coverage.missing_codes);
+    format!(
+        "- expected coded signatures: {}\n- paired coded signatures: {}/{}\n- missing paired signature ids: {}\n- missing paired signature codes: {}\n- paired signatures without identity: {}\n",
+        coverage.expected_event_count,
+        coverage.paired_event_count,
+        coverage.expected_event_count,
+        missing_ids,
+        missing_codes,
+        coverage.unknown_pair_identity_count
     )
 }
 
@@ -366,6 +458,30 @@ fn format_onset_list(onsets: &[f64]) -> String {
 }
 
 #[cfg(not(coverage))]
+fn format_usize_list(values: &[usize]) -> String {
+    if values.is_empty() {
+        return "none".to_string();
+    }
+    values
+        .iter()
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(not(coverage))]
+fn format_u32_list(values: &[u32]) -> String {
+    if values.is_empty() {
+        return "none".to_string();
+    }
+    values
+        .iter()
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(not(coverage))]
 fn write_report_dir(
     report_dir: &std::path::Path,
     human_report: &str,
@@ -386,14 +502,32 @@ fn write_report_dir(
 
 #[cfg(not(coverage))]
 fn write_events_csv(path: &std::path::Path, report: &SyncAnalysisReport) -> Result<()> {
-    let mut csv = String::from("event_id,video_time_s,audio_time_s,skew_ms,confidence\n");
+    let mut csv = String::from(
+        "event_id,server_event_id,event_code,video_time_s,audio_time_s,skew_ms,confidence\n",
+    );
     for event in &report.paired_events {
         csv.push_str(&format!(
-            "{},{:.9},{:.9},{:.6},{:.6}\n",
-            event.event_id, event.video_time_s, event.audio_time_s, event.skew_ms, event.confidence
+            "{},{},{},{:.9},{:.9},{:.6},{:.6}\n",
+            event.event_id,
+            optional_usize(event.server_event_id),
+            optional_u32(event.event_code),
+            event.video_time_s,
+            event.audio_time_s,
+            event.skew_ms,
+            event.confidence
         ));
     }
     std::fs::write(path, csv).with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(not(coverage))]
+fn optional_usize(value: Option<usize>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+#[cfg(not(coverage))]
+fn optional_u32(value: Option<u32>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
 }
 
 #[cfg(coverage)]
@@ -510,6 +644,7 @@ mod tests {
         let text = super::format_human_report(
             std::path::Path::new("/tmp/capture.webm"),
             &report,
+            None,
             &calibration,
             &verdict,
         );
@@ -519,5 +654,78 @@ mod tests {
         assert!(text.contains("- paired window first video/audio: 11.420 s / 11.146 s"));
         assert!(text.contains("- unpaired video onsets: 9.461s, 13.367s"));
         assert!(text.contains("- unpaired audio onsets: 9.135s, 13.135s"));
+    }
+
+    #[test]
+    fn signature_coverage_reports_missing_and_unknown_coded_pairs() {
+        let report = SyncAnalysisReport {
+            video_event_count: 3,
+            audio_event_count: 3,
+            paired_event_count: 2,
+            coded_events: true,
+            activity_start_delta_ms: 0.0,
+            raw_first_video_activity_s: 1.0,
+            raw_first_audio_activity_s: 1.0,
+            first_skew_ms: 0.0,
+            last_skew_ms: 0.0,
+            mean_skew_ms: 0.0,
+            median_skew_ms: 0.0,
+            max_abs_skew_ms: 0.0,
+            drift_ms: 0.0,
+            skews_ms: vec![0.0, 0.0],
+            video_onsets_s: vec![1.0, 2.0, 3.0],
+            audio_onsets_s: vec![1.0, 2.0, 3.0],
+            paired_events: vec![
+                SyncEventPair {
+                    event_id: 0,
+                    server_event_id: Some(0),
+                    event_code: Some(1),
+                    video_time_s: 1.0,
+                    audio_time_s: 1.0,
+                    skew_ms: 0.0,
+                    confidence: 1.0,
+                },
+                SyncEventPair {
+                    event_id: 1,
+                    server_event_id: None,
+                    event_code: None,
+                    video_time_s: 2.0,
+                    audio_time_s: 2.0,
+                    skew_ms: 0.0,
+                    confidence: 0.4,
+                },
+            ],
+        };
+        let calibration = SyncCalibrationRecommendation {
+            ready: false,
+            recommended_audio_offset_adjust_us: 0,
+            recommended_video_offset_adjust_us: 0,
+            note: "need more pairs".to_string(),
+        };
+        let verdict = SyncAnalysisVerdict {
+            status: "insufficient_data".to_string(),
+            passed: false,
+            p95_abs_skew_ms: 0.0,
+            max_abs_skew_ms: 0.0,
+            preferred_p95_abs_skew_ms: 35.0,
+            acceptable_p95_abs_skew_ms: 80.0,
+            gross_failure_p95_abs_skew_ms: 250.0,
+            catastrophic_max_abs_skew_ms: 1_000.0,
+            reason: "need more pairs".to_string(),
+        };
+        let coverage = super::signature_coverage(&[1, 2, 3], &report);
+        let text = super::format_human_report(
+            std::path::Path::new("/tmp/capture.webm"),
+            &report,
+            coverage.as_ref(),
+            &calibration,
+            &verdict,
+        );
+
+        assert!(text.contains("- expected coded signatures: 3"));
+        assert!(text.contains("- paired coded signatures: 1/3"));
+        assert!(text.contains("- missing paired signature ids: 1, 2"));
+        assert!(text.contains("- missing paired signature codes: 2, 3"));
+        assert!(text.contains("- paired signatures without identity: 1"));
     }
 }

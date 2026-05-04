@@ -625,6 +625,38 @@ fn correlate_coded_segments_rejects_nearby_wrong_width_codes() {
     assert!(correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.2).is_err());
 }
 
+#[test]
+fn correlate_coded_segments_refuses_cadence_fallback_when_windows_do_not_overlap() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 3, 4, 5, 6];
+    let video = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(100.0 + tick as f64, *code))
+        .collect::<Vec<_>>();
+    let audio = codes
+        .iter()
+        .enumerate()
+        .map(|(tick, code)| segment(tick as f64, *code))
+        .collect::<Vec<_>>();
+
+    let error = correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.5)
+        .expect_err("coded proof should not fall back to cadence-only pairing");
+
+    assert!(
+        error.to_string().contains("refusing cadence-only fallback"),
+        "unexpected error: {error}"
+    );
+}
+
 fn assert_sync_report_shape(report: &SyncAnalysisReport, paired_events: usize) {
     assert_eq!(report.video_event_count, paired_events);
     assert_eq!(report.audio_event_count, paired_events);

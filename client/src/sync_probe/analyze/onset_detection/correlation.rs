@@ -257,13 +257,10 @@ pub(crate) fn correlate_coded_segments(
     let filtered_video_segments = filter_segments_to_window(&video_segments, common_window);
     let filtered_audio_segments = filter_segments_to_window(&audio_segments, common_window);
     if filtered_video_segments.is_empty() || filtered_audio_segments.is_empty() {
-        return correlate_segments(
-            &video_segments,
-            &audio_segments,
-            pulse_period_s,
-            pulse_width_s,
-            1,
-            max_pair_gap_s,
+        bail!(
+            "coded pulse common window removed one stream entirely; refusing cadence-only fallback for coded proof (video={} audio={} raw activity delta {activity_start_delta_ms:+.1} ms)",
+            video_segments.len(),
+            audio_segments.len(),
         );
     }
 
@@ -389,16 +386,6 @@ pub(crate) fn correlate_coded_segments(
             ));
         }
 
-        if activity_start_delta_ms.abs() >= 1_000.0 {
-            return correlate_segments(
-                &video_segments,
-                &audio_segments,
-                pulse_period_s,
-                pulse_width_s,
-                1,
-                max_pair_gap_s,
-            );
-        }
         bail!(
             "need at least {MIN_CODED_PAIRS} matching coded pulse pairs; saw {}; raw activity delta was {activity_start_delta_ms:+.1} ms (video={raw_first_video_activity_s:.3}s audio={raw_first_audio_activity_s:.3}s)",
             pairs.len()

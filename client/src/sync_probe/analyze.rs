@@ -38,24 +38,14 @@ pub fn analyze_capture(
     } else {
         let colors = extract_video_colors(capture_path)?;
         let timestamps = reconcile_video_timestamps(raw_timestamps.clone(), colors.len())?;
-        match detect_color_coded_video_segments(
+        let segments = detect_color_coded_video_segments(
             &timestamps,
             &colors,
             &options.event_width_codes,
             options.pulse_width_s,
-        ) {
-            Ok(segments) => (segments, true),
-            Err(color_error) => {
-                let brightness = extract_video_brightness(capture_path)?;
-                let timestamps = reconcile_video_timestamps(raw_timestamps, brightness.len())?;
-                (
-                    detect_video_segments(&timestamps, &brightness).with_context(|| {
-                        format!("color-coded video pulse detection failed: {color_error}")
-                    })?,
-                    false,
-                )
-            }
-        }
+        )
+        .context("color-coded video pulse detection failed")?;
+        (segments, true)
     };
 
     let audio_samples = extract_audio_samples(capture_path)?;

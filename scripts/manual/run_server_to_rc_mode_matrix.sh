@@ -89,6 +89,7 @@ REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-cfr}
 REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
 REMOTE_AUDIO_SOURCE=${REMOTE_AUDIO_SOURCE:-auto}
 REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK=${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK:-0}
+REMOTE_CAPTURE_READY_SETTLE_SECONDS=${REMOTE_CAPTURE_READY_SETTLE_SECONDS:-1}
 LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US:-0}
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -175,6 +176,7 @@ run_mode_probe() {
   REMOTE_AUDIO_SOURCE="${REMOTE_AUDIO_SOURCE}" \
   REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK="${REMOTE_CAPTURE_ALLOW_ALSA_FALLBACK}" \
   REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS="${LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS}" \
+  REMOTE_CAPTURE_READY_SETTLE_SECONDS="${REMOTE_CAPTURE_READY_SETTLE_SECONDS}" \
   PROBE_PREBUILD=0 \
   VIDEO_SIZE="${width}x${height}" \
   VIDEO_FPS="${fps}" \
@@ -915,6 +917,7 @@ audio = smoothness.get("audio") or {}
 audio_cadence = audio.get("packet_cadence") or {}
 audio_rms = audio.get("rms_continuity") or {}
 verdict = report.get("verdict") or {}
+signature_coverage = report.get("signature_coverage") or {}
 
 sync_pass = verdict.get("passed") is True
 freshness_status = freshness.get("status", "unknown")
@@ -929,6 +932,9 @@ missing = as_int(video.get("estimated_missing_frames"), 0)
 undecodable = as_int(video.get("undecodable_frames"), 0)
 duplicates = as_int(video.get("duplicate_frames"), 0)
 low_rms = as_int(audio_rms.get("low_rms_window_count"), 0)
+signature_expected = as_int(signature_coverage.get("expected_event_count"), 0)
+signature_paired = as_int(signature_coverage.get("paired_event_count"), 0)
+signature_unknown = as_int(signature_coverage.get("unknown_pair_identity_count"), 0)
 pair_confidences = []
 for event in report.get("paired_events") or []:
     if not isinstance(event, dict):
@@ -966,6 +972,13 @@ if as_bool(require_sync_raw) and not sync_pass:
     reasons.append(f"sync did not pass: {verdict.get('status', 'unknown')}")
 if as_bool(require_freshness_raw) and not freshness_pass:
     reasons.append(f"freshness did not pass: {freshness_status}")
+if signature_expected > 0:
+    if signature_paired < signature_expected:
+        reasons.append(f"paired coded signatures {signature_paired} < expected {signature_expected}")
+    if signature_unknown > 0:
+        reasons.append(f"paired signatures without coded identity {signature_unknown} > 0")
+elif report.get("coded_events") is True:
+    reasons.append("coded signature coverage unavailable")
 if video_hiccups > as_int(max_video_hiccups_raw):
     reasons.append(f"video hiccups {video_hiccups} > {max_video_hiccups_raw}")
 if audio_hiccups > as_int(max_audio_hiccups_raw):
@@ -1012,6 +1025,11 @@ artifact = {
         "video_event_count": as_int(report.get("video_event_count"), 0),
         "audio_event_count": as_int(report.get("audio_event_count"), 0),
         "paired_event_count": as_int(report.get("paired_event_count"), 0),
+        "signature_expected_event_count": signature_expected,
+        "signature_paired_event_count": signature_paired,
+        "signature_missing_event_ids": signature_coverage.get("missing_event_ids") or [],
+        "signature_missing_codes": signature_coverage.get("missing_codes") or [],
+        "signature_unknown_pair_identity_count": signature_unknown,
         "paired_confidence_min": min(pair_confidences) if pair_confidences else 0.0,
         "paired_confidence_median": median(pair_confidences),
     },
@@ -1277,6 +1295,9 @@ for result in results:
         "  sync evidence: "
         f"video_onsets={sync.get('video_event_count', 0)} audio_onsets={sync.get('audio_event_count', 0)} "
         f"pairs={sync.get('paired_event_count', 0)} "
+        f"coded_pairs={sync.get('signature_paired_event_count', 0)}/{sync.get('signature_expected_event_count', 0)} "
+        f"missing_codes={sync.get('signature_missing_codes') or []} "
+        f"unknown_identity={sync.get('signature_unknown_pair_identity_count', 0)} "
         f"pair_conf_median={sync.get('paired_confidence_median', 0.0):.3f} "
         f"raw_pair_disagreement={sync.get('activity_pair_disagreement_ms', 0.0):+.1f}ms"
     )
