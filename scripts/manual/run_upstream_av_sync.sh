@@ -675,7 +675,9 @@ write_output_delay_calibration() {
     "${LESAVKA_OUTPUT_DELAY_MAX_STEP_US}" \
     "${LESAVKA_OUTPUT_DELAY_APPLY}" \
     "${LESAVKA_OUTPUT_DELAY_APPLY_MODE}" \
-    "${LESAVKA_OUTPUT_DELAY_SAVE}"
+    "${LESAVKA_OUTPUT_DELAY_SAVE}" \
+    "${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US}" \
+    "${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US}"
 import json
 import math
 import pathlib
@@ -696,6 +698,8 @@ import sys
     apply_raw,
     apply_mode_raw,
     save_raw,
+    active_audio_raw,
+    active_video_raw,
 ) = sys.argv[1:]
 
 
@@ -732,6 +736,8 @@ max_abs_skew_ms = max(1.0, as_float(max_abs_skew_raw, 5000.0))
 max_drift_ms = max(0.0, as_float(max_drift_raw, 80.0))
 gain = min(max(as_float(gain_raw, 1.0), 0.01), 1.0)
 max_step_us = max(1, as_int(max_step_raw, 1_500_000))
+active_audio_offset_us = as_int(active_audio_raw, 0)
+active_video_offset_us = as_int(active_video_raw, 0)
 
 paired = as_int(report.get("paired_event_count"), 0)
 median_skew_ms = as_float(report.get("median_skew_ms"), 0.0)
@@ -771,12 +777,17 @@ if max_abs_observed_ms > max_abs_skew_ms:
 if abs(drift_ms) > max_drift_ms:
     refusal_reasons.append(f"abs(drift_ms) {abs(drift_ms):.1f} > {max_drift_ms:.1f}")
 
+audio_target_offset_us = active_audio_offset_us + audio_delta_us
+video_target_offset_us = active_video_offset_us + video_delta_us
 ready = not refusal_reasons
 decision = "ready" if ready else "refused"
 note = (
     "direct UVC/UAC output-delay calibration: "
     f"median device skew {median_skew_ms:+.1f}ms, target={target}, "
-    f"audio {audio_delta_us:+d}us/video {video_delta_us:+d}us"
+    f"audio {active_audio_offset_us:+d}->{audio_target_offset_us:+d}us "
+    f"(delta {audio_delta_us:+d}us), "
+    f"video {active_video_offset_us:+d}->{video_target_offset_us:+d}us "
+    f"(delta {video_delta_us:+d}us)"
 )
 if not ready:
     note = f"direct UVC/UAC output-delay calibration refused: {'; '.join(refusal_reasons)}"
@@ -808,12 +819,14 @@ artifact = {
     "max_drift_ms": max_drift_ms,
     "gain": gain,
     "max_step_us": max_step_us,
+    "active_audio_offset_us": active_audio_offset_us,
+    "active_video_offset_us": active_video_offset_us,
     "raw_device_delta_us": raw_device_delta_us,
     "bounded_device_delta_us": bounded_delta_us,
     "audio_offset_adjust_us": audio_delta_us,
     "video_offset_adjust_us": video_delta_us,
-    "audio_target_offset_us": audio_delta_us,
-    "video_target_offset_us": video_delta_us,
+    "audio_target_offset_us": audio_target_offset_us,
+    "video_target_offset_us": video_target_offset_us,
     "refusal_reasons": refusal_reasons,
     "note": note,
 }
@@ -825,8 +838,10 @@ env_values = {
     "output_delay_target": target,
     "output_delay_audio_delta_us": audio_delta_us,
     "output_delay_video_delta_us": video_delta_us,
-    "output_delay_audio_target_offset_us": audio_delta_us,
-    "output_delay_video_target_offset_us": video_delta_us,
+    "output_delay_active_audio_offset_us": active_audio_offset_us,
+    "output_delay_active_video_offset_us": active_video_offset_us,
+    "output_delay_audio_target_offset_us": audio_target_offset_us,
+    "output_delay_video_target_offset_us": video_target_offset_us,
     "output_delay_measured_skew_ms": f"{median_skew_ms:.3f}",
     "output_delay_paired_event_count": paired,
     "output_delay_drift_ms": f"{drift_ms:.3f}",
@@ -1822,6 +1837,8 @@ maybe_apply_output_delay_calibration() {
   echo "   ↪ output_delay_drift_ms=${output_delay_drift_ms:-0.0}"
   echo "   ↪ output_delay_audio_delta_us=${output_delay_audio_delta_us:-0}"
   echo "   ↪ output_delay_video_delta_us=${output_delay_video_delta_us:-0}"
+  echo "   ↪ output_delay_active_audio_offset_us=${output_delay_active_audio_offset_us:-0}"
+  echo "   ↪ output_delay_active_video_offset_us=${output_delay_active_video_offset_us:-0}"
   echo "   ↪ output_delay_audio_target_offset_us=${output_delay_audio_target_offset_us:-0}"
   echo "   ↪ output_delay_video_target_offset_us=${output_delay_video_target_offset_us:-0}"
   echo "   ↪ output_delay_apply_mode=${output_delay_apply_mode:-${LESAVKA_OUTPUT_DELAY_APPLY_MODE}}"
