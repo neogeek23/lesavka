@@ -1972,6 +1972,115 @@ first_event_timing = {
     "audio_pipeline_freshness_ms": first_timing_row.get("audio_freshness_ms"),
     "video_pipeline_freshness_ms": first_timing_row.get("video_freshness_ms"),
 }
+
+
+def nearest_observation(expected_s, observations_s, tolerance_s):
+    if expected_s is None:
+        return None
+    best = None
+    for observed_s in observations_s:
+        observed = finite(observed_s)
+        if observed is None:
+            continue
+        delta_s = observed - expected_s
+        if abs(delta_s) > tolerance_s:
+            continue
+        if best is None or abs(delta_s) < abs(best["delta_s"]):
+            best = {
+                "time_s": observed,
+                "delta_ms": delta_s * 1000.0,
+                "delta_s": delta_s,
+            }
+    return best
+
+
+def build_event_visibility():
+    video_onsets = [value for value in (finite(v) for v in report.get("video_onsets_s") or []) if value is not None]
+    audio_onsets = [value for value in (finite(v) for v in report.get("audio_onsets_s") or []) if value is not None]
+    raw_first_video = finite(report.get("raw_first_video_activity_s"))
+    raw_first_audio = finite(report.get("raw_first_audio_activity_s"))
+    pulse_period_s = max(0.001, as_float(timeline.get("pulse_period_ms"), 1000.0) / 1000.0)
+    tolerance_s = max(0.20, min(0.45, pulse_period_s * 0.45))
+    paired_by_server_event = {
+        int(row["event_id"]): row for row in joined if row.get("event_id") is not None
+    }
+    events = []
+    summary = {
+        "paired": 0,
+        "unpaired": 0,
+        "video_only": 0,
+        "audio_only": 0,
+        "missing": 0,
+    }
+    for server in server_event_list:
+        event_id = as_int_or_none(server.get("event_id"))
+        if event_id is None:
+            continue
+        code = as_int_or_none(server.get("code"))
+        video_pipeline_s = corrected_capture_time_s_from_unix_ns(
+            shifted_unix_ns(as_int_or_none(server.get("video_feed_unix_ns")), -video_delay_ms)
+        )
+        audio_pipeline_s = corrected_capture_time_s_from_unix_ns(
+            shifted_unix_ns(as_int_or_none(server.get("audio_push_unix_ns")), -audio_delay_ms)
+        )
+        video_match = nearest_observation(video_pipeline_s, video_onsets, tolerance_s)
+        audio_match = nearest_observation(audio_pipeline_s, audio_onsets, tolerance_s)
+        raw_video_match = (
+            video_match is None
+            and raw_first_video is not None
+            and video_pipeline_s is not None
+            and abs(raw_first_video - video_pipeline_s) <= tolerance_s
+        )
+        raw_audio_match = (
+            audio_match is None
+            and raw_first_audio is not None
+            and audio_pipeline_s is not None
+            and abs(raw_first_audio - audio_pipeline_s) <= tolerance_s
+        )
+        paired = paired_by_server_event.get(event_id)
+        video_seen = video_match is not None or raw_video_match
+        audio_seen = audio_match is not None or raw_audio_match
+        if paired is not None:
+            status = "paired"
+        elif video_seen and audio_seen:
+            status = "unpaired"
+        elif video_seen:
+            status = "video_only"
+        elif audio_seen:
+            status = "audio_only"
+        else:
+            status = "missing"
+        summary[status] += 1
+        events.append({
+            "event_id": event_id,
+            "code": code,
+            "status": status,
+            "paired": paired is not None,
+            "expected_video_pipeline_s": video_pipeline_s,
+            "expected_audio_pipeline_s": audio_pipeline_s,
+            "video_seen": video_seen,
+            "audio_seen": audio_seen,
+            "video_source": "coded_onset" if video_match else ("raw_activity" if raw_video_match else None),
+            "audio_source": "coded_onset" if audio_match else ("raw_activity" if raw_audio_match else None),
+            "nearest_video_time_s": (video_match or {}).get("time_s"),
+            "nearest_audio_time_s": (audio_match or {}).get("time_s"),
+            "nearest_video_delta_ms": (video_match or {}).get("delta_ms"),
+            "nearest_audio_delta_ms": (audio_match or {}).get("delta_ms"),
+            "paired_video_time_s": paired.get("tethys_video_time_s") if paired else None,
+            "paired_audio_time_s": paired.get("tethys_audio_time_s") if paired else None,
+            "paired_skew_ms": paired.get("observed_skew_ms") if paired else None,
+            "confidence": paired.get("confidence") if paired else None,
+        })
+    return {
+        "schema": "lesavka.coded-event-visibility.v1",
+        "scope": "server event slots classified against Tethys coded onsets and raw first activity",
+        "match_tolerance_s": tolerance_s,
+        "summary": summary,
+        "events": events,
+    }
+
+
+event_visibility = build_event_visibility()
 timing_map = {
     "schema": "lesavka.output-timing-map.v1",
     "scope": "capture-relative map of server pipeline reference, sink handoff, and Tethys observation times",
@@ -2129,6 +2238,7 @@ artifact = {
         "audio_event_age_model": audio_event_age_model,
     },
     "smoothness": smoothness,
+    "event_visibility": event_visibility,
     "server_observed_correlation": server_observed_correlation,
     "server_drift_share_of_observed": server_share,
     "dominant_layer": dominant_layer,
@@ -2201,6 +2311,27 @@ def fmt_number(value, unit="", precision=1):
     return f"{value:.{precision}f}{unit}"
 
 
+visibility_summary = event_visibility.get("summary") or {}
+visibility_lines = [
+    "Coded event visibility",
+    f"- paired={visibility_summary.get('paired', 0)} unpaired={visibility_summary.get('unpaired', 0)} video_only={visibility_summary.get('video_only', 0)} audio_only={visibility_summary.get('audio_only', 0)} missing={visibility_summary.get('missing', 0)}",
+]
+for event in event_visibility.get("events", []):
+    status = event.get("status", "unknown")
+    if status == "paired":
+        detail = (
+            f"skew={fmt_number(event.get('paired_skew_ms'), ' ms')} "
+            f"conf={fmt_number(event.get('confidence'), '', 3)}"
+        )
+    else:
+        video_source = event.get("video_source") or "not_seen"
+        audio_source = event.get("audio_source") or "not_seen"
+        detail = f"video={video_source} audio={audio_source}"
+    visibility_lines.append(
+        f"- code {event.get('code')} event {event.get('event_id')}: {status} ({detail})"
+    )
+
+
 lines = [
     f"Output-delay correlation for {report_path}",
     f"- joined events: {len(joined)}",
@@ -2229,6 +2360,8 @@ lines = [
     f"- setup before probe: {fmt_number(timing_map.get('capture_to_server_start_ms'), ' ms')} (capture readiness/tunnel/probe startup, not media latency)",
     f"- measured event freshness: video p95 {fmt_number(video_freshness_stats.get('p95_ms'), ' ms')}, audio p95 {fmt_number(audio_freshness_stats.get('p95_ms'), ' ms')}",
     f"- freshness verdict: {freshness_status} ({freshness_reason})",
+    "",
+    *visibility_lines,
     "",
     f"Output freshness for {report_path}",
     "- scope: clock-corrected server pipeline reference to Tethys observed playback from the same paired signatures",

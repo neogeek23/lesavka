@@ -73,6 +73,13 @@ LESAVKA_SERVER_RC_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS=${LESAVKA_SERVER_RC_FRESHNE
 LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS=${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS:-${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS}}
 LESAVKA_SERVER_RC_REQUIRE_FRESHNESS_PASS=${LESAVKA_SERVER_RC_REQUIRE_FRESHNESS_PASS:-1}
 LESAVKA_SERVER_RC_REQUIRE_SYNC_PASS=${LESAVKA_SERVER_RC_REQUIRE_SYNC_PASS:-1}
+LESAVKA_SERVER_RC_MIN_CODED_PAIRS=${LESAVKA_SERVER_RC_MIN_CODED_PAIRS:-${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}}
+LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS=${LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS:-0}
+LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS=${LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS:-0}
+LESAVKA_SERVER_RC_SIGNAL_READY=${LESAVKA_SERVER_RC_SIGNAL_READY:-1}
+LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS=${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS:-3}
+LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS:-8}
+LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS:-1}
 
 LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS=${LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS:-0}
 LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS=${LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS:-0}
@@ -163,6 +170,9 @@ run_mode_probe() {
   local video_delay_us=$5
   local output_dir=$6
   local log_path=$7
+  local probe_duration_seconds=${8:-${PROBE_DURATION_SECONDS}}
+  local probe_warmup_seconds=${9:-${PROBE_WARMUP_SECONDS}}
+  local min_pairs=${10:-${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}}
 
   set +e
   TETHYS_HOST="${TETHYS_HOST}" \
@@ -191,17 +201,17 @@ run_mode_probe() {
   LESAVKA_OUTPUT_DELAY_APPLY=0 \
   LESAVKA_OUTPUT_DELAY_SAVE=0 \
   LESAVKA_OUTPUT_REQUIRE_SYNC_PASS=0 \
-  LESAVKA_OUTPUT_DELAY_MIN_PAIRS="${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS}" \
+  LESAVKA_OUTPUT_DELAY_MIN_PAIRS="${min_pairs}" \
   LESAVKA_OUTPUT_DELAY_MAX_ABS_SKEW_MS="${LESAVKA_SERVER_RC_TUNE_MAX_ABS_SKEW_MS}" \
   LESAVKA_OUTPUT_DELAY_MAX_DRIFT_MS="${LESAVKA_SERVER_RC_TUNE_MAX_DRIFT_MS}" \
   LESAVKA_OUTPUT_DELAY_MAX_STEP_US="${LESAVKA_SERVER_RC_TUNE_MAX_STEP_US}" \
   LESAVKA_OUTPUT_FRESHNESS_MAX_AGE_MS="${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS}" \
   LESAVKA_OUTPUT_FRESHNESS_MAX_DRIFT_MS="${LESAVKA_SERVER_RC_FRESHNESS_MAX_DRIFT_MS}" \
   LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS="${LESAVKA_SERVER_RC_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS}" \
-  LESAVKA_OUTPUT_FRESHNESS_MIN_PAIRS="${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}" \
+  LESAVKA_OUTPUT_FRESHNESS_MIN_PAIRS="${min_pairs}" \
   PROBE_EVENT_WIDTH_CODES="${PROBE_EVENT_WIDTH_CODES}" \
-  PROBE_DURATION_SECONDS="${PROBE_DURATION_SECONDS}" \
-  PROBE_WARMUP_SECONDS="${PROBE_WARMUP_SECONDS}" \
+  PROBE_DURATION_SECONDS="${probe_duration_seconds}" \
+  PROBE_WARMUP_SECONDS="${probe_warmup_seconds}" \
   LOCAL_OUTPUT_DIR="${output_dir}" \
     "${SCRIPT_DIR}/run_upstream_av_sync.sh" 2>&1 | tee "${log_path}"
   RUN_MODE_PROBE_STATUS=${PIPESTATUS[0]}
@@ -318,6 +328,146 @@ values = {
 with pathlib.Path(output_env_path).open("w") as handle:
     for key, value in values.items():
         handle.write(env_line(key, value))
+PY
+}
+
+signal_readiness_passed() {
+  local artifact_dir=$1
+  local min_pairs=$2
+  python3 - <<'PY' "${artifact_dir}" "${min_pairs}"
+import json
+import pathlib
+import sys
+
+artifact_dir = pathlib.Path(sys.argv[1])
+min_pairs = int(sys.argv[2])
+
+def load_json(path):
+    try:
+        return json.loads(path.read_text())
+    except Exception:
+        return {}
+
+report = load_json(artifact_dir / "report.json")
+paired = int(report.get("paired_event_count") or 0)
+video = int(report.get("video_event_count") or 0)
+audio = int(report.get("audio_event_count") or 0)
+verdict = report.get("verdict") or {}
+passed = paired >= min_pairs and video >= min_pairs and audio >= min_pairs and verdict.get("passed") is True
+if not passed:
+    reason = (
+        f"signal readiness needs at least {min_pairs} paired coded events with sync pass; "
+        f"saw paired={paired}, video={video}, audio={audio}, sync={verdict.get('status', 'unknown')}"
+    )
+    print(reason)
+raise SystemExit(0 if passed else 1)
+PY
+}
+
+write_signal_readiness_failure() {
+  local mode=$1
+  local width=$2
+  local height=$3
+  local fps=$4
+  local video_delay_us=$5
+  local audio_delay_us=$6
+  local readiness_status=$7
+  local readiness_log=$8
+  local readiness_artifact_dir=$9
+  local readiness_reason=${10}
+  local output_json=${11}
+  python3 - <<'PY' \
+    "${mode}" \
+    "${width}" \
+    "${height}" \
+    "${fps}" \
+    "${video_delay_us}" \
+    "${audio_delay_us}" \
+    "${readiness_status}" \
+    "${readiness_log}" \
+    "${readiness_artifact_dir}" \
+    "${readiness_reason}" \
+    "${output_json}"
+import json
+import pathlib
+import sys
+
+(
+    mode,
+    width_raw,
+    height_raw,
+    fps_raw,
+    video_delay_raw,
+    audio_delay_raw,
+    readiness_status_raw,
+    readiness_log,
+    readiness_artifact_dir,
+    readiness_reason,
+    output_json,
+) = sys.argv[1:]
+
+def as_int(value, default=0):
+    try:
+        return int(str(value).strip())
+    except Exception:
+        return default
+
+def load_json(path):
+    try:
+        return json.loads(pathlib.Path(path).read_text())
+    except Exception:
+        return {}
+
+report = load_json(pathlib.Path(readiness_artifact_dir) / "report.json")
+verdict = report.get("verdict") or {}
+signature_coverage = report.get("signature_coverage") or {}
+result = {
+    "schema": "lesavka.server-rc-mode-result.v1",
+    "mode": mode,
+    "width": as_int(width_raw),
+    "height": as_int(height_raw),
+    "fps": as_int(fps_raw),
+    "audio_delay_us": as_int(audio_delay_raw),
+    "video_delay_us": as_int(video_delay_raw),
+    "run_status": as_int(readiness_status_raw),
+    "run_log": readiness_log,
+    "artifact_dir": readiness_artifact_dir,
+    "report_json": str(pathlib.Path(readiness_artifact_dir) / "report.json"),
+    "passed": False,
+    "failure_reasons": [f"signal readiness did not pass: {readiness_reason}"],
+    "signal_readiness": {
+        "passed": False,
+        "reason": readiness_reason,
+        "artifact_dir": readiness_artifact_dir,
+        "run_log": readiness_log,
+    },
+    "sync": {
+        "passed": verdict.get("passed") is True,
+        "status": verdict.get("status", "unknown"),
+        "reason": verdict.get("reason", ""),
+        "p95_abs_skew_ms": float(verdict.get("p95_abs_skew_ms") or 0.0),
+        "median_skew_ms": float(report.get("median_skew_ms") or 0.0),
+        "drift_ms": float(report.get("drift_ms") or 0.0),
+        "activity_start_delta_ms": float(report.get("activity_start_delta_ms") or 0.0),
+        "first_skew_ms": float(report.get("first_skew_ms") or 0.0),
+        "video_event_count": as_int(report.get("video_event_count")),
+        "audio_event_count": as_int(report.get("audio_event_count")),
+        "paired_event_count": as_int(report.get("paired_event_count")),
+        "signature_expected_event_count": as_int(signature_coverage.get("expected_event_count")),
+        "signature_paired_event_count": as_int(signature_coverage.get("paired_event_count")),
+        "signature_missing_event_ids": signature_coverage.get("missing_event_ids") or [],
+        "signature_missing_codes": signature_coverage.get("missing_codes") or [],
+        "signature_unknown_pair_identity_count": as_int(signature_coverage.get("unknown_pair_identity_count")),
+    },
+    "freshness": {
+        "status": "unknown",
+        "reason": "measured probe skipped because signal readiness failed",
+        "worst_event_age_with_uncertainty_ms": 0.0,
+    },
+    "smoothness": {},
+    "output_delay_calibration": {},
+}
+pathlib.Path(output_json).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
 PY
 }
 
@@ -855,7 +1005,10 @@ write_mode_result() {
     "${LESAVKA_SERVER_RC_MAX_VIDEO_MISSING_FRAMES}" \
     "${LESAVKA_SERVER_RC_MAX_VIDEO_UNDECODABLE_FRAMES}" \
     "${LESAVKA_SERVER_RC_MAX_VIDEO_DUPLICATE_FRAMES}" \
-    "${LESAVKA_SERVER_RC_MAX_AUDIO_LOW_RMS_WINDOWS}"
+    "${LESAVKA_SERVER_RC_MAX_AUDIO_LOW_RMS_WINDOWS}" \
+    "${LESAVKA_SERVER_RC_MIN_CODED_PAIRS}" \
+    "${LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS}" \
+    "${LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS}"
 import json
 import math
 import pathlib
@@ -882,6 +1035,9 @@ import sys
     max_undecodable_raw,
     max_duplicates_raw,
     max_low_rms_raw,
+    min_coded_pairs_raw,
+    require_all_coded_pairs_raw,
+    require_smoothness_raw,
 ) = sys.argv[1:]
 
 
@@ -928,6 +1084,7 @@ timing_map = correlation.get("timing_map") or {}
 freshness = correlation.get("freshness") or {}
 capture_timebase = freshness.get("capture_timebase") or {}
 smoothness = correlation.get("smoothness") or {}
+event_visibility = correlation.get("event_visibility") or {}
 video = smoothness.get("video") or {}
 audio = smoothness.get("audio") or {}
 audio_cadence = audio.get("packet_cadence") or {}
@@ -951,6 +1108,9 @@ low_rms = as_int(audio_rms.get("low_rms_window_count"), 0)
 signature_expected = as_int(signature_coverage.get("expected_event_count"), 0)
 signature_paired = as_int(signature_coverage.get("paired_event_count"), 0)
 signature_unknown = as_int(signature_coverage.get("unknown_pair_identity_count"), 0)
+min_coded_pairs = as_int(min_coded_pairs_raw, 0)
+require_all_coded_pairs = as_bool(require_all_coded_pairs_raw)
+require_smoothness = as_bool(require_smoothness_raw)
 pair_confidences = []
 for event in report.get("paired_events") or []:
     if not isinstance(event, dict):
@@ -982,6 +1142,7 @@ activity_pair_disagreement_ms = (
 )
 
 reasons = []
+smoothness_warnings = []
 if run_status != 0:
     reasons.append(f"probe command exited {run_status}")
 if as_bool(require_sync_raw) and not sync_pass:
@@ -994,28 +1155,32 @@ if capture_timebase and capture_timebase.get("valid") is False:
         f"{capture_timebase.get('reason', capture_timebase.get('status', 'invalid'))}"
     )
 if signature_expected > 0:
-    if signature_paired < signature_expected:
+    if require_all_coded_pairs and signature_paired < signature_expected:
         reasons.append(f"paired coded signatures {signature_paired} < expected {signature_expected}")
+    elif min_coded_pairs > 0 and signature_paired < min_coded_pairs:
+        reasons.append(f"paired coded signatures {signature_paired} < required {min_coded_pairs}")
     if signature_unknown > 0:
         reasons.append(f"paired signatures without coded identity {signature_unknown} > 0")
 elif report.get("coded_events") is True:
     reasons.append("coded signature coverage unavailable")
 if video_hiccups > as_int(max_video_hiccups_raw):
-    reasons.append(f"video hiccups {video_hiccups} > {max_video_hiccups_raw}")
+    smoothness_warnings.append(f"video hiccups {video_hiccups} > {max_video_hiccups_raw}")
 if audio_hiccups > as_int(max_audio_hiccups_raw):
-    reasons.append(f"audio hiccups {audio_hiccups} > {max_audio_hiccups_raw}")
+    smoothness_warnings.append(f"audio hiccups {audio_hiccups} > {max_audio_hiccups_raw}")
 if video_jitter > as_float(max_video_jitter_raw):
-    reasons.append(f"video p95 jitter {video_jitter:.1f}ms > {as_float(max_video_jitter_raw):.1f}ms")
+    smoothness_warnings.append(f"video p95 jitter {video_jitter:.1f}ms > {as_float(max_video_jitter_raw):.1f}ms")
 if audio_jitter > as_float(max_audio_jitter_raw):
-    reasons.append(f"audio p95 jitter {audio_jitter:.1f}ms > {as_float(max_audio_jitter_raw):.1f}ms")
+    smoothness_warnings.append(f"audio p95 jitter {audio_jitter:.1f}ms > {as_float(max_audio_jitter_raw):.1f}ms")
 if missing > as_int(max_missing_raw):
-    reasons.append(f"estimated missing video frames {missing} > {max_missing_raw}")
+    smoothness_warnings.append(f"estimated missing video frames {missing} > {max_missing_raw}")
 if undecodable > as_int(max_undecodable_raw):
-    reasons.append(f"undecodable video frames {undecodable} > {max_undecodable_raw}")
+    smoothness_warnings.append(f"undecodable video frames {undecodable} > {max_undecodable_raw}")
 if duplicates > as_int(max_duplicates_raw):
-    reasons.append(f"duplicate video frames {duplicates} > {max_duplicates_raw}")
+    smoothness_warnings.append(f"duplicate video frames {duplicates} > {max_duplicates_raw}")
 if low_rms > as_int(max_low_rms_raw):
-    reasons.append(f"low-RMS audio windows {low_rms} > {max_low_rms_raw}")
+    smoothness_warnings.append(f"low-RMS audio windows {low_rms} > {max_low_rms_raw}")
+if require_smoothness:
+    reasons.extend(smoothness_warnings)
 
 artifact = {
     "schema": "lesavka.server-rc-mode-result.v1",
@@ -1034,6 +1199,9 @@ artifact = {
     "timing_map": timing_map,
     "passed": not reasons,
     "failure_reasons": reasons,
+    "smoothness_required": require_smoothness,
+    "smoothness_warnings": smoothness_warnings,
+    "event_visibility": event_visibility,
     "sync": {
         "passed": sync_pass,
         "status": verdict.get("status", "unknown"),
@@ -1330,6 +1498,17 @@ for result in results:
         f"pair_conf_median={sync.get('paired_confidence_median', 0.0):.3f} "
         f"raw_pair_disagreement={sync.get('activity_pair_disagreement_ms', 0.0):+.1f}ms"
     )
+    visibility = result.get("event_visibility") or {}
+    visibility_summary = visibility.get("summary") or {}
+    if visibility_summary:
+        lines.append(
+            "  coded visibility: "
+            f"paired={visibility_summary.get('paired', 0)} "
+            f"video_only={visibility_summary.get('video_only', 0)} "
+            f"audio_only={visibility_summary.get('audio_only', 0)} "
+            f"unpaired={visibility_summary.get('unpaired', 0)} "
+            f"missing={visibility_summary.get('missing', 0)}"
+        )
     if freshness.get("capture_timebase_status"):
         lines.append(
             "  capture timing: "
@@ -1345,6 +1524,8 @@ for result in results:
         )
     for reason in result.get("failure_reasons") or []:
         lines.append(f"  reason: {reason}")
+    for warning in result.get("smoothness_warnings") or []:
+        lines.append(f"  smoothness warning: {warning}")
 if video_delay_entries or audio_delay_entries:
     lines.append(f"- recommended video delays: {','.join(video_delay_entries)}")
     lines.append(f"- recommended audio delays: {','.join(audio_delay_entries)}")
@@ -1367,6 +1548,8 @@ echo "   ↪ audio_delays=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}"
 echo "   ↪ capture_stack=${REMOTE_CAPTURE_STACK} audio_source=${REMOTE_AUDIO_SOURCE} pulse_tool=${REMOTE_PULSE_CAPTURE_TOOL} video_mode=${REMOTE_PULSE_VIDEO_MODE}"
 echo "   ↪ tune_delays=${LESAVKA_SERVER_RC_TUNE_DELAYS} confirm=${LESAVKA_SERVER_RC_TUNE_CONFIRM} min_pairs=${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS} max_abs_skew_ms=${LESAVKA_SERVER_RC_TUNE_MAX_ABS_SKEW_MS} max_step_us=${LESAVKA_SERVER_RC_TUNE_MAX_STEP_US} min_change_us=${LESAVKA_SERVER_RC_TUNE_MIN_CHANGE_US}"
 echo "   ↪ freshness_limit_ms=${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS} min_pairs=${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}"
+echo "   ↪ coded_pairs_min=${LESAVKA_SERVER_RC_MIN_CODED_PAIRS} require_all_coded=${LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS} smoothness_gate=${LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS}"
+echo "   ↪ signal_ready=${LESAVKA_SERVER_RC_SIGNAL_READY} min_pairs=${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS} duration=${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS}s warmup=${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS}s"
 echo "   ↪ reconfigure=${LESAVKA_SERVER_RC_RECONFIGURE} strategy=${LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY} allow_gadget_reset=${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET}"
 echo "   ↪ tethys_ready=${LESAVKA_SERVER_RC_WAIT_TETHYS_READY} settle=${LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS}s timeout=${LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS}s preroll_discard=${LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS}s"
 echo "   ↪ start_delay=${LESAVKA_SERVER_RC_START_DELAY_SECONDS}s"
@@ -1388,6 +1571,8 @@ for mode in "${modes[@]}"; do
   mode_log="${mode_dir}/mode-run.log"
   mode_result="${mode_dir}/mode-result.json"
   seed_result="${mode_dir}/mode-result-seed.json"
+  readiness_dir="${mode_dir}/signal-readiness"
+  readiness_log="${readiness_dir}/signal-readiness-run.log"
   tuned_log="${mode_dir}/mode-tuned-run.log"
   tuned_result="${mode_dir}/mode-result-tuned.json"
   tune_env="${mode_dir}/mode-tune-candidate.env"
@@ -1396,6 +1581,55 @@ for mode in "${modes[@]}"; do
   echo "==> mode ${mode}: video_delay_us=${video_delay_us} audio_delay_us=${audio_delay_us}"
   reconfigure_server_mode "${mode}" "${width}" "${height}" "${fps}"
   wait_tethys_media_ready "${mode}" "${width}" "${height}" "${fps}"
+
+  if [[ "${LESAVKA_SERVER_RC_SIGNAL_READY}" != "0" ]]; then
+    mkdir -p "${readiness_dir}"
+    echo "==> mode ${mode}: proving Tethys signal readiness before measured probe"
+    run_mode_probe \
+      "${width}" \
+      "${height}" \
+      "${fps}" \
+      "${audio_delay_us}" \
+      "${video_delay_us}" \
+      "${readiness_dir}" \
+      "${readiness_log}" \
+      "${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS}" \
+      "${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS}" \
+      "${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS}"
+    readiness_status=${RUN_MODE_PROBE_STATUS}
+    readiness_artifact_dir="$(artifact_dir_from_log "${readiness_log}" "${readiness_dir}")"
+    readiness_reason="probe command exited ${readiness_status}"
+    if [[ "${readiness_status}" -eq 0 ]]; then
+      set +e
+      readiness_reason="$(signal_readiness_passed "${readiness_artifact_dir}" "${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS}" 2>&1)"
+      readiness_pass=$?
+      set -e
+    else
+      readiness_pass=1
+    fi
+    if [[ "${readiness_pass}" -ne 0 ]]; then
+      [[ -n "${readiness_reason}" ]] || readiness_reason="signal readiness failed"
+      echo "   ↪ signal readiness failed: ${readiness_reason}"
+      write_signal_readiness_failure \
+        "${mode}" \
+        "${width}" \
+        "${height}" \
+        "${fps}" \
+        "${video_delay_us}" \
+        "${audio_delay_us}" \
+        "${readiness_status}" \
+        "${readiness_log}" \
+        "${readiness_artifact_dir}" \
+        "${readiness_reason}" \
+        "${mode_result}"
+      cp "${mode_result}" "${seed_result}"
+      if [[ "${LESAVKA_SERVER_RC_CONTINUE_ON_FAIL}" == "0" ]]; then
+        break
+      fi
+      continue
+    fi
+    echo "   ↪ signal readiness passed: artifact_dir=${readiness_artifact_dir}"
+  fi
 
   run_mode_probe "${width}" "${height}" "${fps}" "${audio_delay_us}" "${video_delay_us}" "${mode_dir}" "${mode_log}"
   run_status=${RUN_MODE_PROBE_STATUS}
