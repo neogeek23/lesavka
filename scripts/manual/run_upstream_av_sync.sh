@@ -90,6 +90,7 @@ REMOTE_CAPTURE=${REMOTE_CAPTURE:-"/tmp/lesavka-output-delay-probe-${STAMP}.mkv"}
 LOCAL_REPORT_DIR="${LOCAL_OUTPUT_DIR%/}/lesavka-output-delay-probe-${STAMP}"
 LOCAL_CAPTURE="${LOCAL_REPORT_DIR}/capture.mkv"
 LOCAL_ANALYSIS_JSON="${LOCAL_REPORT_DIR}/report.json"
+LOCAL_ANALYSIS_ERROR_LOG="${LOCAL_REPORT_DIR}/analysis-error.log"
 LOCAL_REPORT_TXT="${LOCAL_REPORT_DIR}/report.txt"
 LOCAL_EVENTS_CSV="${LOCAL_REPORT_DIR}/events.csv"
 LOCAL_SERVER_PROBE_REPLY="${LOCAL_REPORT_DIR}/server-output-probe-reply.txt"
@@ -532,9 +533,10 @@ retry_remote_artifact_command() {
 
 run_remote_sync_analysis_once() {
   local output_path=$1
+  local error_path=${2:-/dev/null}
   ssh ${SSH_OPTS} "${TETHYS_HOST}" \
     "chmod +x '${REMOTE_ANALYZE_BIN}' && '${REMOTE_ANALYZE_BIN}' '${remote_fetch_capture}' --json --event-width-codes '${PROBE_EVENT_WIDTH_CODES}' ${analysis_window_arg}" \
-    > "${output_path}"
+    > "${output_path}" 2> "${error_path}"
 }
 
 resolve_server_addr() {
@@ -3350,16 +3352,28 @@ REMOTE_NORMALIZE_SCRIPT
     fi
     echo "==> analyzing capture on ${TETHYS_HOST}"
     analysis_tmp="${LOCAL_ANALYSIS_JSON}.tmp"
+    analysis_error_tmp="${LOCAL_ANALYSIS_ERROR_LOG}.tmp"
+    rm -f "${analysis_tmp}" "${analysis_error_tmp}" "${LOCAL_ANALYSIS_ERROR_LOG}"
     set +e
     retry_remote_artifact_command \
       "running remote sync analysis on ${TETHYS_HOST}" \
-      run_remote_sync_analysis_once "${analysis_tmp}"
+      run_remote_sync_analysis_once "${analysis_tmp}" "${analysis_error_tmp}"
     analysis_status=$?
     set -e
     if [[ "${analysis_status}" -eq 0 ]]; then
       mv "${analysis_tmp}" "${LOCAL_ANALYSIS_JSON}"
+      if [[ -s "${analysis_error_tmp}" ]]; then
+        mv "${analysis_error_tmp}" "${LOCAL_ANALYSIS_ERROR_LOG}"
+      else
+        rm -f "${analysis_error_tmp}"
+      fi
     else
       rm -f "${analysis_tmp}"
+      if [[ -s "${analysis_error_tmp}" ]]; then
+        mv "${analysis_error_tmp}" "${LOCAL_ANALYSIS_ERROR_LOG}"
+      else
+        rm -f "${analysis_error_tmp}"
+      fi
     fi
   fi
 
@@ -3504,6 +3518,9 @@ if [[ -f "${LOCAL_CAPTURE}" ]]; then
 fi
 if [[ -f "${LOCAL_ANALYSIS_JSON}" ]]; then
   echo "report_json: ${LOCAL_ANALYSIS_JSON}"
+fi
+if [[ -f "${LOCAL_ANALYSIS_ERROR_LOG}" ]]; then
+  echo "analysis_error_log: ${LOCAL_ANALYSIS_ERROR_LOG}"
 fi
 if [[ -f "${LOCAL_REPORT_TXT}" ]]; then
   echo "report_txt: ${LOCAL_REPORT_TXT}"
