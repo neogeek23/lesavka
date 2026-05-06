@@ -728,6 +728,7 @@ pub(super) fn window_segment(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_audio_segment(
     segments: &mut Vec<PulseSegment>,
     samples: &[i16],

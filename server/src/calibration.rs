@@ -477,8 +477,14 @@ mod tests {
     use super::*;
     use tempfile::NamedTempFile;
 
-    #[test]
-    fn default_snapshot_uses_factory_mjpeg_calibration() {
+    const BLESSED_SERVER_TO_RCT_VIDEO_OFFSETS: &[(&str, i64)] = &[
+        ("1280x720@20", 162_659),
+        ("1280x720@30", 135_090),
+        ("1920x1080@20", 160_045),
+        ("1920x1080@30", 127_952),
+    ];
+
+    fn with_clean_offset_env(test: impl FnOnce()) {
         temp_env::with_vars(
             [
                 ("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", None::<&str>),
@@ -491,18 +497,70 @@ mod tests {
                     "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
                     None::<&str>,
                 ),
+                ("UVC_MODE", None::<&str>),
+                ("LESAVKA_UVC_MODE", None::<&str>),
                 ("LESAVKA_UVC_WIDTH", None::<&str>),
                 ("LESAVKA_UVC_HEIGHT", None::<&str>),
                 ("LESAVKA_UVC_FPS", None::<&str>),
                 ("LESAVKA_UVC_INTERVAL", None::<&str>),
+                ("LESAVKA_CAM_WIDTH", None::<&str>),
+                ("LESAVKA_CAM_HEIGHT", None::<&str>),
+                ("LESAVKA_CAM_FPS", None::<&str>),
             ],
-            || {
-                let state = snapshot_from_env();
-                assert_eq!(state.default_audio_offset_us, 0);
-                assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-                assert_eq!(state.source, "factory");
-            },
+            test,
         );
+    }
+
+    #[test]
+    fn blessed_server_to_rct_offsets_are_release_defaults() {
+        assert_eq!(
+            FACTORY_MJPEG_VIDEO_OFFSET_US, FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US,
+            "720p30 is the blessed default profile until a new lab matrix replaces it"
+        );
+        assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US, 162_659);
+        assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US, 135_090);
+        assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US, 160_045);
+        assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US, 127_952);
+        assert_eq!(
+            FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US,
+            "1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0"
+        );
+        assert_eq!(
+            FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
+            "1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952"
+        );
+    }
+
+    #[test]
+    fn every_supported_uvc_mode_loads_tailored_factory_offset() {
+        for (mode, expected_offset_us) in BLESSED_SERVER_TO_RCT_VIDEO_OFFSETS {
+            with_clean_offset_env(|| {
+                temp_env::with_var("UVC_MODE", Some(*mode), || {
+                    let state = snapshot_from_env();
+                    assert_eq!(
+                        state.factory_video_offset_us, *expected_offset_us,
+                        "{mode} should use its baked server-to-RCT factory offset"
+                    );
+                    assert_eq!(
+                        state.default_video_offset_us, *expected_offset_us,
+                        "{mode} should default to its baked server-to-RCT offset"
+                    );
+                    assert_eq!(state.default_audio_offset_us, 0);
+                    assert_eq!(state.source, "factory");
+                    assert_eq!(state.confidence, FACTORY_CONFIDENCE);
+                });
+            });
+        }
+    }
+
+    #[test]
+    fn default_snapshot_uses_factory_mjpeg_calibration() {
+        with_clean_offset_env(|| {
+            let state = snapshot_from_env();
+            assert_eq!(state.default_audio_offset_us, 0);
+            assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.source, "factory");
+        });
     }
 
     #[test]

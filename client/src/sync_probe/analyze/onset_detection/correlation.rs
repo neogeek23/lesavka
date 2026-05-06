@@ -206,7 +206,7 @@ pub(crate) fn correlate_coded_segments(
     if event_width_codes.is_empty() {
         bail!("event width code sequence must not be empty");
     }
-    if event_width_codes.iter().any(|code| *code == 0) {
+    if event_width_codes.contains(&0) {
         bail!("event width codes must stay positive");
     }
     if pulse_period_s <= 0.0 {

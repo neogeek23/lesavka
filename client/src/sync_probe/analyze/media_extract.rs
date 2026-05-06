@@ -279,7 +279,7 @@ fn adaptive_gray_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<bo
         return None;
     }
     let mut scores = vec![0.0; pixel_count];
-    for pixel_index in 0..pixel_count {
+    for (pixel_index, score) in scores.iter_mut().enumerate() {
         let mut min = u8::MAX;
         let mut max = u8::MIN;
         for frame in frames {
@@ -287,7 +287,7 @@ fn adaptive_gray_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<bo
             min = min.min(value);
             max = max.max(value);
         }
-        scores[pixel_index] = f64::from(max.saturating_sub(min)) * dark_roi_factor(min);
+        *score = f64::from(max.saturating_sub(min)) * dark_roi_factor(min);
     }
     adaptive_roi_mask_from_scores(&scores, MIN_GRAY_ROI_SCORE)
 }
@@ -297,7 +297,7 @@ fn adaptive_rgb_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<boo
         return None;
     }
     let mut scores = vec![0.0; pixel_count];
-    for pixel_index in 0..pixel_count {
+    for (pixel_index, score) in scores.iter_mut().enumerate() {
         let mut min_r = u8::MAX;
         let mut min_g = u8::MAX;
         let mut min_b = u8::MAX;
@@ -329,7 +329,7 @@ fn adaptive_rgb_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<boo
             + f64::from(max_g.saturating_sub(min_g))
             + f64::from(max_b.saturating_sub(min_b));
         let luma_span = f64::from(max_luma.saturating_sub(min_luma));
-        scores[pixel_index] =
+        *score =
             (rgb_span + (2.0 * luma_span)) * (1.0 + best_palette_score) * dark_roi_factor(min_luma);
     }
     adaptive_roi_mask_from_scores(&scores, MIN_RGB_ROI_SCORE)
@@ -354,13 +354,11 @@ fn adaptive_roi_mask_from_scores(scores: &[f64], min_score: f64) -> Option<Vec<b
         .min(scores.len());
     let score_floor = (max_score * ADAPTIVE_ROI_SCORE_FRACTION).max(min_score);
     let mut mask = vec![false; scores.len()];
-    let mut selected = 0usize;
-    for (index, score) in ranked.into_iter().take(max_selected) {
+    for (selected, (index, score)) in ranked.into_iter().take(max_selected).enumerate() {
         if score < score_floor && selected >= MIN_ADAPTIVE_ROI_PIXELS {
             break;
         }
         mask[index] = true;
-        selected += 1;
     }
 
     let mask = retain_largest_connected_roi(mask);

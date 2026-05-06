@@ -174,6 +174,7 @@ async fn push_media_v2_audio(
 }
 
 #[cfg(not(coverage))]
+#[allow(clippy::too_many_arguments)]
 async fn feed_media_v2_video(
     video: Option<VideoPacket>,
     clock: &mut MediaV2Clock,

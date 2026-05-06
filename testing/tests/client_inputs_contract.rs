@@ -26,21 +26,27 @@ mod inputs_contract {
     use evdev::uinput::VirtualDevice;
     use serial_test::serial;
     use std::thread;
-    use temp_env::with_var;
+    use temp_env::{with_var, with_vars};
 
-    fn open_virtual_device(vdev: &mut VirtualDevice) -> Option<evdev::Device> {
+    fn open_virtual_device_with_path(
+        vdev: &mut VirtualDevice,
+    ) -> Option<(std::path::PathBuf, evdev::Device)> {
         for _ in 0..40 {
             if let Ok(mut nodes) = vdev.enumerate_dev_nodes_blocking() {
                 if let Some(Ok(path)) = nodes.next() {
-                    if let Ok(dev) = evdev::Device::open(path) {
+                    if let Ok(dev) = evdev::Device::open(&path) {
                         let _ = dev.set_nonblocking(true);
-                        return Some(dev);
+                        return Some((path.to_path_buf(), dev));
                     }
                 }
             }
             thread::sleep(std::time::Duration::from_millis(10));
         }
         None
+    }
+
+    fn open_virtual_device(vdev: &mut VirtualDevice) -> Option<evdev::Device> {
+        open_virtual_device_with_path(vdev).map(|(_, dev)| dev)
     }
 
     fn build_keyboard() -> Option<evdev::Device> {
@@ -138,12 +144,13 @@ mod inputs_contract {
 
     fn build_keyboard_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
         build_keyboard_pair_with_keys(name, &[evdev::KeyCode::KEY_A, evdev::KeyCode::KEY_ENTER])
+            .map(|(vdev, _, dev)| (vdev, dev))
     }
 
     fn build_keyboard_pair_with_keys(
         name: &str,
         supported_keys: &[evdev::KeyCode],
-    ) -> Option<(VirtualDevice, evdev::Device)> {
+    ) -> Option<(VirtualDevice, std::path::PathBuf, evdev::Device)> {
         let mut keys = AttributeSet::<evdev::KeyCode>::new();
         for key in supported_keys {
             keys.insert(*key);
@@ -157,11 +164,17 @@ mod inputs_contract {
             .build()
             .ok()?;
 
-        let dev = open_virtual_device(&mut vdev)?;
-        Some((vdev, dev))
+        let (path, dev) = open_virtual_device_with_path(&mut vdev)?;
+        Some((vdev, path, dev))
     }
 
     fn build_mouse_pair(name: &str) -> Option<(VirtualDevice, evdev::Device)> {
+        build_mouse_pair_with_path(name).map(|(vdev, _, dev)| (vdev, dev))
+    }
+
+    fn build_mouse_pair_with_path(
+        name: &str,
+    ) -> Option<(VirtualDevice, std::path::PathBuf, evdev::Device)> {
         let mut keys = AttributeSet::<evdev::KeyCode>::new();
         keys.insert(evdev::KeyCode::BTN_LEFT);
         let mut rel = AttributeSet::<evdev::RelativeAxisCode>::new();
@@ -178,8 +191,8 @@ mod inputs_contract {
             .build()
             .ok()?;
 
-        let dev = open_virtual_device(&mut vdev)?;
-        Some((vdev, dev))
+        let (path, dev) = open_virtual_device_with_path(&mut vdev)?;
+        Some((vdev, path, dev))
     }
 
     fn new_aggregator() -> InputAggregator {
@@ -287,22 +300,37 @@ mod inputs_contract {
     #[test]
     #[serial]
     fn init_grabs_virtual_keyboard_and_mouse_when_available() {
-        let Some((_kbd_vdev, _kbd_dev)) = build_keyboard_pair("lesavka-input-init-kbd") else {
+        let Some((_kbd_vdev, kbd_path, _kbd_dev)) = build_keyboard_pair_with_keys(
+            "lesavka-input-init-kbd",
+            &[evdev::KeyCode::KEY_A, evdev::KeyCode::KEY_ENTER],
+        ) else {
             return;
         };
-        let Some((_mouse_vdev, _mouse_dev)) = build_mouse_pair("lesavka-input-init-mouse") else {
+        let Some((_mouse_vdev, mouse_path, _mouse_dev)) =
+            build_mouse_pair_with_path("lesavka-input-init-mouse")
+        else {
             return;
         };
 
-        let mut agg = new_aggregator();
-        let result = agg.init();
-        assert!(
-            result.is_ok(),
-            "init should succeed with virtual input devices"
-        );
-        assert!(
-            !agg.keyboards.is_empty() || !agg.mice.is_empty(),
-            "init should discover at least one virtual input device"
+        let kbd_path = kbd_path.to_string_lossy().into_owned();
+        let mouse_path = mouse_path.to_string_lossy().into_owned();
+        with_vars(
+            [
+                ("LESAVKA_KEYBOARD_DEVICE", Some(kbd_path.as_str())),
+                ("LESAVKA_MOUSE_DEVICE", Some(mouse_path.as_str())),
+            ],
+            || {
+                let mut agg = new_aggregator();
+                let result = agg.init();
+                assert!(
+                    result.is_ok(),
+                    "init should succeed with selected virtual input devices"
+                );
+                assert!(
+                    !agg.keyboards.is_empty() || !agg.mice.is_empty(),
+                    "init should discover at least one selected virtual input device"
+                );
+            },
         );
     }
 

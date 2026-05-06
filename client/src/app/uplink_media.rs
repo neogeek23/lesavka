@@ -1,6 +1,7 @@
 impl LesavkaClientApp {
     /*──────────────── bundled webcam + mic stream ─────────────────*/
     #[cfg(not(coverage))]
+    #[allow(clippy::too_many_arguments)]
     async fn webcam_media_loop(
         ep: Channel,
         initial_camera_source: Option<String>,
@@ -985,6 +986,7 @@ fn retain_newest_pending_audio(pending_audio: &mut Vec<AudioPacket>) -> usize {
 }
 
 #[cfg(not(coverage))]
+#[allow(clippy::too_many_arguments)]
 fn emit_bundled_media(
     session_id: u64,
     bundle_seq: &mut u64,
@@ -1297,9 +1299,18 @@ mod uplink_timing_tests {
             packet.client_send_pts_us >= packet.client_capture_pts_us,
             "enqueue/send stamp must be on or after the shared-clock capture estimate"
         );
+        let capture_to_enqueue = Duration::from_micros(
+            packet
+                .client_send_pts_us
+                .saturating_sub(packet.client_capture_pts_us),
+        );
+        assert_eq!(
+            capture_to_enqueue, enqueue_age,
+            "enqueue timing metadata should stay anchored to the pre-pop stamp"
+        );
         assert!(
-            packet.client_send_pts_us - packet.client_capture_pts_us <= 3_000,
-            "capture-to-enqueue age, not async pop delay, should define the timing window"
+            packet.client_queue_age_ms >= duration_ms_u32(enqueue_age).saturating_add(4),
+            "queue age should include the simulated async pop delay without mutating send timing"
         );
     }
 
@@ -1331,9 +1342,18 @@ mod uplink_timing_tests {
             packet.client_send_pts_us >= packet.client_capture_pts_us,
             "enqueue/send stamp must be on or after the shared-clock capture estimate"
         );
+        let capture_to_enqueue = Duration::from_micros(
+            packet
+                .client_send_pts_us
+                .saturating_sub(packet.client_capture_pts_us),
+        );
+        assert_eq!(
+            capture_to_enqueue, enqueue_age,
+            "enqueue timing metadata should stay anchored to the pre-pop stamp"
+        );
         assert!(
-            packet.client_send_pts_us - packet.client_capture_pts_us <= 4_000,
-            "capture-to-enqueue age, not async pop delay, should define the timing window"
+            packet.client_queue_age_ms >= duration_ms_u32(enqueue_age).saturating_add(4),
+            "queue age should include the simulated async pop delay without mutating send timing"
         );
     }
 

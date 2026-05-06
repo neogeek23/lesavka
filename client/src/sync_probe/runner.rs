@@ -191,7 +191,7 @@ async fn collect_probe_audio_grace(
     pending_audio: &mut Vec<AudioPacket>,
     audio_done: &mut bool,
     audio_seq: &mut u64,
-    mut audio_dump: Option<&mut File>,
+    audio_dump: Option<&mut File>,
 ) {
     if *audio_done || !pending_audio.is_empty() {
         return;
@@ -202,7 +202,7 @@ async fn collect_probe_audio_grace(
     };
     if let Some(mut packet) = next.packet {
         stamp_probe_audio_packet(&mut packet, audio_seq, next.queue_depth);
-        write_probe_audio_dump(audio_dump.as_mut().map(|file| &mut **file), &packet);
+        write_probe_audio_dump(audio_dump, &packet);
         pending_audio.push(packet);
         retain_newest_probe_audio(pending_audio);
     } else if next.closed {
