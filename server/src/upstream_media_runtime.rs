@@ -7,9 +7,12 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
+use crate::calibration::{
+    FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_AUDIO_OFFSET_US,
+    FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_VIDEO_OFFSET_US,
+};
+
 const TIMING_WINDOW_CAPACITY: usize = 240;
-const FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 0;
-const FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 1_090_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpstreamMediaKind {
@@ -727,17 +730,68 @@ fn upstream_playout_delay() -> Duration {
 }
 
 fn playout_offset_us(kind: UpstreamMediaKind) -> i64 {
-    let name = match kind {
-        UpstreamMediaKind::Camera => "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",
-        UpstreamMediaKind::Microphone => "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
+    let (scalar_name, mode_map_name, factory_map, factory_offset_us) = match kind {
+        UpstreamMediaKind::Camera => (
+            "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",
+            "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+            FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
+            FACTORY_MJPEG_VIDEO_OFFSET_US,
+        ),
+        UpstreamMediaKind::Microphone => (
+            "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
+            "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+            FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US,
+            FACTORY_MJPEG_AUDIO_OFFSET_US,
+        ),
     };
+    let mode = current_uvc_mode();
+    mode.as_deref()
+        .and_then(|mode| env_mode_offset_us(mode_map_name, mode))
+        .or_else(|| env_i64(scalar_name))
+        .or_else(|| {
+            mode.as_deref()
+                .and_then(|mode| lookup_mode_offset_us(factory_map, mode))
+        })
+        .unwrap_or(factory_offset_us)
+}
+
+fn current_uvc_mode() -> Option<String> {
+    let width = env_u32("LESAVKA_UVC_WIDTH")?;
+    let height = env_u32("LESAVKA_UVC_HEIGHT")?;
+    let fps = env_u32("LESAVKA_UVC_FPS")
+        .or_else(|| {
+            env_u32("LESAVKA_UVC_INTERVAL")
+                .and_then(|interval| (interval > 0).then_some(10_000_000 / interval))
+        })?
+        .max(1);
+    Some(format!("{width}x{height}@{fps}"))
+}
+
+fn env_mode_offset_us(name: &str, mode: &str) -> Option<i64> {
+    std::env::var(name)
+        .ok()
+        .and_then(|map| lookup_mode_offset_us(&map, mode))
+}
+
+fn lookup_mode_offset_us(map: &str, mode: &str) -> Option<i64> {
+    map.split(',').find_map(|entry| {
+        let (key, value) = entry.trim().split_once('=')?;
+        (key.trim() == mode)
+            .then(|| value.trim().parse::<i64>().ok())
+            .flatten()
+    })
+}
+
+fn env_i64(name: &str) -> Option<i64> {
     std::env::var(name)
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
-        .unwrap_or(match kind {
-            UpstreamMediaKind::Camera => FACTORY_MJPEG_VIDEO_OFFSET_US,
-            UpstreamMediaKind::Microphone => FACTORY_MJPEG_AUDIO_OFFSET_US,
-        })
+}
+
+fn env_u32(name: &str) -> Option<u32> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
 }
 
 fn apply_offset(instant: Instant, offset_us: i64) -> Instant {

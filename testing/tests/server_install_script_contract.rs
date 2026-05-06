@@ -21,6 +21,8 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS=%s",
         "LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS=%s",
         "LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS=%s",
+        "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s",
+        "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s",
         "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=%s",
         "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=%s",
         "LESAVKA_UPSTREAM_PAIR_SLACK_US=%s",
@@ -56,7 +58,13 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS:-1000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS:-60000}"));
     assert!(SERVER_INSTALL.contains("DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=0"));
-    assert!(SERVER_INSTALL.contains("DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=170000"));
+    assert!(SERVER_INSTALL.contains("DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=135090"));
+    assert!(SERVER_INSTALL.contains(
+        "DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0"
+    ));
+    assert!(SERVER_INSTALL.contains(
+        "DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952"
+    ));
     assert!(
         SERVER_INSTALL.contains("resolve_upstream_video_playout_offset_us"),
         "video offset should be resolved through stale-baseline migration logic"
@@ -73,6 +81,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         SERVER_INSTALL.contains("PREVIOUS_BROWSER_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=130000")
     );
     assert!(
+        SERVER_INSTALL.contains("PREVIOUS_SCALAR_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=170000")
+    );
+    assert!(
         SERVER_INSTALL.contains("PREVIOUS_OVERSHOT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=1090000")
     );
     assert!(
@@ -84,12 +95,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install-specific video offset override should bypass stale ambient runtime env"
     );
     assert!(
-        SERVER_INSTALL.contains("migrating stale upstream audio playout offset to the 0.17 freshness-first planner default"),
+        SERVER_INSTALL.contains(
+            "migrating stale upstream audio playout offset to the per-mode MJPEG/UAC default"
+        ),
         "installer should not preserve old MJPEG/UVC sync baselines accidentally"
     );
     assert!(
         SERVER_INSTALL.contains(
-            "migrating stale upstream video playout offset to the direct UVC/UAC MJPEG sync center"
+            "migrating stale upstream video playout offset to the per-mode direct UVC/UAC MJPEG sync center"
         ),
         "installer should not preserve old video delay baselines accidentally"
     );

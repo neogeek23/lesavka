@@ -32,9 +32,9 @@ SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 LESAVKA_SERVER_RC_CORE_WEBCAM_MODES=${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES:-1280x720@20,1280x720@30,1920x1080@20,1920x1080@30}
 LESAVKA_SERVER_RC_MODES=${LESAVKA_SERVER_RC_MODES:-${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES}}
 LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US:-${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US:-0}}
-LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US:-170000}
+LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US:-135090}
 LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US:-1280x720@20=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1280x720@30=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1920x1080@20=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1920x1080@30=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US}}
-LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-1280x720@20=170000,1280x720@30=170000,1920x1080@20=170000,1920x1080@30=170000}
+LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952}
 LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES=${LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES:-1280x720,1920x1080}
 LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS=${LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS:-20,30}
 LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX=${LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX:-Logitech|BRIO|C9[0-9]+|HD UVC WebCam|USB2[.]0 HD|Integrated Camera|Webcam|Camera}
@@ -979,6 +979,8 @@ reconfigure_server_mode() {
   local width=$2
   local height=$3
   local fps=$4
+  local audio_delay_us=${5:-$(lookup_audio_delay_us "${mode}")}
+  local video_delay_us=${6:-$(lookup_video_delay_us "${mode}")}
   [[ "${LESAVKA_SERVER_RC_RECONFIGURE}" != "0" ]] || return 0
 
   echo "==> reconfiguring ${LESAVKA_SERVER_HOST} UVC gadget for ${mode}"
@@ -987,6 +989,8 @@ reconfigure_server_mode() {
     LESAVKA_UVC_WIDTH="${width}" \
     LESAVKA_UVC_HEIGHT="${height}" \
     LESAVKA_UVC_FPS="${fps}" \
+    LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US="${audio_delay_us}" \
+    LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US="${video_delay_us}" \
       bash -c "${LESAVKA_SERVER_RC_RECONFIGURE_COMMAND}"
     return 0
   fi
@@ -1009,7 +1013,11 @@ reconfigure_server_mode() {
     "${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET}" \
     "${LESAVKA_SERVER_RC_FORCE_GADGET_REBUILD}" \
     "${LESAVKA_SERVER_RC_RECONFIGURE_SETTLE_SECONDS}" \
-    "${LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE}" <<'REMOTE_RECONFIGURE'
+    "${LESAVKA_SERVER_RC_RECONFIGURE_VERBOSE}" \
+    "${audio_delay_us}" \
+    "${video_delay_us}" \
+    "${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}" \
+    "${LESAVKA_SERVER_RC_MODE_DELAYS_US}" <<'REMOTE_RECONFIGURE'
 set -euo pipefail
 mode=$1
 width=$2
@@ -1021,6 +1029,10 @@ allow_gadget_reset=$7
 force_gadget_rebuild=$8
 settle_seconds=$9
 verbose=${10}
+audio_delay_us=${11}
+video_delay_us=${12}
+audio_delay_map=${13}
+video_delay_map=${14}
 
 set_env_value() {
   local file=$1
@@ -1068,6 +1080,10 @@ set_env_value /etc/lesavka/server.env LESAVKA_UVC_WIDTH "${width}"
 set_env_value /etc/lesavka/server.env LESAVKA_UVC_HEIGHT "${height}"
 set_env_value /etc/lesavka/server.env LESAVKA_UVC_FPS "${fps}"
 set_env_value /etc/lesavka/server.env LESAVKA_UVC_INTERVAL "${interval}"
+set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US "${audio_delay_map}"
+set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US "${video_delay_map}"
+set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US "${audio_delay_us}"
+set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US "${video_delay_us}"
 
 set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_CODEC "${codec}"
 set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_WIDTH "${width}"
@@ -2282,7 +2298,7 @@ for mode in "${modes[@]}"; do
     mkdir -p "${mode_dir}"
 
     echo "==> mode ${mode} run ${mode_run_index} repeat ${repeat_index}/${LESAVKA_SERVER_RC_REPEAT_COUNT}: video_delay_us=${video_delay_us} audio_delay_us=${audio_delay_us}"
-    reconfigure_server_mode "${mode}" "${width}" "${height}" "${fps}"
+    reconfigure_server_mode "${mode}" "${width}" "${height}" "${fps}" "${audio_delay_us}" "${video_delay_us}"
     wait_tethys_media_ready "${mode}" "${width}" "${height}" "${fps}"
 
     if [[ "${LESAVKA_SERVER_RC_SIGNAL_READY}" != "0" && "${LESAVKA_SERVER_RC_SIGNAL_READY_MODE}" != "separate" ]]; then
