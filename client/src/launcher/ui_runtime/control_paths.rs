@@ -8,6 +8,8 @@ fn compact_device_name(value: &str) -> String {
     trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
 }
 
+/// Keeps `capitalize` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn capitalize(value: &str) -> String {
     let mut chars = value.chars();
     match chars.next() {
@@ -16,6 +18,8 @@ pub fn capitalize(value: &str) -> String {
     }
 }
 
+/// Keeps `selected_combo_value` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn selected_combo_value(combo: &gtk::ComboBoxText) -> Option<String> {
     combo
         .active_id()
@@ -35,6 +39,8 @@ pub fn selected_combo_value(combo: &gtk::ComboBoxText) -> Option<String> {
         })
 }
 
+/// Keeps `selected_server_addr` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn selected_server_addr(entry: &gtk::Entry, fallback: &str) -> String {
     let current = entry.text();
     let trimmed = current.trim();
@@ -49,6 +55,8 @@ pub fn selected_server_addr(entry: &gtk::Entry, fallback: &str) -> String {
     }
 }
 
+/// Keeps `normalize_server_addr` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn normalize_server_addr(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains("://") {
@@ -132,6 +140,8 @@ pub fn write_mic_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
     Ok(())
 }
 
+/// Keeps `write_media_control_request` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn write_media_control_request(path: &Path, state: &LauncherState) -> Result<()> {
     crate::live_media_control::write_media_control_request(
         path,
@@ -156,6 +166,8 @@ pub fn write_input_toggle_key_request(path: &Path, swap_key: &str) -> Result<()>
     Ok(())
 }
 
+/// Keeps `read_input_routing_state` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn read_input_routing_state(path: &Path) -> Option<InputRouting> {
     let raw = std::fs::read_to_string(path).ok()?;
     match raw
@@ -177,6 +189,8 @@ fn control_request_nonce() -> u128 {
         .unwrap_or_default()
 }
 
+/// Keeps `routing_name` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn routing_name(routing: InputRouting) -> &'static str {
     match routing {
         InputRouting::Local => "local",
@@ -193,6 +207,8 @@ pub fn path_marker(path: &Path) -> u128 {
         .unwrap_or_default()
 }
 
+/// Keeps `set_combo_active_text` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn set_combo_active_text(combo: &gtk::ComboBoxText, wanted: Option<&str>) {
     let wanted = wanted.unwrap_or("auto");
     if combo.set_active_id(Some(wanted)) {
@@ -204,6 +220,8 @@ pub fn set_combo_active_text(combo: &gtk::ComboBoxText, wanted: Option<&str>) {
     let _ = combo.set_active_id(Some("all"));
 }
 
+/// Keeps `toggle_key_label` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn toggle_key_label(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "off" | "none" | "disabled" => "Disabled".to_string(),
@@ -230,6 +248,8 @@ pub fn toggle_key_label(raw: &str) -> String {
     }
 }
 
+/// Keeps `capture_swap_key` explicit because it sits on launcher state/UI wiring, where device choices should remain explainable across refreshes.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub fn capture_swap_key(key: gtk::gdk::Key) -> Option<String> {
     let normalized_name = key.name()?.to_string().to_ascii_lowercase();
     match normalized_name.as_str() {

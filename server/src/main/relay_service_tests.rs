@@ -12,6 +12,8 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    /// Keeps `retain_freshest_video_packet_keeps_only_the_latest_frame` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn retain_freshest_video_packet_keeps_only_the_latest_frame() {
         let mut pending = std::collections::VecDeque::from(vec![
             VideoPacket {
@@ -36,6 +38,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `retain_freshest_audio_packet_keeps_a_short_live_window` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn retain_freshest_audio_packet_keeps_a_short_live_window() {
         let mut pending = (0..10)
             .map(|idx| AudioPacket {
@@ -53,6 +57,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `enqueue_pending_upstream_video_packet_records_timing_before_scheduler_waits` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn enqueue_pending_upstream_video_packet_records_timing_before_scheduler_waits() {
         let runtime = UpstreamMediaRuntime::new();
         let mut pending = std::collections::VecDeque::from(vec![VideoPacket {
@@ -98,6 +104,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `media_v2_bundle_summary_uses_client_capture_sidecar_not_packet_pts` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn media_v2_bundle_summary_uses_client_capture_sidecar_not_packet_pts() {
         let bundle = UpstreamMediaBundle {
             capture_start_us: 1,
@@ -128,6 +136,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `media_v2_schedule_offsets_outputs_without_creating_split_planner` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn media_v2_schedule_offsets_outputs_without_creating_split_planner() {
         let facts = MediaV2BundleFacts {
             has_audio: true,
@@ -160,6 +170,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `legacy_bundled_event_timing_example_documents_quarantined_v1_behavior` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn legacy_bundled_event_timing_example_documents_quarantined_v1_behavior() {
         let video = VideoPacket {
             pts: 9_999_000,

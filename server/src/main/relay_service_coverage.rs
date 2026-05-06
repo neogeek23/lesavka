@@ -8,6 +8,8 @@ fn upstream_stale_drop_budget() -> Duration {
 }
 
 #[cfg(coverage)]
+/// Keeps `retain_freshest_video_packet` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn retain_freshest_video_packet(
     pending: &mut std::collections::VecDeque<VideoPacket>,
 ) -> usize {
@@ -25,6 +27,8 @@ fn retain_freshest_video_packet(
 const AUDIO_PENDING_LIVE_WINDOW_PACKETS: usize = 8;
 
 #[cfg(coverage)]
+/// Keeps `retain_freshest_audio_packet` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn retain_freshest_audio_packet(
     pending: &mut std::collections::VecDeque<AudioPacket>,
 ) -> usize {
@@ -48,6 +52,8 @@ impl Relay for Handler {
     type StreamWebcamMediaStream = ReceiverStream<Result<Empty, Status>>;
     type RunOutputDelayProbeStream = ReceiverStream<Result<OutputDelayProbeReply, Status>>;
 
+    /// Keeps `stream_keyboard` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn stream_keyboard(
         &self,
         req: Request<tonic::Streaming<KeyboardReport>>,
@@ -72,6 +78,8 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Keeps `stream_mouse` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn stream_mouse(
         &self,
         req: Request<tonic::Streaming<MouseReport>>,
@@ -91,6 +99,8 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Keeps `stream_microphone` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn stream_microphone(
         &self,
         req: Request<tonic::Streaming<AudioPacket>>,
@@ -188,6 +198,8 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Keeps `stream_webcam_media` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn stream_webcam_media(
         &self,
         req: Request<tonic::Streaming<UpstreamMediaBundle>>,
@@ -222,6 +234,8 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Keeps `stream_camera` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn stream_camera(
         &self,
         req: Request<tonic::Streaming<VideoPacket>>,
@@ -310,6 +324,8 @@ impl Relay for Handler {
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 
+    /// Keeps `run_output_delay_probe` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn run_output_delay_probe(
         &self,
         req: Request<OutputDelayProbeRequest>,

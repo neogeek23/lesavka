@@ -11,6 +11,8 @@ use crate::sync_probe::analyze::report::SyncAnalysisReport;
 use std::collections::BTreeMap;
 
 #[test]
+/// Keeps `detect_video_onsets_finds_bright_transitions` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_video_onsets_finds_bright_transitions() {
     let timestamps = (0..60).map(|idx| idx as f64 / 10.0).collect::<Vec<_>>();
     let brightness = timestamps
@@ -30,6 +32,8 @@ fn detect_video_onsets_finds_bright_transitions() {
 }
 
 #[test]
+/// Keeps `detect_audio_onsets_finds_click_bursts` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_onsets_finds_click_bursts() {
     let mut samples = vec![0i16; 48_000];
     for start in [0usize, 48_000 / 2] {
@@ -57,6 +61,8 @@ fn detect_video_segments_keeps_regular_and_marker_durations_distinct() {
 }
 
 #[test]
+/// Keeps `detect_video_segments_ignores_dim_positioning_prelude` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_video_segments_ignores_dim_positioning_prelude() {
     let timestamps = (0..90).map(|idx| idx as f64 / 30.0).collect::<Vec<_>>();
     let brightness = timestamps
@@ -80,6 +86,8 @@ fn detect_video_segments_ignores_dim_positioning_prelude() {
 }
 
 #[test]
+/// Keeps `detect_color_coded_video_segments_ignores_generic_bright_changes` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_color_coded_video_segments_ignores_generic_bright_changes() {
     let timestamps = (0..80).map(|idx| idx as f64 / 20.0).collect::<Vec<_>>();
     let frames = timestamps
@@ -119,6 +127,8 @@ fn detect_color_coded_video_segments_ignores_generic_bright_changes() {
 }
 
 #[test]
+/// Keeps `detect_color_coded_video_segments_accepts_camera_washed_palette` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_color_coded_video_segments_accepts_camera_washed_palette() {
     let timestamps = (0..90).map(|idx| idx as f64 / 30.0).collect::<Vec<_>>();
     let frames = timestamps
@@ -164,6 +174,8 @@ fn detect_color_coded_video_segments_accepts_camera_washed_palette() {
 }
 
 #[test]
+/// Keeps `detect_audio_segments_keeps_regular_and_marker_durations_distinct` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_segments_keeps_regular_and_marker_durations_distinct() {
     let mut samples = vec![0i16; 48_000];
     for sample in samples.iter_mut().take(3_000) {
@@ -178,6 +190,8 @@ fn detect_audio_segments_keeps_regular_and_marker_durations_distinct() {
 }
 
 #[test]
+/// Keeps `detect_audio_segments_merges_short_internal_dropouts_inside_one_pulse` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_segments_merges_short_internal_dropouts_inside_one_pulse() {
     let mut samples = vec![0i16; 48_000];
     for sample in samples.iter_mut().skip(4_800).take(5_760) {
@@ -193,6 +207,8 @@ fn detect_audio_segments_merges_short_internal_dropouts_inside_one_pulse() {
 }
 
 #[test]
+/// Keeps `detect_audio_segments_accepts_faint_probe_tones` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_segments_accepts_faint_probe_tones() {
     let mut samples = vec![0i16; 48_000];
     for start in [4_800usize, 24_000] {
@@ -221,6 +237,8 @@ fn detect_audio_segments_locks_onto_probe_tone_over_background_hum() {
 }
 
 #[test]
+/// Keeps `detect_coded_audio_segments_uses_probe_tone_frequency_for_event_code` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_coded_audio_segments_uses_probe_tone_frequency_for_event_code() {
     let mut samples = vec![0i16; 96_000];
     add_sine(&mut samples, 48_000, 0.0, 2.0, 120.0, 7_000.0);
@@ -238,6 +256,8 @@ fn detect_coded_audio_segments_uses_probe_tone_frequency_for_event_code() {
 }
 
 #[test]
+/// Keeps `detect_audio_segments_merges_longer_probe_dropouts_inside_one_pulse` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_segments_merges_longer_probe_dropouts_inside_one_pulse() {
     let mut samples = vec![0i16; 48_000];
     for sample in samples.iter_mut().skip(4_800).take(12_000) {
@@ -252,6 +272,8 @@ fn detect_audio_segments_merges_longer_probe_dropouts_inside_one_pulse() {
     assert!(segments[0].duration_s > 0.24);
 }
 
+/// Keeps `add_sine` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn add_sine(
     samples: &mut [i16],
     sample_rate_hz: u32,
@@ -283,6 +305,8 @@ fn detect_video_segments_closes_a_pulse_that_stays_active_until_the_last_frame()
 }
 
 #[test]
+/// Keeps `detect_audio_segments_closes_a_click_that_stays_active_until_the_capture_ends` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_segments_closes_a_click_that_stays_active_until_the_capture_ends() {
     let mut samples = vec![0i16; 4_800];
     let midpoint = samples.len() / 2;
@@ -314,6 +338,8 @@ fn correlate_onsets_single_pulse_uses_phase_fallback() {
 }
 
 #[test]
+/// Keeps `correlate_onsets_ignores_leading_video_cadence_before_audio_becomes_active` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_onsets_ignores_leading_video_cadence_before_audio_becomes_active() {
     let report = correlate_onsets(
         &[0.15, 1.15, 2.15, 3.15, 10.15, 11.15, 12.15],
@@ -331,6 +357,8 @@ fn correlate_onsets_ignores_leading_video_cadence_before_audio_becomes_active() 
 }
 
 #[test]
+/// Keeps `correlate_onsets_prefers_the_phase_consistent_basin_over_a_larger_alias_cluster` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_onsets_prefers_the_phase_consistent_basin_over_a_larger_alias_cluster() {
     let report = correlate_onsets(
         &[
@@ -378,6 +406,8 @@ fn detect_video_onsets_rejects_empty_low_contrast_and_missing_edges() {
 }
 
 #[test]
+/// Keeps `detect_video_onsets_rejects_frame_to_frame_flicker` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_video_onsets_rejects_frame_to_frame_flicker() {
     let timestamps = (0..120)
         .map(|index| index as f64 / 30.0)
@@ -412,6 +442,8 @@ fn correlate_onsets_rejects_empty_inputs_invalid_gap_and_unpairable_events() {
 }
 
 #[test]
+/// Keeps `correlate_segments_validate_inputs_and_support_single_pulse_fallback` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_segments_validate_inputs_and_support_single_pulse_fallback() {
     let video = [PulseSegment {
         start_s: 0.95,
@@ -438,6 +470,8 @@ fn correlate_segments_validate_inputs_and_support_single_pulse_fallback() {
 }
 
 #[test]
+/// Keeps `correlate_segments_preserves_whole_period_delay_evidence` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_segments_preserves_whole_period_delay_evidence() {
     fn segment(start_s: f64, duration_s: f64) -> PulseSegment {
         PulseSegment {
@@ -476,6 +510,8 @@ fn correlate_segments_preserves_whole_period_delay_evidence() {
 }
 
 #[test]
+/// Keeps `correlate_coded_segments_preserves_raw_activity_before_cadence_cleanup` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_coded_segments_preserves_raw_activity_before_cadence_cleanup() {
     fn segment(start_s: f64, code: u32) -> PulseSegment {
         let duration_s = 0.12 * f64::from(code);
@@ -505,6 +541,8 @@ fn correlate_coded_segments_preserves_raw_activity_before_cadence_cleanup() {
 }
 
 #[test]
+/// Keeps `correlate_coded_segments_reports_large_but_decodable_skew` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_coded_segments_reports_large_but_decodable_skew() {
     fn segment(start_s: f64, code: u32) -> PulseSegment {
         let duration_s = 0.12 * f64::from(code);
@@ -537,6 +575,8 @@ fn correlate_coded_segments_reports_large_but_decodable_skew() {
 }
 
 #[test]
+/// Keeps `correlate_coded_segments_matches_preserved_event_width_codes` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_coded_segments_matches_preserved_event_width_codes() {
     fn segment(start_s: f64, code: u32) -> PulseSegment {
         let duration_s = 0.12 * f64::from(code);
@@ -568,6 +608,8 @@ fn correlate_coded_segments_matches_preserved_event_width_codes() {
 }
 
 #[test]
+/// Keeps `correlate_coded_segments_recovers_when_extra_video_detections_win_phase_collapse` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_coded_segments_recovers_when_extra_video_detections_win_phase_collapse() {
     fn segment(start_s: f64, code: u32) -> PulseSegment {
         let duration_s = 0.12 * f64::from(code);
@@ -599,6 +641,8 @@ fn correlate_coded_segments_recovers_when_extra_video_detections_win_phase_colla
 }
 
 #[test]
+/// Keeps `correlate_coded_segments_rejects_nearby_wrong_width_codes` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_coded_segments_rejects_nearby_wrong_width_codes() {
     fn segment(start_s: f64, code: u32) -> PulseSegment {
         let duration_s = 0.12 * f64::from(code);
@@ -626,6 +670,8 @@ fn correlate_coded_segments_rejects_nearby_wrong_width_codes() {
 }
 
 #[test]
+/// Keeps `correlate_coded_segments_refuses_cadence_fallback_when_windows_do_not_overlap` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_coded_segments_refuses_cadence_fallback_when_windows_do_not_overlap() {
     fn segment(start_s: f64, code: u32) -> PulseSegment {
         let duration_s = 0.12 * f64::from(code);

@@ -4,6 +4,7 @@
 # the UVC modes the UI advertises. This is still a hardware-in-the-loop probe:
 # it captures the real Tethys UVC/UAC endpoints and summarizes sync,
 # freshness, and smoothness for each mode.
+# Not part of CI: it needs the Theia/Tethys lab hosts and live USB gadget state.
 #
 # Reconfigure mode is intentionally a fast runtime path: it updates the remote
 # Lesavka env files and cycles the UVC gadget, but it does not rebuild or

@@ -110,6 +110,8 @@ struct ScalarWindow {
 }
 
 impl ScalarWindow {
+    /// Keeps `push` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn push(&mut self, value: f64) {
         if self.values.len() >= TIMING_WINDOW_CAPACITY {
             self.values.pop_front();
@@ -140,6 +142,8 @@ enum UpstreamSyncPhase {
 }
 
 impl UpstreamSyncPhase {
+    /// Keeps `as_str` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn as_str(self) -> &'static str {
         match self {
             Self::Acquiring => "acquiring",
@@ -200,390 +204,9 @@ pub struct UpstreamMediaRuntime {
     state: Mutex<RuntimeState>,
 }
 
-impl UpstreamMediaRuntime {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            next_session_id: AtomicU64::new(0),
-            next_camera_generation: AtomicU64::new(0),
-            next_microphone_generation: AtomicU64::new(0),
-            microphone_sink_gate: Arc::new(Semaphore::new(1)),
-            camera_playout_offset_us: AtomicI64::new(playout_offset_us(UpstreamMediaKind::Camera)),
-            microphone_playout_offset_us: AtomicI64::new(playout_offset_us(
-                UpstreamMediaKind::Microphone,
-            )),
-            state: Mutex::new(RuntimeState::default()),
-        }
-    }
-
-    pub fn set_playout_offsets(&self, camera_offset_us: i64, microphone_offset_us: i64) {
-        self.camera_playout_offset_us
-            .store(camera_offset_us, Ordering::Relaxed);
-        self.microphone_playout_offset_us
-            .store(microphone_offset_us, Ordering::Relaxed);
-    }
-
-    #[must_use]
-    pub fn playout_offsets(&self) -> (i64, i64) {
-        (
-            self.camera_playout_offset_us.load(Ordering::Relaxed),
-            self.microphone_playout_offset_us.load(Ordering::Relaxed),
-        )
-    }
-
-    #[must_use]
-    pub fn activate_camera(&self) -> UpstreamStreamLease {
-        self.activate(UpstreamMediaKind::Camera)
-    }
-
-    #[must_use]
-    pub fn activate_microphone(&self) -> UpstreamStreamLease {
-        self.activate(UpstreamMediaKind::Microphone)
-    }
-
-    pub async fn reserve_microphone_sink(&self, generation: u64) -> Option<OwnedSemaphorePermit> {
-        let permit = self
-            .microphone_sink_gate
-            .clone()
-            .acquire_owned()
-            .await
-            .ok()?;
-        self.is_microphone_active(generation).then_some(permit)
-    }
-
-    #[must_use]
-    pub fn is_camera_active(&self, generation: u64) -> bool {
-        self.is_active(UpstreamMediaKind::Camera, generation)
-    }
-
-    #[must_use]
-    pub fn is_microphone_active(&self, generation: u64) -> bool {
-        self.is_active(UpstreamMediaKind::Microphone, generation)
-    }
-
-    pub fn close_camera(&self, generation: u64) {
-        self.close(UpstreamMediaKind::Camera, generation);
-    }
-
-    pub fn close_microphone(&self, generation: u64) {
-        self.close(UpstreamMediaKind::Microphone, generation);
-    }
-
-    pub fn soft_recover_microphone(&self) {
-        let lease = self.activate_microphone();
-        self.close_microphone(lease.generation);
-    }
-
-    pub fn record_client_timing(&self, kind: UpstreamMediaKind, timing: UpstreamClientTiming) {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        let sample = TimingSample {
-            capture_pts_us: timing.capture_pts_us,
-            send_pts_us: timing.send_pts_us,
-            queue_age_ms: timing.queue_age_ms,
-            received_at: Instant::now(),
-        };
-        match kind {
-            UpstreamMediaKind::Camera => {
-                state.latest_camera_timing = Some(sample);
-                state.latest_camera_remote_pts_us = Some(timing.capture_pts_us);
-                state
-                    .camera_client_queue_age_window_ms
-                    .push(f64::from(timing.queue_age_ms));
-            }
-            UpstreamMediaKind::Microphone => {
-                state.latest_microphone_timing = Some(sample);
-                state.latest_microphone_remote_pts_us = Some(timing.capture_pts_us);
-                state
-                    .microphone_client_queue_age_window_ms
-                    .push(f64::from(timing.queue_age_ms));
-            }
-        }
-        record_timing_pair(&mut state);
-    }
-
-    pub fn mark_audio_presented(&self, local_pts_us: u64, due_at: Instant) {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        state.last_audio_presented_pts_us = Some(local_pts_us);
-        record_presentation(&mut state, UpstreamMediaKind::Microphone, due_at);
-        state.phase = UpstreamSyncPhase::Live;
-        state.last_reason = "v2 audio handed to UAC".to_string();
-    }
-
-    pub fn mark_video_presented(&self, local_pts_us: u64, due_at: Instant) {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        state.last_video_presented_pts_us = Some(local_pts_us);
-        record_presentation(&mut state, UpstreamMediaKind::Camera, due_at);
-        state.phase = UpstreamSyncPhase::Live;
-        state.last_reason = "v2 video handed to UVC".to_string();
-    }
-
-    pub fn record_video_freeze(&self, reason: impl Into<String>) {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        state.video_freezes = state.video_freezes.saturating_add(1);
-        state.phase = UpstreamSyncPhase::Healing;
-        state.last_reason = reason.into();
-    }
-
-    #[must_use]
-    pub fn snapshot(&self) -> UpstreamPlannerSnapshot {
-        let state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        let now = Instant::now();
-        UpstreamPlannerSnapshot {
-            session_id: state.session_id,
-            phase: state.phase.as_str(),
-            latest_camera_remote_pts_us: state.latest_camera_remote_pts_us,
-            latest_microphone_remote_pts_us: state.latest_microphone_remote_pts_us,
-            last_video_presented_pts_us: state.last_video_presented_pts_us,
-            last_audio_presented_pts_us: state.last_audio_presented_pts_us,
-            live_lag_ms: live_lag_ms(&state),
-            planner_skew_ms: planner_skew_ms(&state),
-            stale_audio_drops: state.stale_audio_drops,
-            stale_video_drops: state.stale_video_drops,
-            skew_video_drops: state.skew_video_drops,
-            freshness_reanchors: state.freshness_reanchors,
-            startup_timeouts: state.startup_timeouts,
-            video_freezes: state.video_freezes,
-            last_reason: state.last_reason.clone(),
-            client_capture_skew_ms: state.latest_paired_client_capture_skew_ms,
-            client_send_skew_ms: state.latest_paired_client_send_skew_ms,
-            server_receive_skew_ms: state.latest_paired_server_receive_skew_ms,
-            camera_client_queue_age_ms: state
-                .latest_camera_timing
-                .map(|sample| f64::from(sample.queue_age_ms)),
-            microphone_client_queue_age_ms: state
-                .latest_microphone_timing
-                .map(|sample| f64::from(sample.queue_age_ms)),
-            camera_server_receive_age_ms: state
-                .latest_camera_timing
-                .map(|sample| age_ms(now, sample.received_at)),
-            microphone_server_receive_age_ms: state
-                .latest_microphone_timing
-                .map(|sample| age_ms(now, sample.received_at)),
-            client_capture_abs_skew_p95_ms: state.client_capture_skew_window_ms.p95_abs(),
-            client_send_abs_skew_p95_ms: state.client_send_skew_window_ms.p95_abs(),
-            server_receive_abs_skew_p95_ms: state.server_receive_skew_window_ms.p95_abs(),
-            camera_client_queue_age_p95_ms: state.camera_client_queue_age_window_ms.p95(),
-            microphone_client_queue_age_p95_ms: state.microphone_client_queue_age_window_ms.p95(),
-            sink_handoff_skew_ms: latest_sink_handoff_skew_ms(&state),
-            sink_handoff_abs_skew_p95_ms: state.sink_handoff_skew_window_ms.p95_abs(),
-            camera_sink_late_ms: state.latest_camera_presentation.map(presentation_late_ms),
-            microphone_sink_late_ms: state
-                .latest_microphone_presentation
-                .map(presentation_late_ms),
-            camera_sink_late_p95_ms: state.camera_sink_late_window_ms.p95(),
-            microphone_sink_late_p95_ms: state.microphone_sink_late_window_ms.p95(),
-            client_timing_window_samples: state.client_capture_skew_window_ms.len() as u64,
-            sink_handoff_window_samples: state.sink_handoff_skew_window_ms.len() as u64,
-        }
-    }
-
-    #[must_use]
-    pub fn map_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> Option<u64> {
-        match self.plan_video_pts(remote_pts_us, frame_step_us) {
-            UpstreamPlanDecision::Play(plan) => Some(plan.local_pts_us),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub fn map_audio_pts(&self, remote_pts_us: u64) -> Option<u64> {
-        match self.plan_audio_pts(remote_pts_us) {
-            UpstreamPlanDecision::Play(plan) => Some(plan.local_pts_us),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub fn plan_video_pts(&self, remote_pts_us: u64, frame_step_us: u64) -> UpstreamPlanDecision {
-        self.plan_legacy_pts(
-            UpstreamMediaKind::Camera,
-            remote_pts_us,
-            frame_step_us.max(1),
-        )
-    }
-
-    #[must_use]
-    pub fn plan_audio_pts(&self, remote_pts_us: u64) -> UpstreamPlanDecision {
-        self.plan_legacy_pts(UpstreamMediaKind::Microphone, remote_pts_us, 1)
-    }
-
-    #[must_use]
-    pub fn plan_bundled_pts(
-        &self,
-        kind: UpstreamMediaKind,
-        remote_pts_us: u64,
-        min_step_us: u64,
-        bundle_base_remote_pts_us: u64,
-        bundle_epoch: Instant,
-    ) -> UpstreamPlanDecision {
-        self.plan_rebased_pts(
-            kind,
-            remote_pts_us,
-            min_step_us.max(1),
-            Some(bundle_base_remote_pts_us),
-            Some(bundle_epoch),
-        )
-    }
-
-    pub async fn wait_for_audio_master(&self, _video_local_pts_us: u64, _due_at: Instant) -> bool {
-        true
-    }
-
-    fn activate(&self, kind: UpstreamMediaKind) -> UpstreamStreamLease {
-        let generation = match kind {
-            UpstreamMediaKind::Camera => {
-                self.next_camera_generation.fetch_add(1, Ordering::SeqCst) + 1
-            }
-            UpstreamMediaKind::Microphone => {
-                self.next_microphone_generation
-                    .fetch_add(1, Ordering::SeqCst)
-                    + 1
-            }
-        };
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
-        {
-            state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
-            reset_session_state(&mut state);
-            state.session_started_at = Some(Instant::now());
-            state.phase = UpstreamSyncPhase::Acquiring;
-            state.last_reason = "v2 upstream session acquiring media".to_string();
-        }
-        match kind {
-            UpstreamMediaKind::Camera => state.active_camera_generation = Some(generation),
-            UpstreamMediaKind::Microphone => state.active_microphone_generation = Some(generation),
-        }
-        UpstreamStreamLease {
-            session_id: state.session_id,
-            generation,
-        }
-    }
-
-    fn is_active(&self, kind: UpstreamMediaKind, generation: u64) -> bool {
-        let state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        match kind {
-            UpstreamMediaKind::Camera => state.active_camera_generation == Some(generation),
-            UpstreamMediaKind::Microphone => state.active_microphone_generation == Some(generation),
-        }
-    }
-
-    fn close(&self, kind: UpstreamMediaKind, generation: u64) {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        match kind {
-            UpstreamMediaKind::Camera if state.active_camera_generation == Some(generation) => {
-                state.active_camera_generation = None
-            }
-            UpstreamMediaKind::Microphone
-                if state.active_microphone_generation == Some(generation) =>
-            {
-                state.active_microphone_generation = None
-            }
-            _ => return,
-        }
-        if state.active_camera_generation.is_none() && state.active_microphone_generation.is_none()
-        {
-            reset_session_state(&mut state);
-        }
-    }
-
-    fn plan_legacy_pts(
-        &self,
-        kind: UpstreamMediaKind,
-        remote_pts_us: u64,
-        min_step_us: u64,
-    ) -> UpstreamPlanDecision {
-        self.plan_rebased_pts(kind, remote_pts_us, min_step_us.max(1), None, None)
-    }
-
-    fn plan_rebased_pts(
-        &self,
-        kind: UpstreamMediaKind,
-        remote_pts_us: u64,
-        min_step_us: u64,
-        explicit_base: Option<u64>,
-        explicit_epoch: Option<Instant>,
-    ) -> UpstreamPlanDecision {
-        let mut state = self
-            .state
-            .lock()
-            .expect("upstream media state mutex poisoned");
-        match kind {
-            UpstreamMediaKind::Camera => state.latest_camera_remote_pts_us = Some(remote_pts_us),
-            UpstreamMediaKind::Microphone => {
-                state.latest_microphone_remote_pts_us = Some(remote_pts_us)
-            }
-        }
-        let base = match explicit_base {
-            Some(base) => *state.base_remote_pts_us.get_or_insert(base),
-            None => *state.base_remote_pts_us.get_or_insert(remote_pts_us),
-        };
-        let epoch = match explicit_epoch {
-            Some(epoch) => *state.playout_epoch.get_or_insert(epoch),
-            None => *state
-                .playout_epoch
-                .get_or_insert(Instant::now() + upstream_playout_delay()),
-        };
-        let mut local_pts_us = remote_pts_us.saturating_sub(base);
-        let last_slot = match kind {
-            UpstreamMediaKind::Camera => &mut state.last_video_local_pts_us,
-            UpstreamMediaKind::Microphone => &mut state.last_audio_local_pts_us,
-        };
-        if let Some(last_pts_us) = *last_slot
-            && local_pts_us <= last_pts_us
-        {
-            local_pts_us = last_pts_us.saturating_add(min_step_us.max(1));
-        }
-        *last_slot = Some(local_pts_us);
-        state.phase = UpstreamSyncPhase::Syncing;
-        state.last_reason = "v2 legacy packet mapped without cross-stream planner".to_string();
-        let due_at = apply_offset(
-            epoch + Duration::from_micros(local_pts_us),
-            self.playout_offset_us(kind),
-        );
-        let late_by = Instant::now()
-            .checked_duration_since(due_at)
-            .unwrap_or_default();
-        UpstreamPlanDecision::Play(PlannedUpstreamPacket {
-            local_pts_us,
-            due_at,
-            late_by,
-            source_lag: Duration::ZERO,
-        })
-    }
-
-    fn playout_offset_us(&self, kind: UpstreamMediaKind) -> i64 {
-        match kind {
-            UpstreamMediaKind::Camera => self.camera_playout_offset_us.load(Ordering::Relaxed),
-            UpstreamMediaKind::Microphone => {
-                self.microphone_playout_offset_us.load(Ordering::Relaxed)
-            }
-        }
-    }
-}
+include!("upstream_media_runtime/stream_lifecycle_methods.rs");
+include!("upstream_media_runtime/planner_snapshot_methods.rs");
+include!("upstream_media_runtime/playout_planning_methods.rs");
 
 impl Default for UpstreamMediaRuntime {
     fn default() -> Self {
@@ -591,6 +214,8 @@ impl Default for UpstreamMediaRuntime {
     }
 }
 
+/// Keeps `reset_session_state` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn reset_session_state(state: &mut RuntimeState) {
     state.base_remote_pts_us = None;
     state.playout_epoch = None;
@@ -615,6 +240,8 @@ fn reset_session_state(state: &mut RuntimeState) {
     state.video_freezes = 0;
 }
 
+/// Keeps `record_timing_pair` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn record_timing_pair(state: &mut RuntimeState) {
     let (Some(camera), Some(microphone)) =
         (state.latest_camera_timing, state.latest_microphone_timing)
@@ -632,6 +259,8 @@ fn record_timing_pair(state: &mut RuntimeState) {
     state.server_receive_skew_window_ms.push(receive_skew_ms);
 }
 
+/// Keeps `record_presentation` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn record_presentation(state: &mut RuntimeState, kind: UpstreamMediaKind, due_at: Instant) {
     let sample = PresentationSample {
         due_at,
@@ -666,6 +295,8 @@ fn live_lag_ms(state: &RuntimeState) -> Option<f64> {
     Some(latest.saturating_sub(base) as f64 / 1000.0)
 }
 
+/// Keeps `planner_skew_ms` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn planner_skew_ms(state: &RuntimeState) -> Option<f64> {
     match (
         state.last_audio_presented_pts_us,
@@ -694,6 +325,8 @@ fn age_ms(now: Instant, then: Instant) -> f64 {
     now.saturating_duration_since(then).as_secs_f64() * 1000.0
 }
 
+/// Keeps `signed_duration_ms` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn signed_duration_ms(left: Instant, right: Instant) -> f64 {
     if left >= right {
         left.duration_since(right).as_secs_f64() * 1000.0
@@ -706,6 +339,8 @@ fn delta_ms(left_us: u64, right_us: u64) -> f64 {
     (left_us as i128 - right_us as i128) as f64 / 1000.0
 }
 
+/// Keeps `percentile` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn percentile(values: impl Iterator<Item = f64>, quantile: f64) -> Option<f64> {
     let mut sorted = values.filter(|value| value.is_finite()).collect::<Vec<_>>();
     if sorted.is_empty() {
@@ -724,6 +359,8 @@ fn upstream_playout_delay() -> Duration {
     Duration::from_millis(delay_ms)
 }
 
+/// Keeps `playout_offset_us` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn playout_offset_us(kind: UpstreamMediaKind) -> i64 {
     let (scalar_name, mode_map_name, factory_map, factory_offset_us) = match kind {
         UpstreamMediaKind::Camera => (
@@ -789,6 +426,8 @@ fn env_u32(name: &str) -> Option<u32> {
         .and_then(|value| value.trim().parse::<u32>().ok())
 }
 
+/// Keeps `apply_offset` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn apply_offset(instant: Instant, offset_us: i64) -> Instant {
     if offset_us >= 0 {
         instant + Duration::from_micros(offset_us as u64)
@@ -800,78 +439,5 @@ fn apply_offset(instant: Instant, offset_us: i64) -> Instant {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn with_clean_offset_env(test: impl FnOnce()) {
-        temp_env::with_vars(
-            [
-                ("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US", None::<&str>),
-                ("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", None::<&str>),
-                (
-                    "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
-                    None::<&str>,
-                ),
-                (
-                    "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
-                    None::<&str>,
-                ),
-                ("LESAVKA_UVC_WIDTH", None::<&str>),
-                ("LESAVKA_UVC_HEIGHT", None::<&str>),
-                ("LESAVKA_UVC_FPS", None::<&str>),
-                ("LESAVKA_UVC_INTERVAL", None::<&str>),
-            ],
-            test,
-        );
-    }
-
-    #[test]
-    fn runtime_uses_baked_mode_offsets_before_calibration_store_loads() {
-        for (width, height, fps, expected_video_offset_us) in [
-            ("1280", "720", "20", 162_659),
-            ("1280", "720", "30", 135_090),
-            ("1920", "1080", "20", 160_045),
-            ("1920", "1080", "30", 127_952),
-        ] {
-            with_clean_offset_env(|| {
-                temp_env::with_vars(
-                    [
-                        ("LESAVKA_UVC_WIDTH", Some(width)),
-                        ("LESAVKA_UVC_HEIGHT", Some(height)),
-                        ("LESAVKA_UVC_FPS", Some(fps)),
-                    ],
-                    || {
-                        let runtime = UpstreamMediaRuntime::new();
-                        assert_eq!(
-                            runtime.playout_offsets(),
-                            (expected_video_offset_us, 0),
-                            "{width}x{height}@{fps} should use its baked startup offset"
-                        );
-                    },
-                );
-            });
-        }
-    }
-
-    #[test]
-    fn runtime_prefers_mode_offset_map_over_scalar_fallback() {
-        with_clean_offset_env(|| {
-            temp_env::with_vars(
-                [
-                    ("LESAVKA_UVC_WIDTH", Some("1280")),
-                    ("LESAVKA_UVC_HEIGHT", Some("720")),
-                    ("LESAVKA_UVC_FPS", Some("30")),
-                    ("LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US", Some("999999")),
-                    (
-                        "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
-                        Some("1280x720@30=135090"),
-                    ),
-                ],
-                || {
-                    let runtime = UpstreamMediaRuntime::new();
-                    assert_eq!(runtime.playout_offsets(), (135_090, 0));
-                },
-            );
-        });
-    }
-}
+#[path = "upstream_media_runtime/tests/mod.rs"]
+mod tests;

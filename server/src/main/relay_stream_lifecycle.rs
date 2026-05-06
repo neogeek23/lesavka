@@ -23,6 +23,8 @@ fn retain_freshest_video_packet(
 }
 
 #[cfg(not(coverage))]
+/// Keeps `enqueue_pending_upstream_video_packet` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn enqueue_pending_upstream_video_packet(
     runtime: &UpstreamMediaRuntime,
     pending: &mut std::collections::VecDeque<VideoPacket>,

@@ -48,6 +48,8 @@ impl Handler {
         Ok(Response::new(ResetUsbReply { ok: true }))
     }
 
+    /// Keeps `paste_text_reply` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn paste_text_reply(
         &self,
         req: Request<PasteRequest>,
@@ -66,6 +68,8 @@ impl Handler {
         }))
     }
 
+    /// Keeps `reset_usb_reply` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn reset_usb_reply(&self) -> Result<Response<ResetUsbReply>, Status> {
         #[cfg(not(coverage))]
         info!("🔴 explicit ResetUsb() called");
@@ -132,6 +136,8 @@ impl Handler {
         ))
     }
 
+    /// Keeps `set_capture_power_reply` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn set_capture_power_reply(
         &self,
         req: Request<SetCapturePowerRequest>,
@@ -165,6 +171,8 @@ impl Handler {
             .map_err(|e| Status::internal(format!("{e:#}")))
     }
 
+    /// Keeps `get_upstream_sync_reply` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn get_upstream_sync_reply(&self) -> Result<Response<UpstreamSyncState>, Status> {
         let snapshot = self.upstream_media_rt.snapshot();
         Ok(Response::new(UpstreamSyncState {

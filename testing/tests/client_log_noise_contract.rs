@@ -1,22 +1,24 @@
 //! Contracts for keeping steady-state live-media recovery logs actionable.
 //!
 //! Scope: inspect client live-media logging and recovery source text.
-//! Targets: `client/src/app/uplink_media.rs`, `client/src/app/downlink_media.rs`.
+//! Targets: `client/src/app/uplink_media/drop_logging.rs`,
+//! `client/src/app/downlink_media.rs`.
 //! Why: freshness-first media handling should not turn normal queue churn into
 //! high-volume warnings that hide real failures or steal runtime budget.
 
-const UPLINK_MEDIA_SRC: &str = include_str!("../../client/src/app/uplink_media.rs");
+const UPLINK_DROP_LOGGING_SRC: &str =
+    include_str!("../../client/src/app/uplink_media/drop_logging.rs");
 const DOWNLINK_MEDIA_SRC: &str = include_str!("../../client/src/app/downlink_media.rs");
 const AUDIO_RECOVERY_SRC: &str = include_str!("../../client/src/app/audio_recovery_config.rs");
 
 #[test]
 fn upstream_queue_drops_are_rate_limited_instead_of_warn_spammed() {
     assert!(
-        UPLINK_MEDIA_SRC.contains("UplinkDropLogLimiter"),
+        UPLINK_DROP_LOGGING_SRC.contains("UplinkDropLogLimiter"),
         "uplink queue drops should flow through a rate-limited logger"
     );
     assert!(
-        UPLINK_MEDIA_SRC.contains("UPLINK_DROP_WARN_INTERVAL"),
+        UPLINK_DROP_LOGGING_SRC.contains("UPLINK_DROP_WARN_INTERVAL"),
         "uplink drop warnings should have an explicit aggregation interval"
     );
     for noisy in [
@@ -26,7 +28,7 @@ fn upstream_queue_drops_are_rate_limited_instead_of_warn_spammed() {
         "upstream microphone queue dropped the oldest packet because it was full",
     ] {
         assert!(
-            !UPLINK_MEDIA_SRC.contains(noisy),
+            !UPLINK_DROP_LOGGING_SRC.contains(noisy),
             "normal freshness-first drop churn should not WARN every packet: {noisy}"
         );
     }

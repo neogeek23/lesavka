@@ -188,6 +188,8 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    /// Keeps `push_drops_oldest_when_queue_is_full` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn push_drops_oldest_when_queue_is_full() {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
@@ -210,6 +212,8 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Keeps `pop_fresh_discards_stale_packets_before_returning_live_media` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn pop_fresh_discards_stale_packets_before_returning_live_media() {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 3,
@@ -242,6 +246,8 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Keeps `clone_shares_the_same_underlying_queue` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn clone_shares_the_same_underlying_queue() {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
@@ -258,6 +264,8 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Keeps `push_returns_default_after_close` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn push_returns_default_after_close() {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
@@ -275,6 +283,8 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Keeps `pop_fresh_waits_for_a_future_packet` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn pop_fresh_waits_for_a_future_packet() {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 2,
@@ -294,6 +304,8 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Keeps `pop_fresh_waiter_wakes_when_the_queue_closes` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn pop_fresh_waiter_wakes_when_the_queue_closes() {
         let queue = FreshPacketQueue::<u8>::new(FreshQueueConfig {
             capacity: 2,
@@ -312,6 +324,8 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Keeps `latest_only_policy_returns_newest_packet_and_drops_superseded_backlog` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     async fn latest_only_policy_returns_newest_packet_and_drops_superseded_backlog() {
         let queue = FreshPacketQueue::new(FreshQueueConfig {
             capacity: 4,

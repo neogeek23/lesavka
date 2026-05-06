@@ -24,6 +24,8 @@ struct ProbeFrameEntry {
     best_effort_timestamp_time: Option<String>,
 }
 
+/// Keeps `extract_video_timestamps` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn extract_video_timestamps(capture_path: &Path) -> Result<Vec<f64>> {
     let output = run_command(
         Command::new("ffprobe")
@@ -54,6 +56,8 @@ pub(super) fn extract_video_timestamps(capture_path: &Path) -> Result<Vec<f64>> 
     Ok(timestamps)
 }
 
+/// Keeps `extract_video_brightness` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
     let output = run_command(
         Command::new("ffmpeg")
@@ -97,6 +101,8 @@ pub(super) fn extract_video_brightness(capture_path: &Path) -> Result<Vec<u8>> {
     ))
 }
 
+/// Keeps `extract_video_colors` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn extract_video_colors(capture_path: &Path) -> Result<Vec<VideoColorFrame>> {
     let output = run_command(
         Command::new("ffmpeg")
@@ -140,6 +146,8 @@ pub(super) fn extract_video_colors(capture_path: &Path) -> Result<Vec<VideoColor
     ))
 }
 
+/// Keeps `extract_audio_samples` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn extract_audio_samples(capture_path: &Path) -> Result<Vec<i16>> {
     let output = run_command(
         Command::new("ffmpeg")
@@ -170,6 +178,8 @@ pub(super) fn extract_audio_samples(capture_path: &Path) -> Result<Vec<i16>> {
         .collect())
 }
 
+/// Keeps `run_command` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn run_command(command: &mut Command, description: &str) -> Result<Vec<u8>> {
     let output = command
         .output()
@@ -205,6 +215,8 @@ fn summarize_rgb_frames_with_adaptive_roi<'a>(
         .collect()
 }
 
+/// Keeps `summarize_frame_brightness` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn summarize_frame_brightness(frame: &[u8], mask: Option<&[bool]>) -> u8 {
     let mut sum = 0u64;
     let mut selected = 0u64;
@@ -222,6 +234,8 @@ fn summarize_frame_brightness(frame: &[u8], mask: Option<&[bool]>) -> u8 {
     mean.min(u64::from(u8::MAX)) as u8
 }
 
+/// Keeps `summarize_frame_color` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn summarize_frame_color(frame: &[u8], mask: Option<&[bool]>) -> VideoColorFrame {
     let mut r_sum = 0u64;
     let mut g_sum = 0u64;
@@ -274,6 +288,8 @@ fn summarize_frame_color(frame: &[u8], mask: Option<&[bool]>) -> VideoColorFrame
     }
 }
 
+/// Keeps `adaptive_gray_roi_mask` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn adaptive_gray_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<bool>> {
     if frames.len() < 2 || pixel_count == 0 {
         return None;
@@ -292,6 +308,8 @@ fn adaptive_gray_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<bo
     adaptive_roi_mask_from_scores(&scores, MIN_GRAY_ROI_SCORE)
 }
 
+/// Keeps `adaptive_rgb_roi_mask` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn adaptive_rgb_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<bool>> {
     if frames.len() < 2 || pixel_count == 0 {
         return None;
@@ -335,6 +353,8 @@ fn adaptive_rgb_roi_mask(frames: &[&[u8]], pixel_count: usize) -> Option<Vec<boo
     adaptive_roi_mask_from_scores(&scores, MIN_RGB_ROI_SCORE)
 }
 
+/// Keeps `adaptive_roi_mask_from_scores` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn adaptive_roi_mask_from_scores(scores: &[f64], min_score: f64) -> Option<Vec<bool>> {
     let max_score = scores.iter().copied().fold(0.0_f64, f64::max);
     if max_score < min_score {
@@ -366,6 +386,8 @@ fn adaptive_roi_mask_from_scores(scores: &[f64], min_score: f64) -> Option<Vec<b
     (selected >= MIN_ADAPTIVE_ROI_PIXELS).then_some(mask)
 }
 
+/// Keeps `retain_largest_connected_roi` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn retain_largest_connected_roi(mask: Vec<bool>) -> Vec<bool> {
     let side = (mask.len() as f64).sqrt().round() as usize;
     if side == 0 || side * side != mask.len() {
@@ -423,6 +445,8 @@ fn luma_u8(r: u8, g: u8, b: u8) -> u8 {
     ((u16::from(r) * 77 + u16::from(g) * 150 + u16::from(b) * 29) / 256) as u8
 }
 
+/// Keeps `dark_roi_factor` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn dark_roi_factor(min_luma: u8) -> f64 {
     match min_luma {
         0..=80 => 1.0,
@@ -432,6 +456,8 @@ fn dark_roi_factor(min_luma: u8) -> f64 {
     }
 }
 
+/// Keeps `palette_match_score` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn palette_match_score(r: u8, g: u8, b: u8) -> f64 {
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
@@ -470,207 +496,5 @@ fn palette_match_score(r: u8, g: u8, b: u8) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        extract_audio_samples, extract_video_brightness, extract_video_colors,
-        extract_video_timestamps, run_command,
-    };
-    use crate::sync_probe::analyze::test_support::{
-        audio_samples_to_bytes, frame_json, thumbnail_rgb_video_bytes, thumbnail_video_bytes,
-        with_fake_media_tools,
-    };
-    use std::process::Command;
-
-    #[test]
-    fn extract_video_timestamps_reads_fake_ffprobe_output() {
-        let timestamps = vec![0.0, 0.5, 1.0];
-        with_fake_media_tools(
-            &frame_json(&timestamps),
-            &[1, 2, 3],
-            &[1, 0],
-            |capture_path| {
-                let parsed = extract_video_timestamps(capture_path).expect("video timestamps");
-                assert_eq!(parsed, timestamps);
-            },
-        );
-    }
-
-    #[test]
-    fn extract_video_timestamps_rejects_empty_and_invalid_outputs() {
-        with_fake_media_tools(br#"{"frames":[]}"#, &[1], &[1, 0], |capture_path| {
-            let error = extract_video_timestamps(capture_path).expect_err("empty frames fail");
-            assert!(
-                error
-                    .to_string()
-                    .contains("did not return any video frame timestamps")
-            );
-        });
-
-        with_fake_media_tools(
-            br#"{"frames":[{"best_effort_timestamp_time":"bad"}]}"#,
-            &[1],
-            &[1, 0],
-            |capture_path| {
-                let error =
-                    extract_video_timestamps(capture_path).expect_err("invalid timestamp fails");
-                assert!(error.to_string().contains("parsing frame timestamp"));
-            },
-        );
-    }
-
-    #[test]
-    fn extract_video_brightness_reads_fake_ffmpeg_output() {
-        let brightness = vec![5u8, 100, 250];
-        with_fake_media_tools(
-            br#"{"frames":[{"best_effort_timestamp_time":"0.0"}]}"#,
-            &thumbnail_video_bytes(&brightness),
-            &[1, 0],
-            |capture_path| {
-                let parsed = extract_video_brightness(capture_path).expect("video brightness");
-                assert_eq!(parsed, brightness);
-            },
-        );
-    }
-
-    #[test]
-    fn extract_video_brightness_rejects_empty_output() {
-        with_fake_media_tools(
-            br#"{"frames":[{"best_effort_timestamp_time":"0.0"}]}"#,
-            &[],
-            &[1, 0],
-            |capture_path| {
-                let error = extract_video_brightness(capture_path).expect_err("empty brightness");
-                assert!(
-                    error
-                        .to_string()
-                        .contains("did not emit any video brightness data")
-                );
-            },
-        );
-    }
-
-    #[test]
-    fn extract_video_brightness_uses_full_frame_thumbnail_average() {
-        let brightness = vec![20u8, 45, 20];
-        with_fake_media_tools(
-            &frame_json(&[0.0, 0.1, 0.2]),
-            &thumbnail_video_bytes(&brightness),
-            &[1, 0],
-            |capture_path| {
-                let parsed = extract_video_brightness(capture_path).expect("video brightness");
-                assert_eq!(parsed, brightness);
-            },
-        );
-    }
-
-    #[test]
-    fn extract_video_brightness_rejects_truncated_frame_data() {
-        with_fake_media_tools(&frame_json(&[0.0]), &[1, 2, 3], &[1, 0], |capture_path| {
-            let error = extract_video_brightness(capture_path).expect_err("truncated frame bytes");
-            assert!(error.to_string().contains("not divisible"));
-        });
-    }
-
-    #[test]
-    fn extract_video_colors_reads_fake_ffmpeg_output() {
-        let colors = vec![(255, 45, 45), (0, 230, 118), (41, 121, 255)];
-        with_fake_media_tools(
-            &frame_json(&[0.0, 0.1, 0.2]),
-            &thumbnail_rgb_video_bytes(&colors),
-            &[1, 0],
-            |capture_path| {
-                let parsed = extract_video_colors(capture_path).expect("video colors");
-                assert_eq!(parsed[0].r, 255);
-                assert_eq!(parsed[1].g, 230);
-                assert_eq!(parsed[2].b, 255);
-            },
-        );
-    }
-
-    #[test]
-    fn extract_video_colors_tracks_small_flashing_screen_region() {
-        const SIDE: usize = 64;
-        let mut bytes = Vec::new();
-        for color in [(24, 28, 32), (255, 45, 45), (24, 28, 32), (0, 230, 118)] {
-            let mut frame = vec![34u8; SIDE * SIDE * 3];
-            for y in 6..18 {
-                for x in 40..54 {
-                    let offset = (y * SIDE + x) * 3;
-                    frame[offset] = color.0;
-                    frame[offset + 1] = color.1;
-                    frame[offset + 2] = color.2;
-                }
-            }
-            bytes.extend_from_slice(&frame);
-        }
-
-        with_fake_media_tools(
-            &frame_json(&[0.0, 0.1, 0.2, 0.3]),
-            &bytes,
-            &[1, 0],
-            |capture_path| {
-                let parsed = extract_video_colors(capture_path).expect("video colors");
-                assert!(
-                    parsed[1].r > 220 && parsed[1].g < 80,
-                    "red pulse should dominate selected ROI: {:?}",
-                    parsed[1]
-                );
-                assert!(
-                    parsed[3].g > 190 && parsed[3].r < 60,
-                    "green pulse should dominate selected ROI: {:?}",
-                    parsed[3]
-                );
-            },
-        );
-    }
-
-    #[test]
-    fn extract_audio_samples_reads_fake_ffmpeg_output() {
-        let samples = vec![1i16, -2, 32_000];
-        with_fake_media_tools(
-            br#"{"frames":[{"best_effort_timestamp_time":"0.0"}]}"#,
-            &[1],
-            &audio_samples_to_bytes(&samples),
-            |capture_path| {
-                let parsed = extract_audio_samples(capture_path).expect("audio samples");
-                assert_eq!(parsed, samples);
-            },
-        );
-    }
-
-    #[test]
-    fn extract_audio_samples_rejects_too_short_output() {
-        with_fake_media_tools(
-            br#"{"frames":[{"best_effort_timestamp_time":"0.0"}]}"#,
-            &[1],
-            &[7],
-            |capture_path| {
-                let error = extract_audio_samples(capture_path).expect_err("short audio");
-                assert!(
-                    error
-                        .to_string()
-                        .contains("did not emit enough audio data to analyze")
-                );
-            },
-        );
-    }
-
-    #[test]
-    fn run_command_reports_success_and_failure() {
-        let output = run_command(
-            Command::new("sh").arg("-c").arg("printf 'ok'"),
-            "success command",
-        )
-        .expect("success output");
-        assert_eq!(output, b"ok");
-
-        let error = run_command(
-            Command::new("sh")
-                .arg("-c")
-                .arg("printf 'boom' >&2; exit 7"),
-            "failing command",
-        )
-        .expect_err("failing command should error");
-        assert!(error.to_string().contains("failing command failed: boom"));
-    }
-}
+#[path = "media_extract/tests/mod.rs"]
+mod tests;

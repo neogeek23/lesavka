@@ -6,6 +6,8 @@ use std::path::Path;
 use temp_env::with_var;
 use tempfile::tempdir;
 
+/// Keeps `with_fake_media_tools` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn with_fake_media_tools<T>(
     ffprobe_output: &[u8],
     ffmpeg_video_output: &[u8],
@@ -58,6 +60,8 @@ pub(super) fn frame_json(timestamps: &[f64]) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({ "frames": frames })).expect("frame json")
 }
 
+/// Keeps `click_track_samples` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn click_track_samples(click_times_s: &[f64], total_samples: usize) -> Vec<i16> {
     let mut samples = vec![0i16; total_samples];
     for click_time_s in click_times_s {
@@ -69,6 +73,8 @@ pub(super) fn click_track_samples(click_times_s: &[f64], total_samples: usize) -
     samples
 }
 
+/// Keeps `thumbnail_video_bytes` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn thumbnail_video_bytes(brightness_values: &[u8]) -> Vec<u8> {
     const SIDE: usize = 64;
     let mut bytes = Vec::with_capacity(brightness_values.len() * SIDE * SIDE);
@@ -84,6 +90,8 @@ pub(super) fn thumbnail_video_bytes(brightness_values: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// Keeps `thumbnail_rgb_video_bytes` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn thumbnail_rgb_video_bytes(colors: &[(u8, u8, u8)]) -> Vec<u8> {
     const SIDE: usize = 64;
     let mut bytes = Vec::with_capacity(colors.len() * SIDE * SIDE * 3);

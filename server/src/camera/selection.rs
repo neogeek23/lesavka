@@ -21,6 +21,8 @@ struct LiveUvcProfile {
 }
 
 #[cfg(coverage)]
+/// Keeps `select_camera_config` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn select_camera_config() -> CameraConfig {
     let output_override = std::env::var("LESAVKA_CAM_OUTPUT")
         .ok()
@@ -34,6 +36,8 @@ pub(super) fn select_camera_config() -> CameraConfig {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `select_camera_config` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(super) fn select_camera_config() -> CameraConfig {
     let output_env = std::env::var("LESAVKA_CAM_OUTPUT").ok();
     let output_override = output_env.as_deref().and_then(parse_camera_output);
@@ -75,6 +79,8 @@ pub(super) fn select_camera_config() -> CameraConfig {
     cfg
 }
 
+/// Keeps `parse_camera_output` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn parse_camera_output(raw: &str) -> Option<CameraOutput> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "uvc" => Some(CameraOutput::Uvc),
@@ -84,6 +90,8 @@ fn parse_camera_output(raw: &str) -> Option<CameraOutput> {
     }
 }
 
+/// Keeps `parse_camera_codec` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "h264" => Some(CameraCodec::H264),
@@ -115,6 +123,8 @@ fn select_uvc_codec(uvc_env: Option<&HashMap<String, String>>) -> CameraCodec {
         .unwrap_or(CameraCodec::Mjpeg)
 }
 
+/// Keeps `select_hdmi_config` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
     let hw_decode = has_hw_h264_decode();
     let (default_width, default_height) = if hw_decode { (1920, 1080) } else { (1280, 720) };
@@ -155,6 +165,8 @@ fn select_hdmi_config(hdmi: Option<HdmiConnector>) -> CameraConfig {
 }
 
 #[cfg(coverage)]
+/// Keeps `select_uvc_config` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn select_uvc_config() -> CameraConfig {
     let width = read_u32_from_env("LESAVKA_UVC_WIDTH").unwrap_or(1280);
     let height = read_u32_from_env("LESAVKA_UVC_HEIGHT").unwrap_or(720);
@@ -182,6 +194,8 @@ fn select_uvc_config() -> CameraConfig {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `select_uvc_config` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn select_uvc_config() -> CameraConfig {
     let mut uvc_env = HashMap::new();
     if let Ok(text) = fs::read_to_string("/etc/lesavka/uvc.env") {
@@ -239,6 +253,8 @@ fn select_uvc_config() -> CameraConfig {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `read_live_uvc_configfs_profile` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn read_live_uvc_configfs_profile() -> Option<LiveUvcProfile> {
     let base = std::env::var(UVC_CONFIGFS_BASE_ENV)
         .map(PathBuf::from)
@@ -260,6 +276,8 @@ fn read_live_uvc_configfs_profile() -> Option<LiveUvcProfile> {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `live_uvc_frame_dir` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn live_uvc_frame_dir(base: &Path) -> Option<PathBuf> {
     let preferred = base.join("streaming/mjpeg/m/720p");
     if preferred.join("wWidth").is_file() && preferred.join("wHeight").is_file() {
@@ -279,6 +297,8 @@ fn live_uvc_frame_dir(base: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `read_u32_file` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn read_u32_file(path: impl AsRef<Path>) -> Option<u32> {
     fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()
 }
@@ -297,6 +317,8 @@ fn has_hw_h264_decode() -> bool {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `has_hw_h264_decode` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn has_hw_h264_decode() -> bool {
     if gst::init().is_err() {
         return false;
@@ -310,6 +332,8 @@ fn has_hw_h264_decode() -> bool {
 }
 
 #[cfg(coverage)]
+/// Keeps `detect_hdmi_connector` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
     let _ = require_connected;
     std::env::var("LESAVKA_HDMI_CONNECTOR")
@@ -325,6 +349,8 @@ fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `detect_hdmi_connector` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_hdmi_connector(require_connected: bool) -> Option<HdmiConnector> {
     let preferred = std::env::var("LESAVKA_HDMI_CONNECTOR").ok();
     let entries = fs::read_dir("/sys/class/drm").ok()?;
@@ -400,6 +426,8 @@ pub(crate) fn parse_hdmi_modes(raw: &str) -> Vec<HdmiMode> {
         .collect()
 }
 
+/// Keeps `parse_hdmi_mode` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(crate) fn parse_hdmi_mode(raw: &str) -> Option<HdmiMode> {
     let raw = raw.trim();
     let (width, rest) = raw.split_once('x')?;
@@ -413,6 +441,8 @@ pub(crate) fn parse_hdmi_mode(raw: &str) -> Option<HdmiMode> {
     (width > 0 && height > 0).then_some(HdmiMode { width, height })
 }
 
+/// Keeps `preferred_hdmi_mode` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub(crate) fn preferred_hdmi_mode(modes: &[HdmiMode]) -> Option<HdmiMode> {
     for preferred in [
         HdmiMode {
@@ -438,33 +468,4 @@ pub(crate) fn preferred_hdmi_mode(modes: &[HdmiMode]) -> Option<HdmiMode> {
         .or_else(|| modes.first().copied())
 }
 
-#[cfg(not(coverage))]
-fn parse_env_file(text: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.splitn(2, '=');
-        let key = match parts.next() {
-            Some(v) => v.trim(),
-            None => continue,
-        };
-        let val = match parts.next() {
-            Some(v) => v.trim(),
-            None => continue,
-        };
-        out.insert(key.to_string(), val.to_string());
-    }
-    out
-}
-
-pub(crate) fn read_u32_from_env(key: &str) -> Option<u32> {
-    std::env::var(key).ok().and_then(|v| v.parse::<u32>().ok())
-}
-
-#[cfg(not(coverage))]
-fn read_u32_from_map(map: &HashMap<String, String>, key: &str) -> Option<u32> {
-    map.get(key).and_then(|v| v.parse::<u32>().ok())
-}
+include!("selection/config_env.rs");

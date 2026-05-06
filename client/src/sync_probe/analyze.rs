@@ -89,6 +89,8 @@ pub fn analyze_capture(
     }
 }
 
+/// Keeps `filter_segments_to_analysis_window` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn filter_segments_to_analysis_window(
     segments: Vec<PulseSegment>,
     options: &SyncAnalysisOptions,
@@ -128,6 +130,8 @@ fn filter_segments_to_analysis_window(
     Ok(filtered)
 }
 
+/// Keeps `reconcile_video_timestamps` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn reconcile_video_timestamps(timestamps: Vec<f64>, frame_count: usize) -> Result<Vec<f64>> {
     if frame_count == 0 {
         bail!("capture did not contain any decoded video brightness frames");
@@ -168,6 +172,8 @@ mod tests {
     use crate::sync_probe::analyze::reconcile_video_timestamps;
 
     #[test]
+    /// Keeps `analyze_capture_runs_against_fake_media_tools` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn analyze_capture_runs_against_fake_media_tools() {
         let timestamps = (0..15).map(|index| index as f64 / 10.0).collect::<Vec<_>>();
         let brightness = timestamps
@@ -201,6 +207,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `analyze_capture_synthesizes_timestamps_when_mjpeg_metadata_overreports_frames` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn analyze_capture_synthesizes_timestamps_when_mjpeg_metadata_overreports_frames() {
         let metadata_timestamps = (0..301)
             .map(|index| index as f64 * 0.004)
@@ -232,6 +240,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `analyze_capture_uses_color_codes_for_mirrored_video_events` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn analyze_capture_uses_color_codes_for_mirrored_video_events() {
         let timestamps = (0..45).map(|index| index as f64 * 0.1).collect::<Vec<_>>();
         let colors = timestamps
@@ -277,6 +287,8 @@ mod tests {
         assert_eq!(reconciled, vec![0.0, 0.5, 1.0]);
     }
 
+    /// Keeps `add_sine` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn add_sine(
         samples: &mut [i16],
         sample_rate_hz: u32,

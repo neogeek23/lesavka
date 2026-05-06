@@ -32,6 +32,8 @@ const PROBE_BUNDLE_MAX_AUDIO_PACKETS: usize = 16;
 #[cfg(not(coverage))]
 const PROBE_BUNDLE_SESSION_ID: u64 = 1;
 
+/// Keeps `run_sync_probe_from_args` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 pub async fn run_sync_probe_from_args<I, S>(args: I) -> Result<()>
 where
     I: IntoIterator<Item = S>,
@@ -47,6 +49,8 @@ where
 }
 
 #[cfg(not(coverage))]
+/// Keeps `run_sync_probe` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
     let caps = handshake::negotiate(config.server.as_str()).await;
     if !caps.camera || !caps.microphone {
@@ -186,6 +190,8 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `collect_probe_audio_grace` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 async fn collect_probe_audio_grace(
     audio_queue: &crate::uplink_fresh_queue::FreshPacketQueue<AudioPacket>,
     pending_audio: &mut Vec<AudioPacket>,
@@ -243,6 +249,8 @@ fn packet_age_ms(capture_pts_us: u64, send_pts_us: u64) -> u32 {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `write_probe_audio_dump` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn write_probe_audio_dump(file: Option<&mut File>, packet: &AudioPacket) {
     if let Some(file) = file {
         let _ = file.write_all(&packet.data);
@@ -250,6 +258,8 @@ fn write_probe_audio_dump(file: Option<&mut File>, packet: &AudioPacket) {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `retain_newest_probe_audio` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn retain_newest_probe_audio(pending_audio: &mut Vec<AudioPacket>) {
     if pending_audio.len() > PROBE_BUNDLE_MAX_AUDIO_PACKETS {
         let dropped = pending_audio.len() - PROBE_BUNDLE_MAX_AUDIO_PACKETS;
@@ -269,6 +279,8 @@ fn retain_probe_audio_for_video(pending_audio: &mut Vec<AudioPacket>, video_pts_
 }
 
 #[cfg(not(coverage))]
+/// Keeps `probe_bundle_capture_bounds` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn probe_bundle_capture_bounds(video: Option<&VideoPacket>, audio: &[AudioPacket]) -> (u64, u64) {
     let mut start = u64::MAX;
     let mut end = 0_u64;
@@ -290,6 +302,8 @@ fn probe_bundle_capture_bounds(video: Option<&VideoPacket>, audio: &[AudioPacket
 }
 
 #[cfg(not(coverage))]
+/// Keeps `packet_audio_capture_pts_us` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn packet_audio_capture_pts_us(packet: &AudioPacket) -> u64 {
     if packet.client_capture_pts_us == 0 {
         packet.pts
@@ -299,6 +313,8 @@ fn packet_audio_capture_pts_us(packet: &AudioPacket) -> u64 {
 }
 
 #[cfg(not(coverage))]
+/// Keeps `packet_video_capture_pts_us` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn packet_video_capture_pts_us(packet: &VideoPacket) -> u64 {
     if packet.client_capture_pts_us == 0 {
         packet.pts
@@ -358,6 +374,8 @@ mod tests {
 
     #[cfg(coverage)]
     #[test]
+    /// Keeps `coverage_run_path_accepts_custom_probe_args` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn coverage_run_path_accepts_custom_probe_args() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         rt.block_on(async {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/manual/run_upstream_mirrored_av_sync.sh
 # Manual: full mirrored upstream A/V sync probe.
+# Not part of CI: it needs the workstation browser, Theia server, and Tethys recorder.
 #
 # This probe intentionally uses the normal lesavka-client capture path as the
 # sender. A local browser stimulus is captured by the real webcam and real mic,

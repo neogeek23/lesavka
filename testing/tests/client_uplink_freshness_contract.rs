@@ -1,11 +1,16 @@
 //! Contract guardrails for uplink queue freshness budgets.
 //!
 //! Scope: source-level checks over client uplink queue constants.
-//! Targets: `client/src/app/uplink_media.rs`, `client/src/sync_probe/capture.rs`.
+//! Targets: `client/src/app/uplink_media/`, `client/src/sync_probe/capture.rs`.
 //! Why: lip-sync quality depends on bounded queue age; accidental widening can
 //! create near-second video lag under load.
 
-const UPLINK_MEDIA_SRC: &str = include_str!("../../client/src/app/uplink_media.rs");
+const UPLINK_MEDIA_QUEUE_SRC: &str =
+    include_str!("../../client/src/app/uplink_media/bundled_media_queue.rs");
+const MEDIA_SOURCE_REQUIREMENTS_SRC: &str =
+    include_str!("../../client/src/app/uplink_media/media_source_requirements.rs");
+const VOICE_LOOP_SRC: &str = include_str!("../../client/src/app/uplink_media/voice_loop.rs");
+const CAMERA_LOOP_SRC: &str = include_str!("../../client/src/app/uplink_media/camera_loop.rs");
 const SYNC_PROBE_CAPTURE_SRC: &str = include_str!("../../client/src/sync_probe/capture.rs");
 
 fn queue_block<'a>(src: &'a str, queue_const: &str) -> &'a str {
@@ -65,7 +70,7 @@ fn assert_queue_policy(block: &str, queue_const: &str, policy: &str) {
 
 #[test]
 fn camera_uplink_queue_freshness_budget_stays_within_lipsync_window() {
-    let block = queue_block(UPLINK_MEDIA_SRC, "VIDEO_UPLINK_QUEUE");
+    let block = queue_block(UPLINK_MEDIA_QUEUE_SRC, "VIDEO_UPLINK_QUEUE");
     let max_age_ms = parse_queue_max_age_ms(block, "VIDEO_UPLINK_QUEUE");
     assert!(
         max_age_ms <= 350,
@@ -76,7 +81,7 @@ fn camera_uplink_queue_freshness_budget_stays_within_lipsync_window() {
 
 #[test]
 fn microphone_uplink_queue_freshness_budget_stays_within_live_audio_window() {
-    let block = queue_block(UPLINK_MEDIA_SRC, "AUDIO_UPLINK_QUEUE");
+    let block = queue_block(UPLINK_MEDIA_QUEUE_SRC, "AUDIO_UPLINK_QUEUE");
     let max_age_ms = parse_queue_max_age_ms(block, "AUDIO_UPLINK_QUEUE");
     assert!(
         max_age_ms <= 400,
@@ -92,7 +97,7 @@ fn microphone_uplink_queue_freshness_budget_stays_within_live_audio_window() {
 
 #[test]
 fn camera_uplink_queue_capacity_remains_bounded() {
-    let block = queue_block(UPLINK_MEDIA_SRC, "VIDEO_UPLINK_QUEUE");
+    let block = queue_block(UPLINK_MEDIA_QUEUE_SRC, "VIDEO_UPLINK_QUEUE");
     let capacity = parse_queue_capacity(block, "VIDEO_UPLINK_QUEUE");
     assert!(
         capacity <= 32,
@@ -124,6 +129,12 @@ fn sync_probe_audio_queue_preserves_bounded_marker_continuity() {
 
 #[test]
 fn strict_explicit_media_source_failures_abort_the_headless_probe_client() {
+    let source = [
+        MEDIA_SOURCE_REQUIREMENTS_SRC,
+        VOICE_LOOP_SRC,
+        CAMERA_LOOP_SRC,
+    ]
+    .join("\n");
     for expected in [
         "LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES",
         "abort_if_required_media_source_failed",
@@ -133,7 +144,7 @@ fn strict_explicit_media_source_failures_abort_the_headless_probe_client() {
         "abort_if_required_media_source_failed(\"camera\"",
     ] {
         assert!(
-            UPLINK_MEDIA_SRC.contains(expected),
+            source.contains(expected),
             "required-source setup failures must be fatal in strict probe mode: missing {expected}"
         );
     }

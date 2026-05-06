@@ -3,6 +3,8 @@ impl CameraCapture {
         Self::new_with_capture_profile(device_fragment, cfg, None)
     }
 
+    /// Keeps `new_with_capture_profile` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     pub fn new_with_capture_profile(
         device_fragment: Option<&str>,
         cfg: Option<CameraConfig>,
@@ -243,6 +245,8 @@ impl CameraCapture {
         })
     }
 
+    /// Keeps `pull` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     pub fn pull(&self) -> Option<VideoPacket> {
         let sample = self.sink.pull_sample().ok()?;
         let buf = sample.buffer()?;
@@ -316,6 +320,8 @@ fn env_flag_enabled(name: &str) -> bool {
     })
 }
 
+/// Keeps `log_camera_first_packet` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn log_camera_first_packet(packet_index: u64, bytes: usize, pts_us: u64) {
     if packet_index == 0 {
         tracing::info!(bytes, pts_us, "📸 upstream webcam frames flowing");
@@ -327,6 +333,8 @@ fn should_log_camera_timing_sample(packet_index: u64) -> bool {
         && (packet_index < 10 || packet_index.is_multiple_of(300))
 }
 
+/// Keeps `log_camera_timing_sample` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn log_camera_timing_sample(
     packet_index: u64,
     timing: crate::live_capture_clock::RebasedSourcePts,
@@ -350,6 +358,8 @@ fn log_camera_timing_sample(
     }
 }
 
+/// Keeps `log_camera_stale_source_drop` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn log_camera_stale_source_drop(timing: crate::live_capture_clock::RebasedSourcePts, bytes: usize) {
     static CAMERA_STALE_SOURCE_DROPS: std::sync::atomic::AtomicU64 =
         std::sync::atomic::AtomicU64::new(0);

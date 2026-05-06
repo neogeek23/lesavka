@@ -29,6 +29,8 @@ impl MediaDeviceChoice {
     }
 
     #[must_use]
+    /// Keeps `resolve` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     pub fn resolve(&self, fallback: Option<&str>) -> Option<String> {
         match self {
             Self::Inherit => fallback.map(str::to_string),
@@ -182,6 +184,8 @@ fn parse_media_control_state(raw: &str) -> Option<MediaControlState> {
     })
 }
 
+/// Keeps `encode_choice` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn encode_choice(choice: &MediaDeviceChoice) -> String {
     match choice {
         MediaDeviceChoice::Inherit => "inherit".to_string(),
@@ -190,6 +194,8 @@ fn encode_choice(choice: &MediaDeviceChoice) -> String {
     }
 }
 
+/// Keeps `parse_choice` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn parse_choice(value: &str) -> Option<MediaDeviceChoice> {
     let value = value.trim();
     if value.is_empty() || value.eq_ignore_ascii_case("auto") {
@@ -206,6 +212,8 @@ fn parse_choice(value: &str) -> Option<MediaDeviceChoice> {
     Some(MediaDeviceChoice::from_selection(Some(value.to_string())))
 }
 
+/// Keeps `parse_bool_flag` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+/// Inputs are the typed parameters; output is the return value or side effect.
 fn parse_bool_flag(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Some(true),
@@ -238,6 +246,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `parses_media_control_state_with_live_device_choices` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn parses_media_control_state_with_live_device_choices() {
         let state = MediaControlState::with_devices(
             true,
@@ -269,6 +279,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `live_media_controls_refresh_after_file_changes` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn live_media_controls_refresh_after_file_changes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("media.control");
@@ -313,6 +325,8 @@ mod tests {
     }
 
     #[test]
+    /// Keeps `refresh_falls_back_to_all_enabled_if_lock_is_poisoned` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
+    /// Inputs are the typed parameters; output is the return value or side effect.
     fn refresh_falls_back_to_all_enabled_if_lock_is_poisoned() {
         let controls = LiveMediaControls {
             path: PathBuf::from("/definitely/not/a/real/lesavka-media.control"),

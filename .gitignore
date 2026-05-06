@@ -18,3 +18,6 @@ override.toml
 **/*~
 *.swp
 *.swo
+
+# Local Codex/agent instructions stay machine-local.
+AGENTS.md
