@@ -24,6 +24,11 @@ PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE
 PROBE_PULSE_PERIOD_MS=${PROBE_PULSE_PERIOD_MS:-1000}
 PROBE_PULSE_WIDTH_MS=${PROBE_PULSE_WIDTH_MS:-120}
 PROBE_EVENT_WIDTH_CODES=${PROBE_EVENT_WIDTH_CODES:-1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}
+PROBE_CONDITIONING_SECONDS=${PROBE_CONDITIONING_SECONDS:-0}
+PROBE_CONDITIONING_WARMUP_SECONDS=${PROBE_CONDITIONING_WARMUP_SECONDS:-1}
+PROBE_CONDITIONING_GAP_SECONDS=${PROBE_CONDITIONING_GAP_SECONDS:-1}
+PROBE_CONDITIONING_EVENT_WIDTH_CODES=${PROBE_CONDITIONING_EVENT_WIDTH_CODES:-${PROBE_EVENT_WIDTH_CODES}}
+PROBE_CONDITIONING_TIMEOUT_SECONDS=${PROBE_CONDITIONING_TIMEOUT_SECONDS:-$((PROBE_CONDITIONING_SECONDS + PROBE_CONDITIONING_WARMUP_SECONDS + PROBE_START_GRACE_SECONDS))}
 LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US:-0}
 LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US:-0}
 # Do not open the UVC host capture far ahead of the probe. The gadget side only
@@ -32,7 +37,8 @@ LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US=${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DEL
 LEAD_IN_SECONDS=${LEAD_IN_SECONDS:-0}
 TAIL_SECONDS=${TAIL_SECONDS:-2}
 CAPTURE_START_GRACE_SECONDS=${CAPTURE_START_GRACE_SECONDS:-12}
-CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + CAPTURE_START_GRACE_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}
+CONDITIONING_CAPTURE_SECONDS=$((PROBE_CONDITIONING_SECONDS > 0 ? PROBE_CONDITIONING_SECONDS + PROBE_CONDITIONING_WARMUP_SECONDS + PROBE_CONDITIONING_GAP_SECONDS : 0))
+CAPTURE_SECONDS=${CAPTURE_SECONDS:-$((PROBE_DURATION_SECONDS + PROBE_WARMUP_SECONDS + CONDITIONING_CAPTURE_SECONDS + CAPTURE_START_GRACE_SECONDS + LEAD_IN_SECONDS + TAIL_SECONDS))}
 LOCAL_OUTPUT_DIR=${LOCAL_OUTPUT_DIR:-/tmp}
 REMOTE_VIDEO_DEVICE=${REMOTE_VIDEO_DEVICE:-auto}
 VIDEO_SIZE=${VIDEO_SIZE:-auto}
@@ -95,6 +101,8 @@ LOCAL_REPORT_TXT="${LOCAL_REPORT_DIR}/report.txt"
 LOCAL_EVENTS_CSV="${LOCAL_REPORT_DIR}/events.csv"
 LOCAL_SERVER_PROBE_REPLY="${LOCAL_REPORT_DIR}/server-output-probe-reply.txt"
 LOCAL_SERVER_TIMELINE_JSON="${LOCAL_REPORT_DIR}/server-output-timeline.json"
+LOCAL_SIGNAL_CONDITIONING_REPLY="${LOCAL_REPORT_DIR}/signal-conditioning-probe-reply.txt"
+LOCAL_SIGNAL_CONDITIONING_TIMELINE_JSON="${LOCAL_REPORT_DIR}/signal-conditioning-timeline.json"
 LOCAL_OUTPUT_DELAY_CORRELATION_JSON="${LOCAL_REPORT_DIR}/output-delay-correlation.json"
 LOCAL_OUTPUT_DELAY_CORRELATION_CSV="${LOCAL_REPORT_DIR}/output-delay-correlation.csv"
 LOCAL_OUTPUT_DELAY_CORRELATION_TXT="${LOCAL_REPORT_DIR}/output-delay-correlation.txt"
@@ -911,10 +919,12 @@ with pathlib.Path(output_env_path).open("w") as handle:
 PY
 }
 
-extract_server_timeline() {
-  [[ -f "${LOCAL_SERVER_PROBE_REPLY}" ]] || return 0
+extract_timeline_from_reply() {
+  local reply_path=$1
+  local timeline_path=$2
+  [[ -f "${reply_path}" ]] || return 0
 
-  python3 - <<'PY' "${LOCAL_SERVER_PROBE_REPLY}" "${LOCAL_SERVER_TIMELINE_JSON}"
+  python3 - <<'PY' "${reply_path}" "${timeline_path}"
 import json
 import pathlib
 import sys
@@ -931,6 +941,14 @@ if not raw:
 timeline = json.loads(raw)
 timeline_path.write_text(json.dumps(timeline, indent=2, sort_keys=True) + "\n")
 PY
+}
+
+extract_server_timeline() {
+  extract_timeline_from_reply "${LOCAL_SERVER_PROBE_REPLY}" "${LOCAL_SERVER_TIMELINE_JSON}"
+}
+
+extract_signal_conditioning_timeline() {
+  extract_timeline_from_reply "${LOCAL_SIGNAL_CONDITIONING_REPLY}" "${LOCAL_SIGNAL_CONDITIONING_TIMELINE_JSON}"
 }
 
 compute_analysis_window_arg() {
@@ -3268,27 +3286,77 @@ wait_for_capture_ready
 
 sleep "${LEAD_IN_SECONDS}"
 
+run_output_delay_probe() {
+  local label=$1
+  local duration_seconds=$2
+  local warmup_seconds=$3
+  local event_width_codes=$4
+  local audio_delay_us=$5
+  local video_delay_us=$6
+  local timeout_seconds=$7
+  local reply_path=$8
+
+  set +e
+  (
+    cd "${REPO_ROOT}"
+    LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      timeout --signal=INT "${timeout_seconds}" \
+        "${REPO_ROOT}/target/debug/lesavka-relayctl" \
+        --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
+        output-delay-probe \
+        "${duration_seconds}" \
+        "${warmup_seconds}" \
+        "${PROBE_PULSE_PERIOD_MS}" \
+        "${PROBE_PULSE_WIDTH_MS}" \
+        "${event_width_codes}" \
+        "${audio_delay_us}" \
+        "${video_delay_us}"
+  ) 2>&1 | tee "${reply_path}"
+  local status=${PIPESTATUS[0]}
+  set -e
+  if [[ "${status}" -eq 124 ]]; then
+    printf '%s output-delay probe timed out after %ss\n' "${label}" "${timeout_seconds}" >&2
+  fi
+  return "${status}"
+}
+
+conditioning_status=0
+conditioning_timed_out=0
+if [[ "${PROBE_CONDITIONING_SECONDS}" =~ ^[0-9]+$ && "${PROBE_CONDITIONING_SECONDS}" -gt 0 ]]; then
+  echo "==> conditioning Tethys UVC/UAC signal path before measured probe"
+  echo "   ↪ conditioning duration=${PROBE_CONDITIONING_SECONDS}s warmup=${PROBE_CONDITIONING_WARMUP_SECONDS}s gap=${PROBE_CONDITIONING_GAP_SECONDS}s"
+  run_output_delay_probe \
+    "signal-conditioning" \
+    "${PROBE_CONDITIONING_SECONDS}" \
+    "${PROBE_CONDITIONING_WARMUP_SECONDS}" \
+    "${PROBE_CONDITIONING_EVENT_WIDTH_CODES}" \
+    "${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US}" \
+    "${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US}" \
+    "${PROBE_CONDITIONING_TIMEOUT_SECONDS}" \
+    "${LOCAL_SIGNAL_CONDITIONING_REPLY}" || conditioning_status=$?
+  if [[ "${conditioning_status}" -eq 124 ]]; then
+    conditioning_timed_out=1
+  fi
+  extract_signal_conditioning_timeline
+  if [[ "${conditioning_status}" -ne 0 ]]; then
+    echo "signal-conditioning output-delay probe failed with status ${conditioning_status}" >&2
+    exit "${conditioning_status}"
+  fi
+  sleep "${PROBE_CONDITIONING_GAP_SECONDS}"
+fi
+
 echo "==> running server-generated UVC/UAC output-delay probe against ${RESOLVED_LESAVKA_SERVER_ADDR}"
 probe_status=0
 probe_timed_out=0
-set +e
-(
-  cd "${REPO_ROOT}"
-  LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
-    timeout --signal=INT "${PROBE_TIMEOUT_SECONDS}" \
-      "${REPO_ROOT}/target/debug/lesavka-relayctl" \
-      --server "${RESOLVED_LESAVKA_SERVER_ADDR}" \
-      output-delay-probe \
-      "${PROBE_DURATION_SECONDS}" \
-      "${PROBE_WARMUP_SECONDS}" \
-      "${PROBE_PULSE_PERIOD_MS}" \
-      "${PROBE_PULSE_WIDTH_MS}" \
-      "${PROBE_EVENT_WIDTH_CODES}" \
-      "${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US}" \
-      "${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US}"
-) 2>&1 | tee "${LOCAL_SERVER_PROBE_REPLY}"
-probe_status=${PIPESTATUS[0]}
-set -e
+run_output_delay_probe \
+  "server" \
+  "${PROBE_DURATION_SECONDS}" \
+  "${PROBE_WARMUP_SECONDS}" \
+  "${PROBE_EVENT_WIDTH_CODES}" \
+  "${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US}" \
+  "${LESAVKA_OUTPUT_DELAY_PROBE_VIDEO_DELAY_US}" \
+  "${PROBE_TIMEOUT_SECONDS}" \
+  "${LOCAL_SERVER_PROBE_REPLY}" || probe_status=$?
 if [[ "${probe_status}" -eq 124 ]]; then
   probe_timed_out=1
 fi
@@ -3360,20 +3428,16 @@ REMOTE_NORMALIZE_SCRIPT
       run_remote_sync_analysis_once "${analysis_tmp}" "${analysis_error_tmp}"
     analysis_status=$?
     set -e
+    if [[ -s "${analysis_error_tmp}" ]]; then
+      cp "${analysis_error_tmp}" "${LOCAL_ANALYSIS_ERROR_LOG}"
+    fi
     if [[ "${analysis_status}" -eq 0 ]]; then
       mv "${analysis_tmp}" "${LOCAL_ANALYSIS_JSON}"
-      if [[ -s "${analysis_error_tmp}" ]]; then
-        mv "${analysis_error_tmp}" "${LOCAL_ANALYSIS_ERROR_LOG}"
-      else
-        rm -f "${analysis_error_tmp}"
-      fi
+      rm -f "${analysis_error_tmp}"
     else
       rm -f "${analysis_tmp}"
-      if [[ -s "${analysis_error_tmp}" ]]; then
-        mv "${analysis_error_tmp}" "${LOCAL_ANALYSIS_ERROR_LOG}"
-      else
-        rm -f "${analysis_error_tmp}"
-      fi
+      # Keep the .tmp copy too. If this script exits on analysis failure, the
+      # readiness summarizer can still parse whichever error artifact survived.
     fi
   fi
 
@@ -3530,6 +3594,12 @@ if [[ -f "${LOCAL_EVENTS_CSV}" ]]; then
 fi
 if [[ -f "${LOCAL_SERVER_TIMELINE_JSON}" ]]; then
   echo "server_timeline_json: ${LOCAL_SERVER_TIMELINE_JSON}"
+fi
+if [[ -f "${LOCAL_SIGNAL_CONDITIONING_REPLY}" ]]; then
+  echo "signal_conditioning_reply: ${LOCAL_SIGNAL_CONDITIONING_REPLY}"
+fi
+if [[ -f "${LOCAL_SIGNAL_CONDITIONING_TIMELINE_JSON}" ]]; then
+  echo "signal_conditioning_timeline_json: ${LOCAL_SIGNAL_CONDITIONING_TIMELINE_JSON}"
 fi
 if [[ -f "${LOCAL_CLOCK_ALIGNMENT_JSON}" ]]; then
   echo "clock_alignment_json: ${LOCAL_CLOCK_ALIGNMENT_JSON}"

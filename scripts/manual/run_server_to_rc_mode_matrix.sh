@@ -77,11 +77,17 @@ LESAVKA_SERVER_RC_MIN_CODED_PAIRS=${LESAVKA_SERVER_RC_MIN_CODED_PAIRS:-${LESAVKA
 LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS=${LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS:-0}
 LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS=${LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS:-0}
 LESAVKA_SERVER_RC_SIGNAL_READY=${LESAVKA_SERVER_RC_SIGNAL_READY:-1}
+LESAVKA_SERVER_RC_SIGNAL_READY_MODE=${LESAVKA_SERVER_RC_SIGNAL_READY_MODE:-conditioned_capture}
 LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS=${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS:-3}
 LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS:-12}
 LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS:-1}
 LESAVKA_SERVER_RC_SIGNAL_READY_ATTEMPTS=${LESAVKA_SERVER_RC_SIGNAL_READY_ATTEMPTS:-4}
 LESAVKA_SERVER_RC_SIGNAL_READY_RETRY_DELAY_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_READY_RETRY_DELAY_SECONDS:-5}
+LESAVKA_SERVER_RC_SIGNAL_CONDITION_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_SECONDS:-12}
+LESAVKA_SERVER_RC_SIGNAL_CONDITION_WARMUP_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_WARMUP_SECONDS:-1}
+LESAVKA_SERVER_RC_SIGNAL_CONDITION_GAP_SECONDS=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_GAP_SECONDS:-1}
+LESAVKA_SERVER_RC_SIGNAL_CONDITION_EVENT_WIDTH_CODES=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_EVENT_WIDTH_CODES:-${PROBE_EVENT_WIDTH_CODES:-1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}}
+LESAVKA_SERVER_RC_ANALYSIS_TIMELINE_WINDOW=${LESAVKA_SERVER_RC_ANALYSIS_TIMELINE_WINDOW:-auto}
 
 LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS=${LESAVKA_SERVER_RC_MAX_VIDEO_HICCUPS:-0}
 LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS=${LESAVKA_SERVER_RC_MAX_AUDIO_HICCUPS:-0}
@@ -175,6 +181,18 @@ run_mode_probe() {
   local probe_duration_seconds=${8:-${PROBE_DURATION_SECONDS}}
   local probe_warmup_seconds=${9:-${PROBE_WARMUP_SECONDS}}
   local min_pairs=${10:-${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}}
+  local conditioning_seconds=${11:-${LESAVKA_SERVER_RC_SIGNAL_CONDITION_SECONDS}}
+  local analysis_timeline_window=${LESAVKA_SERVER_RC_ANALYSIS_TIMELINE_WINDOW}
+  if [[ "${LESAVKA_SERVER_RC_SIGNAL_READY}" == "0" ]]; then
+    conditioning_seconds=0
+  fi
+  if [[ "${analysis_timeline_window}" == "auto" ]]; then
+    if [[ "${conditioning_seconds}" =~ ^[0-9]+$ && "${conditioning_seconds}" -gt 0 ]]; then
+      analysis_timeline_window=1
+    else
+      analysis_timeline_window=0
+    fi
+  fi
 
   set +e
   TETHYS_HOST="${TETHYS_HOST}" \
@@ -212,8 +230,13 @@ run_mode_probe() {
   LESAVKA_OUTPUT_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS="${LESAVKA_SERVER_RC_FRESHNESS_MAX_CLOCK_UNCERTAINTY_MS}" \
   LESAVKA_OUTPUT_FRESHNESS_MIN_PAIRS="${min_pairs}" \
   PROBE_EVENT_WIDTH_CODES="${PROBE_EVENT_WIDTH_CODES}" \
+  PROBE_CONDITIONING_SECONDS="${conditioning_seconds}" \
+  PROBE_CONDITIONING_WARMUP_SECONDS="${LESAVKA_SERVER_RC_SIGNAL_CONDITION_WARMUP_SECONDS}" \
+  PROBE_CONDITIONING_GAP_SECONDS="${LESAVKA_SERVER_RC_SIGNAL_CONDITION_GAP_SECONDS}" \
+  PROBE_CONDITIONING_EVENT_WIDTH_CODES="${LESAVKA_SERVER_RC_SIGNAL_CONDITION_EVENT_WIDTH_CODES}" \
   PROBE_DURATION_SECONDS="${probe_duration_seconds}" \
   PROBE_WARMUP_SECONDS="${probe_warmup_seconds}" \
+  ANALYSIS_TIMELINE_WINDOW="${analysis_timeline_window}" \
   LOCAL_OUTPUT_DIR="${output_dir}" \
     "${SCRIPT_DIR}/run_upstream_av_sync.sh" 2>&1 | tee "${log_path}"
   RUN_MODE_PROBE_STATUS=${PIPESTATUS[0]}
@@ -435,6 +458,9 @@ timeline = load_json(artifact_dir / "server-output-timeline.json")
 error_log = artifact_dir / "analysis-error.log"
 error_text = read_text(error_log)
 if not error_text:
+    error_log = artifact_dir / "analysis-error.log.tmp"
+    error_text = read_text(error_log)
+if not error_text:
     error_text = read_text(run_log)
 
 events = timeline.get("events") or []
@@ -473,6 +499,22 @@ if failure_match:
     audio_events = max(audio_events, as_int(failure_match.group("audio")))
     raw_activity_delta_ms = as_float(failure_match.group("delta"))
     analyzer_failure = failure_match.group(0)
+
+pairs_match = re.search(
+    r"need at least\s+(?P<needed>\d+)\s+matching coded pulse pairs;\s+"
+    r"saw\s+(?P<paired>\d+);\s+raw activity delta was\s+"
+    r"(?P<delta>[+-]?\d+(?:\.\d+)?)\s+ms\s+"
+    r"\(video=(?P<video_time>\d+(?:\.\d+)?)s\s+audio=(?P<audio_time>\d+(?:\.\d+)?)s\)",
+    error_text,
+)
+if pairs_match:
+    paired_from_error = as_int(pairs_match.group("paired"))
+    paired_events = max(paired_events, paired_from_error)
+    coded_pairs = max(coded_pairs, paired_from_error)
+    video_events = max(video_events, paired_from_error)
+    audio_events = max(audio_events, paired_from_error)
+    raw_activity_delta_ms = as_float(pairs_match.group("delta"))
+    analyzer_failure = pairs_match.group(0)
 
 sync_passed = verdict.get("passed") is True
 paired_ready = paired_events >= min_pairs or coded_pairs >= min_pairs
@@ -1802,7 +1844,8 @@ echo "   ↪ capture_stack=${REMOTE_CAPTURE_STACK} audio_source=${REMOTE_AUDIO_S
 echo "   ↪ tune_delays=${LESAVKA_SERVER_RC_TUNE_DELAYS} confirm=${LESAVKA_SERVER_RC_TUNE_CONFIRM} min_pairs=${LESAVKA_SERVER_RC_TUNE_MIN_PAIRS} max_abs_skew_ms=${LESAVKA_SERVER_RC_TUNE_MAX_ABS_SKEW_MS} max_step_us=${LESAVKA_SERVER_RC_TUNE_MAX_STEP_US} min_change_us=${LESAVKA_SERVER_RC_TUNE_MIN_CHANGE_US}"
 echo "   ↪ freshness_limit_ms=${LESAVKA_SERVER_RC_FRESHNESS_MAX_AGE_MS} min_pairs=${LESAVKA_SERVER_RC_FRESHNESS_MIN_PAIRS}"
 echo "   ↪ coded_pairs_min=${LESAVKA_SERVER_RC_MIN_CODED_PAIRS} require_all_coded=${LESAVKA_SERVER_RC_REQUIRE_ALL_CODED_PAIRS} smoothness_gate=${LESAVKA_SERVER_RC_REQUIRE_SMOOTHNESS_PASS}"
-echo "   ↪ signal_ready=${LESAVKA_SERVER_RC_SIGNAL_READY} attempts=${LESAVKA_SERVER_RC_SIGNAL_READY_ATTEMPTS} min_pairs=${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS} duration=${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS}s warmup=${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS}s retry_delay=${LESAVKA_SERVER_RC_SIGNAL_READY_RETRY_DELAY_SECONDS}s"
+echo "   ↪ signal_ready=${LESAVKA_SERVER_RC_SIGNAL_READY} mode=${LESAVKA_SERVER_RC_SIGNAL_READY_MODE} attempts=${LESAVKA_SERVER_RC_SIGNAL_READY_ATTEMPTS} min_pairs=${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS} duration=${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS}s warmup=${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS}s retry_delay=${LESAVKA_SERVER_RC_SIGNAL_READY_RETRY_DELAY_SECONDS}s"
+echo "   ↪ signal_conditioning=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_SECONDS}s warmup=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_WARMUP_SECONDS}s gap=${LESAVKA_SERVER_RC_SIGNAL_CONDITION_GAP_SECONDS}s analysis_window=${LESAVKA_SERVER_RC_ANALYSIS_TIMELINE_WINDOW}"
 echo "   ↪ reconfigure=${LESAVKA_SERVER_RC_RECONFIGURE} strategy=${LESAVKA_SERVER_RC_RECONFIGURE_STRATEGY} allow_gadget_reset=${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET}"
 echo "   ↪ tethys_ready=${LESAVKA_SERVER_RC_WAIT_TETHYS_READY} settle=${LESAVKA_SERVER_RC_TETHYS_SETTLE_SECONDS}s timeout=${LESAVKA_SERVER_RC_TETHYS_READY_TIMEOUT_SECONDS}s preroll_discard=${LESAVKA_SERVER_RC_PREROLL_DISCARD_SECONDS}s"
 echo "   ↪ start_delay=${LESAVKA_SERVER_RC_START_DELAY_SECONDS}s"
@@ -1836,7 +1879,11 @@ for mode in "${modes[@]}"; do
   reconfigure_server_mode "${mode}" "${width}" "${height}" "${fps}"
   wait_tethys_media_ready "${mode}" "${width}" "${height}" "${fps}"
 
-  if [[ "${LESAVKA_SERVER_RC_SIGNAL_READY}" != "0" ]]; then
+  if [[ "${LESAVKA_SERVER_RC_SIGNAL_READY}" != "0" && "${LESAVKA_SERVER_RC_SIGNAL_READY_MODE}" != "separate" ]]; then
+    echo "==> mode ${mode}: using same-capture signal conditioning before measured probe"
+  fi
+
+  if [[ "${LESAVKA_SERVER_RC_SIGNAL_READY}" != "0" && "${LESAVKA_SERVER_RC_SIGNAL_READY_MODE}" == "separate" ]]; then
     mkdir -p "${readiness_dir}"
     echo "==> mode ${mode}: proving Tethys signal readiness before measured probe"
     readiness_pass=1
@@ -1860,7 +1907,8 @@ for mode in "${modes[@]}"; do
         "${readiness_log}" \
         "${LESAVKA_SERVER_RC_SIGNAL_READY_DURATION_SECONDS}" \
         "${LESAVKA_SERVER_RC_SIGNAL_READY_WARMUP_SECONDS}" \
-        "${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS}"
+        "${LESAVKA_SERVER_RC_SIGNAL_READY_MIN_PAIRS}" \
+        0
       readiness_status=${RUN_MODE_PROBE_STATUS}
       readiness_artifact_dir="$(artifact_dir_from_log "${readiness_log}" "${attempt_dir}")"
       set +e
