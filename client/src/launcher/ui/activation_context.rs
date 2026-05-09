@@ -32,6 +32,7 @@ struct ActivationContext {
     caps_request_in_flight: Rc<Cell<bool>>,
     diagnostics_network: Rc<RefCell<NetworkTelemetry>>,
     diagnostics_process: Rc<RefCell<ProcessCpuSampler>>,
+    disconnect_cooldown_until: Rc<Cell<Option<Instant>>>,
     next_power_probe: Rc<Cell<Instant>>,
     next_calibration_probe: Rc<Cell<Instant>>,
     next_upstream_sync_probe: Rc<Cell<Instant>>,

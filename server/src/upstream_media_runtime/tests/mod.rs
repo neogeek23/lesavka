@@ -169,11 +169,31 @@ fn runtime_soft_microphone_recovery_cycles_only_the_microphone_generation() {
     with_clean_offset_env(|| {
         let runtime = UpstreamMediaRuntime::new();
         let camera = runtime.activate_camera();
+        let microphone = runtime.activate_microphone();
 
         runtime.soft_recover_microphone();
 
         assert!(runtime.is_camera_active(camera.generation));
-        assert!(!runtime.is_microphone_active(1));
+        assert!(!runtime.is_microphone_active(microphone.generation));
+        runtime.close_camera(camera.generation);
+    });
+}
+
+#[test]
+/// Keeps `runtime_soft_microphone_recovery_preserves_calibration_offsets` explicit because the manual and automatic audio healing paths must not masquerade as A/V calibration.
+/// Inputs are active upstream leases plus non-default playout offsets; output keeps the offsets and camera generation intact while retiring only the microphone generation.
+fn runtime_soft_microphone_recovery_preserves_calibration_offsets() {
+    with_clean_offset_env(|| {
+        let runtime = UpstreamMediaRuntime::new();
+        let camera = runtime.activate_camera();
+        let microphone = runtime.activate_microphone();
+
+        runtime.set_playout_offsets(135_090, 7_000);
+        runtime.soft_recover_microphone();
+
+        assert_eq!(runtime.playout_offsets(), (135_090, 7_000));
+        assert!(runtime.is_camera_active(camera.generation));
+        assert!(!runtime.is_microphone_active(microphone.generation));
         runtime.close_camera(camera.generation);
     });
 }

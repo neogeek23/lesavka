@@ -155,6 +155,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
                 caps_request_in_flight,
                 diagnostics_network,
                 diagnostics_process,
+                disconnect_cooldown_until,
                 next_power_probe,
                 next_calibration_probe,
                 next_upstream_sync_probe,

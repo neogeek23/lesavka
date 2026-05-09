@@ -24,6 +24,13 @@ fn present_and_settle(window: &gtk::ApplicationWindow) {
     }
 }
 
+fn rail_button_text(button: &gtk::Button) -> Option<String> {
+    button
+        .child()
+        .and_then(|child| child.downcast::<gtk::Label>().ok())
+        .map(|label| label.text().to_string())
+}
+
 #[test]
 fn local_test_detail_mentions_idle_and_running_modes() {
     assert!(local_test_detail(false, false, false, false).contains("idle"));
@@ -256,6 +263,63 @@ fn launcher_shell_installs_native_window_chrome() {
         .expect("launcher header bar");
     assert!(view.window.is_decorated());
     assert!(titlebar.shows_title_buttons());
+}
+
+#[gtk::test]
+#[serial]
+fn recovery_buttons_use_upstream_device_labels() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-recovery-labels")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let view = build_launcher_view(
+        &app,
+        "http://127.0.0.1:50051",
+        &DeviceCatalog::default(),
+        &LauncherState::new(),
+    );
+
+    assert_eq!(
+        rail_button_text(&view.widgets.usb_recover_button),
+        Some("HID".to_string())
+    );
+    assert_eq!(
+        rail_button_text(&view.widgets.uac_recover_button),
+        Some("Audio".to_string())
+    );
+    assert_eq!(
+        rail_button_text(&view.widgets.uvc_recover_button),
+        Some("Video".to_string())
+    );
+    assert!(
+        view.widgets
+            .usb_recover_button
+            .tooltip_text()
+            .as_deref()
+            .unwrap_or_default()
+            .contains("keyboard/mouse HID")
+    );
+    assert!(
+        view.widgets
+            .uac_recover_button
+            .tooltip_text()
+            .as_deref()
+            .unwrap_or_default()
+            .contains("bundled mic+camera")
+    );
+    assert!(
+        view.widgets
+            .uvc_recover_button
+            .tooltip_text()
+            .as_deref()
+            .unwrap_or_default()
+            .contains("virtual webcam spool")
+    );
 }
 
 #[gtk::test]

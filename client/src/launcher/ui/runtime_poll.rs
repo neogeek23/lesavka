@@ -27,6 +27,7 @@
                 let next_diagnostics_probe = Rc::clone(&next_diagnostics_probe);
                 let next_diagnostics_sample = Rc::clone(&next_diagnostics_sample);
                 let preview_session_active = Rc::clone(&preview_session_active);
+                let disconnect_cooldown_until = Rc::clone(&disconnect_cooldown_until);
                 let log_tx = log_tx.clone();
                 let camera_preview_path = uplink_camera_preview_path();
                 let mic_level_path = uplink_mic_level_path();
@@ -123,6 +124,9 @@
                             RelayMessage::Spawned(Ok(mut child)) => {
                                 attach_child_log_streams(&mut child, log_tx.clone());
                                 *child_proc.borrow_mut() = Some(child);
+                                disconnect_cooldown_until.set(Some(
+                                    Instant::now() + UPSTREAM_EPOCH_HEAL_DISCONNECT_COOLDOWN,
+                                ));
                                 {
                                     let mut state = state.borrow_mut();
                                     state.set_server_available(true);
@@ -397,6 +401,11 @@
 
                     let now = Instant::now();
                     let child_running = child_proc.borrow().is_some();
+                    let disconnect_cooldown =
+                        disconnect_cooldown_remaining(now, disconnect_cooldown_until.get());
+                    if child_running && disconnect_cooldown.is_none() {
+                        disconnect_cooldown_until.set(None);
+                    }
 
                     if now >= next_power_probe.get()
                         && !power_request_in_flight.get()
@@ -490,6 +499,14 @@
                     }
 
                     refresh_launcher_ui(&widgets, &state.borrow(), child_running);
+                    if child_running
+                        && let Some(remaining) = disconnect_cooldown
+                    {
+                        widgets.start_button.set_sensitive(false);
+                        widgets
+                            .start_button
+                            .set_tooltip_text(Some(&disconnect_cooldown_status(remaining)));
+                    }
                     refresh_test_buttons(&widgets, &mut tests.borrow_mut());
                     glib::ControlFlow::Continue
                 });

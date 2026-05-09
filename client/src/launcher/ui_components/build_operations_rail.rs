@@ -28,9 +28,10 @@
 
     connection_body.append(&relay_grid);
 
-    let recovery_heading = gtk::Label::new(Some("Recover"));
+    let recovery_heading = gtk::Label::new(Some("Recover\nUpstream"));
     recovery_heading.add_css_class("subgroup-title");
     recovery_heading.set_halign(gtk::Align::Start);
+    recovery_heading.set_justify(gtk::Justification::Center);
     let recovery_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     recovery_row.set_hexpand(true);
     recovery_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);
@@ -39,16 +40,16 @@
     recovery_buttons.set_hexpand(true);
     recovery_buttons.set_homogeneous(true);
     let usb_recover_button = rail_button(
-        "USB",
-        "Soft recovery: reopen HID and verify enumeration without detaching the USB gadget.",
+        "HID",
+        "Soft recovery: reopen keyboard/mouse HID handles and verify enumeration without detaching the USB gadget.",
     );
     let uac_recover_button = rail_button(
-        "Heal A/V",
-        "Soft recovery: retire the stale upstream A/V epoch so bundled mic+camera reconnect without resetting USB or changing calibration.",
+        "Audio",
+        "Soft recovery: retire the stale upstream audio epoch so bundled mic+camera reconnect without resetting USB or changing calibration.",
     );
     let uvc_recover_button = rail_button(
-        "UVC",
-        "Soft recovery: retire the webcam spool pipeline so video reconnects without restarting the gadget.",
+        "Video",
+        "Soft recovery: retire the virtual webcam spool pipeline so video reconnects without restarting the gadget.",
     );
     recovery_buttons.append(&usb_recover_button);
     recovery_buttons.append(&uac_recover_button);

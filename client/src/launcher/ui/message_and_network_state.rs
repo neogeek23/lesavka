@@ -34,6 +34,22 @@ enum ClipboardMessage {
 const NETWORK_TELEMETRY_WINDOW: Duration = Duration::from_secs(8);
 
 #[cfg(not(coverage))]
+const UPSTREAM_EPOCH_HEAL_DISCONNECT_COOLDOWN: Duration = Duration::from_secs(3);
+
+#[cfg(not(coverage))]
+fn disconnect_cooldown_remaining(now: Instant, until: Option<Instant>) -> Option<Duration> {
+    until
+        .and_then(|deadline| deadline.checked_duration_since(now))
+        .filter(|remaining| !remaining.is_zero())
+}
+
+#[cfg(not(coverage))]
+fn disconnect_cooldown_status(remaining: Duration) -> String {
+    let seconds = remaining.as_millis().saturating_add(999) / 1_000;
+    format!("Upstream audio is refreshing; disconnect unlocks in {seconds}s.")
+}
+
+#[cfg(not(coverage))]
 fn usb_audio_kernel_support_missing() -> bool {
     Command::new("modinfo")
         .arg("snd_usb_audio")

@@ -17,6 +17,7 @@
                 let power_tx = power_tx.clone();
                 let relay_tx = relay_tx.clone();
                 let relay_request_in_flight = Rc::clone(&relay_request_in_flight);
+                let disconnect_cooldown_until = Rc::clone(&disconnect_cooldown_until);
                 let popouts = Rc::clone(&popouts);
                 let window = window.clone();
                 let start_button = widgets.start_button.clone();
@@ -28,7 +29,17 @@
                         return;
                     }
                     if child_proc.borrow().is_some() {
+                        if let Some(remaining) = disconnect_cooldown_remaining(
+                            Instant::now(),
+                            disconnect_cooldown_until.get(),
+                        ) {
+                            widgets_handle
+                                .status_label
+                                .set_text(&disconnect_cooldown_status(remaining));
+                            return;
+                        }
                         stop_child_process(&child_proc);
+                        disconnect_cooldown_until.set(None);
                         let power_mode = {
                             let mut state = state.borrow_mut();
                             let _ = state.stop_remote();

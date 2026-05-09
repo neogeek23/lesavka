@@ -161,7 +161,7 @@
         widgets.usb_recover_button.connect_clicked(move |_| {
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click.status_label.set_text(
-                "Recover USB 1/3: reopening HID handles and checking enumeration...",
+                "Recover HID 1/3: reopening keyboard/mouse handles and checking enumeration...",
             );
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
@@ -172,20 +172,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Recover USB 2/3: HID reopened. Recover USB 3/3: watching chips for stable enumeration.",
+                        "Recover HID 2/3: handles reopened. Recover HID 3/3: watching chips for stable enumeration.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("Recover USB failed: {err}"));
+                        .set_text(&format!("Recover HID failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "Recover USB failed: relay stopped responding before completion.",
+                        "Recover HID failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }
@@ -202,7 +202,7 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Heal A/V 1/3: retiring the stale upstream media epoch cleanly...");
+                .set_text("Recover Audio 1/3: retiring the stale upstream audio epoch cleanly...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let result = recover_uac_soft(&server_addr).map_err(|err| format!("{err:#}"));
@@ -212,20 +212,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Heal A/V 2/3: old epoch released. Heal A/V 3/3: client will reconnect without resetting USB or calibration.",
+                        "Recover Audio 2/3: old epoch released. Recover Audio 3/3: bundled media will reconnect without resetting USB or calibration.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("Heal A/V failed: {err}"));
+                        .set_text(&format!("Recover Audio failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "Heal A/V failed: relay stopped responding before completion.",
+                        "Recover Audio failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }
@@ -242,7 +242,7 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Recover UVC 1/3: retiring the webcam spool pipeline safely...");
+                .set_text("Recover Video 1/3: retiring the webcam spool pipeline safely...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let result = recover_uvc_soft(&server_addr).map_err(|err| format!("{err:#}"));
@@ -252,20 +252,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Recover UVC 2/3: webcam sink retired. Recover UVC 3/3: client will recreate the UVC spool on reconnect.",
+                        "Recover Video 2/3: webcam sink retired. Recover Video 3/3: client will recreate the UVC spool on reconnect.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("Recover UVC failed: {err}"));
+                        .set_text(&format!("Recover Video failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "Recover UVC failed: relay stopped responding before completion.",
+                        "Recover Video failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }

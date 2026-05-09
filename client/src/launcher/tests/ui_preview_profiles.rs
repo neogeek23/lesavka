@@ -1,6 +1,29 @@
-use super::apply_preview_profiles;
+use super::{apply_preview_profiles, disconnect_cooldown_remaining, disconnect_cooldown_status};
 use crate::launcher::preview::{LauncherPreview, PreviewSurface};
 use crate::launcher::state::{CaptureSizePreset, FeedSourcePreset, LauncherState};
+use std::time::{Duration, Instant};
+
+#[test]
+/// Keeps `disconnect_cooldown_remaining_expires_cleanly` explicit because the connect-time audio epoch refresh should not be interrupted by an eager disconnect click.
+/// Inputs are a synthetic monotonic clock and cooldown deadline; output is either the remaining guard duration or no guard after expiry.
+fn disconnect_cooldown_remaining_expires_cleanly() {
+    let now = Instant::now();
+    assert_eq!(disconnect_cooldown_remaining(now, None), None);
+    assert_eq!(disconnect_cooldown_remaining(now, Some(now)), None);
+    assert_eq!(
+        disconnect_cooldown_remaining(now, Some(now + Duration::from_secs(2))),
+        Some(Duration::from_secs(2))
+    );
+}
+
+#[test]
+/// Keeps `disconnect_cooldown_status_names_audio_refresh` explicit because users need the disabled Disconnect button to explain the protective auto-heal window.
+/// Inputs are the remaining cooldown duration; output is the user-visible status text.
+fn disconnect_cooldown_status_names_audio_refresh() {
+    let status = disconnect_cooldown_status(Duration::from_millis(1900));
+    assert!(status.contains("audio is refreshing"));
+    assert!(status.contains("disconnect unlocks in 2s"));
+}
 
 #[test]
 fn fresh_preview_bootstrap_is_overridden_by_launcher_state_profiles() {

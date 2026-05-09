@@ -121,6 +121,7 @@
             let caps_request_in_flight = Rc::new(Cell::new(false));
             let diagnostics_network = Rc::new(RefCell::new(NetworkTelemetry::default()));
             let diagnostics_process = Rc::new(RefCell::new(ProcessCpuSampler::new()));
+            let disconnect_cooldown_until = Rc::new(Cell::new(None));
             let next_power_probe =
                 Rc::new(Cell::new(Instant::now() + Duration::from_millis(500)));
             let next_calibration_probe =
@@ -173,6 +174,7 @@
         caps_request_in_flight,
         diagnostics_network,
         diagnostics_process,
+        disconnect_cooldown_until,
         next_power_probe,
         next_calibration_probe,
         next_upstream_sync_probe,
