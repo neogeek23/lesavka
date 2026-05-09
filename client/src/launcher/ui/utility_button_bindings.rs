@@ -202,7 +202,7 @@
             let server_addr = selected_server_addr(&server_entry, server_addr_fallback.as_ref());
             widgets_for_click
                 .status_label
-                .set_text("Recover UAC 1/3: asking microphone stream to stand down cleanly...");
+                .set_text("Heal A/V 1/3: retiring the stale upstream media epoch cleanly...");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let result = recover_uac_soft(&server_addr).map_err(|err| format!("{err:#}"));
@@ -212,20 +212,20 @@
             glib::timeout_add_local(Duration::from_millis(100), move || match rx.try_recv() {
                 Ok(Ok(())) => {
                     widgets.status_label.set_text(
-                        "Recover UAC 2/3: old mic sink released. Recover UAC 3/3: client will reconnect without resetting USB.",
+                        "Heal A/V 2/3: old epoch released. Heal A/V 3/3: client will reconnect without resetting USB or calibration.",
                     );
                     glib::ControlFlow::Break
                 }
                 Ok(Err(err)) => {
                     widgets
                         .status_label
-                        .set_text(&format!("Recover UAC failed: {err}"));
+                        .set_text(&format!("Heal A/V failed: {err}"));
                     glib::ControlFlow::Break
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     widgets.status_label.set_text(
-                        "Recover UAC failed: relay stopped responding before completion.",
+                        "Heal A/V failed: relay stopped responding before completion.",
                     );
                     glib::ControlFlow::Break
                 }

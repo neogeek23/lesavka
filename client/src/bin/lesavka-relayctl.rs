@@ -50,7 +50,9 @@ impl CommandKind {
             "on" | "force-on" => Some(Self::On),
             "off" | "force-off" => Some(Self::Off),
             "recover-usb" => Some(Self::RecoverUsb),
-            "recover-uac" => Some(Self::RecoverUac),
+            "recover-uac" | "heal-av" | "heal-upstream" | "recover-upstream" => {
+                Some(Self::RecoverUac)
+            }
             "recover-uvc" => Some(Self::RecoverUvc),
             "reset-usb" | "hard-reset-usb" => Some(Self::ResetUsb),
             "upstream-sync" | "sync" => Some(Self::UpstreamSync),
@@ -97,7 +99,7 @@ enum ParseOutcome {
 }
 
 fn usage() -> &'static str {
-    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|output-delay-probe [duration_s warmup_s period_ms width_ms codes audio_delay_us video_delay_us]|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|recover-uvc|reset-usb>"
+    "Usage: lesavka-relayctl [--server http://HOST:50051] <status|version|upstream-sync|output-delay-probe [duration_s warmup_s period_ms width_ms codes audio_delay_us video_delay_us]|calibration|calibrate <audio_delta_us> <video_delta_us> [note]|calibration-save-default|calibration-restore-default|calibration-restore-factory|auto|on|off|recover-usb|recover-uac|heal-av|recover-uvc|reset-usb>"
 }
 
 /// Keeps `parse_args_outcome_from` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.

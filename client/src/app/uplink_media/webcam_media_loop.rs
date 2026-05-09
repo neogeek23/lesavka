@@ -15,6 +15,7 @@ impl LesavkaClientApp {
         media_controls: crate::live_media_control::LiveMediaControls,
     ) {
         let mut delay = Duration::from_secs(1);
+        let mut startup_epoch_heal_delay = upstream_epoch_auto_heal_delay();
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
 
         loop {
@@ -256,6 +257,9 @@ impl LesavkaClientApp {
                     delay = Duration::from_secs(1);
                     camera_telemetry.record_connected();
                     microphone_telemetry.record_connected();
+                    if let Some(heal_delay) = startup_epoch_heal_delay.take() {
+                        spawn_upstream_epoch_auto_heal(ep.clone(), heal_delay);
+                    }
                     while resp.get_mut().message().await.transpose().is_some() {}
                     camera_telemetry.record_disconnect("bundled webcam media stream ended");
                     microphone_telemetry.record_disconnect("bundled webcam media stream ended");
@@ -292,4 +296,78 @@ impl LesavkaClientApp {
             tokio::time::sleep(delay).await;
         }
     }
+}
+
+const DEFAULT_UPSTREAM_AUTO_HEAL_AFTER_MS: u64 = 3_000;
+
+/// Resolve whether the live bundled uplink should force one startup epoch heal.
+///
+/// Inputs: `LESAVKA_UPSTREAM_AUTO_HEAL` and
+/// `LESAVKA_UPSTREAM_AUTO_HEAL_AFTER_MS`; output is the delay before the heal
+/// request, or `None` when disabled. Why: browser/WebRTC consumers can latch a
+/// stale UAC epoch on first join, and the safe fix is to retire the mic epoch
+/// once the live bundled stream has settled rather than changing calibration.
+#[cfg(not(coverage))]
+fn upstream_epoch_auto_heal_delay() -> Option<Duration> {
+    parse_upstream_epoch_auto_heal_delay(
+        std::env::var("LESAVKA_UPSTREAM_AUTO_HEAL").ok().as_deref(),
+        std::env::var("LESAVKA_UPSTREAM_AUTO_HEAL_AFTER_MS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// Parse the live-uplink auto-heal knobs without reading global environment.
+///
+/// Inputs are optional raw environment values. Output is a bounded delay, or
+/// `None` when the operator opted out. Why: the default needs to be safe enough
+/// for real calls while tests can pin the behavior without racing process env.
+#[cfg(not(coverage))]
+fn parse_upstream_epoch_auto_heal_delay(
+    enabled: Option<&str>,
+    delay_ms: Option<&str>,
+) -> Option<Duration> {
+    if enabled.is_some_and(disables_upstream_epoch_auto_heal) {
+        return None;
+    }
+    let millis = delay_ms
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_UPSTREAM_AUTO_HEAL_AFTER_MS);
+    (millis > 0).then(|| Duration::from_millis(millis))
+}
+
+/// Return whether a text env value disables startup A/V epoch healing.
+#[cfg(not(coverage))]
+fn disables_upstream_epoch_auto_heal(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
+
+/// Ask the relay to retire the current UAC epoch after the stream is live.
+///
+/// Inputs: the connected relay channel and a delay. Output is only log
+/// telemetry. Why: this mimics the known-good probe side effect that superseded
+/// a stale first-join epoch and forced the live client stream to reconnect
+/// cleanly without touching USB enumeration or A/V calibration.
+#[cfg(not(coverage))]
+fn spawn_upstream_epoch_auto_heal(ep: Channel, delay: Duration) {
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        let mut client = RelayClient::new(ep);
+        match client.recover_uac(Request::new(Empty {})).await {
+            Ok(reply) => {
+                if reply.into_inner().ok {
+                    info!(
+                        delay_ms = delay.as_millis(),
+                        "📦🩺 automatic upstream A/V epoch heal requested"
+                    );
+                } else {
+                    warn!("📦🩺 automatic upstream A/V epoch heal was refused by relay");
+                }
+            }
+            Err(err) => warn!(%err, "📦🩺 automatic upstream A/V epoch heal failed"),
+        }
+    });
 }

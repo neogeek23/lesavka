@@ -120,6 +120,34 @@ use super::*;
         );
     }
 
+    #[test]
+    /// Keeps `startup_epoch_auto_heal_defaults_to_one_safe_delayed_recovery` explicit because the first Google Meet join can latch a stale UAC epoch.
+    /// Inputs are optional env-style values; output is the parsed recovery delay.
+    fn startup_epoch_auto_heal_defaults_to_one_safe_delayed_recovery() {
+        assert_eq!(
+            parse_upstream_epoch_auto_heal_delay(None, None),
+            Some(Duration::from_millis(DEFAULT_UPSTREAM_AUTO_HEAL_AFTER_MS))
+        );
+        assert_eq!(
+            parse_upstream_epoch_auto_heal_delay(Some("1"), Some("12000")),
+            Some(Duration::from_millis(12_000))
+        );
+        assert_eq!(
+            parse_upstream_epoch_auto_heal_delay(Some("true"), Some("0")),
+            None
+        );
+    }
+
+    #[test]
+    /// Keeps `startup_epoch_auto_heal_can_be_disabled_for_lab_runs` explicit because recovery should be operator-controllable during calibration.
+    /// Inputs are disable spellings; output is no scheduled recovery.
+    fn startup_epoch_auto_heal_can_be_disabled_for_lab_runs() {
+        for raw in ["0", "false", "off", "no", " FALSE "] {
+            assert_eq!(parse_upstream_epoch_auto_heal_delay(Some(raw), None), None);
+        }
+        assert!(!disables_upstream_epoch_auto_heal("yes"));
+    }
+
     /// Verifies the live uplink queue emits one physically bundled HEVC frame and PCM span.
     ///
     /// Inputs: pre-stamped HEVC video plus two nearby audio packets, exactly as

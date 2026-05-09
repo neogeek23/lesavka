@@ -54,6 +54,11 @@ fn command_aliases_parse_to_stable_actions() {
         CommandKind::parse("recover-uac"),
         Some(CommandKind::RecoverUac)
     );
+    assert_eq!(CommandKind::parse("heal-av"), Some(CommandKind::RecoverUac));
+    assert_eq!(
+        CommandKind::parse("heal-upstream"),
+        Some(CommandKind::RecoverUac)
+    );
     assert_eq!(
         CommandKind::parse("recover-uvc"),
         Some(CommandKind::RecoverUvc)

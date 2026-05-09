@@ -43,8 +43,8 @@
         "Soft recovery: reopen HID and verify enumeration without detaching the USB gadget.",
     );
     let uac_recover_button = rail_button(
-        "UAC",
-        "Soft recovery: retire the active mic sink so the audio stream reconnects without resetting USB.",
+        "Heal A/V",
+        "Soft recovery: retire the stale upstream A/V epoch so bundled mic+camera reconnect without resetting USB or changing calibration.",
     );
     let uvc_recover_button = rail_button(
         "UVC",

@@ -3,7 +3,8 @@
 //! Scope: statically guard the browser, mirrored, and local stimulus probe
 //! drivers used for client-to-server transport tuning.
 //! Targets: `scripts/manual/run_upstream_browser_av_sync.sh`,
-//! `scripts/manual/run_upstream_mirrored_av_sync.sh`, and local stimulus code.
+//! `scripts/manual/run_upstream_mirrored_av_sync.sh`,
+//! `scripts/manual/run_google_meet_observer_probe.sh`, and local stimulus code.
 //! Why: after server-to-RCT calibration, these scripts become the next tuning
 //! surface and must not drift back to synthetic or split upstream paths.
 
@@ -11,6 +12,8 @@ const BROWSER_SYNC_SCRIPT: &str =
     include_str!("../../scripts/manual/run_upstream_browser_av_sync.sh");
 const MIRRORED_SYNC_SCRIPT: &str =
     include_str!("../../scripts/manual/run_upstream_mirrored_av_sync.sh");
+const GOOGLE_MEET_OBSERVER_SCRIPT: &str =
+    include_str!("../../scripts/manual/run_google_meet_observer_probe.sh");
 const LOCAL_STIMULUS: &str = include_str!("../../scripts/manual/local_av_stimulus.py");
 const SYNC_PROBE_RUNNER: &str = include_str!("../../client/src/sync_probe/runner.rs");
 const SYNC_PROBE_BUNDLED_TRANSPORT: &str =
@@ -209,6 +212,52 @@ fn mirrored_sync_script_uses_real_client_capture_path() {
 }
 
 #[test]
+fn google_meet_observer_probe_is_manual_and_uses_bundled_synthetic_media() {
+    for expected in [
+        "Google Meet observer probe checklist",
+        "no Google credentials, sudo, or browser automation are used",
+        "LESAVKA_GOOGLE_MEET_URL=${LESAVKA_GOOGLE_MEET_URL:-}",
+        "LESAVKA_MEET_OBSERVER_CAPTURE=${LESAVKA_MEET_OBSERVER_CAPTURE:-}",
+        "LESAVKA_MEET_SKIP_PROMPTS=${LESAVKA_MEET_SKIP_PROMPTS:-0}",
+        "LESAVKA_MEET_START_DELAY_SECONDS=${LESAVKA_MEET_START_DELAY_SECONDS:-0}",
+        "LESAVKA_MEET_START_DELAY_SECONDS must be a non-negative integer",
+        "LESAVKA_MEET_ANALYSIS_REQUIRED=${LESAVKA_MEET_ANALYSIS_REQUIRED:-0}",
+        "lesavka-sync-probe",
+        "--event-width-codes \"${PROBE_EVENT_WIDTH_CODES}\"",
+        "--timeline-json \"${CLIENT_TIMELINE_JSON}\"",
+        "Join Meet on RCT, join as observer here, pin the RCT tile",
+        "Stop/save the observer recording now",
+        "Path to observer recording for analysis (blank to skip)",
+        "lesavka-sync-analyze",
+        "--report-dir \"${ANALYSIS_DIR}\"",
+        "manual-timing.json",
+        "observer-google-meet-capture",
+        "operator-checklist.txt",
+        "Observer capture times are operator-confirmed",
+    ] {
+        assert!(
+            GOOGLE_MEET_OBSERVER_SCRIPT.contains(expected),
+            "Google Meet observer probe should contain {expected}"
+        );
+    }
+    for forbidden in [
+        "google-chrome --remote-debugging",
+        "chromedriver",
+        "geckodriver",
+        "sudo ",
+        "PASSWORD",
+        "VAULT",
+        "vault",
+        "read -s",
+    ] {
+        assert!(
+            !GOOGLE_MEET_OBSERVER_SCRIPT.contains(forbidden),
+            "Google Meet observer probe must stay manual/non-secret: {forbidden}"
+        );
+    }
+}
+
+#[test]
 fn local_stimulus_matches_sync_analyzer_pulse_contract() {
     for expected in [
         "--warmup-seconds",
@@ -248,6 +297,24 @@ fn manual_probe_python_servers_use_reentrant_state_locks() {
         assert!(
             script.contains("threading.RLock()"),
             "{name} server request handlers call snapshot while holding state lock; use RLock to avoid /start deadlocks"
+        );
+    }
+}
+
+#[test]
+fn manual_browser_probe_scripts_stay_under_loc_guard() {
+    for (name, contents) in [
+        ("run_upstream_browser_av_sync.sh", BROWSER_SYNC_SCRIPT),
+        (
+            "run_google_meet_observer_probe.sh",
+            GOOGLE_MEET_OBSERVER_SCRIPT,
+        ),
+        ("local_av_stimulus.py", LOCAL_STIMULUS),
+    ] {
+        let loc = contents.lines().count();
+        assert!(
+            loc <= 500,
+            "{name} should stay under the 500 LOC refactor guard; saw {loc}"
         );
     }
 }
