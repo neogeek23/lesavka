@@ -352,14 +352,14 @@ fn env_flag_enabled(name: &str) -> bool {
 
 /// Choose the live HEVC keyframe cadence.
 ///
-/// Inputs: target FPS plus optional `LESAVKA_CAM_KEYFRAME_INTERVAL` and
-/// `LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL` overrides. Output: GOP length in
-/// frames. Why: the uplink intentionally drops stale HEVC bundles for
-/// freshness, so short GOPs keep decoder recovery below a human-visible blink.
+/// Inputs: target FPS plus optional `LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL`
+/// override. Output: GOP length in frames. Why: the upstream relay is
+/// freshness-first and may intentionally discard video; defaulting HEVC to
+/// all-intra is less compression-efficient, but it turns packet loss into a
+/// freeze/stutter instead of browser-visible block corruption.
 fn hevc_keyframe_interval(fps: u32) -> u32 {
     let fps = fps.max(1);
-    let generic_default = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(3));
-    env_u32("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", generic_default).clamp(1, fps)
+    env_u32("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", 1).clamp(1, fps)
 }
 
 /// Keeps `log_camera_first_packet` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.

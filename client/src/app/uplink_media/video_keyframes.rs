@@ -74,6 +74,19 @@ fn bundle_has_hevc_recovery_keyframe(bundle: &UpstreamMediaBundle) -> bool {
 }
 
 #[cfg(not(coverage))]
+/// Mark HEVC as needing recovery after capture produced a gap.
+///
+/// Inputs: whether HEVC recovery applies and the mutable wait flag. Output:
+/// updated state. Why: a `None` pull from the camera can mean the capture layer
+/// discarded a stale encoded packet before bundling; after that, sending the
+/// next predictive frame risks black or block-corrupted browser frames.
+fn note_hevc_capture_gap(recover_hevc_after_drops: bool, waiting_for_keyframe: &mut bool) {
+    if recover_hevc_after_drops {
+        *waiting_for_keyframe = true;
+    }
+}
+
+#[cfg(not(coverage))]
 /// Resolve whether the active upstream camera codec needs HEVC recovery.
 ///
 /// Inputs: the negotiated camera config plus optional env fallback. Output:

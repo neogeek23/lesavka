@@ -239,6 +239,11 @@ impl LesavkaClientApp {
                                         }
                                         Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
                                     }
+                                } else {
+                                    note_hevc_capture_gap(
+                                        recover_hevc_after_drops,
+                                        &mut waiting_for_hevc_keyframe,
+                                    );
                                 }
                             }
                         })

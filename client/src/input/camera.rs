@@ -205,17 +205,17 @@ mod tests {
                 ("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", None::<&str>),
             ],
             || {
-                assert_eq!(hevc_keyframe_interval(30), 3);
-                assert_eq!(hevc_keyframe_interval(2), 2);
+                assert_eq!(hevc_keyframe_interval(30), 1);
+                assert_eq!(hevc_keyframe_interval(2), 1);
             },
         );
         temp_env::with_vars(
             [
                 ("LESAVKA_CAM_KEYFRAME_INTERVAL", Some("5")),
-                ("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", Some("1")),
+                ("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", Some("2")),
             ],
             || {
-                assert_eq!(hevc_keyframe_interval(30), 1);
+                assert_eq!(hevc_keyframe_interval(30), 2);
             },
         );
     }

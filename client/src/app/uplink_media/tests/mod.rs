@@ -185,6 +185,17 @@ use super::*;
         assert!(bundle_has_hevc_recovery_keyframe(&keyframe_bundle));
     }
 
+    #[test]
+    /// Keeps capture-gap recovery explicit because dropped encoded HEVC samples can corrupt every following delta frame.
+    fn hevc_capture_gap_enters_recovery_until_keyframe() {
+        let mut waiting = false;
+        note_hevc_capture_gap(false, &mut waiting);
+        assert!(!waiting);
+
+        note_hevc_capture_gap(true, &mut waiting);
+        assert!(waiting);
+    }
+
     /// Verifies the live uplink queue emits one physically bundled HEVC frame and PCM span.
     ///
     /// Inputs: pre-stamped HEVC video plus two nearby audio packets, exactly as
