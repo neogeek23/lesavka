@@ -45,7 +45,7 @@ const V4L2_BUF_TYPE_VIDEO_OUTPUT: u32 = 2;
 const V4L2_MEMORY_MMAP: u32 = 1;
 const V4L2_FIELD_NONE: u32 = 1;
 const V4L2_PIX_FMT_MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
-const MAX_MJPEG_FRAME_BYTES: usize = 1024 * 1024;
+const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
 const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
@@ -400,10 +400,11 @@ impl UvcVideoStream {
         let Some(buffer) = self.buffers.get(index as usize) else {
             return Ok(());
         };
-        let bytes = self.latest_frame.len().min(buffer.len);
+        let frame = self.frame_for_buffer(buffer.len);
+        let bytes = frame.len();
         if bytes > 0 {
             unsafe {
-                std::ptr::copy_nonoverlapping(self.latest_frame.as_ptr(), buffer.ptr, bytes);
+                std::ptr::copy_nonoverlapping(frame.as_ptr(), buffer.ptr, bytes);
             }
         } else {
             unsafe {
@@ -428,13 +429,30 @@ impl UvcVideoStream {
         if stale && looks_like_mjpeg_frame(&self.latest_frame) {
             return;
         }
+        let max_frame_bytes = self.frame_payload_limit();
         if let Ok(frame) = std::fs::read(&self.frame_path)
-            && frame.len() <= MAX_MJPEG_FRAME_BYTES
+            && frame.len() <= max_frame_bytes
             && looks_like_mjpeg_frame(&frame)
         {
             self.latest_frame = frame;
         } else if !looks_like_mjpeg_frame(&self.latest_frame) {
             self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
+        }
+    }
+
+    fn frame_payload_limit(&self) -> usize {
+        self.buffers
+            .iter()
+            .map(|buffer| buffer.len)
+            .min()
+            .unwrap_or(MAX_MJPEG_FRAME_BYTES)
+    }
+
+    fn frame_for_buffer(&self, buffer_len: usize) -> &[u8] {
+        if self.latest_frame.len() <= buffer_len && looks_like_mjpeg_frame(&self.latest_frame) {
+            &self.latest_frame
+        } else {
+            EMPTY_MJPEG_FRAME
         }
     }
 }

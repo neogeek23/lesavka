@@ -66,7 +66,8 @@ include!("camera/bus_and_encoder.rs");
 #[cfg(test)]
 mod tests {
     use super::{
-        CameraCapture, CameraCodec, CameraConfig, resolved_capture_profile, resolved_output_profile,
+        CameraCapture, CameraCodec, CameraConfig, hevc_keyframe_interval, resolved_capture_profile,
+        resolved_output_profile,
     };
     use serial_test::serial;
 
@@ -192,6 +193,31 @@ mod tests {
             assert!(options.contains("bitrate=2400"));
             assert!(options.contains("key-int-max=30"));
         });
+    }
+
+    #[test]
+    #[serial]
+    /// HEVC should recover quickly after freshness drops without changing H.264 knobs.
+    fn hevc_keyframe_interval_defaults_short_and_honors_overrides() {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_KEYFRAME_INTERVAL", None::<&str>),
+                ("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", None::<&str>),
+            ],
+            || {
+                assert_eq!(hevc_keyframe_interval(30), 3);
+                assert_eq!(hevc_keyframe_interval(2), 2);
+            },
+        );
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_KEYFRAME_INTERVAL", Some("5")),
+                ("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", Some("1")),
+            ],
+            || {
+                assert_eq!(hevc_keyframe_interval(30), 1);
+            },
+        );
     }
 
     #[cfg(coverage)]

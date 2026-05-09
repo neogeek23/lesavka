@@ -62,7 +62,11 @@ impl CameraCapture {
         let capture_profile = capture_profile_override.unwrap_or_else(|| resolved_capture_profile(cfg));
         let (capture_width, capture_height, capture_fps) = capture_profile;
         let (width, height, fps) = resolved_output_profile(cfg, capture_profile);
-        let keyframe_interval = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps);
+        let keyframe_interval = if output_hevc {
+            hevc_keyframe_interval(fps)
+        } else {
+            env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps)
+        };
         let source_profile = camera_source_profile(allow_mjpg_source);
         let use_mjpg_source = source_profile == CameraSourceProfile::Mjpeg;
         let passthrough_mjpg_source =
@@ -344,6 +348,18 @@ fn env_flag_enabled(name: &str) -> bool {
             || trimmed.eq_ignore_ascii_case("no")
             || trimmed.eq_ignore_ascii_case("off"))
     })
+}
+
+/// Choose the live HEVC keyframe cadence.
+///
+/// Inputs: target FPS plus optional `LESAVKA_CAM_KEYFRAME_INTERVAL` and
+/// `LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL` overrides. Output: GOP length in
+/// frames. Why: the uplink intentionally drops stale HEVC bundles for
+/// freshness, so short GOPs keep decoder recovery below a human-visible blink.
+fn hevc_keyframe_interval(fps: u32) -> u32 {
+    let fps = fps.max(1);
+    let generic_default = env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(3));
+    env_u32("LESAVKA_CAM_HEVC_KEYFRAME_INTERVAL", generic_default).clamp(1, fps)
 }
 
 /// Keeps `log_camera_first_packet` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.

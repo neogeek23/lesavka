@@ -148,6 +148,43 @@ use super::*;
         assert!(!disables_upstream_epoch_auto_heal("yes"));
     }
 
+    #[test]
+    /// Keeps HEVC recovery explicit because freshness drops can otherwise resume from predictive frames.
+    fn hevc_keyframe_detection_recognizes_irap_access_units() {
+        assert!(contains_hevc_irap(&[0, 0, 0, 1, 0x26, 0x01, 0xaa]));
+        assert!(contains_hevc_irap(&[0, 0, 1, 0x28, 0x01, 0xaa]));
+        assert!(!contains_hevc_irap(&[0, 0, 0, 1, 0x02, 0x01, 0xaa]));
+    }
+
+    #[test]
+    /// Keeps queue-drop recovery explicit because stale HEVC bundles should not corrupt the decoder.
+    fn hevc_recovery_holds_delta_bundle_until_next_keyframe() {
+        let delta_bundle = UpstreamMediaBundle {
+            video: Some(VideoPacket {
+                data: vec![0, 0, 0, 1, 0x02, 0x01, 0xaa],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let keyframe_bundle = UpstreamMediaBundle {
+            video: Some(VideoPacket {
+                data: vec![0, 0, 0, 1, 0x26, 0x01, 0xaa],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        assert!(should_hold_hevc_bundle_for_keyframe_recovery(
+            true,
+            &delta_bundle
+        ));
+        assert!(!should_hold_hevc_bundle_for_keyframe_recovery(
+            true,
+            &keyframe_bundle
+        ));
+        assert!(bundle_has_hevc_recovery_keyframe(&keyframe_bundle));
+    }
+
     /// Verifies the live uplink queue emits one physically bundled HEVC frame and PCM span.
     ///
     /// Inputs: pre-stamped HEVC video plus two nearby audio packets, exactly as

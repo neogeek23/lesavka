@@ -401,6 +401,29 @@ mod uvc_binary_extra {
     }
 
     #[test]
+    fn uvc_frame_refresh_rejects_frames_that_would_be_truncated() {
+        let frame = NamedTempFile::new().expect("tmp frame");
+        let mut stream = UvcVideoStream::new(-1);
+        stream.frame_path = frame.path().to_path_buf();
+        stream.latest_frame = vec![0xff, 0xd8, 0x11, 0xff, 0xd9];
+        stream.buffers.push(MmapBuffer {
+            ptr: std::ptr::null_mut(),
+            len: 8,
+        });
+
+        fs::write(
+            frame.path(),
+            [0xff, 0xd8, 1, 2, 3, 4, 5, 6, 7, 8, 0xff, 0xd9],
+        )
+        .expect("write oversize frame");
+        stream.refresh_latest_frame();
+
+        assert_eq!(stream.latest_frame, vec![0xff, 0xd8, 0x11, 0xff, 0xd9]);
+        assert_eq!(stream.frame_payload_limit(), 8);
+        assert_eq!(stream.frame_for_buffer(4), EMPTY_MJPEG_FRAME);
+    }
+
+    #[test]
     fn compute_payload_cap_clamps_limit_pct_bounds() {
         with_var("LESAVKA_UVC_MAXPAYLOAD_LIMIT", None::<&str>, || {
             with_var("LESAVKA_UVC_LIMIT_PCT", Some("0"), || {

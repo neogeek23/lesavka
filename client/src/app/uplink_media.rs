@@ -6,6 +6,8 @@ include!("uplink_media/camera_loop.rs");
 
 include!("uplink_media/media_source_requirements.rs");
 
+include!("uplink_media/video_keyframes.rs");
+
 include!("uplink_media/bundled_media_queue.rs");
 
 include!("uplink_media/uplink_queue_metadata.rs");

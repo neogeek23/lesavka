@@ -16,6 +16,7 @@ impl LesavkaClientApp {
     ) {
         let mut delay = Duration::from_secs(1);
         let mut startup_epoch_heal_delay = upstream_epoch_auto_heal_delay();
+        let recover_hevc_after_drops = upstream_camera_uses_hevc(camera_cfg);
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
 
         loop {
@@ -123,6 +124,7 @@ impl LesavkaClientApp {
             let microphone_telemetry_stream = microphone_telemetry.clone();
             let drop_log_stream = Arc::clone(&drop_log);
             let outbound = async_stream::stream! {
+                let mut waiting_for_hevc_keyframe = false;
                 loop {
                     let next = queue_stream.pop_fresh().await;
                     if next.dropped_stale > 0 {
@@ -135,8 +137,31 @@ impl LesavkaClientApp {
                             next.queue_depth,
                             duration_ms(next.delivery_age),
                         );
+                        if recover_hevc_after_drops {
+                            waiting_for_hevc_keyframe = true;
+                        }
                     }
                     if let Some(mut bundle) = next.packet {
+                        if recover_hevc_after_drops
+                            && should_hold_hevc_bundle_for_keyframe_recovery(
+                                waiting_for_hevc_keyframe,
+                                &bundle,
+                            )
+                        {
+                            camera_telemetry_stream.record_stale_drop(1);
+                            microphone_telemetry_stream.record_stale_drop(1);
+                            log_uplink_drop(
+                                &drop_log_stream,
+                                UplinkDropReason::Stale,
+                                1,
+                                next.queue_depth,
+                                duration_ms(next.delivery_age),
+                            );
+                            continue;
+                        }
+                        if recover_hevc_after_drops && bundle_has_hevc_recovery_keyframe(&bundle) {
+                            waiting_for_hevc_keyframe = false;
+                        }
                         let queue_depth = queue_depth_u32(next.queue_depth);
                         let delivery_age_ms = duration_ms(next.delivery_age);
                         if bundle.video.is_some() {
@@ -175,6 +200,7 @@ impl LesavkaClientApp {
                         let active_camera_source = active_camera_source.clone();
                         let active_camera_profile = active_camera_profile.clone();
                         std::thread::spawn(move || {
+                            let mut waiting_for_hevc_keyframe = false;
                             while !stop.load(Ordering::Relaxed) {
                                 let state = media_controls.refresh();
                                 let desired_source =
@@ -190,10 +216,27 @@ impl LesavkaClientApp {
                                     break;
                                 }
                                 if let Some(mut pkt) = camera.pull() {
+                                    if recover_hevc_after_drops
+                                        && waiting_for_hevc_keyframe
+                                        && !contains_hevc_irap(&pkt.data)
+                                    {
+                                        continue;
+                                    }
                                     let _ = stamp_video_timing_metadata_at_enqueue(&mut pkt);
+                                    let is_recovery_keyframe = recover_hevc_after_drops
+                                        && contains_hevc_irap(&pkt.data);
                                     match event_tx.try_send(BundledCaptureEvent::Video(pkt)) {
-                                        Ok(()) => {}
-                                        Err(std::sync::mpsc::TrySendError::Full(_)) => continue,
+                                        Ok(()) => {
+                                            if is_recovery_keyframe {
+                                                waiting_for_hevc_keyframe = false;
+                                            }
+                                        }
+                                        Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                                            if recover_hevc_after_drops {
+                                                waiting_for_hevc_keyframe = true;
+                                            }
+                                            continue;
+                                        }
                                         Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
                                     }
                                 }

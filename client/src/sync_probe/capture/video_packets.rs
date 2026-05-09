@@ -264,7 +264,7 @@ fn pick_hevc_encoder(fps: u32) -> Result<String> {
 /// real webcam uplink; a one-second GOP made coded flashes less representative
 /// than Lesavka's default live-call HEVC pipeline.
 fn low_latency_hevc_keyframe_interval(fps: u32) -> u32 {
-    fps.clamp(1, 5)
+    fps.clamp(1, 3)
 }
 
 /// Select the visual signature for a video timestamp.
@@ -406,9 +406,9 @@ mod tests {
     fn low_latency_hevc_keyframe_interval_matches_live_camera_default() {
         assert_eq!(super::low_latency_hevc_keyframe_interval(0), 1);
         assert_eq!(super::low_latency_hevc_keyframe_interval(1), 1);
-        assert_eq!(super::low_latency_hevc_keyframe_interval(5), 5);
-        assert_eq!(super::low_latency_hevc_keyframe_interval(20), 5);
-        assert_eq!(super::low_latency_hevc_keyframe_interval(30), 5);
+        assert_eq!(super::low_latency_hevc_keyframe_interval(5), 3);
+        assert_eq!(super::low_latency_hevc_keyframe_interval(20), 3);
+        assert_eq!(super::low_latency_hevc_keyframe_interval(30), 3);
     }
 
     /// Verifies encoded packet timestamps come from the encoder output sample.
