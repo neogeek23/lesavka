@@ -24,6 +24,8 @@ fn client_install_accepts_server_generated_tls_bundle() {
         "HTTPS/mTLS relay connections will not work until this bundle is installed",
         "TLS identity:",
         "Captures:",
+        "$USER_HOME/.local/bin/lesavka-client",
+        "User PATH alias:",
     ] {
         assert!(
             CLIENT_INSTALL.contains(expected),
