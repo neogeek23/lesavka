@@ -2,10 +2,13 @@
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_handoff_schedule,
-        media_v2_frame_step_us, prepare_media_v2_audio, prepare_media_v2_video,
-        retain_freshest_audio_packet, retain_freshest_video_packet, summarize_media_v2_bundle,
+        MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_frame_step_us,
+        media_v2_handoff_schedule, media_v2_has_hevc_recovery_keyframe,
+        media_v2_should_hold_hevc_video_for_recovery, prepare_media_v2_audio,
+        prepare_media_v2_video, retain_freshest_audio_packet, retain_freshest_video_packet,
+        summarize_media_v2_bundle,
     };
+    use crate::camera::CameraCodec;
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
     use lesavka_server::upstream_media_runtime::{
         UpstreamClientTiming, UpstreamMediaKind, UpstreamMediaRuntime,
@@ -174,6 +177,39 @@ mod tests {
         };
 
         assert!(media_v2_handoff_schedule(facts, 0, 0).is_none());
+    }
+
+    #[test]
+    /// Keeps server HEVC drop recovery explicit because late-drop freshness can otherwise corrupt decoded video.
+    fn media_v2_hevc_recovery_holds_delta_until_keyframe() {
+        let delta = VideoPacket {
+            data: vec![0, 0, 0, 1, 0x02, 0x01, 0xaa],
+            ..Default::default()
+        };
+        let keyframe = VideoPacket {
+            data: vec![0, 0, 0, 1, 0x26, 0x01, 0xaa],
+            ..Default::default()
+        };
+
+        assert!(media_v2_should_hold_hevc_video_for_recovery(
+            true,
+            CameraCodec::Hevc,
+            Some(&delta),
+        ));
+        assert!(!media_v2_should_hold_hevc_video_for_recovery(
+            true,
+            CameraCodec::Hevc,
+            Some(&keyframe),
+        ));
+        assert!(!media_v2_should_hold_hevc_video_for_recovery(
+            true,
+            CameraCodec::Mjpeg,
+            Some(&delta),
+        ));
+        assert!(media_v2_has_hevc_recovery_keyframe(
+            CameraCodec::Hevc,
+            Some(&keyframe),
+        ));
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub struct WebcamSink {
     frame_step_us: u64,
     mjpeg_spool_path: Option<PathBuf>,
     decoded_mjpeg_sink: Option<gst_app::AppSink>,
+    last_decoded_mjpeg_bytes: AtomicU64,
 }
 
 fn uvc_sink_session_clock_align_enabled() -> bool {
@@ -105,6 +106,7 @@ impl WebcamSink {
             frame_step_us,
             mjpeg_spool_path: None,
             decoded_mjpeg_sink: None,
+            last_decoded_mjpeg_bytes: AtomicU64::new(0),
         })
     }
 
@@ -216,11 +218,7 @@ impl WebcamSink {
                 .with_context(|| format!("building HEVC decoder element {decoder_name}"))?;
             let convert = gst::ElementFactory::make("videoconvert").build()?;
             let encoder = gst::ElementFactory::make("jpegenc")
-                .property(
-                    "quality",
-                    crate::video_support::env_u32("LESAVKA_UVC_HEVC_JPEG_QUALITY", 90)
-                        .clamp(1, 100) as i32,
-                )
+                .property("quality", hevc_mjpeg_guard::hevc_jpeg_quality() as i32)
                 .build()?;
             let caps = gst::ElementFactory::make("capsfilter")
                 .property("caps", &caps_mjpeg)
@@ -354,6 +352,7 @@ impl WebcamSink {
             frame_step_us,
             mjpeg_spool_path: mjpeg_spool_file,
             decoded_mjpeg_sink,
+            last_decoded_mjpeg_bytes: AtomicU64::new(0),
         })
     }
 
@@ -407,8 +406,24 @@ impl WebcamSink {
         {
             let decoded_pts_us = buffer.pts().map(|pts| pts.nseconds() / 1_000);
             let timing = MjpegSpoolTiming::hevc_decoded_mjpeg(pkt.pts, decoded_pts_us);
+            let previous_bytes = self
+                .last_decoded_mjpeg_bytes
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let decoded_bytes = map.as_slice().len();
+            if hevc_mjpeg_guard::should_freeze_decoded_mjpeg(previous_bytes, decoded_bytes) {
+                warn!(
+                    target:"lesavka_server::video",
+                    previous_bytes,
+                    next_bytes = decoded_bytes,
+                    "📸⚠️  freezing suspicious decoded HEVC->MJPEG frame"
+                );
+                return;
+            }
             if let Err(err) = spool_mjpeg_frame_with_timing(path, map.as_slice(), Some(timing)) {
                 warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool decoded HEVC frame for UVC helper");
+            } else {
+                self.last_decoded_mjpeg_bytes
+                    .store(decoded_bytes as u64, std::sync::atomic::Ordering::Relaxed);
             }
         }
     }

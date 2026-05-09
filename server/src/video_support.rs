@@ -147,6 +147,38 @@ pub fn contains_idr(h264: &[u8]) -> bool {
     false
 }
 
+/// Detect whether an HEVC access unit contains an intra recovery point.
+///
+/// Inputs: one Annex-B encoded HEVC access unit. Output: `true` when the access
+/// unit carries an IRAP NAL. Why: freshness-first upstream media can drop HEVC
+/// packets before server decode; after that gap, the decoder must resume from a
+/// clean picture instead of a predictive frame with missing references.
+#[must_use]
+pub fn contains_hevc_irap(hevc: &[u8]) -> bool {
+    let mut index = 0;
+    while index + 4 < hevc.len() {
+        if hevc[index] == 0 && hevc[index + 1] == 0 {
+            let offset = if hevc[index + 2] == 1 {
+                3
+            } else if hevc[index + 2] == 0 && hevc[index + 3] == 1 {
+                4
+            } else {
+                index += 1;
+                continue;
+            };
+            let nal_index = index + offset;
+            if nal_index + 1 < hevc.len() {
+                let nal_type = (hevc[nal_index] >> 1) & 0x3f;
+                if (16..=23).contains(&nal_type) {
+                    return true;
+                }
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 /// Compute the next adaptive eye-stream FPS after one reporting window.
 ///
 /// Inputs: the current FPS plus the target/min bounds and the sent/dropped
@@ -226,8 +258,8 @@ pub fn reserve_local_pts(counter: &AtomicU64, preferred_pts_us: u64, frame_step_
 #[cfg(test)]
 mod tests {
     use super::{
-        adjust_effective_fps, contains_idr, default_eye_fps, env_u32, env_usize, next_local_pts,
-        reserve_local_pts, should_send_frame,
+        adjust_effective_fps, contains_hevc_irap, contains_idr, default_eye_fps, env_u32,
+        env_usize, next_local_pts, reserve_local_pts, should_send_frame,
     };
     use serial_test::serial;
     use std::sync::atomic::AtomicU64;
@@ -246,6 +278,13 @@ mod tests {
         let sample = [0, 0, 0, 1, 0x65, 0x88, 0x99];
         assert!(contains_idr(&sample));
         assert!(!contains_idr(&[0, 0, 0, 1, 0x41, 0x99]));
+    }
+
+    #[test]
+    fn contains_hevc_irap_finds_annex_b_recovery_frames() {
+        assert!(contains_hevc_irap(&[0, 0, 0, 1, 0x26, 0x01, 0xaa]));
+        assert!(contains_hevc_irap(&[0, 0, 1, 0x28, 0x01, 0xaa]));
+        assert!(!contains_hevc_irap(&[0, 0, 0, 1, 0x02, 0x01, 0xaa]));
     }
 
     #[test]

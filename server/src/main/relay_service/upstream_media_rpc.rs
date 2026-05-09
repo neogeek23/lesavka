@@ -57,6 +57,7 @@ impl Handler {
             let mut inbound = req.into_inner();
             let mut last_bundle_session_id = None;
             let mut last_bundle_seq = None;
+            let mut waiting_for_hevc_keyframe = false;
             let mut outcome = "aborted";
             let (audio_handoff_tx, audio_handoff_rx) =
                 tokio::sync::mpsc::channel::<MediaV2ScheduledAudio>(32);
@@ -123,6 +124,9 @@ impl Handler {
                     continue;
                 };
                 if facts.has_audio && facts.has_video && facts.capture_span_us > MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US {
+                    if matches!(camera_cfg.codec, camera::CameraCodec::Hevc) && facts.has_video {
+                        waiting_for_hevc_keyframe = true;
+                    }
                     warn!(
                         rpc_id,
                         session_id = camera_lease.session_id,
@@ -148,6 +152,9 @@ impl Handler {
                 let (video_offset_us, audio_offset_us) = upstream_media_rt.playout_offsets();
                 let Some(schedule) = media_v2_handoff_schedule(facts, audio_offset_us, video_offset_us) else {
                     if facts.has_video {
+                        if matches!(camera_cfg.codec, camera::CameraCodec::Hevc) {
+                            waiting_for_hevc_keyframe = true;
+                        }
                         upstream_media_rt.record_video_freeze(
                             "v2 dropped stale bundled A/V before UVC/UAC handoff",
                         );
@@ -198,25 +205,48 @@ impl Handler {
                     );
                     break;
                 }
-                if schedule.video_due_at.is_some()
-                    && let Some(scheduled_video) = prepare_media_v2_video(
+                let hold_video_for_hevc_recovery =
+                    media_v2_should_hold_hevc_video_for_recovery(
+                        waiting_for_hevc_keyframe,
+                        camera_cfg.codec,
+                        bundle.video.as_ref(),
+                    );
+                if hold_video_for_hevc_recovery {
+                    upstream_media_rt.record_video_freeze(
+                        "v2 held HEVC delta frame until next recovery keyframe",
+                    );
+                    bundle.video.take();
+                }
+                let video_recovers_hevc_gap =
+                    media_v2_has_hevc_recovery_keyframe(camera_cfg.codec, bundle.video.as_ref());
+                let scheduled_video = if schedule.video_due_at.is_some() {
+                    prepare_media_v2_video(
                         bundle.video.take(),
                         &upstream_media_rt,
                         bundle_base_remote_pts_us,
                         bundle_epoch,
                         frame_step_us,
                     )
-                    && video_handoff_tx
-                        .send(scheduled_video)
-                        .await
-                        .is_err()
+                } else {
+                    None
+                };
+                if let Some(scheduled_video) = scheduled_video {
+                    if video_handoff_tx.send(scheduled_video).await.is_err() {
+                        warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            "📦 v2 video handoff worker stopped while receiving bundled media"
+                        );
+                        break;
+                    }
+                    if video_recovers_hevc_gap {
+                        waiting_for_hevc_keyframe = false;
+                    }
+                } else if matches!(camera_cfg.codec, camera::CameraCodec::Hevc)
+                    && facts.has_video
+                    && !hold_video_for_hevc_recovery
                 {
-                    warn!(
-                        rpc_id,
-                        session_id = camera_lease.session_id,
-                        "📦 v2 video handoff worker stopped while receiving bundled media"
-                    );
-                    break;
+                    waiting_for_hevc_keyframe = true;
                 }
             }
 

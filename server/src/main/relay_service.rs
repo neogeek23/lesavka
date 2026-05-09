@@ -173,6 +173,41 @@ fn media_v2_drop_late_plan(plan: &PlannedUpstreamPacket) -> bool {
 }
 
 #[cfg(not(coverage))]
+/// Decide whether server-side HEVC recovery should hold a video packet.
+///
+/// Inputs: current recovery state, camera codec, and candidate video packet.
+/// Output: true when the packet should not be handed to the decoder yet. Why:
+/// server freshness drops can create the same HEVC reference gap as client
+/// queue drops, and feeding the next delta frame produces block tearing.
+fn media_v2_should_hold_hevc_video_for_recovery(
+    waiting_for_keyframe: bool,
+    codec: camera::CameraCodec,
+    video: Option<&VideoPacket>,
+) -> bool {
+    waiting_for_keyframe
+        && matches!(codec, camera::CameraCodec::Hevc)
+        && video.is_some_and(|packet| {
+            !lesavka_server::video_support::contains_hevc_irap(&packet.data)
+        })
+}
+
+#[cfg(not(coverage))]
+/// Report whether a video packet can repair a server-side HEVC reference gap.
+///
+/// Inputs: camera codec and candidate video packet. Output: true for HEVC IRAP
+/// frames. Why: after the server drops a late HEVC packet for freshness, this
+/// tells the relay when it is safe to resume motion without visible corruption.
+fn media_v2_has_hevc_recovery_keyframe(
+    codec: camera::CameraCodec,
+    video: Option<&VideoPacket>,
+) -> bool {
+    matches!(codec, camera::CameraCodec::Hevc)
+        && video.is_some_and(|packet| {
+            lesavka_server::video_support::contains_hevc_irap(&packet.data)
+        })
+}
+
+#[cfg(not(coverage))]
 /// Keeps `sleep_until_media_v2` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
 /// Inputs are the typed parameters; output is the return value or side effect.
 async fn sleep_until_media_v2(due_at: tokio::time::Instant) {
