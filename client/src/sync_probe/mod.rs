@@ -11,5 +11,7 @@ mod capture;
 mod config;
 mod runner;
 mod schedule;
+mod signature;
+mod timeline;
 
 pub use runner::run_sync_probe_from_args;

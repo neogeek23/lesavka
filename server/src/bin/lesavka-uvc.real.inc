@@ -424,15 +424,17 @@ impl UvcVideoStream {
     }
 
     fn refresh_latest_frame(&mut self) {
-        if frame_spool_is_stale(&self.frame_path, frame_spool_max_age()) {
-            self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
+        let stale = frame_spool_is_stale(&self.frame_path, frame_spool_max_age());
+        if stale && looks_like_mjpeg_frame(&self.latest_frame) {
             return;
         }
         if let Ok(frame) = std::fs::read(&self.frame_path)
-            && !frame.is_empty()
             && frame.len() <= MAX_MJPEG_FRAME_BYTES
+            && looks_like_mjpeg_frame(&frame)
         {
             self.latest_frame = frame;
+        } else if !looks_like_mjpeg_frame(&self.latest_frame) {
+            self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
         }
     }
 }
@@ -476,6 +478,12 @@ fn frame_spool_path() -> std::path::PathBuf {
     env::var("LESAVKA_UVC_FRAME_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
+}
+
+fn looks_like_mjpeg_frame(frame: &[u8]) -> bool {
+    frame.len() > EMPTY_MJPEG_FRAME.len()
+        && frame.starts_with(&[0xff, 0xd8])
+        && frame.ends_with(&[0xff, 0xd9])
 }
 
 fn uvc_buffer_count() -> u32 {

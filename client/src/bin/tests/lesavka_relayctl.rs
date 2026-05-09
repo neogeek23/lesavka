@@ -2,7 +2,7 @@ use super::{
     CalibrationAction, CapturePowerCommand, CommandKind, Config, ParseOutcome,
     calibration_request_for, capture_power_request, parse_args_from, parse_args_outcome_from,
 };
-use lesavka_common::lesavka::CapturePowerState;
+use lesavka_common::lesavka::{CapturePowerState, UpstreamSyncState};
 
 #[test]
 /// Verifies safe recovery commands stay separate from explicit hard reset.
@@ -230,6 +230,36 @@ fn print_state_accepts_full_capture_power_payload() {
 }
 
 #[test]
+fn print_versions_accepts_unknown_and_reported_server_identity() {
+    super::print_versions(
+        "https://lab:50051",
+        &lesavka_common::lesavka::HandshakeSet {
+            camera_output: "uvc".to_string(),
+            camera_codec: "mjpeg".to_string(),
+            camera_width: 1280,
+            camera_height: 720,
+            camera_fps: 30,
+            bundled_webcam_media: true,
+            ..Default::default()
+        },
+    );
+    super::print_versions(
+        "https://lab:50051",
+        &lesavka_common::lesavka::HandshakeSet {
+            server_version: "0.21.1".to_string(),
+            server_revision: "abc1234".to_string(),
+            camera_output: "uvc".to_string(),
+            camera_codec: "hevc".to_string(),
+            camera_width: 1920,
+            camera_height: 1080,
+            camera_fps: 30,
+            bundled_webcam_media: true,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
 /// Keeps `print_calibration_accepts_full_payload` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn print_calibration_accepts_full_payload() {
@@ -245,6 +275,54 @@ fn print_calibration_accepts_full_payload() {
         confidence: "manual".to_string(),
         updated_at: "2026-05-02T00:00:00Z".to_string(),
         detail: "probe nudge".to_string(),
+    });
+}
+
+#[test]
+fn print_upstream_sync_accepts_complete_and_pending_payloads() {
+    super::print_upstream_sync(UpstreamSyncState {
+        session_id: 7,
+        phase: "locked".to_string(),
+        latest_camera_remote_pts_us: Some(1_000),
+        latest_microphone_remote_pts_us: Some(1_010),
+        last_video_presented_pts_us: Some(2_000),
+        last_audio_presented_pts_us: Some(2_010),
+        live_lag_ms: Some(44.5),
+        planner_skew_ms: Some(-3.25),
+        stale_audio_drops: 1,
+        stale_video_drops: 2,
+        skew_video_drops: 3,
+        freshness_reanchors: 4,
+        startup_timeouts: 5,
+        video_freezes: 6,
+        last_reason: "healthy".to_string(),
+        client_capture_skew_ms: Some(1.5),
+        client_send_skew_ms: Some(-2.5),
+        server_receive_skew_ms: Some(3.5),
+        camera_client_queue_age_ms: Some(4.5),
+        microphone_client_queue_age_ms: Some(5.5),
+        camera_server_receive_age_ms: Some(6.5),
+        microphone_server_receive_age_ms: Some(7.5),
+        client_capture_abs_skew_p95_ms: Some(8.5),
+        client_send_abs_skew_p95_ms: Some(9.5),
+        server_receive_abs_skew_p95_ms: Some(10.5),
+        camera_client_queue_age_p95_ms: Some(11.5),
+        microphone_client_queue_age_p95_ms: Some(12.5),
+        sink_handoff_skew_ms: Some(-13.5),
+        sink_handoff_abs_skew_p95_ms: Some(14.5),
+        camera_sink_late_ms: Some(15.5),
+        microphone_sink_late_ms: Some(-16.5),
+        camera_sink_late_p95_ms: Some(17.5),
+        microphone_sink_late_p95_ms: Some(18.5),
+        client_timing_window_samples: 19,
+        sink_handoff_window_samples: 20,
+    });
+
+    super::print_upstream_sync(UpstreamSyncState {
+        session_id: 0,
+        phase: "acquiring".to_string(),
+        last_reason: "waiting".to_string(),
+        ..UpstreamSyncState::default()
     });
 }
 
@@ -271,6 +349,38 @@ fn calibration_requests_are_only_built_for_calibration_mutations() {
     assert_eq!(request.audio_delta_us, 0);
     assert_eq!(request.video_delta_us, 71_600);
     assert_eq!(request.note, "probe");
+
+    for (command, action) in [
+        (
+            CommandKind::CalibrationRestoreDefault,
+            CalibrationAction::RestoreDefault,
+        ),
+        (
+            CommandKind::CalibrationRestoreFactory,
+            CalibrationAction::RestoreFactory,
+        ),
+        (
+            CommandKind::CalibrationSaveDefault,
+            CalibrationAction::SaveActiveAsDefault,
+        ),
+    ] {
+        let mutation = Config {
+            server: config.server.clone(),
+            command,
+            audio_delta_us: config.audio_delta_us,
+            video_delta_us: config.video_delta_us,
+            note: config.note.clone(),
+            probe_duration_seconds: config.probe_duration_seconds,
+            probe_warmup_seconds: config.probe_warmup_seconds,
+            probe_pulse_period_ms: config.probe_pulse_period_ms,
+            probe_pulse_width_ms: config.probe_pulse_width_ms,
+            probe_event_width_codes: config.probe_event_width_codes.clone(),
+            probe_audio_delay_us: config.probe_audio_delay_us,
+            probe_video_delay_us: config.probe_video_delay_us,
+        };
+        let request = calibration_request_for(&mutation).expect("calibration mutation");
+        assert_eq!(request.action, action as i32);
+    }
 
     let status = Config {
         command: CommandKind::CalibrationStatus,

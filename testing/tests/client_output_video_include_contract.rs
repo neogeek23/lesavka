@@ -5,6 +5,7 @@
 //! Targets: `client/src/output/video.rs`.
 //! Why: monitor window orchestration contains branch-heavy environment logic that
 //! should remain stable in CI.
+#![allow(dead_code)]
 
 mod output {
     pub mod display {

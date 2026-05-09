@@ -346,4 +346,23 @@ mod tests {
         assert_eq!(snapshot.microphone.latest_enqueue_age_ms, 0.0);
         assert!(snapshot.microphone.last_error.is_empty());
     }
+
+    #[test]
+    /// The launcher consumes this file path to explain which uplink transport is active.
+    fn publisher_from_env_records_bundled_mode_to_configured_path() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let path = temp_dir.path().join("env-uplink.json");
+        let path_string = path.to_string_lossy().into_owned();
+
+        temp_env::with_var(UPLINK_TELEMETRY_ENV, Some(path_string.as_str()), || {
+            let publisher = UplinkTelemetryPublisher::from_env(true, true);
+
+            publisher.record_upstream_mode(" bundled ");
+
+            let snapshot = load_uplink_telemetry(&path).expect("load snapshot");
+            assert_eq!(snapshot.upstream_mode, "bundled");
+            assert!(snapshot.camera.enabled);
+            assert!(snapshot.microphone.enabled);
+        });
+    }
 }

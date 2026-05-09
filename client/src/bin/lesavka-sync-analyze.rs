@@ -1,16 +1,19 @@
+#![cfg_attr(coverage, allow(dead_code))]
+
 #[cfg(any(not(coverage), test))]
 use anyhow::{Context, Result, bail};
 #[cfg(not(coverage))]
 use serde::Serialize;
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 use std::collections::BTreeSet;
 #[cfg(any(not(coverage), test))]
 use std::path::PathBuf;
 
 #[cfg(not(coverage))]
+use lesavka_client::sync_probe::analyze::analyze_capture;
+#[cfg(any(not(coverage), test))]
 use lesavka_client::sync_probe::analyze::{
     SyncAnalysisOptions, SyncAnalysisReport, SyncAnalysisVerdict, SyncCalibrationRecommendation,
-    analyze_capture,
 };
 
 #[cfg(not(coverage))]
@@ -24,8 +27,8 @@ struct SyncAnalyzeOutput<'a> {
     verdict: SyncAnalysisVerdict,
 }
 
-#[cfg(not(coverage))]
-#[derive(Serialize)]
+#[cfg(any(not(coverage), test))]
+#[cfg_attr(not(coverage), derive(Serialize))]
 struct SignatureCoverage {
     expected_event_count: usize,
     expected_codes: Vec<u32>,
@@ -258,7 +261,7 @@ fn parse_analysis_seconds(raw: &str, label: &str) -> Result<f64> {
 }
 
 include!("lesavka_sync_analyze/human_report.rs");
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `signature_coverage` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn signature_coverage(
@@ -305,7 +308,7 @@ fn signature_coverage(
     })
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `format_signature_coverage` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn format_signature_coverage(coverage: Option<&SignatureCoverage>) -> String {
@@ -325,7 +328,7 @@ fn format_signature_coverage(coverage: Option<&SignatureCoverage>) -> String {
     )
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 fn unpaired_video_onsets(report: &SyncAnalysisReport) -> Vec<f64> {
     unpaired_onsets(
         &report.video_onsets_s,
@@ -337,7 +340,7 @@ fn unpaired_video_onsets(report: &SyncAnalysisReport) -> Vec<f64> {
     )
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 fn unpaired_audio_onsets(report: &SyncAnalysisReport) -> Vec<f64> {
     unpaired_onsets(
         &report.audio_onsets_s,
@@ -349,7 +352,7 @@ fn unpaired_audio_onsets(report: &SyncAnalysisReport) -> Vec<f64> {
     )
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `unpaired_onsets` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn unpaired_onsets(all_onsets: &[f64], paired_onsets: &[f64]) -> Vec<f64> {
@@ -365,7 +368,7 @@ fn unpaired_onsets(all_onsets: &[f64], paired_onsets: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `format_onset_list` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn format_onset_list(onsets: &[f64]) -> String {
@@ -384,7 +387,7 @@ fn format_onset_list(onsets: &[f64]) -> String {
     formatted.join(", ")
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `format_usize_list` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn format_usize_list(values: &[usize]) -> String {
@@ -398,7 +401,7 @@ fn format_usize_list(values: &[usize]) -> String {
         .join(", ")
 }
 
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `format_u32_list` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn format_u32_list(values: &[u32]) -> String {

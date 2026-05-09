@@ -114,7 +114,6 @@ fn packet_video_capture_pts_us(packet: &VideoPacket) -> u64 {
     }
 }
 
-#[cfg(not(coverage))]
 fn queue_depth_u32(depth: usize) -> u32 {
     depth.try_into().unwrap_or(u32::MAX)
 }
@@ -124,17 +123,14 @@ fn duration_ms(duration: Duration) -> f32 {
     duration.as_secs_f32() * 1_000.0
 }
 
-#[cfg(not(coverage))]
 fn duration_ms_u32(duration: Duration) -> u32 {
     duration.as_millis().min(u128::from(u32::MAX)) as u32
 }
 
-#[cfg(not(coverage))]
 fn age_between_capture_and_enqueue(capture_pts_us: u64, enqueue_pts_us: u64) -> Duration {
     Duration::from_micros(enqueue_pts_us.saturating_sub(capture_pts_us))
 }
 
-#[cfg(not(coverage))]
 fn stamp_audio_timing_metadata_at_enqueue(packet: &mut AudioPacket) -> Duration {
     static AUDIO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
@@ -146,7 +142,6 @@ fn stamp_audio_timing_metadata_at_enqueue(packet: &mut AudioPacket) -> Duration 
     age_between_capture_and_enqueue(capture_pts_us, enqueue_pts_us)
 }
 
-#[cfg(not(coverage))]
 fn stamp_video_timing_metadata_at_enqueue(packet: &mut VideoPacket) -> Duration {
     static VIDEO_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let enqueue_pts_us = crate::live_capture_clock::capture_pts_us();
@@ -158,7 +153,6 @@ fn stamp_video_timing_metadata_at_enqueue(packet: &mut VideoPacket) -> Duration 
     age_between_capture_and_enqueue(capture_pts_us, enqueue_pts_us)
 }
 
-#[cfg(not(coverage))]
 /// Keeps `sanitized_capture_pts_us` explicit because it sits on the live uplink path, where stale media must be dropped instead of queued into latency.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn sanitized_capture_pts_us(packet_pts_us: u64, enqueue_pts_us: u64) -> u64 {
@@ -173,7 +167,6 @@ fn sanitized_capture_pts_us(packet_pts_us: u64, enqueue_pts_us: u64) -> u64 {
     capture_pts_us
 }
 
-#[cfg(not(coverage))]
 /// Keeps `attach_audio_queue_metadata` explicit because it sits on the live uplink path, where stale media must be dropped instead of queued into latency.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn attach_audio_queue_metadata(
@@ -188,7 +181,6 @@ fn attach_audio_queue_metadata(
     packet.client_queue_age_ms = duration_ms_u32(delivery_age);
 }
 
-#[cfg(not(coverage))]
 /// Keeps `attach_video_queue_metadata` explicit because it sits on the live uplink path, where stale media must be dropped instead of queued into latency.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn attach_video_queue_metadata(

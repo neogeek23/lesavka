@@ -168,7 +168,7 @@ mod tests {
         audio_samples_to_bytes, click_track_samples, frame_json, thumbnail_rgb_video_bytes,
         thumbnail_video_bytes, with_fake_media_tools,
     };
-    use super::{SyncAnalysisOptions, analyze_capture};
+    use super::{PulseSegment, SyncAnalysisOptions, analyze_capture};
     use crate::sync_probe::analyze::reconcile_video_timestamps;
 
     #[test]
@@ -285,6 +285,86 @@ mod tests {
         let reconciled = reconcile_video_timestamps(vec![0.0, 0.004, 0.008, 1.0], 3)
             .expect("reconciled timestamps");
         assert_eq!(reconciled, vec![0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    /// Keeps `analysis_window_validation_and_timestamp_fallbacks_are_explicit` explicit because bad probe windows should fail loudly instead of silently removing the evidence needed for sync decisions.
+    /// Inputs are synthetic pulse segments plus timestamp metadata shapes; output proves filtering and reconciliation keep their diagnostic branches stable.
+    fn analysis_window_validation_and_timestamp_fallbacks_are_explicit() {
+        let segments = vec![
+            PulseSegment {
+                start_s: 1.0,
+                end_s: 1.1,
+                duration_s: 0.1,
+            },
+            PulseSegment {
+                start_s: 2.0,
+                end_s: 2.1,
+                duration_s: 0.1,
+            },
+        ];
+
+        assert_eq!(
+            super::filter_segments_to_analysis_window(
+                segments.clone(),
+                &SyncAnalysisOptions::default(),
+                "video",
+            )
+            .expect("unbounded window"),
+            segments
+        );
+        assert!(
+            super::filter_segments_to_analysis_window(
+                segments.clone(),
+                &SyncAnalysisOptions {
+                    analysis_start_s: Some(f64::NAN),
+                    ..SyncAnalysisOptions::default()
+                },
+                "video",
+            )
+            .is_err()
+        );
+        assert!(
+            super::filter_segments_to_analysis_window(
+                segments.clone(),
+                &SyncAnalysisOptions {
+                    analysis_end_s: Some(-1.0),
+                    ..SyncAnalysisOptions::default()
+                },
+                "audio",
+            )
+            .is_err()
+        );
+        assert!(
+            super::filter_segments_to_analysis_window(
+                segments.clone(),
+                &SyncAnalysisOptions {
+                    analysis_start_s: Some(3.0),
+                    analysis_end_s: Some(2.0),
+                    ..SyncAnalysisOptions::default()
+                },
+                "video",
+            )
+            .is_err()
+        );
+        assert!(
+            super::filter_segments_to_analysis_window(
+                segments,
+                &SyncAnalysisOptions {
+                    analysis_start_s: Some(10.0),
+                    ..SyncAnalysisOptions::default()
+                },
+                "audio",
+            )
+            .is_err()
+        );
+
+        assert!(reconcile_video_timestamps(vec![0.0], 0).is_err());
+        assert_eq!(
+            reconcile_video_timestamps(vec![0.0, 0.5, 1.0], 1).expect("truncated timestamps"),
+            vec![0.0]
+        );
+        assert!(reconcile_video_timestamps(vec![0.0], 2).is_err());
     }
 
     /// Keeps `add_sine` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.

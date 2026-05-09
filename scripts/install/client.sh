@@ -9,6 +9,7 @@ SCRIPT_REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 DEFAULT_REPO_URL=ssh://git@scm.bstein.dev:2242/bstein/lesavka.git
 REPO_URL=${LESAVKA_REPO_URL:-}
 SRC=/var/src/lesavka
+INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}
 export TMPDIR=${TMPDIR:-/var/tmp}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 CLIENT_PKI_DIR=${LESAVKA_CLIENT_PKI_DIR:-$USER_HOME/.config/lesavka/pki}
@@ -28,6 +29,60 @@ manifest_package_version() {
     in_package && $0 ~ /^\[/ { exit }
     in_package && $0 ~ /^[[:space:]]*version[[:space:]]*=/ { print $2; exit }
   ' "$manifest"
+}
+
+source_revision() {
+  local repo=$1
+  local sha=""
+  sha=$(run_as_user git -C "$repo" rev-parse --short HEAD 2>/dev/null || true)
+  if [[ -n $sha ]] && ! run_as_user git -C "$repo" diff --quiet --ignore-submodules -- 2>/dev/null; then
+    sha="${sha}+dirty"
+  fi
+  printf '%s\n' "$sha"
+}
+
+resolve_source_checkout() {
+  case "$INSTALL_SOURCE" in
+    auto)
+      if [[ -d $SCRIPT_REPO_ROOT/.git ]]; then
+        SRC=$SCRIPT_REPO_ROOT
+        log "3. Using local source checkout at $SRC"
+        echo "   ↪ set LESAVKA_INSTALL_SOURCE=ref to install from ${REF} via Git"
+        return 0
+      fi
+      ;;
+    local)
+      if [[ ! -d $SCRIPT_REPO_ROOT/.git ]]; then
+        echo "❌ LESAVKA_INSTALL_SOURCE=local requested, but $SCRIPT_REPO_ROOT is not a Git checkout." >&2
+        exit 1
+      fi
+      SRC=$SCRIPT_REPO_ROOT
+      log "3. Using local source checkout at $SRC"
+      return 0
+      ;;
+    ref|git)
+      ;;
+    *)
+      echo "❌ unsupported LESAVKA_INSTALL_SOURCE=$INSTALL_SOURCE (expected auto, local, or ref)" >&2
+      exit 1
+      ;;
+  esac
+
+  log "3. Syncing source checkout for ref ${REF}"
+  if [[ ! -d /var/src ]]; then
+    sudo mkdir -p /var/src
+  fi
+  sudo chown "$ORIG_USER":"$ORIG_USER" /var/src
+  if [[ -d $SRC/.git ]]; then
+    run_as_user git -C "$SRC" fetch --all --tags --prune
+  else
+    run_as_user git clone "$REPO_URL" "$SRC"
+  fi
+  if run_as_user git -C "$SRC" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
+    run_as_user git -C "$SRC" checkout -B "$REF" "origin/$REF"
+  else
+    run_as_user git -C "$SRC" checkout --force "$REF"
+  fi
 }
 
 installed_kernel_module_trees() {
@@ -240,22 +295,9 @@ log "2. Ensuring Rust toolchain"
 sudo rustup default stable
 run_as_user rustup default stable
 
-# 3. clone / update into a canonical workspace checkout
-log "3. Syncing source checkout for ref ${REF}"
-if [[ ! -d /var/src ]]; then
-  sudo mkdir -p /var/src
-fi
-sudo chown "$ORIG_USER":"$ORIG_USER" /var/src
-if [[ -d $SRC/.git ]]; then
-  run_as_user git -C "$SRC" fetch --all --tags --prune
-else
-  run_as_user git clone "$REPO_URL" "$SRC"
-fi
-if run_as_user git -C "$SRC" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
-  run_as_user git -C "$SRC" checkout -B "$REF" "origin/$REF"
-else
-  run_as_user git -C "$SRC" checkout --force "$REF"
-fi
+# 3. resolve the build source. Local checkouts are preferred so development
+# installs do not silently rebuild an older /var/src clone.
+resolve_source_checkout
 
 # 4. build
 log "4. Building client release binary"
@@ -291,7 +333,7 @@ sudo systemctl daemon-reload
 echo
 echo "✅ lesavka-client install complete"
 INSTALLED_VERSION=$(manifest_package_version "$SRC/client/Cargo.toml" 2>/dev/null || true)
-INSTALLED_SHA=$(run_as_user git -C "$SRC" rev-parse --short HEAD 2>/dev/null || true)
+INSTALLED_SHA=$(source_revision "$SRC")
 if [[ -n ${INSTALLED_VERSION:-} ]]; then
   echo "➡️  Installed: lesavka-client ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
 fi

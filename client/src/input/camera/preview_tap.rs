@@ -22,11 +22,7 @@ fn spawn_camera_preview_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<Atomic
                     }
                 }
             } else if !wrote_first {
-                empty_polls += 1;
-                if empty_polls == 20 || empty_polls.is_multiple_of(120) {
-                    #[cfg(not(coverage))]
-                    log_camera_preview_tap_waiting(&path);
-                }
+                note_camera_preview_tap_empty_poll(&path, &mut empty_polls);
             }
         }
     });
@@ -43,6 +39,29 @@ fn log_camera_preview_tap_started(path: &Path, info: &CameraPreviewTapInfo) {
         "📸 local uplink preview tap publishing frames"
     );
 }
+
+#[cfg(not(coverage))]
+/// Tracks empty preview polls and periodically logs that the tap is alive.
+///
+/// Inputs: preview path and mutable empty-poll counter. Output: counter/log side
+/// effect only. Why: startup stalls should be visible in real sessions, but the
+/// coverage build should not need to spend seconds waiting for a warning-only
+/// branch.
+fn note_camera_preview_tap_empty_poll(path: &Path, empty_polls: &mut u64) {
+    *empty_polls += 1;
+    if *empty_polls == 20 || empty_polls.is_multiple_of(120) {
+        log_camera_preview_tap_waiting(path);
+    }
+}
+
+#[cfg(coverage)]
+/// Keeps preview-tap empty polling coverage fast.
+///
+/// Inputs: same as the production helper. Output: none.
+/// Why: the wait-log branch exists only for operator visibility during slow
+/// camera startup; coverage should validate frame publishing without waiting
+/// five seconds for the first warning threshold.
+fn note_camera_preview_tap_empty_poll(_path: &Path, _empty_polls: &mut u64) {}
 
 #[cfg(not(coverage))]
 /// Log that the preview tap is still alive while waiting for first frames.

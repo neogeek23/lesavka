@@ -62,6 +62,38 @@ impl CameraCapture {
         }
     }
 
+    #[cfg(not(coverage))]
+    /// Select the lowest-latency HEVC encoder available on this client.
+    ///
+    /// Inputs: installed GStreamer encoder factories and their supported
+    /// keyframe properties. Output: the chosen encoder element plus the
+    /// property used to keep keyframes frequent. Why: transport freshness
+    /// improves only if HEVC is encoded in a live-call shape instead of a
+    /// throughput-oriented offline encode shape.
+    fn choose_hevc_encoder() -> (&'static str, Option<&'static str>) {
+        for (name, keyframe_props) in [
+            ("nvh265enc", &["iframeinterval", "idrinterval", "gop-size"][..]),
+            ("vah265enc", &["keyframe-period"][..]),
+            ("vaapih265enc", &["keyframe-period"][..]),
+            ("v4l2h265enc", &["idrcount"][..]),
+        ] {
+            if buildable_encoder(name) {
+                return (name, supported_encoder_property(name, keyframe_props));
+            }
+        }
+        ("x265enc", Some("key-int-max"))
+    }
+
+    #[cfg(coverage)]
+    /// Return a stable HEVC encoder choice for coverage builds.
+    ///
+    /// Inputs: none. Output: the software encoder contract used by tests. Why:
+    /// coverage builds should exercise deterministic string construction
+    /// without depending on workstation-specific hardware encoders.
+    fn choose_hevc_encoder() -> (&'static str, Option<&'static str>) {
+        ("x265enc", Some("key-int-max"))
+    }
+
     fn encoder_options(
         enc: &'static str,
         kf_prop: Option<&'static str>,
@@ -74,6 +106,14 @@ impl CameraCapture {
                 .unwrap_or_default();
             format!(
                 "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit}{keyframe_opt}"
+            )
+        } else if enc == "x265enc" {
+            let bitrate_kbit = env_u32("LESAVKA_CAM_HEVC_KBIT", 3000);
+            let keyframe_opt = kf_prop
+                .map(|property| format!(" {property}={keyframe_interval}"))
+                .unwrap_or_default();
+            format!(
+                "{enc} tune=zerolatency speed-preset=ultrafast bitrate={bitrate_kbit}{keyframe_opt}"
             )
         } else if let Some(property) = kf_prop {
             format!("{enc} {property}={keyframe_interval}")

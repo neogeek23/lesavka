@@ -64,6 +64,44 @@ pub fn pick_h264_decoder() -> &'static str {
     }
 }
 
+/// Pick the HEVC decoder that should be used for client-origin H.265 media.
+///
+/// Inputs: optional `LESAVKA_HEVC_DECODER` / `LESAVKA_HEVC_ALLOW_HARDWARE`
+/// environment overrides plus the local GStreamer registry.
+/// Outputs: a decoder element name.
+/// Why: Raspberry Pi 5 can expose a stateless HEVC decoder before its tiled
+/// output is usable by our MJPEG egress chain, so production defaults to the
+/// measured-safe software decoder unless hardware is explicitly allowed.
+#[must_use]
+pub fn pick_hevc_decoder() -> &'static str {
+    if let Ok(name) = std::env::var("LESAVKA_HEVC_DECODER") {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() && gst::ElementFactory::find(trimmed).is_some() {
+            return Box::leak(trimmed.to_string().into_boxed_str());
+        }
+    }
+
+    let allow_hardware = std::env::var("LESAVKA_HEVC_ALLOW_HARDWARE")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(false);
+    if allow_hardware {
+        for name in ["v4l2slh265dec", "v4l2h265dec"] {
+            if gst::ElementFactory::find(name).is_some() {
+                return name;
+            }
+        }
+    }
+
+    "avdec_h265"
+}
+
 /// Choose the default eye-stream FPS for the requested bitrate tier.
 ///
 /// Inputs: the negotiated maximum bitrate in kbit/s.

@@ -13,6 +13,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::{Duration, Instant, sleep};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Status;
@@ -48,6 +49,8 @@ pub struct VideoStream {
     _pipeline: gst::Pipeline,
     #[cfg(not(coverage))]
     _bus_watch: Option<BusWatchHandle>,
+    #[cfg(not(coverage))]
+    _stall_watchdog_alive: Option<Arc<AtomicBool>>,
     inner: ReceiverStream<Result<VideoPacket, Status>>,
 }
 
@@ -67,6 +70,9 @@ impl Drop for VideoStream {
         let _ = self._pipeline.set_state(gst::State::Null);
         #[cfg(not(coverage))]
         {
+            if let Some(alive) = self._stall_watchdog_alive.take() {
+                alive.store(false, Ordering::Relaxed);
+            }
             let _ = self._bus_watch.take();
         }
     }
@@ -151,6 +157,7 @@ impl BusWatchHandle {
 
 #[cfg(not(coverage))]
 impl Drop for BusWatchHandle {
+    /// Stops the background bus watcher before joining it so stream teardown does not leak helper threads.
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
@@ -201,6 +208,27 @@ fn eye_device_wait_poll() -> Duration {
             .map(|value| value.max(25))
             .unwrap_or(100),
     )
+}
+
+/// Returns the warning threshold for midstream eye-capture stalls.
+///
+/// The input is `LESAVKA_EYE_STALL_WARN_MS`: `0` disables the watchdog, invalid
+/// values fall back to five seconds, and very small positive values are clamped
+/// to 500ms so the diagnostic cannot accidentally flood logs. The output is
+/// `None` when disabled or a bounded duration used by the downstream watchdog.
+fn eye_stall_warn_timeout() -> Option<Duration> {
+    let millis = std::env::var("LESAVKA_EYE_STALL_WARN_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(5_000);
+    (millis > 0).then_some(Duration::from_millis(millis.max(500)))
+}
+
+fn wall_clock_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or_default()
 }
 
 pub fn eye_source_profile() -> (u32, u32, u32) {

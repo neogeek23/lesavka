@@ -18,6 +18,9 @@ use lesavka_server::{video, video_support::contains_idr};
 use serial_test::serial;
 use std::time::Duration;
 
+const SERVER_VIDEO_STREAM_CORE: &str = include_str!("../../server/src/video/stream_core.rs");
+const SERVER_VIDEO_EYE_CAPTURE: &str = include_str!("../../server/src/video/eye_capture.rs");
+
 #[test]
 fn native_downstream_eye_modes_stay_widescreen_and_square_pixel() {
     assert_eq!(
@@ -100,6 +103,35 @@ fn downstream_eye_request_chooses_best_native_capture_mode() {
             height: 720,
             fps: 60,
         }
+    );
+}
+
+#[test]
+fn downstream_eye_stream_logs_midstream_sample_stalls_without_killing_recovery() {
+    for expected in [
+        "LESAVKA_EYE_FIRST_FRAME_TIMEOUT_MS",
+        "LESAVKA_EYE_STALL_WARN_MS",
+        "eye_stall_warn_timeout",
+        "last_sample_wall_ms",
+        "wall_clock_ms",
+        "downstream eye stream has produced no samples since the last frame",
+        "stall_watchdog_alive",
+        "_stall_watchdog_alive",
+    ] {
+        assert!(
+            SERVER_VIDEO_STREAM_CORE.contains(expected)
+                || SERVER_VIDEO_EYE_CAPTURE.contains(expected),
+            "downstream black-screen diagnostics should contain marker {expected}"
+        );
+    }
+    assert!(
+        SERVER_VIDEO_EYE_CAPTURE
+            .find("first_frame_timeout_ms")
+            .unwrap()
+            < SERVER_VIDEO_EYE_CAPTURE
+                .find("eye_stall_warn_timeout()")
+                .unwrap(),
+        "first-frame failures should stay separate from midstream stall diagnostics"
     );
 }
 

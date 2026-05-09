@@ -3212,6 +3212,43 @@ elif [[ "${capture_mode}" == "pulse" ]]; then
                     queue ! mux.
             fi
             ;;
+          mjpeg-cfr|mjpeg_cfr)
+            if [[ "${remote_pulse_audio_anchor_silence}" == "1" ]]; then
+              run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+                gst-launch-1.0 -q -e \
+                  matroskamux name=mux ! filesink location="${remote_capture}" \
+                  v4l2src device="${resolved_video_device}" do-timestamp=true ! \
+                    ${gst_source_caps} ! \
+                    ${gst_decode_chain} \
+                    videoconvert ! videorate ! video/x-raw,framerate="${resolved_video_fps}"/1 ! \
+                    jpegenc quality=80 ! image/jpeg,framerate="${resolved_video_fps}"/1 ! \
+                    queue ! mux. \
+                  ${gst_audio_mixer} ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! mux. \
+                  audiotestsrc wave=silence is-live=true do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! amix. \
+                  pulsesrc device="${pulse_source}" do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! amix.
+            else
+              run_tolerant_capture timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
+                gst-launch-1.0 -q -e \
+                  matroskamux name=mux ! filesink location="${remote_capture}" \
+                  v4l2src device="${resolved_video_device}" do-timestamp=true ! \
+                    ${gst_source_caps} ! \
+                    ${gst_decode_chain} \
+                    videoconvert ! videorate ! video/x-raw,framerate="${resolved_video_fps}"/1 ! \
+                    jpegenc quality=80 ! image/jpeg,framerate="${resolved_video_fps}"/1 ! \
+                    queue ! mux. \
+                  pulsesrc device="${pulse_source}" do-timestamp=true ! \
+                    audio/x-raw,rate=48000,channels=2 ! \
+                    audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
+                    queue ! mux.
+            fi
+            ;;
         *)
           printf 'unsupported REMOTE_PULSE_VIDEO_MODE=%s\n' "${remote_pulse_video_mode}" >&2
           exit 64

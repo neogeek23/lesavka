@@ -402,4 +402,56 @@ exit 1
             );
         }
     }
+
+    #[test]
+    /// Keeps `upstream_packet_timing_helpers_fall_back_to_pts_when_client_sidecars_are_missing` explicit because freshness telemetry must remain meaningful for older clients and transitional probes.
+    /// Inputs are audio/video packets with and without client timing sidecars; output is normalized timing metadata for planner snapshots.
+    fn upstream_packet_timing_helpers_fall_back_to_pts_when_client_sidecars_are_missing() {
+        let audio = audio_client_timing(&AudioPacket {
+            pts: 50_000,
+            client_capture_pts_us: 0,
+            client_send_pts_us: 0,
+            client_queue_depth: 7,
+            client_queue_age_ms: 42,
+            ..Default::default()
+        });
+        let video = video_client_timing(&VideoPacket {
+            pts: 60_000,
+            client_capture_pts_us: 55_000,
+            client_send_pts_us: 0,
+            client_queue_depth: 3,
+            client_queue_age_ms: 21,
+            ..Default::default()
+        });
+
+        assert_eq!(audio.capture_pts_us, 50_000);
+        assert_eq!(audio.send_pts_us, 50_000);
+        assert_eq!(audio.queue_depth, 7);
+        assert_eq!(audio.queue_age_ms, 42);
+        assert_eq!(video.capture_pts_us, 55_000);
+        assert_eq!(video.send_pts_us, 55_000);
+        assert_eq!(video.queue_depth, 3);
+        assert_eq!(video.queue_age_ms, 21);
+
+        let stamped_audio = audio_client_timing(&AudioPacket {
+            pts: 70_000,
+            client_capture_pts_us: 71_000,
+            client_send_pts_us: 72_500,
+            client_queue_depth: 2,
+            client_queue_age_ms: 6,
+            ..Default::default()
+        });
+        let stamped_video = video_client_timing(&VideoPacket {
+            pts: 80_000,
+            client_capture_pts_us: 81_000,
+            client_send_pts_us: 83_000,
+            client_queue_depth: 4,
+            client_queue_age_ms: 8,
+            ..Default::default()
+        });
+        assert_eq!(stamped_audio.capture_pts_us, 71_000);
+        assert_eq!(stamped_audio.send_pts_us, 72_500);
+        assert_eq!(stamped_video.capture_pts_us, 81_000);
+        assert_eq!(stamped_video.send_pts_us, 83_000);
+    }
 }

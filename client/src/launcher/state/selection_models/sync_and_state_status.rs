@@ -35,6 +35,10 @@ impl CalibrationStatus {
         }
     }
     #[must_use]
+    /// Build an unavailable calibration placeholder when the relay status RPC cannot answer.
+    ///
+    /// Inputs: human-readable failure detail for the launcher. Output: a
+    /// disabled status that keeps factory/default fields predictable for the UI.
     pub fn unavailable(detail: impl Into<String>) -> Self {
         Self {
             detail: detail.into(),
@@ -110,6 +114,10 @@ impl UpstreamSyncStatus {
     }
 
     #[must_use]
+    /// Build an unavailable upstream-sync placeholder when the relay planner cannot be queried.
+    ///
+    /// Inputs: human-readable failure detail for the launcher. Output: a
+    /// disabled status that keeps stale/drop counters at their safe zero-state.
     pub fn unavailable(detail: impl Into<String>) -> Self {
         Self {
             detail: detail.into(),
@@ -140,6 +148,84 @@ impl Default for UpstreamSyncStatus {
             video_freezes: 0,
             detail: "upstream sync planner unavailable".to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod sync_status_tests {
+    use super::{CalibrationStatus, UpstreamSyncStatus};
+    use lesavka_common::lesavka::{CalibrationState, UpstreamSyncState};
+
+    #[test]
+    /// Confirm launcher calibration state remains useful when relay calibration is live or unavailable.
+    ///
+    /// Inputs: representative relay calibration payloads and failure details.
+    /// Output: assertions that visible launcher fields preserve both active
+    /// offsets and safe fallback text.
+    fn calibration_status_maps_proto_and_unavailable_detail() {
+        let status = CalibrationStatus::from_proto(CalibrationState {
+            profile: "hevc/1920x1080@30".to_string(),
+            factory_audio_offset_us: 1,
+            factory_video_offset_us: 2,
+            default_audio_offset_us: 3,
+            default_video_offset_us: 4,
+            active_audio_offset_us: 5,
+            active_video_offset_us: 6,
+            source: "factory".to_string(),
+            confidence: "bench".to_string(),
+            updated_at: "now".to_string(),
+            detail: "ready".to_string(),
+        });
+
+        assert!(status.available);
+        assert_eq!(status.profile, "hevc/1920x1080@30");
+        assert_eq!(status.active_video_offset_us, 6);
+
+        let unavailable = CalibrationStatus::unavailable("relay offline");
+        assert!(!unavailable.available);
+        assert_eq!(unavailable.detail, "relay offline");
+        assert_eq!(CalibrationStatus::default().detail, "calibration status unavailable");
+    }
+
+    #[test]
+    /// Confirm upstream sync status exposes planner health without hiding fallback states.
+    ///
+    /// Inputs: representative upstream planner payloads and failure details.
+    /// Output: assertions for live counters, phase labels, and unavailable
+    /// zero-state values used by the launcher.
+    fn upstream_sync_status_maps_proto_and_unavailable_detail() {
+        let status = UpstreamSyncStatus::from_proto(UpstreamSyncState {
+            session_id: 42,
+            phase: "live".to_string(),
+            latest_camera_remote_pts_us: Some(1_000),
+            latest_microphone_remote_pts_us: Some(1_010),
+            last_video_presented_pts_us: Some(2_000),
+            last_audio_presented_pts_us: Some(2_010),
+            live_lag_ms: Some(12.5),
+            planner_skew_ms: Some(1.0),
+            stale_audio_drops: 1,
+            stale_video_drops: 2,
+            skew_video_drops: 3,
+            freshness_reanchors: 4,
+            startup_timeouts: 5,
+            video_freezes: 6,
+            last_reason: "healthy".to_string(),
+            ..Default::default()
+        });
+
+        assert!(status.available);
+        assert_eq!(status.session_id, 42);
+        assert_eq!(status.phase, "live");
+        assert_eq!(status.detail, "healthy");
+        assert_eq!(status.video_freezes, 6);
+
+        let unavailable = UpstreamSyncStatus::unavailable("sync rpc unavailable");
+        assert!(!unavailable.available);
+        assert_eq!(unavailable.detail, "sync rpc unavailable");
+        assert_eq!(
+            UpstreamSyncStatus::default().detail,
+            "upstream sync planner unavailable"
+        );
     }
 }
 

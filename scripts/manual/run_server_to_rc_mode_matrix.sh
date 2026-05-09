@@ -32,10 +32,26 @@ SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=30"}
 
 LESAVKA_SERVER_RC_CORE_WEBCAM_MODES=${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES:-1280x720@20,1280x720@30,1920x1080@20,1920x1080@30}
 LESAVKA_SERVER_RC_MODES=${LESAVKA_SERVER_RC_MODES:-${LESAVKA_SERVER_RC_CORE_WEBCAM_MODES}}
+LESAVKA_SERVER_RC_PROFILE=${LESAVKA_SERVER_RC_PROFILE:-mjpeg}
+LESAVKA_SERVER_RC_NORMALIZED_PROFILE=mjpeg
 LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US:-${LESAVKA_OUTPUT_DELAY_PROBE_AUDIO_DELAY_US:-0}}
 LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US=${LESAVKA_SERVER_RC_DEFAULT_VIDEO_DELAY_US:-135090}
 LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US:-1280x720@20=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1280x720@30=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1920x1080@20=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US},1920x1080@30=${LESAVKA_SERVER_RC_DEFAULT_AUDIO_DELAY_US}}
-LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952}
+LESAVKA_SERVER_RC_MJPEG_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MJPEG_MODE_DELAYS_US:-1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952}
+LESAVKA_SERVER_RC_HEVC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_HEVC_MODE_DELAYS_US:-1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952}
+case "${LESAVKA_SERVER_RC_PROFILE,,}" in
+  hevc|h265|h.265)
+    LESAVKA_SERVER_RC_NORMALIZED_PROFILE=hevc
+    LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-${LESAVKA_SERVER_RC_HEVC_MODE_DELAYS_US}}
+    CAPTURE_SECONDS=${CAPTURE_SECONDS:-90}
+    PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-90}
+    export CAPTURE_SECONDS PROBE_TIMEOUT_SECONDS
+    ;;
+  *)
+    LESAVKA_SERVER_RC_NORMALIZED_PROFILE=mjpeg
+    LESAVKA_SERVER_RC_MODE_DELAYS_US=${LESAVKA_SERVER_RC_MODE_DELAYS_US:-${LESAVKA_SERVER_RC_MJPEG_MODE_DELAYS_US}}
+    ;;
+esac
 LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES=${LESAVKA_SERVER_RC_MODE_DISCOVERY_SIZES:-1280x720,1920x1080}
 LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS=${LESAVKA_SERVER_RC_MODE_DISCOVERY_FPS:-20,30}
 LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX=${LESAVKA_SERVER_RC_MODE_DISCOVERY_INCLUDE_REGEX:-Logitech|BRIO|C9[0-9]+|HD UVC WebCam|USB2[.]0 HD|Integrated Camera|Webcam|Camera}
@@ -990,8 +1006,14 @@ reconfigure_server_mode() {
     LESAVKA_UVC_WIDTH="${width}" \
     LESAVKA_UVC_HEIGHT="${height}" \
     LESAVKA_UVC_FPS="${fps}" \
+    LESAVKA_SERVER_RC_PROFILE="${LESAVKA_SERVER_RC_NORMALIZED_PROFILE}" \
+    LESAVKA_CALIBRATION_PROFILE="${LESAVKA_SERVER_RC_NORMALIZED_PROFILE}" \
+    LESAVKA_UPLINK_CAMERA_CODEC="${LESAVKA_SERVER_RC_NORMALIZED_PROFILE}" \
+    LESAVKA_CAM_CODEC="${LESAVKA_SERVER_RC_NORMALIZED_PROFILE}" \
     LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US="${audio_delay_us}" \
     LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US="${video_delay_us}" \
+    LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US="${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}" \
+    LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US="${LESAVKA_SERVER_RC_MODE_DELAYS_US}" \
       bash -c "${LESAVKA_SERVER_RC_RECONFIGURE_COMMAND}"
     return 0
   fi
@@ -1011,6 +1033,7 @@ reconfigure_server_mode() {
     "${fps}" \
     "${interval}" \
     "${LESAVKA_SERVER_RC_RECONFIGURE_CODEC}" \
+    "${LESAVKA_SERVER_RC_NORMALIZED_PROFILE}" \
     "${LESAVKA_SERVER_RC_ALLOW_GADGET_RESET}" \
     "${LESAVKA_SERVER_RC_FORCE_GADGET_REBUILD}" \
     "${LESAVKA_SERVER_RC_RECONFIGURE_SETTLE_SECONDS}" \
@@ -1026,14 +1049,15 @@ height=$3
 fps=$4
 interval=$5
 codec=$6
-allow_gadget_reset=$7
-force_gadget_rebuild=$8
-settle_seconds=$9
-verbose=${10}
-audio_delay_us=${11}
-video_delay_us=${12}
-audio_delay_map=${13}
-video_delay_map=${14}
+ingress_profile=$7
+allow_gadget_reset=$8
+force_gadget_rebuild=$9
+settle_seconds=${10}
+verbose=${11}
+audio_delay_us=${12}
+video_delay_us=${13}
+audio_delay_map=${14}
+video_delay_map=${15}
 
 set_env_value() {
   local file=$1
@@ -1076,6 +1100,9 @@ install -d -m 0755 /etc/lesavka
 touch /etc/lesavka/server.env /etc/lesavka/uvc.env
 
 set_env_value /etc/lesavka/server.env LESAVKA_CAM_OUTPUT uvc
+set_env_value /etc/lesavka/server.env LESAVKA_CAM_CODEC "${ingress_profile}"
+set_env_value /etc/lesavka/server.env LESAVKA_UPLINK_CAMERA_CODEC "${ingress_profile}"
+set_env_value /etc/lesavka/server.env LESAVKA_CALIBRATION_PROFILE "${ingress_profile}"
 set_env_value /etc/lesavka/server.env LESAVKA_UVC_CODEC "${codec}"
 set_env_value /etc/lesavka/server.env LESAVKA_UVC_WIDTH "${width}"
 set_env_value /etc/lesavka/server.env LESAVKA_UVC_HEIGHT "${height}"
@@ -1085,6 +1112,20 @@ set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSET
 set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US "${video_delay_map}"
 set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US "${audio_delay_us}"
 set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US "${video_delay_us}"
+case "${ingress_profile}" in
+  hevc)
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_MODE_OFFSETS_US "${audio_delay_map}"
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US "${video_delay_map}"
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_OFFSET_US "${audio_delay_us}"
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_OFFSET_US "${video_delay_us}"
+    ;;
+  *)
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_MJPEG_AUDIO_PLAYOUT_MODE_OFFSETS_US "${audio_delay_map}"
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_MODE_OFFSETS_US "${video_delay_map}"
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_MJPEG_AUDIO_PLAYOUT_OFFSET_US "${audio_delay_us}"
+    set_env_value /etc/lesavka/server.env LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_OFFSET_US "${video_delay_us}"
+    ;;
+esac
 
 set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_CODEC "${codec}"
 set_env_value /etc/lesavka/uvc.env LESAVKA_UVC_WIDTH "${width}"
@@ -2244,6 +2285,7 @@ fi
 echo "==> server-to-RC mode matrix"
 echo "   ↪ modes=${LESAVKA_SERVER_RC_MODES}"
 echo "   ↪ mode_source=${LESAVKA_SERVER_RC_MODE_SOURCE}"
+echo "   ↪ profile=${LESAVKA_SERVER_RC_PROFILE} capture_seconds=${CAPTURE_SECONDS:-auto} probe_timeout_seconds=${PROBE_TIMEOUT_SECONDS:-auto}"
 echo "   ↪ repeat_count=${LESAVKA_SERVER_RC_REPEAT_COUNT} verbose_probes=${LESAVKA_SERVER_RC_VERBOSE_PROBES}"
 echo "   ↪ video_delays=${LESAVKA_SERVER_RC_MODE_DELAYS_US}"
 echo "   ↪ audio_delays=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}"

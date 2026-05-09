@@ -10,7 +10,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use tracing::warn;
 
 use crate::camera::{CameraCodec, CameraConfig};
-use crate::video_support::{contains_idr, dev_mode_enabled, pick_h264_decoder, reserve_local_pts};
+use crate::video_support::{
+    contains_idr, dev_mode_enabled, pick_h264_decoder, pick_hevc_decoder, reserve_local_pts,
+};
+
+mod mjpeg_spool;
+
+#[cfg(not(coverage))]
+use mjpeg_spool::{freshest_mjpeg_sample, spool_mjpeg_frame_with_timing, MjpegSpoolTiming};
+use mjpeg_spool::{mjpeg_spool_enabled, mjpeg_spool_path};
 
 /// Push H.264 or MJPEG frames into the USB UVC gadget.
 ///
@@ -25,6 +33,7 @@ pub struct WebcamSink {
     next_pts_us: AtomicU64,
     frame_step_us: u64,
     mjpeg_spool_path: Option<PathBuf>,
+    decoded_mjpeg_sink: Option<gst_app::AppSink>,
 }
 
 fn uvc_sink_session_clock_align_enabled() -> bool {
@@ -53,25 +62,6 @@ fn uvc_mjpeg_v4l2sink_io_mode() -> String {
             "mmap".to_string()
         }
     }
-}
-
-fn mjpeg_spool_enabled() -> bool {
-    std::env::var("LESAVKA_UVC_MJPEG_SPOOL")
-        .ok()
-        .map(|value| {
-            let trimmed = value.trim();
-            !(trimmed.eq_ignore_ascii_case("0")
-                || trimmed.eq_ignore_ascii_case("false")
-                || trimmed.eq_ignore_ascii_case("no")
-                || trimmed.eq_ignore_ascii_case("off"))
-        })
-        .unwrap_or(true)
-}
-
-fn mjpeg_spool_path() -> PathBuf {
-    std::env::var("LESAVKA_UVC_FRAME_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
 }
 
 impl WebcamSink {
@@ -114,6 +104,7 @@ impl WebcamSink {
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             mjpeg_spool_path: None,
+            decoded_mjpeg_sink: None,
         })
     }
 
@@ -128,6 +119,7 @@ impl WebcamSink {
         let height = cfg.height as i32;
         let fps = cfg.fps.max(1) as i32;
         let use_mjpeg = matches!(cfg.codec, CameraCodec::Mjpeg);
+        let use_hevc = matches!(cfg.codec, CameraCodec::Hevc);
 
         let src = gst::ElementFactory::make("appsrc")
             .build()?
@@ -146,6 +138,7 @@ impl WebcamSink {
         }
 
         let mut mjpeg_spool_file = None;
+        let mut decoded_mjpeg_sink = None;
 
         if use_mjpeg && mjpeg_spool_enabled() {
             let caps_mjpeg = gst::Caps::builder("image/jpeg")
@@ -198,6 +191,107 @@ impl WebcamSink {
 
             pipeline.add_many([src.upcast_ref(), &queue, &capsfilter, &sink])?;
             gst::Element::link_many([src.upcast_ref(), &queue, &capsfilter, &sink])?;
+        } else if use_hevc {
+            let caps_hevc = gst::Caps::builder("video/x-h265")
+                .field("stream-format", "byte-stream")
+                .field("alignment", "au")
+                .build();
+            let caps_mjpeg = gst::Caps::builder("image/jpeg")
+                .field("parsed", true)
+                .field("width", width)
+                .field("height", height)
+                .field("framerate", gst::Fraction::new(fps, 1))
+                .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+                .field("colorimetry", "2:4:7:1")
+                .build();
+            src.set_caps(Some(&caps_hevc));
+
+            let h265parse = gst::ElementFactory::make("h265parse")
+                .property("disable-passthrough", true)
+                .property("config-interval", -1i32)
+                .build()?;
+            let decoder_name = pick_hevc_decoder();
+            let decoder = gst::ElementFactory::make(decoder_name)
+                .build()
+                .with_context(|| format!("building HEVC decoder element {decoder_name}"))?;
+            let convert = gst::ElementFactory::make("videoconvert").build()?;
+            let encoder = gst::ElementFactory::make("jpegenc")
+                .property(
+                    "quality",
+                    crate::video_support::env_u32("LESAVKA_UVC_HEVC_JPEG_QUALITY", 90)
+                        .clamp(1, 100) as i32,
+                )
+                .build()?;
+            let caps = gst::ElementFactory::make("capsfilter")
+                .property("caps", &caps_mjpeg)
+                .build()?;
+
+            tracing::info!(
+                target: "lesavka_server::video",
+                decoder = decoder_name,
+                "📸 HEVC camera uplink will be decoded and emitted as MJPEG/UVC"
+            );
+
+            if mjpeg_spool_enabled() {
+                let sink = gst::ElementFactory::make("appsink")
+                    .name("hevc_mjpeg_spool_sink")
+                    .property("sync", clock_align_enabled)
+                    .property("emit-signals", false)
+                    .property("max-buffers", 2u32)
+                    .property("drop", true)
+                    .build()?
+                    .downcast::<gst_app::AppSink>()
+                    .expect("appsink");
+                pipeline.add_many([
+                    src.upcast_ref(),
+                    &h265parse,
+                    &decoder,
+                    &convert,
+                    &encoder,
+                    &caps,
+                    sink.upcast_ref(),
+                ])?;
+                gst::Element::link_many([
+                    src.upcast_ref(),
+                    &h265parse,
+                    &decoder,
+                    &convert,
+                    &encoder,
+                    &caps,
+                    sink.upcast_ref(),
+                ])?;
+                mjpeg_spool_file = Some(mjpeg_spool_path());
+                decoded_mjpeg_sink = Some(sink);
+            } else {
+                let sink = gst::ElementFactory::make("v4l2sink")
+                    .property("device", uvc_dev)
+                    .build()?;
+                sink.set_property_from_str("io-mode", &uvc_mjpeg_v4l2sink_io_mode());
+                if clock_align_enabled {
+                    crate::media_timing::enable_sink_clock_sync(&sink);
+                } else if sink.has_property("sync", None) {
+                    sink.set_property("sync", false);
+                }
+
+                pipeline.add_many([
+                    src.upcast_ref(),
+                    &h265parse,
+                    &decoder,
+                    &convert,
+                    &encoder,
+                    &caps,
+                    &sink,
+                ])?;
+                gst::Element::link_many([
+                    src.upcast_ref(),
+                    &h265parse,
+                    &decoder,
+                    &convert,
+                    &encoder,
+                    &caps,
+                    &sink,
+                ])?;
+            }
         } else {
             let caps_h264 = gst::Caps::builder("video/x-h264")
                 .field("stream-format", "byte-stream")
@@ -259,6 +353,7 @@ impl WebcamSink {
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             mjpeg_spool_path: mjpeg_spool_file,
+            decoded_mjpeg_sink,
         })
     }
 
@@ -276,8 +371,11 @@ impl WebcamSink {
 
     #[cfg(not(coverage))]
     pub fn push(&self, pkt: VideoPacket) {
-        if let Some(path) = &self.mjpeg_spool_path {
-            if let Err(err) = spool_mjpeg_frame(path, &pkt.data) {
+        if let Some(path) = &self.mjpeg_spool_path
+            && self.decoded_mjpeg_sink.is_none()
+        {
+            let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
+            if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
                 warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
             }
             return;
@@ -299,19 +397,21 @@ impl WebcamSink {
         }
         if let Err(err) = self.appsrc.push_buffer(buf) {
             tracing::warn!(target:"lesavka_server::video", %err, "📸⚠️  appsrc push failed");
+            return;
+        }
+
+        if let (Some(path), Some(sink)) = (&self.mjpeg_spool_path, &self.decoded_mjpeg_sink)
+            && let Some(sample) = freshest_mjpeg_sample(sink)
+            && let Some(buffer) = sample.buffer()
+            && let Ok(map) = buffer.map_readable()
+        {
+            let decoded_pts_us = buffer.pts().map(|pts| pts.nseconds() / 1_000);
+            let timing = MjpegSpoolTiming::hevc_decoded_mjpeg(pkt.pts, decoded_pts_us);
+            if let Err(err) = spool_mjpeg_frame_with_timing(path, map.as_slice(), Some(timing)) {
+                warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool decoded HEVC frame for UVC helper");
+            }
         }
     }
-}
-
-#[cfg(not(coverage))]
-fn spool_mjpeg_frame(path: &Path, data: &[u8]) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("mjpg.{}.tmp", std::process::id()));
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 impl Drop for WebcamSink {
@@ -363,6 +463,11 @@ mod tests {
         temp_env::with_var("LESAVKA_UVC_MJPEG_SPOOL", Some("0"), || {
             assert!(!super::mjpeg_spool_enabled());
         });
+        for disabled in ["false", "no", "off"] {
+            temp_env::with_var("LESAVKA_UVC_MJPEG_SPOOL", Some(disabled), || {
+                assert!(!super::mjpeg_spool_enabled());
+            });
+        }
 
         temp_env::with_var("LESAVKA_UVC_FRAME_PATH", Some("/tmp/frame.mjpg"), || {
             assert_eq!(

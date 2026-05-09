@@ -23,6 +23,32 @@ fn source_mode_selection_prefers_native_modes_without_reencode() {
     assert_eq!(smaller_mode_request.fps, 60);
 }
 
+#[test]
+fn eye_stall_watchdog_is_configurable_without_disabling_first_frame_errors() {
+    temp_env::with_var("LESAVKA_EYE_STALL_WARN_MS", None::<&str>, || {
+        assert_eq!(
+            eye_stall_warn_timeout(),
+            Some(std::time::Duration::from_millis(5_000))
+        );
+    });
+    temp_env::with_var("LESAVKA_EYE_STALL_WARN_MS", Some("0"), || {
+        assert_eq!(eye_stall_warn_timeout(), None);
+    });
+    temp_env::with_var("LESAVKA_EYE_STALL_WARN_MS", Some("1"), || {
+        assert_eq!(
+            eye_stall_warn_timeout(),
+            Some(std::time::Duration::from_millis(500))
+        );
+    });
+}
+
+#[test]
+fn downstream_wall_clock_ms_is_monotonic_enough_for_stall_diagnostics() {
+    let first = wall_clock_ms();
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    assert!(wall_clock_ms() >= first);
+}
+
 fn marker_frame(width: i32, height: i32) -> Vec<u8> {
     let mut rgba = vec![0_u8; (width * height * 4) as usize];
     let marker = 96;

@@ -26,6 +26,15 @@ load_uvc_env_defaults() {
 
 load_uvc_env_defaults
 
+if [[ ${LESAVKA_CORE_ONESHOT:-0} == 1 ]]; then
+    # Dev calibration needs a complete descriptor refresh without rebooting the Pi.
+    export LESAVKA_ALLOW_GADGET_RESET=${LESAVKA_ALLOW_GADGET_RESET:-1}
+    export LESAVKA_FORCE_GADGET_REBUILD=${LESAVKA_FORCE_GADGET_REBUILD:-1}
+    export LESAVKA_ATTACH_WRITE_UDC=${LESAVKA_ATTACH_WRITE_UDC:-1}
+    export LESAVKA_DETACH_CLEAR_UDC=${LESAVKA_DETACH_CLEAR_UDC:-1}
+    export LESAVKA_UVC_FALLBACK=${LESAVKA_UVC_FALLBACK:-0}
+fi
+
 find_udc() {
     ls /sys/class/udc 2>/dev/null | head -n1 || true
 }
@@ -320,8 +329,8 @@ if [[ -n ${LESAVKA_RELOAD_UVCVIDEO:-} ]]; then
 fi
 modprobe uvcvideo || { echo "uvcvideo not in kernel; abort" >&2; exit 1; }
 
-udevadm control --reload
-udevadm trigger --subsystem-match=video4linux
+udevadm control --reload || log "⚠️  udevadm control --reload failed or timed out"
+udevadm trigger --subsystem-match=video4linux || log "⚠️  udevadm video4linux trigger failed"
 udevadm settle --timeout=5 || log "⚠️  udevadm settle timed out"
 
 #──────────────────────────────────────────────────

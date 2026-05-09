@@ -127,3 +127,77 @@ fn uvc_control_read_only() -> bool {
         })
         .unwrap_or(true)
 }
+
+#[cfg(coverage)]
+/// Returns the bounded UVC request-buffer count used by the helper.
+///
+/// Inputs: `LESAVKA_UVC_BUFFER_COUNT`. Outputs: a value clamped to the safe
+/// range accepted by the helper. Why: coverage contracts need the same backlog
+/// bound as the real UVC binary without opening a gadget device.
+fn uvc_buffer_count() -> u32 {
+    env_u32("LESAVKA_UVC_BUFFER_COUNT", DEFAULT_UVC_BUFFER_COUNT).clamp(1, 8)
+}
+
+#[cfg(coverage)]
+/// Returns the idle frame-pump sleep interval used when no fresh frame is ready.
+///
+/// Inputs: `LESAVKA_UVC_IDLE_PUMP_MS`. Outputs: a duration in milliseconds.
+/// Why: this value controls how quickly the UVC helper retries the freshness
+/// spool when browsers are already streaming.
+fn uvc_idle_pump_sleep() -> std::time::Duration {
+    std::time::Duration::from_millis(env_u64(
+        "LESAVKA_UVC_IDLE_PUMP_MS",
+        DEFAULT_UVC_IDLE_PUMP_MS,
+    ))
+}
+
+#[cfg(coverage)]
+/// Returns the optional maximum age for a spooled MJPEG frame.
+///
+/// Inputs: `LESAVKA_UVC_FRAME_MAX_AGE_MS`. Outputs: `None` when the TTL is
+/// disabled. Why: stale-frame replay must be explicit because it trades
+/// smoothness against freshness during browser stream recovery.
+fn frame_spool_max_age() -> Option<std::time::Duration> {
+    match env_u64(
+        "LESAVKA_UVC_FRAME_MAX_AGE_MS",
+        DEFAULT_UVC_FRAME_MAX_AGE_MS,
+    ) {
+        0 => None,
+        value => Some(std::time::Duration::from_millis(value)),
+    }
+}
+
+#[cfg(coverage)]
+/// Determines whether a spooled MJPEG frame is too old to replay.
+///
+/// Inputs: frame path and optional age limit. Outputs: true when the frame is
+/// missing or older than the limit. Why: the coverage harness should guard the
+/// same freshness cut-off that prevents seconds-old video from re-entering UVC.
+fn frame_spool_is_stale(path: &std::path::Path, max_age: Option<std::time::Duration>) -> bool {
+    let Some(max_age) = max_age else {
+        return false;
+    };
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return true;
+    };
+    let Ok(modified) = metadata.modified() else {
+        return false;
+    };
+    std::time::SystemTime::now()
+        .duration_since(modified)
+        .map(|age| age > max_age)
+        .unwrap_or(false)
+}
+
+#[cfg(coverage)]
+/// Parses an unsigned 64-bit environment value with a fallback.
+///
+/// Inputs: variable name and default value. Outputs: parsed value or default.
+/// Why: UVC freshness settings use millisecond durations that should not be
+/// truncated to 32-bit just because the coverage harness is lightweight.
+fn env_u64(name: &str, default: u64) -> u64 {
+    env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(default)
+}

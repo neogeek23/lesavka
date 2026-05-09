@@ -27,6 +27,7 @@ impl CameraOutput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraCodec {
     H264,
+    Hevc,
     Mjpeg,
 }
 
@@ -35,6 +36,7 @@ impl CameraCodec {
     pub fn as_str(self) -> &'static str {
         match self {
             CameraCodec::H264 => "h264",
+            CameraCodec::Hevc => "hevc",
             CameraCodec::Mjpeg => "mjpeg",
         }
     }

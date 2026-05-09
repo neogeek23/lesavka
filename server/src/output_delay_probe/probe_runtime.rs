@@ -6,6 +6,7 @@
 /// Why: this probe intentionally bypasses client capture/uplink but uses the
 /// same final server output handoff calls as received client media, so the
 /// measured skew/freshness is the server final-handoff-to-RCT path.
+#[cfg(not(coverage))]
 pub async fn run_server_output_delay_probe(
     relay: Arc<CameraRelay>,
     sink: &mut Voice,
@@ -121,6 +122,14 @@ pub async fn run_server_output_delay_probe(
 pub async fn run_server_output_delay_probe(
     _relay: Arc<CameraRelay>,
     _sink: &mut Voice,
+    camera: &CameraConfig,
+    request: &OutputDelayProbeRequest,
+) -> Result<OutputDelayProbeSummary> {
+    coverage_output_delay_summary(camera, request)
+}
+
+#[cfg(coverage)]
+fn coverage_output_delay_summary(
     camera: &CameraConfig,
     request: &OutputDelayProbeRequest,
 ) -> Result<OutputDelayProbeSummary> {

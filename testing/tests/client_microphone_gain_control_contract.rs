@@ -233,58 +233,76 @@ mod microphone_include_contract {
     }
 
     #[test]
+    #[cfg(coverage)]
+    #[serial]
+    fn explicit_and_default_microphone_constructors_share_synthetic_pipeline_path() {
+        gst::init().ok();
+        with_var("LESAVKA_MIC_SOURCE", None::<&str>, || {
+            with_var(
+                "LESAVKA_MIC_TEST_SOURCE_DESC",
+                Some("audiotestsrc num-buffers=1 wave=silence".to_string()),
+                || {
+                    let explicit = MicrophoneCapture::new_with_source(Some("missing-coverage-mic"))
+                        .expect("explicit constructor should fall back to synthetic source");
+                    let default = MicrophoneCapture::new_default_source()
+                        .expect("default-source constructor should use synthetic source");
+                    drop(explicit);
+                    drop(default);
+                },
+            );
+        });
+    }
+
+    #[test]
+    #[serial]
     fn pull_returns_packet_when_appsink_has_buffered_sample_with_shared_capture_clock_pts() {
         gst::init().ok();
-        let pipeline = gst::Pipeline::new();
-        let src = gst::ElementFactory::make("appsrc")
-            .build()
-            .expect("appsrc")
-            .downcast::<gst_app::AppSrc>()
-            .expect("appsrc cast");
-        let sink = gst::ElementFactory::make("appsink")
-            .property("emit-signals", false)
-            .property("sync", false)
-            .build()
-            .expect("appsink")
-            .downcast::<gst_app::AppSink>()
-            .expect("appsink cast");
-        pipeline
-            .add_many([
-                src.upcast_ref::<gst::Element>(),
-                sink.upcast_ref::<gst::Element>(),
-            ])
-            .expect("add appsrc/appsink");
-        src.link(&sink).expect("link appsrc->appsink");
-        pipeline.set_state(gst::State::Playing).ok();
+        with_var("LESAVKA_MIC_PACKET_TARGET_US", Some("1000"), || {
+            let pipeline = gst::Pipeline::new();
+            let src = gst::ElementFactory::make("appsrc")
+                .build()
+                .expect("appsrc")
+                .downcast::<gst_app::AppSrc>()
+                .expect("appsrc cast");
+            let sink = gst::ElementFactory::make("appsink")
+                .property("emit-signals", false)
+                .property("sync", false)
+                .build()
+                .expect("appsink")
+                .downcast::<gst_app::AppSink>()
+                .expect("appsink cast");
+            pipeline
+                .add_many([
+                    src.upcast_ref::<gst::Element>(),
+                    sink.upcast_ref::<gst::Element>(),
+                ])
+                .expect("add appsrc/appsink");
+            src.link(&sink).expect("link appsrc->appsink");
+            pipeline.set_state(gst::State::Playing).ok();
 
-        let mut first = gst::Buffer::from_slice(vec![1_u8, 2, 3, 4]);
-        first
-            .get_mut()
-            .expect("buffer mut")
-            .set_pts(Some(gst::ClockTime::from_useconds(321)));
-        src.push_buffer(first).expect("push first sample");
+            let payload = (0..400).map(|value| value as u8).collect::<Vec<_>>();
+            let mut first = gst::Buffer::from_slice(payload.clone());
+            first
+                .get_mut()
+                .expect("buffer mut")
+                .set_pts(Some(gst::ClockTime::from_useconds(321)));
+            src.push_buffer(first).expect("push first sample");
 
-        let mut second = gst::Buffer::from_slice(vec![5_u8, 6, 7, 8]);
-        second
-            .get_mut()
-            .expect("buffer mut")
-            .set_pts(Some(gst::ClockTime::from_useconds(999_999)));
-        src.push_buffer(second).expect("push second sample");
-
-        let cap = MicrophoneCapture {
-            pipeline,
-            sink,
-            level_tap_running: None,
-            pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
-            pending_packets: Default::default(),
-        };
-        let first_pkt = cap.pull().expect("first audio packet");
-        let second_pkt = cap.pull().expect("second audio packet");
-        assert_eq!(first_pkt.id, 0);
-        assert_eq!(first_pkt.data, vec![1, 2, 3, 4]);
-        assert_eq!(second_pkt.data, vec![5, 6, 7, 8]);
-        assert!(second_pkt.pts >= first_pkt.pts);
-        assert_ne!(first_pkt.pts, 321);
-        assert_ne!(second_pkt.pts, 999_999);
+            let cap = MicrophoneCapture {
+                pipeline,
+                sink,
+                level_tap_running: None,
+                pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
+                pending_packets: Default::default(),
+            };
+            let first_pkt = cap.pull().expect("first audio packet");
+            let second_pkt = cap.pull().expect("second audio packet from pending split");
+            assert_eq!(first_pkt.id, 0);
+            assert_eq!(first_pkt.data.len(), 192);
+            assert_eq!(first_pkt.data, payload[..192].to_vec());
+            assert_eq!(second_pkt.data, payload[192..384].to_vec());
+            assert!(second_pkt.pts >= first_pkt.pts);
+            assert_ne!(first_pkt.pts, 321);
+        });
     }
 }

@@ -14,6 +14,14 @@ use tokio::runtime::Runtime;
 use tonic::Code;
 
 #[test]
+fn default_runtime_starts_without_an_active_generation() {
+    let runtime = CameraRuntime::default();
+
+    assert!(runtime.is_active(0));
+    assert!(!runtime.is_active(1));
+}
+
+#[test]
 #[serial]
 fn activate_rejects_uvc_when_disabled_and_bumps_generation() {
     let runtime = CameraRuntime::new();
@@ -37,6 +45,35 @@ fn activate_rejects_uvc_when_disabled_and_bumps_generation() {
 
     assert!(runtime.is_active(1));
     assert!(!runtime.is_active(2));
+}
+
+#[test]
+#[cfg(coverage)]
+fn soft_recover_supersedes_current_generation_without_hardware() {
+    let runtime = CameraRuntime::new();
+    let cfg = CameraConfig {
+        output: CameraOutput::Hdmi,
+        codec: CameraCodec::H264,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        hdmi: Some(HdmiConnector {
+            name: String::from("HDMI-A-1"),
+            id: Some(1),
+            modes: Vec::new(),
+        }),
+    };
+    let rt = Runtime::new().expect("runtime");
+
+    let (session_id, _relay, _reused) = rt
+        .block_on(runtime.activate(&cfg))
+        .expect("coverage activation");
+    assert_eq!(session_id, 1);
+    assert!(runtime.is_active(1));
+
+    rt.block_on(runtime.soft_recover());
+    assert!(!runtime.is_active(1));
+    assert!(runtime.is_active(2));
 }
 
 #[test]

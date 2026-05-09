@@ -122,13 +122,6 @@ pub(crate) fn correlate_segments(
         .iter()
         .map(|segment| segment.start_s)
         .collect::<Vec<_>>();
-    if video_onsets_s.is_empty() {
-        bail!("video onset list is empty");
-    }
-    if audio_onsets_s.is_empty() {
-        bail!("audio onset list is empty");
-    }
-
     let (video_onsets_s, audio_onsets_s, common_window) =
         trim_onsets_to_common_activity_window(&video_onsets_s, &audio_onsets_s, max_pair_gap_s);
     let expected_start_skew_ms = (audio_onsets_s[0] - video_onsets_s[0]) * 1000.0;
@@ -226,13 +219,6 @@ pub(crate) fn correlate_coded_segments(
         collapse_segments_by_phase(video_segments, pulse_period_s, phase_tolerance_s);
     let audio_segments =
         collapse_segments_by_phase(audio_segments, pulse_period_s, phase_tolerance_s);
-    if video_segments.is_empty() {
-        bail!("video onset list is empty");
-    }
-    if audio_segments.is_empty() {
-        bail!("audio onset list is empty");
-    }
-
     let video_onsets_s = video_segments
         .iter()
         .map(|segment| segment.start_s)

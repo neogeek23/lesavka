@@ -1,5 +1,9 @@
 use anyhow::{Result, bail};
 
+use crate::sync_probe::signature::{
+    MAX_EVENT_CODE, probe_audio_frequency_for_event_code, probe_color_for_event_code,
+};
+
 mod correlation;
 #[cfg(test)]
 mod tests;
@@ -23,10 +27,6 @@ const MAX_AUDIO_PULSE_INTERNAL_GAP_S: f64 = 0.16;
 const MIN_AUDIO_PROBE_PEAK: f64 = 25.0;
 const AUDIO_ENVELOPE_THRESHOLD_FRACTION: f64 = 0.30;
 const AUDIO_SAMPLE_THRESHOLD_FRACTION: f64 = 0.22;
-const AUDIO_TONE_FREQUENCIES_HZ: [f64; 16] = [
-    620.0, 780.0, 940.0, 1120.0, 1320.0, 1540.0, 1780.0, 2040.0, 2320.0, 2620.0, 2960.0, 3340.0,
-    3760.0, 4220.0, 4740.0, 5320.0,
-];
 const MIN_TONE_ENVELOPE_PEAK: f64 = 18.0;
 const MIN_TONE_CONTRAST_FRACTION_OF_AMPLITUDE: f64 = 0.12;
 const MIN_TONE_CODE_DOMINANCE_RATIO: f64 = 1.35;

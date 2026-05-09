@@ -12,6 +12,14 @@ PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
 
 mkdir -p "${REPORT_DIR}"
 
+clean_stray_profraw() {
+  find "${ROOT_DIR}" -path "${ROOT_DIR}/target" -prune -o -name '*.profraw' -type f -print0 \
+    | xargs -0r rm -f
+}
+
+clean_stray_profraw
+trap clean_stray_profraw EXIT
+
 branch=${BRANCH_NAME:-${GIT_BRANCH:-}}
 if [[ -z "${branch}" ]]; then
   branch=$(git -C "${ROOT_DIR}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)

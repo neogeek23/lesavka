@@ -197,6 +197,35 @@ fn calibration_recommendation_uses_coded_pairs_when_raw_activity_disagrees() {
 }
 
 #[test]
+/// Keeps `calibration_recommendation_rejects_raw_activity_that_disagrees_too_much` explicit because calibration must not bake in a delay from aliased cadence evidence.
+/// Inputs are a stable paired report with non-coded raw activity far away from the median; output is a not-ready recommendation.
+fn calibration_recommendation_rejects_raw_activity_that_disagrees_too_much() {
+    let report = SyncAnalysisReport {
+        video_event_count: 16,
+        audio_event_count: 16,
+        paired_event_count: 16,
+        coded_events: false,
+        activity_start_delta_ms: 2_000.0,
+        raw_first_video_activity_s: 0.0,
+        raw_first_audio_activity_s: 2.0,
+        first_skew_ms: 10.0,
+        last_skew_ms: 12.0,
+        mean_skew_ms: 11.0,
+        median_skew_ms: 11.0,
+        max_abs_skew_ms: 12.0,
+        drift_ms: 2.0,
+        skews_ms: vec![10.0, 11.0, 12.0],
+        video_onsets_s: vec![],
+        audio_onsets_s: vec![],
+        paired_events: vec![],
+    };
+
+    let recommendation = report.calibration_recommendation();
+    assert!(!recommendation.ready);
+    assert!(recommendation.note.contains("calibration-safe band"));
+}
+
+#[test]
 /// Keeps `calibration_recommendation_reports_when_skew_is_already_settled` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn calibration_recommendation_reports_when_skew_is_already_settled() {
@@ -253,6 +282,94 @@ fn verdict_passes_preferred_skew_band() {
     let verdict = report.verdict();
     assert!(verdict.passed);
     assert_eq!(verdict.status, "preferred");
+}
+
+#[test]
+/// Keeps `verdict_requires_enough_pairs_before_trusting_skew` explicit because a few lucky pulse matches can hide a broken client transport train.
+/// Inputs are fewer than the minimum paired events; output is an insufficient-data verdict.
+fn verdict_requires_enough_pairs_before_trusting_skew() {
+    let report = SyncAnalysisReport {
+        video_event_count: 2,
+        audio_event_count: 2,
+        paired_event_count: 2,
+        coded_events: true,
+        activity_start_delta_ms: 0.0,
+        raw_first_video_activity_s: 0.0,
+        raw_first_audio_activity_s: 0.0,
+        first_skew_ms: 1.0,
+        last_skew_ms: 2.0,
+        mean_skew_ms: 1.5,
+        median_skew_ms: 1.5,
+        max_abs_skew_ms: 2.0,
+        drift_ms: 1.0,
+        skews_ms: vec![1.0, 2.0],
+        video_onsets_s: vec![],
+        audio_onsets_s: vec![],
+        paired_events: vec![],
+    };
+
+    let verdict = report.verdict();
+    assert!(!verdict.passed);
+    assert_eq!(verdict.status, "insufficient_data");
+}
+
+#[test]
+/// Keeps `verdict_passes_acceptable_skew_band` explicit because acceptable-but-not-preferred sync is still useful evidence while tuning transport.
+/// Inputs are paired skews below the acceptable band; output is a passing acceptable verdict.
+fn verdict_passes_acceptable_skew_band() {
+    let report = SyncAnalysisReport {
+        video_event_count: 5,
+        audio_event_count: 5,
+        paired_event_count: 5,
+        coded_events: false,
+        activity_start_delta_ms: 0.0,
+        raw_first_video_activity_s: 0.0,
+        raw_first_audio_activity_s: 0.0,
+        first_skew_ms: 45.0,
+        last_skew_ms: 70.0,
+        mean_skew_ms: 55.0,
+        median_skew_ms: 55.0,
+        max_abs_skew_ms: 70.0,
+        drift_ms: 25.0,
+        skews_ms: vec![45.0, 50.0, 55.0, 60.0, 70.0],
+        video_onsets_s: vec![],
+        audio_onsets_s: vec![],
+        paired_events: vec![],
+    };
+
+    let verdict = report.verdict();
+    assert!(verdict.passed);
+    assert_eq!(verdict.status, "acceptable");
+}
+
+#[test]
+/// Keeps `verdict_reports_gross_failure_between_acceptable_and_catastrophic` explicit because transport tuning needs a middle failure class before declaring total loss.
+/// Inputs are paired skews beyond the acceptable band but below catastrophic; output is a gross-failure verdict.
+fn verdict_reports_gross_failure_between_acceptable_and_catastrophic() {
+    let report = SyncAnalysisReport {
+        video_event_count: 5,
+        audio_event_count: 5,
+        paired_event_count: 5,
+        coded_events: false,
+        activity_start_delta_ms: 0.0,
+        raw_first_video_activity_s: 0.0,
+        raw_first_audio_activity_s: 0.0,
+        first_skew_ms: 90.0,
+        last_skew_ms: 120.0,
+        mean_skew_ms: 105.0,
+        median_skew_ms: 105.0,
+        max_abs_skew_ms: 120.0,
+        drift_ms: 30.0,
+        skews_ms: vec![90.0, 100.0, 105.0, 110.0, 120.0],
+        video_onsets_s: vec![],
+        audio_onsets_s: vec![],
+        paired_events: vec![],
+    };
+
+    let verdict = report.verdict();
+    assert!(!verdict.passed);
+    assert_eq!(verdict.status, "gross_failure");
+    assert!(verdict.reason.contains("acceptable band"));
 }
 
 #[test]

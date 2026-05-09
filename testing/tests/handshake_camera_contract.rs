@@ -176,7 +176,7 @@ fn handshake_returns_uvc_caps_with_explicit_dimensions_and_fps() {
                         Some(lesavka_server::VERSION.to_string())
                     );
                     assert_eq!(caps.camera_output, Some(String::from("uvc")));
-                    assert_eq!(caps.camera_codec, Some(String::from("mjpeg")));
+                    assert_eq!(caps.camera_codec, Some(String::from("hevc")));
                     assert_eq!(caps.camera_width, Some(1024));
                     assert_eq!(caps.camera_height, Some(576));
                     assert_eq!(caps.camera_fps, Some(12));
@@ -196,7 +196,7 @@ fn handshake_uses_uvc_interval_when_fps_is_unset() {
                     let rt = Runtime::new().expect("create runtime");
                     let caps = rt.block_on(negotiate_against_local_server());
                     assert_eq!(caps.camera_output, Some(String::from("uvc")));
-                    assert_eq!(caps.camera_codec, Some(String::from("mjpeg")));
+                    assert_eq!(caps.camera_codec, Some(String::from("hevc")));
                     assert_eq!(caps.camera_width, Some(640));
                     assert_eq!(caps.camera_height, Some(360));
                     assert_eq!(caps.camera_fps, Some(40));
@@ -262,7 +262,7 @@ fn handshake_auto_mode_falls_back_to_a_valid_camera_configuration() {
         let caps = rt.block_on(negotiate_against_local_server());
         match caps.camera_output.as_deref() {
             Some("uvc") => {
-                assert_eq!(caps.camera_codec.as_deref(), Some("mjpeg"));
+                assert_eq!(caps.camera_codec.as_deref(), Some("hevc"));
                 assert!(matches!(caps.camera_width, Some(1280) | Some(640)));
                 assert!(matches!(caps.camera_height, Some(720) | Some(360)));
             }
@@ -346,7 +346,7 @@ fn handshake_probe_reports_reachable_caps_and_rtt() {
         assert!(probe_result.caps.camera);
         assert!(probe_result.caps.microphone);
         assert_eq!(probe_result.caps.camera_output.as_deref(), Some("uvc"));
-        assert_eq!(probe_result.caps.camera_codec.as_deref(), Some("mjpeg"));
+        assert_eq!(probe_result.caps.camera_codec.as_deref(), Some("hevc"));
     });
 }
 
@@ -428,7 +428,7 @@ fn handshake_service_direct_call_reports_capabilities() {
         assert!(response.camera);
         assert!(response.microphone);
         assert_eq!(response.camera_output, "uvc");
-        assert_eq!(response.camera_codec, "mjpeg");
+        assert_eq!(response.camera_codec, "hevc");
         assert!(response.camera_width > 0);
         assert!(response.camera_height > 0);
         assert!(response.camera_fps > 0);

@@ -16,14 +16,14 @@ fn camera_config_env_override_prefers_uvc_values() {
                 with_var("LESAVKA_UVC_FPS", Some("24"), || {
                     let cfg = update_camera_config();
                     assert_eq!(cfg.output, CameraOutput::Uvc);
-                    assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                    assert_eq!(cfg.codec, CameraCodec::Hevc);
                     assert_eq!(cfg.width, 800);
                     assert_eq!(cfg.height, 600);
                     assert_eq!(cfg.fps, 24);
 
                     let cached = current_camera_config();
                     assert_eq!(cached.output, CameraOutput::Uvc);
-                    assert_eq!(cached.codec, CameraCodec::Mjpeg);
+                    assert_eq!(cached.codec, CameraCodec::Hevc);
                     assert_eq!(cached.width, 800);
                     assert_eq!(cached.height, 600);
                     assert_eq!(cached.fps, 24);
@@ -57,7 +57,7 @@ fn uvc_camera_profile_honors_live_attached_descriptor() {
         || {
             let cfg = update_camera_config();
             assert_eq!(cfg.output, CameraOutput::Uvc);
-            assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+            assert_eq!(cfg.codec, CameraCodec::Hevc);
             assert_eq!((cfg.width, cfg.height, cfg.fps), (640, 480, 20));
         },
     );
@@ -65,14 +65,37 @@ fn uvc_camera_profile_honors_live_attached_descriptor() {
 
 #[test]
 #[serial]
-fn camera_config_env_override_honors_uvc_codec() {
-    with_var("LESAVKA_CAM_OUTPUT", Some("uvc"), || {
-        with_var("LESAVKA_UVC_CODEC", Some("h264"), || {
+fn camera_config_env_override_ignores_uvc_descriptor_codec_for_uplink() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_CAM_OUTPUT", Some("uvc")),
+            ("LESAVKA_UVC_CODEC", Some("h264")),
+            ("LESAVKA_CAM_CODEC", None),
+            ("LESAVKA_UPLINK_CAMERA_CODEC", None),
+        ],
+        || {
             let cfg = update_camera_config();
             assert_eq!(cfg.output, CameraOutput::Uvc);
-            assert_eq!(cfg.codec, CameraCodec::H264);
-        });
-    });
+            assert_eq!(cfg.codec, CameraCodec::Hevc);
+        },
+    );
+}
+
+#[test]
+#[serial]
+fn camera_config_env_override_honors_explicit_uplink_codec() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_CAM_OUTPUT", Some("uvc")),
+            ("LESAVKA_CAM_CODEC", Some("mjpeg")),
+            ("LESAVKA_UPLINK_CAMERA_CODEC", Some("h265")),
+        ],
+        || {
+            let cfg = update_camera_config();
+            assert_eq!(cfg.output, CameraOutput::Uvc);
+            assert_eq!(cfg.codec, CameraCodec::Hevc);
+        },
+    );
 }
 
 #[test]

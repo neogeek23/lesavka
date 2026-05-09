@@ -6,14 +6,7 @@ struct EncodedProbeFrames {
 #[cfg(not(coverage))]
 impl EncodedProbeFrames {
     fn new(camera: &CameraConfig, config: &ProbeConfig, frame_step: Duration) -> Result<Self> {
-        if !matches!(camera.codec, CameraCodec::Mjpeg) {
-            bail!(
-                "server-generated output-delay probe currently requires MJPEG UVC output, got {}",
-                camera.codec.as_str()
-            );
-        }
-
-        let mut encoder = MjpegFrameEncoder::new(camera)?;
+        let mut encoder = ProbeFrameEncoder::new(camera)?;
         let mut frames = Vec::new();
         let mut frame_index = 0u64;
         loop {
@@ -36,6 +29,50 @@ impl EncodedProbeFrames {
     }
 }
 
+#[cfg(not(coverage))]
+enum ProbeFrameEncoder {
+    Mjpeg(MjpegFrameEncoder),
+    Hevc(HevcFrameEncoder),
+}
+
+#[cfg(not(coverage))]
+impl ProbeFrameEncoder {
+    /// Build the encoder that matches the ingress profile under calibration.
+    ///
+    /// Inputs: camera codec, dimensions, and frame rate. Output: an encoder
+    /// capable of producing packets for the server-generated probe. Why:
+    /// profile-specific server-to-RCT calibration must include the same decode
+    /// work that real client-origin media will impose on the server.
+    fn new(camera: &CameraConfig) -> Result<Self> {
+        match camera.codec {
+            CameraCodec::Mjpeg => Ok(Self::Mjpeg(MjpegFrameEncoder::new(camera)?)),
+            CameraCodec::Hevc => Ok(Self::Hevc(HevcFrameEncoder::new(camera)?)),
+            CameraCodec::H264 => bail!(
+                "server-generated output-delay probe currently supports MJPEG or HEVC UVC ingress profiles, got {}",
+                camera.codec.as_str()
+            ),
+        }
+    }
+
+    /// Encode one visual probe frame for the active profile.
+    ///
+    /// Inputs: the event color and monotonically increasing frame sequence.
+    /// Output: one compressed video access unit. Why: the analyzer can only
+    /// compare MJPEG and HEVC paths fairly when both originate from the same
+    /// coded flash schedule.
+    fn encode_probe_frame(&mut self, color: Rgb, sequence: u64) -> Result<Vec<u8>> {
+        match self {
+            Self::Mjpeg(encoder) => encoder.encode_probe_frame(color, sequence),
+            Self::Hevc(encoder) => encoder.encode_probe_frame(color, sequence),
+        }
+    }
+}
+
+/// Map an optional event identity to the RGB color emitted in the probe frame.
+///
+/// Inputs: an event code from the probe schedule. Output: the matching color or
+/// the dark idle frame. Why: keeping the mapping centralized preserves the
+/// analyzer's coded-pulse identity contract across MJPEG and HEVC encoders.
 fn probe_color_for_code(code: Option<u32>) -> Rgb {
     code.and_then(|code| EVENT_COLORS.get(code.checked_sub(1)? as usize).copied())
         .unwrap_or(DARK_FRAME_RGB)
@@ -150,6 +187,151 @@ impl MjpegFrameEncoder {
 
 #[cfg(not(coverage))]
 impl Drop for MjpegFrameEncoder {
+    fn drop(&mut self) {
+        let _ = self.src.end_of_stream();
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+}
+
+#[cfg(not(coverage))]
+struct HevcFrameEncoder {
+    src: gst_app::AppSrc,
+    sink: gst_app::AppSink,
+    pipeline: gst::Pipeline,
+    width: usize,
+    height: usize,
+    frame_step_us: u64,
+}
+
+#[cfg(not(coverage))]
+impl HevcFrameEncoder {
+    /// Create the HEVC probe encoder used by profile calibration.
+    ///
+    /// Inputs: camera dimensions and frame rate. Output: a GStreamer encoder
+    /// pipeline that emits byte-stream HEVC access units. Why: server-side HEVC
+    /// calibration needs synthetic media to enter the same compressed ingress
+    /// profile that client transport will use.
+    fn new(camera: &CameraConfig) -> Result<Self> {
+        gst::init().context("gst init")?;
+        let width = camera.width as i32;
+        let height = camera.height as i32;
+        let fps = camera.fps.max(1) as i32;
+        let raw_caps = gst::Caps::builder("video/x-raw")
+            .field("format", "RGB")
+            .field("width", width)
+            .field("height", height)
+            .field("framerate", gst::Fraction::new(fps, 1))
+            .build();
+        let hevc_caps = gst::Caps::builder("video/x-h265")
+            .field("stream-format", "byte-stream")
+            .field("alignment", "au")
+            .build();
+        let pipeline = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("appsrc")
+            .name("output_delay_probe_hevc_src")
+            .build()?
+            .downcast::<gst_app::AppSrc>()
+            .expect("appsrc");
+        src.set_is_live(false);
+        src.set_format(gst::Format::Time);
+        src.set_property("do-timestamp", false);
+        src.set_caps(Some(&raw_caps));
+        let convert = gst::ElementFactory::make("videoconvert").build()?;
+        let raw_i420 = gst::Caps::builder("video/x-raw")
+            .field("format", "I420")
+            .field("width", width)
+            .field("height", height)
+            .field("framerate", gst::Fraction::new(fps, 1))
+            .build();
+        let raw_capsfilter = gst::ElementFactory::make("capsfilter")
+            .property("caps", &raw_i420)
+            .build()?;
+        let encoder = gst::ElementFactory::make("x265enc")
+            .property_from_str("tune", "zerolatency")
+            .property_from_str("speed-preset", "ultrafast")
+            .property("bitrate", 2500u32)
+            .property("key-int-max", 1i32)
+            .build()
+            .context("building HEVC probe encoder x265enc")?;
+        let parser = gst::ElementFactory::make("h265parse")
+            .property("config-interval", -1i32)
+            .build()?;
+        let hevc_capsfilter = gst::ElementFactory::make("capsfilter")
+            .property("caps", &hevc_caps)
+            .build()?;
+        let sink = gst::ElementFactory::make("appsink")
+            .name("output_delay_probe_hevc_sink")
+            .property("sync", false)
+            .property("emit-signals", false)
+            .property("max-buffers", 8u32)
+            .build()?
+            .downcast::<gst_app::AppSink>()
+            .expect("appsink");
+        pipeline.add_many([
+            src.upcast_ref(),
+            &convert,
+            &raw_capsfilter,
+            &encoder,
+            &parser,
+            &hevc_capsfilter,
+            sink.upcast_ref(),
+        ])?;
+        gst::Element::link_many([
+            src.upcast_ref(),
+            &convert,
+            &raw_capsfilter,
+            &encoder,
+            &parser,
+            &hevc_capsfilter,
+            sink.upcast_ref(),
+        ])?;
+        pipeline
+            .set_state(gst::State::Playing)
+            .context("starting output-delay probe HEVC encoder")?;
+
+        Ok(Self {
+            src,
+            sink,
+            pipeline,
+            width: camera.width as usize,
+            height: camera.height as usize,
+            frame_step_us: (1_000_000u64 / u64::from(camera.fps.max(1))).max(1),
+        })
+    }
+
+    /// Encode one RGB probe frame as an HEVC access unit.
+    ///
+    /// Inputs: the rendered color and sequence number. Output: the compressed
+    /// HEVC packet to feed into the server camera path. Why: sequence-stamped
+    /// HEVC frames let the final RCT capture prove sync after decode and MJPEG
+    /// re-emission, not just before transport.
+    fn encode_probe_frame(&mut self, color: Rgb, sequence: u64) -> Result<Vec<u8>> {
+        let pts_us = sequence.saturating_mul(self.frame_step_us);
+        let frame = probe_rgb_frame(self.width, self.height, color, sequence);
+        let mut buffer = gst::Buffer::from_slice(frame);
+        if let Some(meta) = buffer.get_mut() {
+            let pts = gst::ClockTime::from_useconds(pts_us);
+            meta.set_pts(Some(pts));
+            meta.set_dts(Some(pts));
+            meta.set_duration(Some(gst::ClockTime::from_useconds(self.frame_step_us)));
+        }
+        self.src
+            .push_buffer(buffer)
+            .context("encoding output-delay probe HEVC frame")?;
+        let sample = self
+            .sink
+            .pull_sample()
+            .context("pulling encoded output-delay probe HEVC frame")?;
+        let buffer = sample.buffer().context("encoded HEVC frame had no buffer")?;
+        let map = buffer
+            .map_readable()
+            .context("mapping encoded output-delay probe HEVC frame")?;
+        Ok(map.as_slice().to_vec())
+    }
+}
+
+#[cfg(not(coverage))]
+impl Drop for HevcFrameEncoder {
     fn drop(&mut self) {
         let _ = self.src.end_of_stream();
         let _ = self.pipeline.set_state(gst::State::Null);

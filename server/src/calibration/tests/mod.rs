@@ -32,6 +32,25 @@ fn with_clean_offset_env(test: impl FnOnce()) {
             ("LESAVKA_CAM_WIDTH", None::<&str>),
             ("LESAVKA_CAM_HEIGHT", None::<&str>),
             ("LESAVKA_CAM_FPS", None::<&str>),
+            ("LESAVKA_CAM_CODEC", None::<&str>),
+            ("LESAVKA_UPLINK_CAMERA_CODEC", None::<&str>),
+            ("LESAVKA_CALIBRATION_PROFILE", None::<&str>),
+            (
+                "LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_OFFSET_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_OFFSET_US",
+                None::<&str>,
+            ),
         ],
         test,
     );
@@ -45,10 +64,18 @@ fn blessed_server_to_rct_offsets_are_release_defaults() {
         FACTORY_MJPEG_VIDEO_OFFSET_US, FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US,
         "720p30 is the blessed default profile until a new lab matrix replaces it"
     );
+    assert_eq!(
+        FACTORY_HEVC_VIDEO_OFFSET_US, FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US,
+        "HEVC defaults follow the validated 720p30 decode-to-MJPEG profile"
+    );
     assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US, 162_659);
     assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US, 135_090);
     assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US, 160_045);
     assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US, 127_952);
+    assert_eq!(FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US, 173_852);
+    assert_eq!(FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US, 110_000);
+    assert_eq!(FACTORY_HEVC_VIDEO_OFFSET_1920X1080_20_US, 160_045);
+    assert_eq!(FACTORY_HEVC_VIDEO_OFFSET_1920X1080_30_US, 127_952);
     assert_eq!(
         FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US,
         "1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0"
@@ -56,6 +83,10 @@ fn blessed_server_to_rct_offsets_are_release_defaults() {
     assert_eq!(
         FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
         "1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952"
+    );
+    assert_eq!(
+        FACTORY_HEVC_VIDEO_MODE_OFFSETS_US,
+        "1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952"
     );
 }
 
@@ -84,12 +115,146 @@ fn every_supported_uvc_mode_loads_tailored_factory_offset() {
 }
 
 #[test]
+fn uvc_mode_detection_accepts_split_descriptor_fields_and_interval_fps() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                ("LESAVKA_UVC_INTERVAL", Some("500000")),
+            ],
+            || {
+                assert_eq!(mode_env::current_uvc_mode().as_deref(), Some("1280x720@30"));
+            },
+        );
+    });
+
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_WIDTH", Some("1920")),
+                ("LESAVKA_UVC_HEIGHT", Some("1080")),
+                ("LESAVKA_UVC_INTERVAL", Some("500000")),
+            ],
+            || {
+                assert_eq!(
+                    mode_env::current_uvc_mode().as_deref(),
+                    Some("1920x1080@20")
+                );
+            },
+        );
+    });
+}
+
+#[test]
+fn uvc_mode_detection_falls_back_to_camera_fields_after_invalid_modes() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("UVC_MODE", Some("not-a-mode")),
+                ("LESAVKA_UVC_MODE", Some("1280x720")),
+                ("LESAVKA_CAM_WIDTH", Some("1280")),
+                ("LESAVKA_CAM_HEIGHT", Some("720")),
+                ("LESAVKA_CAM_FPS", Some("20")),
+            ],
+            || {
+                assert_eq!(mode_env::current_uvc_mode().as_deref(), Some("1280x720@20"));
+            },
+        );
+    });
+}
+
+#[test]
 fn default_snapshot_uses_factory_mjpeg_calibration() {
     with_clean_offset_env(|| {
         let state = snapshot_from_env();
+        assert_eq!(state.profile, "mjpeg");
         assert_eq!(state.default_audio_offset_us, 0);
         assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
         assert_eq!(state.source, "factory");
+    });
+}
+
+#[test]
+fn hevc_profile_uses_hevc_factory_calibration_without_changing_mjpeg_defaults() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_CODEC", Some("hevc")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("20")),
+            ],
+            || {
+                let state = snapshot_from_env();
+                assert_eq!(state.profile, "hevc");
+                assert_eq!(
+                    state.factory_video_offset_us,
+                    FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US
+                );
+                assert_eq!(
+                    state.default_video_offset_us,
+                    FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US
+                );
+                assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US, 162_659);
+            },
+        );
+    });
+}
+
+#[test]
+fn hevc_profile_specific_env_map_overrides_generic_map() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("h265")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                (
+                    "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                    Some("1280x720@30=111111"),
+                ),
+                (
+                    "LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                    Some("1280x720@30=222222"),
+                ),
+            ],
+            || {
+                let state = snapshot_from_env();
+                assert_eq!(state.profile, "hevc");
+                assert_eq!(state.default_video_offset_us, 222_222);
+                assert_eq!(state.source, "env");
+            },
+        );
+    });
+}
+
+#[test]
+fn hevc_profile_ignores_legacy_generic_mjpeg_map() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("hevc")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                (
+                    "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                    Some("1280x720@30=111111"),
+                ),
+            ],
+            || {
+                let state = snapshot_from_env();
+                assert_eq!(state.profile, "hevc");
+                assert_eq!(
+                    state.default_video_offset_us,
+                    FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US
+                );
+                assert_eq!(state.source, "factory");
+            },
+        );
     });
 }
 
@@ -629,6 +794,63 @@ fn store_applies_all_calibration_actions_and_persists_defaults() {
 }
 
 #[test]
+fn restore_factory_rebuilds_current_profile_and_mode() {
+    let file = NamedTempFile::new().expect("temp calibration file");
+    std::fs::write(
+        file.path(),
+        r#"
+            profile="mjpeg"
+            default_audio_offset_us=0
+            default_video_offset_us=1090000
+            active_audio_offset_us=0
+            active_video_offset_us=157789
+            source="manual"
+            confidence="manual"
+            detail="old manual calibration"
+            "#,
+    )
+    .expect("manual calibration seed");
+    let path = file.path().to_string_lossy().to_string();
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CALIBRATION_PATH", Some(path.as_str())),
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("hevc")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("20")),
+            ],
+            || {
+                let runtime = Arc::new(UpstreamMediaRuntime::new());
+                let store = CalibrationStore::load(runtime.clone());
+                assert_eq!(store.current().active_video_offset_us, 157_789);
+
+                let factory = store
+                    .apply(CalibrationRequest {
+                        action: CalibrationAction::RestoreFactory as i32,
+                        ..CalibrationRequest::default()
+                    })
+                    .expect("factory restore");
+                assert_eq!(factory.profile, "hevc");
+                assert_eq!(
+                    factory.active_video_offset_us,
+                    FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US
+                );
+                assert_eq!(
+                    factory.default_video_offset_us,
+                    FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US
+                );
+                assert_eq!(factory.source, "factory");
+                assert_eq!(
+                    runtime.playout_offsets(),
+                    (FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US, 0)
+                );
+            },
+        );
+    });
+}
+
+#[test]
 /// Keeps `transient_blind_estimate_updates_runtime_without_persisting_active_file_state` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn transient_blind_estimate_updates_runtime_without_persisting_active_file_state() {
@@ -658,6 +880,27 @@ fn transient_blind_estimate_updates_runtime_without_persisting_active_file_state
                 (FACTORY_MJPEG_VIDEO_OFFSET_US - 12_000, 0)
             );
             assert_eq!(std::fs::read_to_string(&path).ok(), before_raw);
+        },
+    );
+}
+
+#[test]
+fn transient_blind_estimate_without_note_records_telemetry_reason() {
+    let dir = tempfile::tempdir().expect("calibration dir");
+    let path = dir.path().join("calibration.toml");
+    let path_string = path.to_string_lossy().to_string();
+    temp_env::with_var(
+        "LESAVKA_CALIBRATION_PATH",
+        Some(path_string.as_str()),
+        || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime);
+
+            let state = store.apply_transient_blind_estimate(1_000, 2_000, 12.5, -3.0, "");
+
+            assert_eq!(state.source, "blind");
+            assert!(state.detail.contains("delivery skew 12.5ms"));
+            assert!(state.detail.contains("enqueue skew -3.0ms"));
         },
     );
 }

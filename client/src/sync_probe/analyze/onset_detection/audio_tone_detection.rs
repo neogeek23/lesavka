@@ -187,7 +187,7 @@ fn strongest_probe_tone_window(
     event_codes: &[u32],
 ) -> ProbeToneWindow {
     let code_iter: Box<dyn Iterator<Item = u32> + '_> = if event_codes.is_empty() {
-        Box::new(1..=AUDIO_TONE_FREQUENCIES_HZ.len() as u32)
+        Box::new(1..=MAX_EVENT_CODE)
     } else {
         Box::new(event_codes.iter().copied())
     };
@@ -215,9 +215,7 @@ fn strongest_probe_tone_window(
 }
 
 fn audio_frequency_for_event_code(code: u32) -> Option<f64> {
-    AUDIO_TONE_FREQUENCIES_HZ
-        .get(code.checked_sub(1)? as usize)
-        .copied()
+    probe_audio_frequency_for_event_code(code)
 }
 
 /// Keeps `goertzel_level` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.

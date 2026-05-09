@@ -35,6 +35,7 @@ MEDIA_TESTS=(
   --test client_microphone_source_contract
   --test client_uplink_freshness_contract
   --test client_uplink_performance_contract
+  --test client_rct_transport_probe_contract
   --test client_output_video_include_contract
   --test handshake_camera_contract
   --test server_camera_contract

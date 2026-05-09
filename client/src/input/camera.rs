@@ -34,6 +34,7 @@ fn env_u32(name: &str, default: u32) -> u32 {
 #[derive(Clone, Copy, Debug)]
 pub enum CameraCodec {
     H264,
+    Hevc,
     Mjpeg,
 }
 
@@ -64,7 +65,9 @@ include!("camera/bus_and_encoder.rs");
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraCodec, CameraConfig, resolved_capture_profile, resolved_output_profile};
+    use super::{
+        CameraCapture, CameraCodec, CameraConfig, resolved_capture_profile, resolved_output_profile,
+    };
     use serial_test::serial;
 
     #[test]
@@ -173,6 +176,31 @@ mod tests {
                     (640, 480, 20)
                 );
             },
+        );
+    }
+
+    #[test]
+    #[serial]
+    /// HEVC software fallback options must stay shaped for live transport.
+    fn hevc_encoder_options_keep_low_latency_and_keyframes() {
+        temp_env::with_var("LESAVKA_CAM_HEVC_KBIT", Some("2400"), || {
+            let options = CameraCapture::encoder_options("x265enc", Some("key-int-max"), 30);
+
+            assert!(options.starts_with("x265enc "));
+            assert!(options.contains("tune=zerolatency"));
+            assert!(options.contains("speed-preset=ultrafast"));
+            assert!(options.contains("bitrate=2400"));
+            assert!(options.contains("key-int-max=30"));
+        });
+    }
+
+    #[cfg(coverage)]
+    #[test]
+    /// Coverage builds use a deterministic HEVC encoder choice.
+    fn coverage_hevc_encoder_choice_is_stable() {
+        assert_eq!(
+            CameraCapture::choose_hevc_encoder(),
+            ("x265enc", Some("key-int-max"))
         );
     }
 }

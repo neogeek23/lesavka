@@ -1,6 +1,7 @@
 use super::{
-    extract_audio_samples, extract_video_brightness, extract_video_colors,
-    extract_video_timestamps, run_command,
+    adaptive_gray_roi_mask, adaptive_rgb_roi_mask, dark_roi_factor, extract_audio_samples,
+    extract_video_brightness, extract_video_colors, extract_video_timestamps, palette_match_score,
+    retain_largest_connected_roi, run_command, summarize_frame_brightness, summarize_frame_color,
 };
 use crate::sync_probe::analyze::test_support::{
     audio_samples_to_bytes, frame_json, thumbnail_rgb_video_bytes, thumbnail_video_bytes,
@@ -127,6 +128,28 @@ fn extract_video_colors_reads_fake_ffmpeg_output() {
 }
 
 #[test]
+fn extract_video_colors_rejects_empty_and_truncated_frame_data() {
+    with_fake_media_tools(
+        br#"{"frames":[{"best_effort_timestamp_time":"0.0"}]}"#,
+        &[],
+        &[1, 0],
+        |capture_path| {
+            let error = extract_video_colors(capture_path).expect_err("empty colors");
+            assert!(
+                error
+                    .to_string()
+                    .contains("did not emit any video color data")
+            );
+        },
+    );
+
+    with_fake_media_tools(&frame_json(&[0.0]), &[1, 2, 3], &[1, 0], |capture_path| {
+        let error = extract_video_colors(capture_path).expect_err("truncated color bytes");
+        assert!(error.to_string().contains("not divisible"));
+    });
+}
+
+#[test]
 /// Keeps `extract_video_colors_tracks_small_flashing_screen_region` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn extract_video_colors_tracks_small_flashing_screen_region() {
@@ -219,4 +242,43 @@ fn run_command_reports_success_and_failure() {
     )
     .expect_err("failing command should error");
     assert!(error.to_string().contains("failing command failed: boom"));
+}
+
+#[test]
+/// Verifies adaptive ROI helpers have explicit fallback behavior.
+///
+/// Inputs: tiny masks and frames that cannot produce a stable ROI plus one
+/// connected flashing region. Outputs: helper-level assertions. Why: analyzer
+/// robustness depends on falling back to whole-frame summaries when the RCT
+/// capture has too little color/brightness evidence for a reliable mask.
+fn adaptive_roi_helpers_cover_fallbacks_and_connected_region_retention() {
+    assert!(adaptive_gray_roi_mask(&[], 4).is_none());
+    assert!(adaptive_rgb_roi_mask(&[], 4).is_none());
+    assert!(adaptive_gray_roi_mask(&[&[1, 2, 3, 4]], 4).is_none());
+    assert!(adaptive_rgb_roi_mask(&[&[1, 2, 3, 4, 5, 6]], 2).is_none());
+
+    assert_eq!(
+        summarize_frame_brightness(&[10, 30], Some(&[false, false])),
+        20
+    );
+
+    let color = summarize_frame_color(&[10, 20, 30, 40, 50, 60], Some(&[false, false]));
+    assert_eq!((color.r, color.g, color.b), (25, 35, 45));
+
+    assert_eq!(dark_roi_factor(130), 0.25);
+    assert_eq!(dark_roi_factor(200), 0.10);
+    assert_eq!(palette_match_score(10, 10, 10), 0.0);
+    assert!(palette_match_score(255, 45, 45) > 0.95);
+
+    let non_square = vec![true, false, true];
+    assert_eq!(retain_largest_connected_roi(non_square.clone()), non_square);
+
+    let mut mask = vec![false; 36];
+    for selected in mask.iter_mut().take(20) {
+        *selected = true;
+    }
+    mask[35] = true;
+    let retained = retain_largest_connected_roi(mask);
+    assert_eq!(retained.iter().filter(|selected| **selected).count(), 20);
+    assert!(!retained[35]);
 }

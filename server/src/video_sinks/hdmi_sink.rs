@@ -161,6 +161,44 @@ impl HdmiSink {
                     &sink,
                 ])?;
             }
+            CameraCodec::Hevc => {
+                let caps_hevc = gst::Caps::builder("video/x-h265")
+                    .field("stream-format", "byte-stream")
+                    .field("alignment", "au")
+                    .build();
+                src.set_caps(Some(&caps_hevc));
+                let h265parse = gst::ElementFactory::make("h265parse")
+                    .property("disable-passthrough", true)
+                    .property("config-interval", -1i32)
+                    .build()?;
+                let decoder_name = pick_hevc_decoder();
+                let decoder = gst::ElementFactory::make(decoder_name)
+                    .build()
+                    .with_context(|| format!("building HEVC decoder element {decoder_name}"))?;
+
+                pipeline.add_many([
+                    src.upcast_ref(),
+                    &queue,
+                    &h265parse,
+                    &decoder,
+                    &rate,
+                    &convert,
+                    &scale,
+                    &capsfilter,
+                    &sink,
+                ])?;
+                gst::Element::link_many([
+                    src.upcast_ref(),
+                    &queue,
+                    &h265parse,
+                    &decoder,
+                    &rate,
+                    &convert,
+                    &scale,
+                    &capsfilter,
+                    &sink,
+                ])?;
+            }
             CameraCodec::Mjpeg => {
                 let caps_mjpeg = gst::Caps::builder("image/jpeg")
                     .field("parsed", true)

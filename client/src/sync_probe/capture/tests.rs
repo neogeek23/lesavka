@@ -1,6 +1,6 @@
 use super::{
-    AUDIO_SAMPLE_RATE, SyncProbeCapture, build_dark_probe_frame, build_marker_probe_frame,
-    build_regular_probe_frame,
+    AUDIO_SAMPLE_RATE, SyncProbeCapture, build_coded_probe_frame, build_dark_probe_frame,
+    build_marker_probe_frame, build_regular_probe_frame,
 };
 use crate::input::camera::{CameraCodec, CameraConfig};
 use crate::sync_probe::analyze::detect_audio_onsets;
@@ -11,7 +11,9 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 #[cfg(not(coverage))]
 use gstreamer_app as gst_app;
-use lesavka_common::lesavka::{AudioPacket, VideoPacket};
+#[cfg(coverage)]
+use lesavka_common::lesavka::AudioPacket;
+use lesavka_common::lesavka::VideoPacket;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -35,6 +37,7 @@ fn decode_interleaved_pcm_to_mono_samples(pcm_bytes: &[u8]) -> Vec<i16> {
 }
 
 #[tokio::test]
+#[cfg(coverage)]
 async fn coverage_stub_exposes_live_video_and_audio_queues() {
     let capture = SyncProbeCapture::new(
         stub_camera(),
@@ -73,6 +76,7 @@ async fn coverage_stub_exposes_live_video_and_audio_queues() {
     let audio = audio_queue.pop_fresh().await;
     assert_eq!(video.packet.expect("video packet").data, vec![1, 2, 3]);
     assert_eq!(audio.packet.expect("audio packet").data, vec![4, 5, 6]);
+    assert!(capture.start_unix_ns() > 0);
 }
 
 #[test]
@@ -135,9 +139,11 @@ fn probe_video_frames_render_distinct_idle_regular_and_marker_patterns() {
     let dark = build_dark_probe_frame(64, 36);
     let regular = build_regular_probe_frame(64, 36);
     let marker = build_marker_probe_frame(64, 36);
+    let coded = build_coded_probe_frame(64, 36, 3);
 
     assert_eq!(dark.len(), regular.len());
     assert_eq!(dark.len(), marker.len());
+    assert_eq!(dark.len(), coded.len());
     assert!(
         regular.iter().map(|byte| u64::from(*byte)).sum::<u64>()
             != dark.iter().map(|byte| u64::from(*byte)).sum::<u64>()
@@ -147,6 +153,26 @@ fn probe_video_frames_render_distinct_idle_regular_and_marker_patterns() {
             != dark.iter().map(|byte| u64::from(*byte)).sum::<u64>()
     );
     assert_ne!(regular, marker);
+    assert_ne!(coded, regular);
+    assert_ne!(coded, dark);
+}
+
+#[test]
+/// Keeps `probe_origin_timestamp_is_unix_epoch_based` explicit because client-to-RCT freshness depends on comparing client-origin media timestamps with Tethys observations.
+/// Inputs are none; output is a current Unix nanosecond timestamp.
+fn probe_origin_timestamp_is_unix_epoch_based() {
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_nanos() as u64;
+    let captured = super::unix_now_ns();
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_nanos() as u64;
+
+    assert!(captured >= before);
+    assert!(captured <= after);
 }
 
 #[cfg(not(coverage))]

@@ -117,6 +117,33 @@ exit 0
     }
 
     #[test]
+    #[cfg(coverage)]
+    fn microphone_capture_helpers_cover_edge_branches() {
+        let packets = split_audio_sample(123_000, &[1, 2, 3, 4, 5, 6, 7, 8], 4);
+        assert_eq!(packets.len(), 2);
+        assert_eq!(packets[0].pts, 123_000);
+        assert_eq!(
+            MicrophoneCapture::pulse_source_desc(Some("alsa_input.usb Desk Mic")),
+            "pulsesrc device='alsa_input.usb Desk Mic' do-timestamp=true buffer-time=40000 latency-time=10000"
+        );
+        assert!(duration_matches_pcm_payload(1, 0));
+        assert!(!bool_env_enabled("LESAVKA_TEST_BOOL_ENV_NEVER_SET"));
+        log_microphone_stale_source_drop(
+            crate::live_capture_clock::RebasedSourcePts {
+                packet_pts_us: 1,
+                capture_now_us: 10_000,
+                source_pts_us: Some(1),
+                source_base_us: Some(1),
+                capture_base_us: Some(9_999),
+                used_source_pts: true,
+                lag_clamped: true,
+                lead_clamped: false,
+            },
+            4,
+        );
+    }
+
+    #[test]
     fn pipewire_source_desc_formats_selected_and_default_sources() {
         let selected = MicrophoneCapture::pipewire_source_desc(Some("alsa input/Desk Mic"));
         assert!(

@@ -77,3 +77,103 @@ fn runtime_prefers_mode_offset_map_over_scalar_fallback() {
         );
     });
 }
+
+#[test]
+/// Keeps `runtime_records_client_and_sink_timing_for_upstream_snapshots` explicit because the blind client-to-RCT probe depends on this telemetry to explain freshness losses.
+/// Inputs are paired camera/microphone timing samples plus sink handoff marks; output is a live snapshot with skew, queue, late, and freeze fields populated.
+fn runtime_records_client_and_sink_timing_for_upstream_snapshots() {
+    with_clean_offset_env(|| {
+        let runtime = UpstreamMediaRuntime::new();
+        let camera = runtime.activate_camera();
+        let microphone = runtime.activate_microphone();
+        assert!(runtime.is_camera_active(camera.generation));
+        assert!(runtime.is_microphone_active(microphone.generation));
+
+        runtime.set_playout_offsets(12_000, -3_000);
+        assert_eq!(runtime.playout_offsets(), (12_000, -3_000));
+
+        runtime.record_client_timing(
+            UpstreamMediaKind::Camera,
+            UpstreamClientTiming {
+                capture_pts_us: 100_000,
+                send_pts_us: 120_000,
+                queue_depth: 2,
+                queue_age_ms: 20,
+            },
+        );
+        runtime.record_client_timing(
+            UpstreamMediaKind::Microphone,
+            UpstreamClientTiming {
+                capture_pts_us: 106_000,
+                send_pts_us: 130_000,
+                queue_depth: 5,
+                queue_age_ms: 35,
+            },
+        );
+
+        let due = tokio::time::Instant::now() - std::time::Duration::from_millis(2);
+        runtime.mark_video_presented(10_000, due);
+        runtime.mark_audio_presented(11_500, due);
+        runtime.record_video_freeze("test freeze");
+
+        let snapshot = runtime.snapshot();
+        assert_eq!(snapshot.phase, "healing");
+        assert_eq!(snapshot.client_capture_skew_ms, Some(6.0));
+        assert_eq!(snapshot.client_send_skew_ms, Some(10.0));
+        assert_eq!(snapshot.camera_client_queue_age_ms, Some(20.0));
+        assert_eq!(snapshot.microphone_client_queue_age_ms, Some(35.0));
+        assert_eq!(snapshot.last_video_presented_pts_us, Some(10_000));
+        assert_eq!(snapshot.last_audio_presented_pts_us, Some(11_500));
+        assert_eq!(snapshot.planner_skew_ms, Some(1.5));
+        assert_eq!(snapshot.video_freezes, 1);
+        assert_eq!(snapshot.last_reason, "test freeze");
+        assert_eq!(snapshot.client_timing_window_samples, 1);
+        assert!(snapshot.sink_handoff_window_samples >= 1);
+
+        runtime.close_camera(camera.generation);
+        runtime.close_microphone(microphone.generation);
+        assert!(!runtime.is_camera_active(camera.generation));
+        assert!(!runtime.is_microphone_active(microphone.generation));
+    });
+}
+
+#[test]
+/// Keeps `runtime_public_mapping_helpers_cover_legacy_and_bundled_paths` explicit because these helpers are the thin boundary between transport packets and the shared playout clock.
+/// Inputs are legacy and bundled remote timestamps; output proves both paths map onto fresh monotonic local PTS values.
+fn runtime_public_mapping_helpers_cover_legacy_and_bundled_paths() {
+    with_clean_offset_env(|| {
+        let runtime = UpstreamMediaRuntime::new();
+
+        assert_eq!(runtime.map_video_pts(1_000, 0), Some(0));
+        assert_eq!(runtime.map_video_pts(1_000, 33_333), Some(33_333));
+        assert_eq!(runtime.map_audio_pts(1_500), Some(500));
+
+        let bundle_epoch = tokio::time::Instant::now() + std::time::Duration::from_millis(10);
+        let decision =
+            runtime.plan_bundled_pts(UpstreamMediaKind::Camera, 2_000, 0, 1_000, bundle_epoch);
+
+        match decision {
+            UpstreamPlanDecision::Play(plan) => {
+                assert!(plan.local_pts_us >= 1_000);
+                assert_eq!(plan.source_lag, std::time::Duration::ZERO);
+            }
+            other => panic!("expected bundled play decision, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+/// Keeps `runtime_soft_microphone_recovery_cycles_only_the_microphone_generation` explicit because a failed UAC handoff should not disturb active camera playout.
+/// Inputs are an active camera lease and a soft microphone recovery request; output keeps camera active while cycling microphone state.
+fn runtime_soft_microphone_recovery_cycles_only_the_microphone_generation() {
+    with_clean_offset_env(|| {
+        let runtime = UpstreamMediaRuntime::new();
+        let camera = runtime.activate_camera();
+
+        runtime.soft_recover_microphone();
+
+        assert!(runtime.is_camera_active(camera.generation));
+        assert!(!runtime.is_microphone_active(1));
+        runtime.close_camera(camera.generation);
+    });
+}

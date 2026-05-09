@@ -13,7 +13,7 @@ use temp_env::with_var;
 
 use lesavka_server::video_support::{
     adjust_effective_fps, contains_idr, default_eye_fps, dev_mode_enabled, env_u32, env_usize,
-    next_local_pts, pick_h264_decoder, should_send_frame,
+    next_local_pts, pick_h264_decoder, pick_hevc_decoder, should_send_frame,
 };
 
 #[test]
@@ -72,6 +72,44 @@ fn pick_h264_decoder_returns_a_known_decoder_name() {
         pick_h264_decoder(),
         "v4l2h264dec" | "v4l2slh264dec" | "omxh264dec" | "avdec_h264"
     ));
+}
+
+#[test]
+#[serial]
+fn pick_hevc_decoder_defaults_to_measured_safe_software_decode() {
+    gst::init().expect("initialize gstreamer");
+    with_var("LESAVKA_HEVC_DECODER", None::<&str>, || {
+        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", None::<&str>, || {
+            assert_eq!(pick_hevc_decoder(), "avdec_h265");
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn pick_hevc_decoder_honors_safe_overrides_and_hardware_gate() {
+    gst::init().expect("initialize gstreamer");
+
+    with_var("LESAVKA_HEVC_DECODER", Some(" avdec_h265 "), || {
+        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", Some("0"), || {
+            assert_eq!(pick_hevc_decoder(), "avdec_h265");
+        });
+    });
+
+    with_var("LESAVKA_HEVC_DECODER", Some(" definitely_missing "), || {
+        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", Some("false"), || {
+            assert_eq!(pick_hevc_decoder(), "avdec_h265");
+        });
+    });
+
+    with_var("LESAVKA_HEVC_DECODER", Some(" "), || {
+        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", Some("1"), || {
+            assert!(matches!(
+                pick_hevc_decoder(),
+                "v4l2slh265dec" | "v4l2h265dec" | "avdec_h265"
+            ));
+        });
+    });
 }
 
 fn run_ignored_probe(test_name: &str, envs: &[(&str, Option<&str>)]) -> std::process::Output {

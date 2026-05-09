@@ -5,6 +5,7 @@
 //! Targets: `client/src/app.rs`, `client/src/app/downlink_media.rs`.
 //! Why: app orchestration branches should stay stable in CI without physical
 //! devices.
+#![allow(dead_code)]
 
 mod handshake {
     #[allow(dead_code)]

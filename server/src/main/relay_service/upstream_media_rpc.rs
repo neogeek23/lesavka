@@ -41,7 +41,7 @@ impl Handler {
             ));
         };
         let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
-        let mut sink = runtime_support::open_voice_with_retry(&uac_dev)
+        let sink = runtime_support::open_voice_with_retry(&uac_dev)
             .await
             .map_err(|e| {
                 self.upstream_media_rt.close_camera(camera_lease.generation);
@@ -55,11 +55,26 @@ impl Handler {
         tokio::spawn(async move {
             let _microphone_sink_permit = microphone_sink_permit;
             let mut inbound = req.into_inner();
-            let mut clock = MediaV2Clock::default();
             let mut last_bundle_session_id = None;
             let mut last_bundle_seq = None;
-            let mut video_presented_once = false;
             let mut outcome = "aborted";
+            let (audio_handoff_tx, audio_handoff_rx) =
+                tokio::sync::mpsc::channel::<MediaV2ScheduledAudio>(32);
+            let (video_handoff_tx, video_handoff_rx) =
+                tokio::sync::mpsc::channel::<MediaV2ScheduledVideo>(32);
+            let audio_worker = tokio::spawn(run_media_v2_audio_handoff(
+                audio_handoff_rx,
+                sink,
+                upstream_media_rt.clone(),
+            ));
+            let video_worker = tokio::spawn(run_media_v2_video_handoff(
+                video_handoff_rx,
+                relay.clone(),
+                upstream_media_rt.clone(),
+                rpc_id,
+                camera_lease.session_id,
+                camera_session_id,
+            ));
 
             while let Some(bundle_result) = inbound.next().await {
                 let mut bundle = match bundle_result {
@@ -73,6 +88,7 @@ impl Handler {
                         break;
                     }
                 };
+                let bundle_arrived_at = tokio::time::Instant::now();
                 if !camera_rt.is_active(camera_session_id)
                     || !upstream_media_rt.is_camera_active(camera_lease.generation)
                     || !upstream_media_rt.is_microphone_active(microphone_lease.generation)
@@ -87,7 +103,6 @@ impl Handler {
                         next_session_id = bundle.session_id,
                         "📦 v2 bundled client session changed; resetting local media clock"
                     );
-                    clock = MediaV2Clock::default();
                     last_bundle_seq = None;
                 }
                 last_bundle_session_id = Some(bundle.session_id);
@@ -160,82 +175,68 @@ impl Handler {
                     video_offset_us,
                     "📦 v2 scheduled bundled UAC/UVC handoff from one capture clock"
                 );
+                let bundle_epoch = bundle_arrived_at + schedule.common_delay;
+                let bundle_base_remote_pts_us = facts.capture_start_us;
+                let frame_step_us = media_v2_frame_step_us(camera_cfg.fps);
 
-                match (schedule.audio_due_at, schedule.video_due_at) {
-                    (Some(audio_due_at), Some(video_due_at)) if audio_due_at <= video_due_at => {
-                        push_media_v2_audio(
-                            &mut bundle.audio,
-                            &mut clock,
-                            &mut sink,
-                            &upstream_media_rt,
-                            audio_due_at,
-                        )
-                        .await;
-                        feed_media_v2_video(
-                            bundle.video.take(),
-                            &mut clock,
-                            &relay,
-                            &upstream_media_rt,
-                            video_due_at,
-                            &mut video_presented_once,
-                            rpc_id,
-                            camera_lease.session_id,
-                            camera_session_id,
-                        )
-                        .await;
-                    }
-                    (Some(audio_due_at), Some(video_due_at)) => {
-                        feed_media_v2_video(
-                            bundle.video.take(),
-                            &mut clock,
-                            &relay,
-                            &upstream_media_rt,
-                            video_due_at,
-                            &mut video_presented_once,
-                            rpc_id,
-                            camera_lease.session_id,
-                            camera_session_id,
-                        )
-                        .await;
-                        push_media_v2_audio(
-                            &mut bundle.audio,
-                            &mut clock,
-                            &mut sink,
-                            &upstream_media_rt,
-                            audio_due_at,
-                        )
-                        .await;
-                    }
-                    (Some(audio_due_at), None) => {
-                        push_media_v2_audio(
-                            &mut bundle.audio,
-                            &mut clock,
-                            &mut sink,
-                            &upstream_media_rt,
-                            audio_due_at,
-                        )
-                        .await;
-                    }
-                    (None, Some(video_due_at)) => {
-                        feed_media_v2_video(
-                            bundle.video.take(),
-                            &mut clock,
-                            &relay,
-                            &upstream_media_rt,
-                            video_due_at,
-                            &mut video_presented_once,
-                            rpc_id,
-                            camera_lease.session_id,
-                            camera_session_id,
-                        )
-                        .await;
-                    }
-                    (None, None) => {}
+                if schedule.audio_due_at.is_some()
+                    && let Some(scheduled_audio) = prepare_media_v2_audio(
+                        &mut bundle.audio,
+                        &upstream_media_rt,
+                        bundle_base_remote_pts_us,
+                        bundle_epoch,
+                    )
+                    && audio_handoff_tx
+                            .send(scheduled_audio)
+                            .await
+                            .is_err()
+                {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        "📦 v2 audio handoff worker stopped while receiving bundled media"
+                    );
+                    break;
+                }
+                if schedule.video_due_at.is_some()
+                    && let Some(scheduled_video) = prepare_media_v2_video(
+                        bundle.video.take(),
+                        &upstream_media_rt,
+                        bundle_base_remote_pts_us,
+                        bundle_epoch,
+                        frame_step_us,
+                    )
+                    && video_handoff_tx
+                        .send(scheduled_video)
+                        .await
+                        .is_err()
+                {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        "📦 v2 video handoff worker stopped while receiving bundled media"
+                    );
+                    break;
                 }
             }
 
             outcome = if outcome == "aborted" { "closed" } else { outcome };
-            sink.finish();
+            drop(audio_handoff_tx);
+            drop(video_handoff_tx);
+            if let Err(err) = audio_worker.await {
+                warn!(
+                    rpc_id,
+                    session_id = camera_lease.session_id,
+                    "📦 v2 audio handoff worker join failed: {err}"
+                );
+            }
+            if let Err(err) = video_worker.await {
+                warn!(
+                    rpc_id,
+                    session_id = camera_lease.session_id,
+                    "📦 v2 video handoff worker join failed: {err}"
+                );
+            }
             upstream_media_rt.close_camera(camera_lease.generation);
             upstream_media_rt.close_microphone(microphone_lease.generation);
             info!(

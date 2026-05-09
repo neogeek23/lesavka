@@ -107,6 +107,8 @@ pub async fn eye_ball_with_request(
         _pipeline: gst::Pipeline::new(),
         #[cfg(not(coverage))]
         _bus_watch: None,
+        #[cfg(not(coverage))]
+        _stall_watchdog_alive: None,
         inner: ReceiverStream::new(rx),
     })
 }
@@ -173,6 +175,7 @@ pub async fn eye_ball_with_request(
     let last_telemetry_sec = Arc::new(AtomicU64::new(0));
     let packet_seq = Arc::new(AtomicU64::new(0));
     let first_sample_seen = Arc::new(AtomicBool::new(false));
+    let last_sample_wall_ms = Arc::new(AtomicU64::new(0));
 
     let queue_buffers = env_u32("LESAVKA_EYE_QUEUE_BUFFERS", 4).max(1);
     let appsink_buffers = env_u32("LESAVKA_EYE_APPSINK_BUFFERS", 4).max(1);
@@ -256,6 +259,7 @@ pub async fn eye_ball_with_request(
     let server_encoder_label_for_cb = server_encoder_label.clone();
     let server_process_cpu_tenths_for_cb = Arc::clone(&server_process_cpu_tenths);
     let first_sample_seen_for_cb = Arc::clone(&first_sample_seen);
+    let last_sample_wall_ms_for_cb = Arc::clone(&last_sample_wall_ms);
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -264,6 +268,7 @@ pub async fn eye_ball_with_request(
                 let map = buffer.map_readable().map_err(|_| gst::FlowError::Error)?;
                 let is_idr = contains_idr(map.as_slice());
                 first_sample_seen_for_cb.store(true, Ordering::Relaxed);
+                last_sample_wall_ms_for_cb.store(wall_clock_ms(), Ordering::Relaxed);
 
                 static FRAME: AtomicU64 = AtomicU64::new(0);
                 let frame = FRAME.fetch_add(1, Ordering::Relaxed);
@@ -425,11 +430,47 @@ pub async fn eye_ball_with_request(
                 .await;
         }
     });
+    let stall_watchdog_alive = Arc::new(AtomicBool::new(true));
+    if let Some(stall_timeout) = eye_stall_warn_timeout() {
+        let stall_alive = Arc::clone(&stall_watchdog_alive);
+        let stall_first_seen = Arc::clone(&first_sample_seen);
+        let stall_last_sample = Arc::clone(&last_sample_wall_ms);
+        let stall_eye = eye.to_string();
+        tokio::spawn(async move {
+            let stall_ms = stall_timeout.as_millis().min(u64::MAX as u128) as u64;
+            let mut warned_for_sample_ms = 0_u64;
+            loop {
+                sleep(stall_timeout).await;
+                if !stall_alive.load(Ordering::Relaxed) {
+                    break;
+                }
+                if !stall_first_seen.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let last_sample_ms = stall_last_sample.load(Ordering::Relaxed);
+                if last_sample_ms == 0 {
+                    continue;
+                }
+                let idle_ms = wall_clock_ms().saturating_sub(last_sample_ms);
+                if idle_ms >= stall_ms && warned_for_sample_ms != last_sample_ms {
+                    warned_for_sample_ms = last_sample_ms;
+                    warn!(
+                        target:"lesavka_server::video",
+                        eye = %stall_eye,
+                        idle_ms,
+                        stall_warn_ms = stall_ms,
+                        "downstream eye stream has produced no samples since the last frame"
+                    );
+                }
+            }
+        });
+    }
     let bus_watch = BusWatchHandle::spawn(bus, eye.to_owned(), tx_for_bus);
 
     Ok(VideoStream {
         _pipeline: pipeline,
         _bus_watch: Some(bus_watch),
+        _stall_watchdog_alive: Some(stall_watchdog_alive),
         inner: ReceiverStream::new(rx),
     })
 }

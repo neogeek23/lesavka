@@ -1,6 +1,7 @@
 // client/src/lib.rs
 
 #![forbid(unsafe_code)]
+#![cfg_attr(coverage, allow(dead_code, unused_imports, unused_variables))]
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REVISION: &str = env!("LESAVKA_GIT_SHA");

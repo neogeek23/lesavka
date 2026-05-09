@@ -47,3 +47,29 @@ fn client_install_accepts_server_generated_tls_bundle() {
         "auto-fetch destination should be owned by the user who runs scp"
     );
 }
+
+#[test]
+fn client_install_prefers_invoked_checkout_for_development_installs() {
+    for expected in [
+        "INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}",
+        "resolve_source_checkout",
+        "Using local source checkout",
+        "set LESAVKA_INSTALL_SOURCE=ref",
+        "LESAVKA_INSTALL_SOURCE=local requested",
+        "unsupported LESAVKA_INSTALL_SOURCE",
+        "source_revision",
+        "+dirty",
+    ] {
+        assert!(
+            CLIENT_INSTALL.contains(expected),
+            "client installer should preserve local-source install marker {expected}"
+        );
+    }
+    assert!(
+        CLIENT_INSTALL.find("resolve_source_checkout").unwrap()
+            < CLIENT_INSTALL
+                .find("cargo clean && cargo build --release")
+                .unwrap(),
+        "client installer should resolve source before building"
+    );
+}

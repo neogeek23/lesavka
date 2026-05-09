@@ -9,8 +9,12 @@ export TMPDIR=${TMPDIR:-/var/tmp}
 
 REF=${LESAVKA_REF:-master}        # fallback
 REPO_URL=${LESAVKA_REPO_URL:-}
+INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}
+INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}
+INSTALL_UVC_FRAME_META=${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}
+INSTALL_UVC_FRAME_META_LOG_PATH=${LESAVKA_INSTALL_UVC_FRAME_META_LOG_PATH:-${LESAVKA_UVC_FRAME_META_LOG_PATH:-/tmp/lesavka-uvc-frame-meta.jsonl}}
 INSTALL_SERVER_BIND_ADDR=${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}
 LESAVKA_TLS_DIR=${LESAVKA_TLS_DIR:-/etc/lesavka/pki}
 LESAVKA_CLIENT_BUNDLE=${LESAVKA_CLIENT_BUNDLE:-/etc/lesavka/lesavka-client-pki.tar.gz}
@@ -18,6 +22,10 @@ DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=0
 DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=135090
 DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0
 DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952
+DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=0
+DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=110000
+DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0
+DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952
 LEGACY_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=-45000
 PREVIOUS_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=720000
 PREVIOUS_TUNED_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=1260000
@@ -112,6 +120,37 @@ resolve_upstream_video_playout_offset_us() {
   printf '%s\n' "$default_offset_us"
 }
 
+ensure_hevc_decode_support() {
+  echo "==> 1e. HEVC/H.265 decode support"
+
+  if sudo modprobe rpi_hevc_dec >/dev/null 2>&1; then
+    echo "   ↪ rpi_hevc_dec kernel module loaded"
+    echo 'rpi_hevc_dec' | sudo tee /etc/modules-load.d/lesavka-hevc.conf >/dev/null
+  else
+    echo "   ↪ rpi_hevc_dec kernel module unavailable; HEVC decode will use CPU fallback when needed"
+  fi
+
+  if getent group video >/dev/null 2>&1 && [ -n "${ORIG_USER:-}" ] && [ "${ORIG_USER}" != "root" ]; then
+    sudo usermod -aG video "${ORIG_USER}" || true
+    echo "   ↪ ensured ${ORIG_USER} is in the video group for media-device probing"
+  fi
+
+  rm -f "${USER_HOME}/.cache/gstreamer-1.0"/registry.* 2>/dev/null || true
+  sudo rm -f /root/.cache/gstreamer-1.0/registry.* 2>/dev/null || true
+
+  if gst-inspect-1.0 v4l2slh265dec >/dev/null 2>&1; then
+    echo "✅  hardware HEVC decoder exposed: v4l2slh265dec"
+    echo "    Lesavka will still smoke-test the decoder before using it; CPU fallback remains available."
+  elif gst-inspect-1.0 v4l2h265dec >/dev/null 2>&1; then
+    echo "✅  hardware HEVC decoder exposed: v4l2h265dec"
+    echo "    Lesavka will still smoke-test the decoder before using it; CPU fallback remains available."
+  elif gst-inspect-1.0 avdec_h265 >/dev/null 2>&1; then
+    echo "⚠️  hardware HEVC decoder not exposed; Lesavka can fall back to avdec_h265"
+  else
+    echo "⚠️  no HEVC decoder exposed to GStreamer; install gst-libav or a v4l2 HEVC decoder before enabling HEVC transport"
+  fi
+}
+
 manifest_package_version() {
   local manifest=$1
   [[ -f $manifest ]] || return 1
@@ -121,6 +160,64 @@ manifest_package_version() {
     in_package && $0 ~ /^[[:space:]]*version[[:space:]]*=/ { print $2; exit }
   ' "$manifest"
 }
+
+source_revision() {
+  local repo=$1
+  local sha=""
+  sha=$(run_as_user git -C "$repo" rev-parse --short HEAD 2>/dev/null || true)
+  if [[ -n $sha ]] && ! run_as_user git -C "$repo" diff --quiet --ignore-submodules -- 2>/dev/null; then
+    sha="${sha}+dirty"
+  fi
+  printf '%s\n' "$sha"
+}
+
+resolve_source_checkout() {
+  case "$INSTALL_SOURCE" in
+    auto)
+      if [[ -d $SCRIPT_REPO_ROOT/.git ]]; then
+        SRC_DIR=$SCRIPT_REPO_ROOT
+        echo "==> 4a. Using local source checkout at $SRC_DIR"
+        echo "   ↪ set LESAVKA_INSTALL_SOURCE=ref to install from ${REF} via Git"
+        return 0
+      fi
+      ;;
+    local)
+      if [[ ! -d $SCRIPT_REPO_ROOT/.git ]]; then
+        echo "❌ LESAVKA_INSTALL_SOURCE=local requested, but $SCRIPT_REPO_ROOT is not a Git checkout." >&2
+        exit 1
+      fi
+      SRC_DIR=$SCRIPT_REPO_ROOT
+      echo "==> 4a. Using local source checkout at $SRC_DIR"
+      return 0
+      ;;
+    ref|git)
+      ;;
+    *)
+      echo "❌ unsupported LESAVKA_INSTALL_SOURCE=$INSTALL_SOURCE (expected auto, local, or ref)" >&2
+      exit 1
+      ;;
+  esac
+
+  echo "==> 4a. Source checkout"
+  SRC_DIR=/var/src/lesavka
+  if [[ ! -d $SRC_DIR ]]; then
+    sudo mkdir -p /var/src
+    sudo chown "$ORIG_USER":"$ORIG_USER" /var/src
+  fi
+  if [[ -d $SRC_DIR/.git ]]; then
+    run_as_user git -C "$SRC_DIR" fetch --all --tags --prune
+  else
+    run_as_user git clone "$REPO_URL" "$SRC_DIR"
+  fi
+
+  if run_as_user git -C "$SRC_DIR" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
+    run_as_user git -C "$SRC_DIR" checkout -B "$REF" "origin/$REF"
+  else
+    run_as_user git -C "$SRC_DIR" checkout --force "$REF"
+  fi
+}
+
+SRC_DIR=/var/src/lesavka
 
 render_uvc_env_file() {
   cat <<EOF
@@ -906,6 +1003,7 @@ echo "==> 1d. Audio permissions for diagnostics"
 if getent group audio >/dev/null 2>&1 && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
   sudo usermod -aG audio "${SUDO_USER}" || true
 fi
+ensure_hevc_decode_support
 
 echo "==> 2a. Kernel-driver tweaks"
 cat <<'EOF' | sudo tee /etc/modprobe.d/gc311-stream.conf >/dev/null
@@ -982,23 +1080,7 @@ echo "==> 3. Rust toolchain"
 sudo rustup default stable
 run_as_user rustup default stable
 
-echo "==> 4a. Source checkout"
-SRC_DIR=/var/src/lesavka
-if [[ ! -d $SRC_DIR ]]; then
-  sudo mkdir -p /var/src
-  sudo chown "$ORIG_USER":"$ORIG_USER" /var/src
-fi
-if [[ -d $SRC_DIR/.git ]]; then
-  run_as_user git -C "$SRC_DIR" fetch --all --tags --prune
-else
-  run_as_user git clone "$REPO_URL" "$SRC_DIR"
-fi
-
-if run_as_user git -C "$SRC_DIR" rev-parse --verify --quiet "origin/$REF" >/dev/null; then
-  run_as_user git -C "$SRC_DIR" checkout -B "$REF" "origin/$REF"
-else
-  run_as_user git -C "$SRC_DIR" checkout --force "$REF"
-fi
+resolve_source_checkout
 
 echo "==> 4b. Kernel upgrade (optional)"
 if [[ "${LESAVKA_KERNEL_UPDATE:-0}" != "0" ]]; then
@@ -1034,6 +1116,7 @@ fi
     printf 'LESAVKA_HDMI_CONNECTOR=%s\n' "$HDMI_CONNECTOR"
   fi
   printf 'LESAVKA_CAM_OUTPUT=%s\n' "${LESAVKA_INSTALL_CAM_OUTPUT:-uvc}"
+  printf 'LESAVKA_CAM_CODEC=%s\n' "${INSTALL_CAM_CODEC}"
   printf 'LESAVKA_CAM_WIDTH=%s\n' "${LESAVKA_CAM_WIDTH:-1920}"
   printf 'LESAVKA_CAM_HEIGHT=%s\n' "${LESAVKA_CAM_HEIGHT:-1080}"
   printf 'LESAVKA_CAM_FPS=%s\n' "${LESAVKA_CAM_FPS:-30}"
@@ -1050,6 +1133,14 @@ fi
   printf 'LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS=%s\n' "${LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS:-350}"
   printf 'LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS=%s\n' "${LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS:-1000}"
   printf 'LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS=%s\n' "${LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS:-60000}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_OFFSET_US:-$DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_OFFSET_US:-$DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US}"
   printf 'LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
   printf 'LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US}"
   printf 'LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=%s\n' "$(resolve_upstream_audio_playout_offset_us)"
@@ -1063,6 +1154,8 @@ fi
   printf 'LESAVKA_UVC_HEIGHT=%s\n' "${LESAVKA_UVC_HEIGHT:-720}"
   printf 'LESAVKA_UVC_FPS=%s\n' "${LESAVKA_UVC_FPS:-30}"
   printf 'LESAVKA_UVC_INTERVAL=%s\n' "${LESAVKA_UVC_INTERVAL:-333333}"
+  printf 'LESAVKA_UVC_FRAME_META=%s\n' "${INSTALL_UVC_FRAME_META}"
+  printf 'LESAVKA_UVC_FRAME_META_LOG_PATH=%s\n' "${INSTALL_UVC_FRAME_META_LOG_PATH}"
   printf 'LESAVKA_REQUIRE_TLS=%s\n' "${LESAVKA_REQUIRE_TLS:-1}"
   printf 'LESAVKA_TLS_CERT=%s\n' "${LESAVKA_TLS_CERT:-$LESAVKA_TLS_DIR/server.crt}"
   printf 'LESAVKA_TLS_KEY=%s\n' "${LESAVKA_TLS_KEY:-$LESAVKA_TLS_DIR/server.key}"

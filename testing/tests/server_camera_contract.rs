@@ -18,6 +18,7 @@ fn camera_enum_strings_are_stable() {
     assert_eq!(CameraOutput::Hdmi.as_str(), "hdmi");
     assert_eq!(CameraCodec::Mjpeg.as_str(), "mjpeg");
     assert_eq!(CameraCodec::H264.as_str(), "h264");
+    assert_eq!(CameraCodec::Hevc.as_str(), "hevc");
 }
 
 #[test]
@@ -30,7 +31,7 @@ fn camera_config_uses_interval_when_fps_is_unset_or_invalid() {
                     with_var("LESAVKA_UVC_INTERVAL", Some("250000"), || {
                         let cfg = update_camera_config();
                         assert_eq!(cfg.output, CameraOutput::Uvc);
-                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.codec, CameraCodec::Hevc);
                         assert_eq!(cfg.width, 640);
                         assert_eq!(cfg.height, 360);
                         assert_eq!(cfg.fps, 40);
@@ -41,7 +42,7 @@ fn camera_config_uses_interval_when_fps_is_unset_or_invalid() {
                     with_var("LESAVKA_UVC_INTERVAL", Some("250000"), || {
                         let cfg = update_camera_config();
                         assert_eq!(cfg.output, CameraOutput::Uvc);
-                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.codec, CameraCodec::Hevc);
                         assert_eq!(cfg.width, 640);
                         assert_eq!(cfg.height, 360);
                         assert_eq!(cfg.fps, 40);
@@ -62,7 +63,7 @@ fn camera_config_zero_interval_falls_back_to_default_fps() {
                     with_var("LESAVKA_UVC_INTERVAL", Some("0"), || {
                         let cfg = update_camera_config();
                         assert_eq!(cfg.output, CameraOutput::Uvc);
-                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.codec, CameraCodec::Hevc);
                         assert_eq!(cfg.width, 800);
                         assert_eq!(cfg.height, 600);
                         assert_eq!(cfg.fps, 30);
@@ -146,7 +147,7 @@ fn camera_config_output_override_is_case_insensitive() {
                 with_var("LESAVKA_UVC_FPS", Some("12"), || {
                     let cfg = update_camera_config();
                     assert_eq!(cfg.output, CameraOutput::Uvc);
-                    assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                    assert_eq!(cfg.codec, CameraCodec::Hevc);
                     assert_eq!(cfg.width, 1024);
                     assert_eq!(cfg.height, 576);
                     assert_eq!(cfg.fps, 12);
@@ -166,7 +167,7 @@ fn camera_config_defaults_when_uvc_dimensions_and_rate_are_missing() {
                     with_var("LESAVKA_UVC_INTERVAL", None::<&str>, || {
                         let cfg = update_camera_config();
                         assert_eq!(cfg.output, CameraOutput::Uvc);
-                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.codec, CameraCodec::Hevc);
                         assert_eq!(cfg.width, 1280);
                         assert_eq!(cfg.height, 720);
                         assert_eq!(cfg.fps, 30);
@@ -187,7 +188,7 @@ fn camera_config_prefers_explicit_fps_over_interval() {
                     with_var("LESAVKA_UVC_INTERVAL", Some("250000"), || {
                         let cfg = update_camera_config();
                         assert_eq!(cfg.output, CameraOutput::Uvc);
-                        assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                        assert_eq!(cfg.codec, CameraCodec::Hevc);
                         assert_eq!(cfg.width, 800);
                         assert_eq!(cfg.height, 600);
                         assert_eq!(cfg.fps, 48);
@@ -205,7 +206,7 @@ fn camera_config_invalid_output_falls_back_to_detected_policy() {
         let cfg = update_camera_config();
         match cfg.output {
             CameraOutput::Uvc => {
-                assert_eq!(cfg.codec, CameraCodec::Mjpeg);
+                assert_eq!(cfg.codec, CameraCodec::Hevc);
                 assert!(cfg.fps > 0);
             }
             CameraOutput::Hdmi => {

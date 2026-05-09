@@ -42,14 +42,22 @@ impl CameraCapture {
             }
         };
 
-        let output_mjpeg = cfg.map_or_else(
+        let output_codec = cfg.map_or_else(
             || {
-                std::env::var("LESAVKA_CAM_CODEC").ok().is_some_and(|v| {
-                    matches!(v.to_ascii_lowercase().as_str(), "mjpeg" | "mjpg" | "jpeg")
-                })
+                match std::env::var("LESAVKA_CAM_CODEC")
+                    .ok()
+                    .map(|value| value.trim().to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("mjpeg" | "mjpg" | "jpeg") => CameraCodec::Mjpeg,
+                    Some("hevc" | "h265" | "h.265") => CameraCodec::Hevc,
+                    _ => CameraCodec::H264,
+                }
             },
-            |cfg| matches!(cfg.codec, CameraCodec::Mjpeg),
+            |cfg| cfg.codec,
         );
+        let output_mjpeg = matches!(output_codec, CameraCodec::Mjpeg);
+        let output_hevc = matches!(output_codec, CameraCodec::Hevc);
         let jpeg_quality = env_u32("LESAVKA_CAM_JPEG_QUALITY", 85).clamp(1, 100);
         let capture_profile = capture_profile_override.unwrap_or_else(|| resolved_capture_profile(cfg));
         let (capture_width, capture_height, capture_fps) = capture_profile;
@@ -60,7 +68,13 @@ impl CameraCapture {
         let passthrough_mjpg_source =
             use_mjpg_source && capture_profile == (width, height, fps);
         let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
-            ("x264enc", Some("key-int-max"))
+            if output_hevc {
+                Self::choose_hevc_encoder()
+            } else {
+                ("x264enc", Some("key-int-max"))
+            }
+        } else if output_hevc {
+            Self::choose_hevc_encoder()
         } else {
             Self::choose_encoder()
         };
@@ -76,6 +90,8 @@ impl CameraCapture {
         let enc_opts = Self::encoder_options(enc, kf_prop, keyframe_interval);
         if output_mjpeg {
             tracing::info!("📸 outputting MJPEG frames for UVC (quality={jpeg_quality})");
+        } else if output_hevc {
+            tracing::info!("📸 using HEVC encoder element: {enc}");
         } else {
             tracing::info!("📸 using encoder element: {enc}");
         }
@@ -94,6 +110,11 @@ impl CameraCapture {
             "nvh264enc" /* else */ =>
                 format!(
                     "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 !"
+                ),
+            #[cfg(not(coverage))]
+            "x265enc" =>
+                format!(
+                    "videoconvert ! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1 !"
                 ),
             #[cfg(not(coverage))]
             "vaapih264enc" =>
@@ -134,6 +155,11 @@ impl CameraCapture {
             "{raw_source_chain} ! {}",
             camera_output_raw_chain(width, height, fps)
         );
+        let encoded_parse_chain = if output_hevc {
+            "h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au"
+        } else {
+            "h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au"
+        };
         let desc = if preview_tap_path.is_some() {
             if output_mjpeg {
                 if passthrough_mjpg_source {
@@ -163,7 +189,7 @@ impl CameraCapture {
                      tee name=t \
                      t. ! queue max-size-buffers=30 leaky=downstream ! \
                           {preenc} {enc_opts} ! \
-                          h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
+                          {encoded_parse_chain} ! \
                           appsink name=asink emit-signals=true max-buffers=60 drop=true \
                      t. ! queue max-size-buffers=2 leaky=downstream ! \
                           {preview_tap_branch}"
@@ -189,7 +215,7 @@ impl CameraCapture {
             format!(
                 "{normalized_raw_chain} ! \
                  {preenc} {enc_opts} ! \
-                 h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
+                 {encoded_parse_chain} ! \
                  queue max-size-buffers=30 leaky=downstream ! \
                  appsink name=asink emit-signals=true max-buffers=60 drop=true"
             )

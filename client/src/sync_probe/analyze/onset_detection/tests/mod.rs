@@ -174,6 +174,101 @@ fn detect_color_coded_video_segments_accepts_camera_washed_palette() {
 }
 
 #[test]
+/// Keeps `color_coded_video_validation_and_fallback_branches_are_explicit` explicit because weak or malformed coded-video evidence should fail before it can steer sync calibration.
+/// Inputs are direct color segment helper cases plus malformed detector requests; output proves validation, dominant-color fallback, final-segment close, and overlong rejection are stable.
+fn color_coded_video_validation_and_fallback_branches_are_explicit() {
+    assert!(detect_color_coded_video_segments(&[], &[], &[1], 0.12).is_err());
+    assert!(
+        detect_color_coded_video_segments(
+            &[0.0],
+            &[VideoColorFrame { r: 255, g: 0, b: 0 }],
+            &[1],
+            0.0,
+        )
+        .is_err()
+    );
+    assert!(
+        detect_color_coded_video_segments(
+            &[0.0],
+            &[VideoColorFrame { r: 255, g: 0, b: 0 }],
+            &[],
+            0.12,
+        )
+        .is_err()
+    );
+    assert!(
+        detect_color_coded_video_segments(
+            &[0.0],
+            &[VideoColorFrame { r: 255, g: 0, b: 0 }],
+            &[17],
+            0.12,
+        )
+        .is_err()
+    );
+
+    let timestamps = [0.0, 0.1, 0.2, 0.3];
+    let trailing_frames = [
+        VideoColorFrame { r: 0, g: 0, b: 0 },
+        VideoColorFrame { r: 0, g: 0, b: 0 },
+        VideoColorFrame { r: 255, g: 0, b: 0 },
+        VideoColorFrame { r: 255, g: 0, b: 0 },
+    ];
+    let trailing = detect_color_coded_video_segments(&timestamps, &trailing_frames, &[1], 0.12)
+        .expect("trailing segment");
+    assert_eq!(trailing.len(), 1);
+    assert!(trailing[0].end_s > trailing[0].start_s);
+
+    let mut segments = Vec::new();
+    super::push_color_segment(&mut segments, 0.0, 0.1, 0.12, &[], 0.033);
+    assert!(segments.is_empty());
+    super::push_color_segment(&mut segments, 0.0, 1.0, 0.12, &[1], 0.033);
+    assert!(segments.is_empty());
+    super::push_color_segment(&mut segments, 0.0, 0.02, 0.12, &[2, 1, 2, 1], 0.033);
+    assert_eq!(segments[0].duration_s, 0.12);
+
+    assert_eq!(
+        super::dominant_color_event_code(VideoColorFrame {
+            r: 180,
+            g: 170,
+            b: 80,
+        }),
+        Some(4)
+    );
+    assert_eq!(
+        super::dominant_color_event_code(VideoColorFrame {
+            r: 180,
+            g: 70,
+            b: 60
+        }),
+        Some(1)
+    );
+    assert_eq!(
+        super::dominant_color_event_code(VideoColorFrame {
+            r: 60,
+            g: 180,
+            b: 70
+        }),
+        Some(2)
+    );
+    assert_eq!(
+        super::dominant_color_event_code(VideoColorFrame {
+            r: 60,
+            g: 70,
+            b: 180
+        }),
+        Some(3)
+    );
+    assert_eq!(
+        super::dominant_color_event_code(VideoColorFrame {
+            r: 100,
+            g: 100,
+            b: 100,
+        }),
+        None
+    );
+}
+
+#[test]
 /// Keeps `detect_audio_segments_keeps_regular_and_marker_durations_distinct` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn detect_audio_segments_keeps_regular_and_marker_durations_distinct() {
@@ -470,6 +565,23 @@ fn correlate_segments_validate_inputs_and_support_single_pulse_fallback() {
 }
 
 #[test]
+fn correlate_coded_segments_rejects_invalid_coded_probe_configuration() {
+    let segment = PulseSegment {
+        start_s: 1.0,
+        end_s: 1.12,
+        duration_s: 0.12,
+    };
+    let video = [segment];
+    let audio = [segment];
+
+    assert!(correlate_coded_segments(&video, &audio, 1.0, 0.12, &[], 0.2).is_err());
+    assert!(correlate_coded_segments(&video, &audio, 1.0, 0.12, &[0], 0.2).is_err());
+    assert!(correlate_coded_segments(&video, &audio, 0.0, 0.12, &[1], 0.2).is_err());
+    assert!(correlate_coded_segments(&video, &audio, 1.0, 0.0, &[1], 0.2).is_err());
+    assert!(correlate_coded_segments(&video, &audio, 1.0, 0.12, &[1], 0.0).is_err());
+}
+
+#[test]
 /// Keeps `correlate_segments_preserves_whole_period_delay_evidence` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn correlate_segments_preserves_whole_period_delay_evidence() {
@@ -604,6 +716,44 @@ fn correlate_coded_segments_matches_preserved_event_width_codes() {
 
     assert_eq!(report.paired_event_count, codes.len());
     assert!((report.median_skew_ms - 45.0).abs() < 1.0);
+    assert!(report.max_abs_skew_ms < 50.0);
+}
+
+#[test]
+/// Keeps `correlate_coded_segments_uses_time_fallback_when_extra_audio_breaks_indexing` explicit because coded pulse identity is the strongest sync proof when transport adds one-off detections that would otherwise confuse cadence indexing.
+/// Inputs are coded video/audio pulse segments with one extra audio detection; output proves the analyzer keeps the three valid flash/tone pairs.
+fn correlate_coded_segments_uses_time_fallback_when_extra_audio_breaks_indexing() {
+    fn segment(start_s: f64, code: u32) -> PulseSegment {
+        let duration_s = 0.12 * f64::from(code);
+        PulseSegment {
+            start_s,
+            end_s: start_s + duration_s,
+            duration_s,
+        }
+    }
+
+    let codes = [1, 2, 3, 4];
+    let video = [segment(0.0, 1), segment(1.0, 2), segment(2.0, 3)];
+    let audio = [
+        segment(0.04, 1),
+        segment(0.50, 4),
+        segment(1.04, 2),
+        segment(2.04, 3),
+    ];
+
+    let report =
+        correlate_coded_segments(&video, &audio, 1.0, 0.12, &codes, 0.2).expect("coded report");
+
+    assert_eq!(report.paired_event_count, 3);
+    assert_eq!(
+        report
+            .paired_events
+            .iter()
+            .map(|event| event.event_code)
+            .collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+    assert!((report.median_skew_ms - 40.0).abs() < 1.0);
     assert!(report.max_abs_skew_ms < 50.0);
 }
 

@@ -1,4 +1,4 @@
-#[cfg(not(coverage))]
+#[cfg(any(not(coverage), test))]
 /// Keeps `format_human_report` explicit because it sits on CLI orchestration, where operators need deterministic exits and artifact paths.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn format_human_report(

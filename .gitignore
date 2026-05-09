@@ -4,6 +4,8 @@ coverage/
 logs/
 captures/
 tmp/
+*.profraw
+__pycache__/
 override.toml
 .cache/sccache/
 /unit-graph.json

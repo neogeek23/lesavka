@@ -95,6 +95,7 @@ fn parse_camera_output(raw: &str) -> Option<CameraOutput> {
 fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "h264" => Some(CameraCodec::H264),
+        "hevc" | "h265" | "h.265" => Some(CameraCodec::Hevc),
         "mjpeg" | "mjpg" | "jpeg" => Some(CameraCodec::Mjpeg),
         _ => None,
     }
@@ -113,14 +114,14 @@ fn select_hdmi_codec(hw_decode: bool) -> CameraCodec {
 }
 
 fn select_uvc_codec(uvc_env: Option<&HashMap<String, String>>) -> CameraCodec {
-    std::env::var("LESAVKA_UVC_CODEC")
+    std::env::var("LESAVKA_UPLINK_CAMERA_CODEC")
         .ok()
         .or_else(|| std::env::var("LESAVKA_CAM_CODEC").ok())
-        .or_else(|| uvc_env.and_then(|env| env.get("LESAVKA_UVC_CODEC").cloned()))
+        .or_else(|| uvc_env.and_then(|env| env.get("LESAVKA_UPLINK_CAMERA_CODEC").cloned()))
         .or_else(|| uvc_env.and_then(|env| env.get("LESAVKA_CAM_CODEC").cloned()))
         .as_deref()
         .and_then(parse_camera_codec)
-        .unwrap_or(CameraCodec::Mjpeg)
+        .unwrap_or(CameraCodec::Hevc)
 }
 
 /// Keeps `select_hdmi_config` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.

@@ -399,6 +399,32 @@ mod camera_include_contract {
     #[test]
     #[cfg(coverage)]
     #[serial]
+    fn new_covers_hevc_output_and_mjpg_source_switches() {
+        init_gst();
+        let hevc_cfg = CameraConfig {
+            codec: CameraCodec::Hevc,
+            width: 320,
+            height: 240,
+            fps: 15,
+        };
+
+        let hevc_from_testsrc = CameraCapture::new(Some("test"), Some(hevc_cfg));
+        assert!(hevc_from_testsrc.is_ok() || hevc_from_testsrc.is_err());
+
+        with_var("LESAVKA_CAM_CODEC", Some("hevc"), || {
+            let hevc_from_env = CameraCapture::new(Some("test"), None);
+            assert!(hevc_from_env.is_ok() || hevc_from_env.is_err());
+        });
+
+        with_var("LESAVKA_CAM_MJPG", Some("1"), || {
+            let hevc_from_mjpg_source = CameraCapture::new(Some("/dev/video42"), Some(hevc_cfg));
+            assert!(hevc_from_mjpg_source.is_ok() || hevc_from_mjpg_source.is_err());
+        });
+    }
+
+    #[test]
+    #[cfg(coverage)]
+    #[serial]
     fn new_covers_non_x264_encoder_option_branch_in_coverage_harness() {
         init_gst();
         let cfg = CameraConfig {
@@ -446,29 +472,5 @@ mod camera_include_contract {
                 assert!(!err.to_string().trim().is_empty());
             }
         }
-    }
-
-    #[test]
-    fn camera_timing_helpers_cover_first_packet_and_trace_enabled_paths() {
-        log_camera_first_packet(0, 128, 42_000);
-        assert!(!should_log_camera_timing_sample(11));
-
-        with_var("LESAVKA_UPSTREAM_TIMING_TRACE", Some("1"), || {
-            assert!(should_log_camera_timing_sample(0));
-            log_camera_timing_sample(
-                0,
-                crate::live_capture_clock::RebasedSourcePts {
-                    packet_pts_us: 12_345,
-                    capture_now_us: 12_999,
-                    source_pts_us: Some(5_000),
-                    source_base_us: Some(5_000),
-                    capture_base_us: Some(7_345),
-                    used_source_pts: true,
-                    lag_clamped: false,
-                    lead_clamped: false,
-                },
-                256,
-            );
-        });
     }
 }

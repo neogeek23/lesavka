@@ -50,6 +50,7 @@ fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "mjpeg" | "mjpg" | "jpeg" => Some(CameraCodec::Mjpeg),
         "h264" => Some(CameraCodec::H264),
+        "hevc" | "h265" | "h.265" => Some(CameraCodec::Hevc),
         _ => None,
     }
 }
@@ -112,6 +113,10 @@ mod tests {
         let config = camera_config_from_caps(&caps).expect("complete caps should map");
         assert!(matches!(config.codec, CameraCodec::Mjpeg));
         assert_eq!(config.width, 1280);
+
+        caps.camera_codec = Some(String::from("h265"));
+        let config = camera_config_from_caps(&caps).expect("h265 alias should map");
+        assert!(matches!(config.codec, CameraCodec::Hevc));
 
         caps.camera_codec = Some(String::from("vp9"));
         assert!(camera_config_from_caps(&caps).is_none());

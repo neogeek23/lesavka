@@ -1,5 +1,7 @@
 // server/src/lib.rs
 
+#![cfg_attr(coverage, allow(dead_code, unused_imports, unused_variables))]
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REVISION: &str = env!("LESAVKA_GIT_SHA");
 pub const BUILD_ID: &str = REVISION;

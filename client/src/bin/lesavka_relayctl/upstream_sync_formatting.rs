@@ -4,6 +4,34 @@ fn print_upstream_sync(state: lesavka_common::lesavka::UpstreamSyncState) {
     println!("planner_session_id={}", state.session_id);
     println!("planner_phase={}", state.phase);
     println!(
+        "planner_latest_camera_remote_pts_us={}",
+        state
+            .latest_camera_remote_pts_us
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_latest_microphone_remote_pts_us={}",
+        state
+            .latest_microphone_remote_pts_us
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_last_video_presented_pts_us={}",
+        state
+            .last_video_presented_pts_us
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
+        "planner_last_audio_presented_pts_us={}",
+        state
+            .last_audio_presented_pts_us
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "pending".to_string())
+    );
+    println!(
         "planner_live_lag_ms={}",
         state
             .live_lag_ms

@@ -73,6 +73,8 @@ mod video_include_contract {
             _pipeline: gst::Pipeline::new(),
             #[cfg(not(coverage))]
             _bus_watch: None,
+            #[cfg(not(coverage))]
+            _stall_watchdog_alive: None,
             inner: ReceiverStream::new(rx),
         };
 
@@ -95,6 +97,8 @@ mod video_include_contract {
             _pipeline: gst::Pipeline::new(),
             #[cfg(not(coverage))]
             _bus_watch: None,
+            #[cfg(not(coverage))]
+            _stall_watchdog_alive: None,
             inner: ReceiverStream::new(rx),
         };
         drop(stream);

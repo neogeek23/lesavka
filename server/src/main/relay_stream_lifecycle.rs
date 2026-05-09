@@ -66,7 +66,6 @@ fn retain_freshest_audio_packet(
     dropped
 }
 
-#[cfg(not(coverage))]
 /// Extract client-side timing facts from an upstream microphone packet.
 fn audio_client_timing(pkt: &AudioPacket) -> UpstreamClientTiming {
     let capture_pts_us = if pkt.client_capture_pts_us == 0 {
@@ -87,7 +86,6 @@ fn audio_client_timing(pkt: &AudioPacket) -> UpstreamClientTiming {
     }
 }
 
-#[cfg(not(coverage))]
 /// Extract client-side timing facts from an upstream camera packet.
 fn video_client_timing(pkt: &VideoPacket) -> UpstreamClientTiming {
     let capture_pts_us = if pkt.client_capture_pts_us == 0 {

@@ -9,19 +9,25 @@ use lesavka_common::lesavka::{
 
 use crate::upstream_media_runtime::UpstreamMediaRuntime;
 
-pub const FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 0;
-pub const FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US: i64 = 162_659;
-pub const FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US: i64 = 135_090;
-pub const FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US: i64 = 160_045;
-pub const FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US: i64 = 127_952;
-pub const FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US: &str =
-    "1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0";
-pub const FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US: &str =
-    "1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952";
-// Direct UVC/UAC output-delay probes against the lab RC target showed a
-// per-mode sync center for MJPEG/UVC video. This is output-path compensation,
-// not a freshness buffer. The scalar fallback follows the default UVC mode.
-pub const FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US;
+mod mode_env;
+mod profile_offsets;
+
+use mode_env::{current_uvc_mode, lookup_mode_offset_us};
+pub use profile_offsets::{
+    FACTORY_HEVC_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_AUDIO_OFFSET_US,
+    FACTORY_HEVC_VIDEO_MODE_OFFSETS_US, FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US,
+    FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US, FACTORY_HEVC_VIDEO_OFFSET_1920X1080_20_US,
+    FACTORY_HEVC_VIDEO_OFFSET_1920X1080_30_US, FACTORY_HEVC_VIDEO_OFFSET_US,
+    FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_AUDIO_OFFSET_US,
+    FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US,
+    FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US, FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US,
+    FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US, FACTORY_MJPEG_VIDEO_OFFSET_US,
+};
+use profile_offsets::{
+    configured_profile_offset_us, current_profile, factory_audio_mode_offsets_us,
+    factory_audio_scalar_offset_us, factory_video_mode_offsets_us, factory_video_scalar_offset_us,
+};
+
 const LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = -45_000;
 const PREVIOUS_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 720_000;
 const PREVIOUS_TUNED_MJPEG_AUDIO_OFFSET_US: i64 = 1_260_000;
@@ -30,7 +36,6 @@ const PREVIOUS_DELAYED_FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 350_000;
 const PREVIOUS_BROWSER_FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 130_000;
 const PREVIOUS_SCALAR_FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 170_000;
 const PREVIOUS_OVERSHOT_FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 1_090_000;
-const PROFILE: &str = "mjpeg";
 const FACTORY_CONFIDENCE: &str = "factory";
 const PREVIOUS_OFFSET_LIMIT_US: i64 = 500_000;
 const OFFSET_LIMIT_US: i64 = 1_500_000;
@@ -98,12 +103,10 @@ impl CalibrationStore {
                 touch(&mut state);
             }
             CalibrationAction::RestoreFactory => {
-                state.active_audio_offset_us = state.factory_audio_offset_us;
-                state.active_video_offset_us = state.factory_video_offset_us;
-                state.source = "factory".to_string();
-                state.confidence = FACTORY_CONFIDENCE.to_string();
-                state.detail = "restored release-shipped MJPEG upstream calibration".to_string();
-                touch(&mut state);
+                *state = factory_snapshot_from_env(format!(
+                    "restored release-shipped {} upstream calibration",
+                    current_profile()
+                ));
             }
             CalibrationAction::AdjustActive => {
                 state.active_audio_offset_us = clamp_offset(
@@ -228,26 +231,23 @@ pub fn calibration_path() -> PathBuf {
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn snapshot_from_env() -> CalibrationSnapshot {
     let mode = current_uvc_mode();
+    let profile = current_profile();
+    let factory_audio_mode_offsets_us = factory_audio_mode_offsets_us(&profile);
+    let factory_video_mode_offsets_us = factory_video_mode_offsets_us(&profile);
+    let factory_audio_scalar_offset_us = factory_audio_scalar_offset_us(&profile);
+    let factory_video_scalar_offset_us = factory_video_scalar_offset_us(&profile);
     let factory_audio_offset_us = mode
         .as_deref()
-        .and_then(|mode| lookup_mode_offset_us(FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, mode))
-        .unwrap_or(FACTORY_MJPEG_AUDIO_OFFSET_US);
+        .and_then(|mode| lookup_mode_offset_us(factory_audio_mode_offsets_us, mode))
+        .unwrap_or(factory_audio_scalar_offset_us);
     let factory_video_offset_us = mode
         .as_deref()
-        .and_then(|mode| lookup_mode_offset_us(FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US, mode))
-        .unwrap_or(FACTORY_MJPEG_VIDEO_OFFSET_US);
-    let env_audio = configured_offset_us(
-        "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
-        "LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US",
-        mode.as_deref(),
-        is_stale_audio_offset_us,
-    );
-    let env_video = configured_offset_us(
-        "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US",
-        "LESAVKA_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US",
-        mode.as_deref(),
-        is_stale_video_offset_us,
-    );
+        .and_then(|mode| lookup_mode_offset_us(factory_video_mode_offsets_us, mode))
+        .unwrap_or(factory_video_scalar_offset_us);
+    let env_audio =
+        configured_profile_offset_us(&profile, "AUDIO", mode.as_deref(), is_stale_audio_offset_us);
+    let env_video =
+        configured_profile_offset_us(&profile, "VIDEO", mode.as_deref(), is_stale_video_offset_us);
     let default_audio_offset_us = env_audio.unwrap_or(factory_audio_offset_us);
     let default_video_offset_us = env_video.unwrap_or(factory_video_offset_us);
     let source = if env_audio.is_some() || env_video.is_some() {
@@ -261,7 +261,7 @@ fn snapshot_from_env() -> CalibrationSnapshot {
         "configured".to_string()
     };
     CalibrationSnapshot {
-        profile: PROFILE.to_string(),
+        profile,
         factory_audio_offset_us,
         factory_video_offset_us,
         default_audio_offset_us,
@@ -316,8 +316,28 @@ fn parse_snapshot(raw: &str) -> CalibrationSnapshot {
 /// Keeps `migrate_legacy_snapshot` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapshot {
+    let current_profile = current_profile();
     let source_allows_migration = matches!(state.source.as_str(), "factory" | "env");
     let confidence_allows_migration = matches!(state.confidence.as_str(), "factory" | "configured");
+    let detail_allows_profile_migration = state
+        .detail
+        .contains("loaded upstream A/V calibration defaults")
+        || state.detail.contains("restored release-shipped");
+    if state.profile != current_profile
+        && source_allows_migration
+        && confidence_allows_migration
+        && detail_allows_profile_migration
+    {
+        let mut replacement = factory_snapshot_from_env(format!(
+            "migrated factory upstream A/V calibration profile from {} to {}",
+            state.profile, current_profile
+        ));
+        replacement.detail = format!(
+            "migrated factory upstream A/V calibration profile from {} to {}",
+            state.profile, replacement.profile
+        );
+        return replacement;
+    }
     let clamped_previous_baseline = matches!(
         state.default_audio_offset_us,
         PREVIOUS_OFFSET_LIMIT_US | OFFSET_LIMIT_US
@@ -330,7 +350,7 @@ fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapsho
         && state.active_audio_offset_us == state.default_audio_offset_us;
     let untouched_legacy_video = is_stale_video_offset_us(state.default_video_offset_us)
         && state.active_video_offset_us == state.default_video_offset_us;
-    if state.profile == PROFILE
+    if state.profile == current_profile
         && source_allows_migration
         && confidence_allows_migration
         && untouched_legacy_audio
@@ -353,6 +373,25 @@ fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapsho
         );
         touch(&mut state);
     }
+    state
+}
+
+/// Builds a persisted calibration snapshot from the current profile factory.
+///
+/// Inputs: human-readable audit detail. Output: calibration state whose active
+/// and default offsets are reset to the profile-specific factory values.
+/// Why: restore/migration paths must not accidentally revive stale MJPEG
+/// offsets after the server is running an HEVC decode-to-MJPEG profile.
+fn factory_snapshot_from_env(detail: impl Into<String>) -> CalibrationSnapshot {
+    let mut state = snapshot_from_env();
+    state.default_audio_offset_us = state.factory_audio_offset_us;
+    state.default_video_offset_us = state.factory_video_offset_us;
+    state.active_audio_offset_us = state.factory_audio_offset_us;
+    state.active_video_offset_us = state.factory_video_offset_us;
+    state.source = "factory".to_string();
+    state.confidence = FACTORY_CONFIDENCE.to_string();
+    state.detail = detail.into();
+    touch(&mut state);
     state
 }
 
@@ -386,84 +425,6 @@ fn serialize_snapshot(state: &CalibrationSnapshot) -> String {
 
 fn touch(state: &mut CalibrationSnapshot) {
     state.updated_at = Utc::now().to_rfc3339();
-}
-
-fn configured_offset_us(
-    mode_map_name: &str,
-    scalar_name: &str,
-    mode: Option<&str>,
-    is_stale_scalar: impl Fn(i64) -> bool,
-) -> Option<i64> {
-    mode.and_then(|mode| env_mode_offset_us(mode_map_name, mode))
-        .or_else(|| env_i64(scalar_name).filter(|offset| !is_stale_scalar(*offset)))
-}
-
-/// Keeps `current_uvc_mode` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.
-/// Inputs are the typed parameters; output is the return value or side effect.
-fn current_uvc_mode() -> Option<String> {
-    env_mode("UVC_MODE")
-        .or_else(|| env_mode("LESAVKA_UVC_MODE"))
-        .or_else(|| {
-            let width = env_u32("LESAVKA_UVC_WIDTH")?;
-            let height = env_u32("LESAVKA_UVC_HEIGHT")?;
-            let fps = env_u32("LESAVKA_UVC_FPS")
-                .or_else(|| {
-                    env_u32("LESAVKA_UVC_INTERVAL")
-                        .and_then(|interval| (interval > 0).then_some(10_000_000 / interval))
-                })?
-                .max(1);
-            Some(format!("{width}x{height}@{fps}"))
-        })
-        .or_else(|| {
-            let width = env_u32("LESAVKA_CAM_WIDTH")?;
-            let height = env_u32("LESAVKA_CAM_HEIGHT")?;
-            let fps = env_u32("LESAVKA_CAM_FPS")?.max(1);
-            Some(format!("{width}x{height}@{fps}"))
-        })
-}
-
-/// Keeps `env_mode` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.
-/// Inputs are the typed parameters; output is the return value or side effect.
-fn env_mode(name: &str) -> Option<String> {
-    std::env::var(name).ok().and_then(|value| {
-        let trimmed = value.trim();
-        let valid = trimmed.split_once('@').and_then(|(size, fps)| {
-            let (width, height) = size.split_once('x')?;
-            width.parse::<u32>().ok()?;
-            height.parse::<u32>().ok()?;
-            fps.parse::<u32>().ok()?;
-            Some(())
-        });
-        valid.map(|()| trimmed.to_string())
-    })
-}
-
-fn env_mode_offset_us(name: &str, mode: &str) -> Option<i64> {
-    std::env::var(name)
-        .ok()
-        .and_then(|map| lookup_mode_offset_us(&map, mode))
-}
-
-fn lookup_mode_offset_us(map: &str, mode: &str) -> Option<i64> {
-    map.split(',').find_map(|entry| {
-        let (key, value) = entry.trim().split_once('=')?;
-        (key.trim() == mode)
-            .then(|| value.trim().parse::<i64>().ok().map(clamp_offset))
-            .flatten()
-    })
-}
-
-fn env_i64(name: &str) -> Option<i64> {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.trim().parse::<i64>().ok())
-        .map(clamp_offset)
-}
-
-fn env_u32(name: &str) -> Option<u32> {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.trim().parse::<u32>().ok())
 }
 
 fn is_stale_audio_offset_us(offset: i64) -> bool {

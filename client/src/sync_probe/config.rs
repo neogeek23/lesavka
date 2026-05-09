@@ -1,9 +1,11 @@
 //! CLI parsing for the upstream A/V sync probe.
 
 use anyhow::{Context, Result, bail};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::app_support::DEFAULT_SERVER_ADDR;
+use crate::sync_probe::signature::first_unsupported_event_code;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProbeConfig {
@@ -13,6 +15,8 @@ pub struct ProbeConfig {
     pub pulse_period: Duration,
     pub pulse_width: Duration,
     pub marker_tick_period: u32,
+    pub event_width_codes: Vec<u32>,
+    pub timeline_json: Option<PathBuf>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -22,7 +26,7 @@ pub enum ParseOutcome {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: lesavka-sync-probe [--server http://HOST:50051] [--duration-seconds 10] [--warmup-seconds 4] [--pulse-period-ms 1000] [--pulse-width-ms 120] [--marker-tick-period 5]"
+    "Usage: lesavka-sync-probe [--server http://HOST:50051] [--duration-seconds 10] [--warmup-seconds 4] [--pulse-period-ms 1000] [--pulse-width-ms 120] [--marker-tick-period 5] [--event-width-codes 1,2,3] [--timeline-json PATH]"
 }
 
 pub fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -37,6 +41,8 @@ where
     let mut pulse_period_ms = 1_000u64;
     let mut pulse_width_ms = 120u64;
     let mut marker_tick_period = 5u32;
+    let mut event_width_codes = Vec::<u32>::new();
+    let mut timeline_json = None::<PathBuf>;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -94,6 +100,20 @@ where
                     bail!("marker tick period must be positive\n{}", usage());
                 }
             }
+            "--event-width-codes" => {
+                event_width_codes = parse_event_width_codes(args.next())?;
+            }
+            "--timeline-json" => {
+                let path = args
+                    .next()
+                    .context("missing value after --timeline-json")?
+                    .trim()
+                    .to_string();
+                if path.is_empty() {
+                    bail!("timeline JSON path must not be empty\n{}", usage());
+                }
+                timeline_json = Some(PathBuf::from(path));
+            }
             "--help" | "-h" => return Ok(ParseOutcome::Help),
             _ => bail!("unexpected argument `{arg}`\n{}", usage()),
         }
@@ -105,7 +125,6 @@ where
             usage()
         );
     }
-
     Ok(ParseOutcome::Run(ProbeConfig {
         server,
         duration: Duration::from_secs(duration_seconds),
@@ -113,6 +132,8 @@ where
         pulse_period: Duration::from_millis(pulse_period_ms),
         pulse_width: Duration::from_millis(pulse_width_ms),
         marker_tick_period,
+        event_width_codes,
+        timeline_json,
     }))
 }
 
@@ -130,6 +151,45 @@ fn parse_u32_arg(value: Option<String>, flag: &str, context: &str) -> Result<u32
         .trim()
         .parse::<u32>()
         .with_context(|| format!("{context}\n{}", usage()))
+}
+
+/// Parse the event identity sequence for coded synthetic probes.
+///
+/// Inputs: optional raw CLI value after `--event-width-codes`.
+/// Outputs: validated one-based event code vector.
+/// Why: invalid event signatures should fail before transport starts, otherwise
+/// the final RCT capture would look like missing media rather than bad config.
+fn parse_event_width_codes(value: Option<String>) -> Result<Vec<u32>> {
+    let raw = value
+        .context("missing value after --event-width-codes")?
+        .trim()
+        .to_string();
+    let codes = raw
+        .split(',')
+        .filter_map(|part| {
+            let trimmed = part.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .map(|part| {
+            let code = part
+                .parse::<u32>()
+                .with_context(|| format!("parsing event width code `{part}`"))?;
+            if code == 0 {
+                bail!("event width codes must be positive\n{}", usage());
+            }
+            Ok(code)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if codes.is_empty() {
+        bail!("event width code list must not be empty\n{}", usage());
+    }
+    if let Some(code) = first_unsupported_event_code(&codes) {
+        bail!(
+            "event width code {code} has no probe signature\n{}",
+            usage()
+        );
+    }
+    Ok(codes)
 }
 
 #[cfg(test)]
@@ -150,6 +210,8 @@ mod tests {
         assert_eq!(config.pulse_period, Duration::from_millis(1_000));
         assert_eq!(config.pulse_width, Duration::from_millis(120));
         assert_eq!(config.marker_tick_period, 5);
+        assert!(config.event_width_codes.is_empty());
+        assert_eq!(config.timeline_json, None);
     }
 
     #[test]
@@ -167,6 +229,10 @@ mod tests {
             "90",
             "--marker-tick-period",
             "3",
+            "--event-width-codes",
+            "1,2,3",
+            "--timeline-json",
+            "/tmp/client-timeline.json",
         ])
         .expect("configured run");
         let ParseOutcome::Run(config) = outcome else {
@@ -179,6 +245,11 @@ mod tests {
         assert_eq!(config.pulse_period, Duration::from_millis(750));
         assert_eq!(config.pulse_width, Duration::from_millis(90));
         assert_eq!(config.marker_tick_period, 3);
+        assert_eq!(config.event_width_codes, vec![1, 2, 3]);
+        assert_eq!(
+            config.timeline_json,
+            Some("/tmp/client-timeline.json".into())
+        );
     }
 
     #[test]
@@ -187,6 +258,8 @@ mod tests {
         assert!(parse_args_outcome_from(["--pulse-period-ms", "0"]).is_err());
         assert!(parse_args_outcome_from(["--duration-seconds", "0"]).is_err());
         assert!(parse_args_outcome_from(["--marker-tick-period", "0"]).is_err());
+        assert!(parse_args_outcome_from(["--event-width-codes", "0"]).is_err());
+        assert!(parse_args_outcome_from(["--event-width-codes", "17"]).is_err());
     }
 
     #[test]
@@ -200,6 +273,7 @@ mod tests {
         assert!(parse_args_outcome_from(["--server"]).is_err());
         assert!(parse_args_outcome_from(["--duration-seconds"]).is_err());
         assert!(parse_args_outcome_from(["--marker-tick-period"]).is_err());
+        assert!(parse_args_outcome_from(["--timeline-json"]).is_err());
         assert!(parse_args_outcome_from(["--wat"]).is_err());
     }
 

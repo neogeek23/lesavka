@@ -268,144 +268,11 @@ fn dominant_color_event_code(frame: VideoColorFrame) -> Option<u32> {
 }
 
 fn color_for_event_code(code: u32) -> Option<VideoColorFrame> {
-    color_palette()
-        .into_iter()
-        .find_map(|(palette_code, color)| (palette_code == code).then_some(color))
-}
-
-/// Keeps `color_palette` explicit because it sits on sync-probe analysis, where small timestamp or pairing mistakes can hide real A/V skew.
-/// Inputs are the typed parameters; output is the return value or side effect.
-fn color_palette() -> [(u32, VideoColorFrame); 16] {
-    [
-        (
-            1,
-            VideoColorFrame {
-                r: 255,
-                g: 45,
-                b: 45,
-            },
-        ),
-        (
-            2,
-            VideoColorFrame {
-                r: 0,
-                g: 230,
-                b: 118,
-            },
-        ),
-        (
-            3,
-            VideoColorFrame {
-                r: 41,
-                g: 121,
-                b: 255,
-            },
-        ),
-        (
-            4,
-            VideoColorFrame {
-                r: 255,
-                g: 179,
-                b: 0,
-            },
-        ),
-        (
-            5,
-            VideoColorFrame {
-                r: 216,
-                g: 27,
-                b: 96,
-            },
-        ),
-        (
-            6,
-            VideoColorFrame {
-                r: 0,
-                g: 188,
-                b: 212,
-            },
-        ),
-        (
-            7,
-            VideoColorFrame {
-                r: 205,
-                g: 220,
-                b: 57,
-            },
-        ),
-        (
-            8,
-            VideoColorFrame {
-                r: 126,
-                g: 87,
-                b: 194,
-            },
-        ),
-        (
-            9,
-            VideoColorFrame {
-                r: 255,
-                g: 112,
-                b: 67,
-            },
-        ),
-        (
-            10,
-            VideoColorFrame {
-                r: 38,
-                g: 166,
-                b: 154,
-            },
-        ),
-        (
-            11,
-            VideoColorFrame {
-                r: 255,
-                g: 64,
-                b: 129,
-            },
-        ),
-        (
-            12,
-            VideoColorFrame {
-                r: 92,
-                g: 107,
-                b: 192,
-            },
-        ),
-        (
-            13,
-            VideoColorFrame {
-                r: 255,
-                g: 235,
-                b: 59,
-            },
-        ),
-        (
-            14,
-            VideoColorFrame {
-                r: 105,
-                g: 240,
-                b: 174,
-            },
-        ),
-        (
-            15,
-            VideoColorFrame {
-                r: 171,
-                g: 71,
-                b: 188,
-            },
-        ),
-        (
-            16,
-            VideoColorFrame {
-                r: 3,
-                g: 169,
-                b: 244,
-            },
-        ),
-    ]
+    probe_color_for_event_code(code).map(|color| VideoColorFrame {
+        r: color.r,
+        g: color.g,
+        b: color.b,
+    })
 }
 
 fn color_distance_squared(left: VideoColorFrame, right: VideoColorFrame) -> u32 {
@@ -414,4 +281,3 @@ fn color_distance_squared(left: VideoColorFrame, right: VideoColorFrame) -> u32 
     let db = i32::from(left.b) - i32::from(right.b);
     (dr * dr + dg * dg + db * db) as u32
 }
-

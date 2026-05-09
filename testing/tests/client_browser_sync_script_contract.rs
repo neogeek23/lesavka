@@ -13,6 +13,8 @@ const MIRRORED_SYNC_SCRIPT: &str =
     include_str!("../../scripts/manual/run_upstream_mirrored_av_sync.sh");
 const LOCAL_STIMULUS: &str = include_str!("../../scripts/manual/local_av_stimulus.py");
 const SYNC_PROBE_RUNNER: &str = include_str!("../../client/src/sync_probe/runner.rs");
+const SYNC_PROBE_BUNDLED_TRANSPORT: &str =
+    include_str!("../../client/src/sync_probe/runner/bundled_transport.rs");
 
 #[test]
 fn browser_sync_script_can_delegate_to_a_real_path_driver() {
@@ -62,7 +64,7 @@ fn sync_probe_runner_uses_bundled_webcam_media_path() {
         "server does not advertise bundled webcam media",
     ] {
         assert!(
-            SYNC_PROBE_RUNNER.contains(expected),
+            SYNC_PROBE_RUNNER.contains(expected) || SYNC_PROBE_BUNDLED_TRANSPORT.contains(expected),
             "sync probe runner should contain {expected}"
         );
     }
@@ -71,7 +73,8 @@ fn sync_probe_runner_uses_bundled_webcam_media_path() {
         ".stream_microphone(Request::new(outbound))",
     ] {
         assert!(
-            !SYNC_PROBE_RUNNER.contains(forbidden),
+            !SYNC_PROBE_RUNNER.contains(forbidden)
+                && !SYNC_PROBE_BUNDLED_TRANSPORT.contains(forbidden),
             "sync probe runner must not use old split upstream RPC {forbidden}"
         );
     }

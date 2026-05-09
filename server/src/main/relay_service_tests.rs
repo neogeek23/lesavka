@@ -3,6 +3,7 @@
 mod tests {
     use super::{
         MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_handoff_schedule,
+        media_v2_frame_step_us, prepare_media_v2_audio, prepare_media_v2_video,
         retain_freshest_audio_packet, retain_freshest_video_packet, summarize_media_v2_bundle,
     };
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
@@ -131,6 +132,8 @@ mod tests {
 
         assert!(summary.has_video);
         assert!(summary.has_audio);
+        assert_eq!(summary.capture_start_us, 1_000_000);
+        assert_eq!(summary.capture_end_us, 1_020_000);
         assert_eq!(summary.capture_span_us, 20_000);
         assert_eq!(summary.max_queue_age_ms, 34);
     }
@@ -142,6 +145,8 @@ mod tests {
         let facts = MediaV2BundleFacts {
             has_audio: true,
             has_video: true,
+            capture_start_us: 1_000_000,
+            capture_end_us: 1_020_000,
             capture_span_us: 20_000,
             max_queue_age_ms: 0,
         };
@@ -162,11 +167,58 @@ mod tests {
         let facts = MediaV2BundleFacts {
             has_audio: true,
             has_video: true,
+            capture_start_us: 1_000_000,
+            capture_end_us: 1_020_000,
             capture_span_us: 20_000,
             max_queue_age_ms: 1_000,
         };
 
         assert!(media_v2_handoff_schedule(facts, 0, 0).is_none());
+    }
+
+    #[test]
+    /// Keeps `media_v2_preparation_anchors_audio_and_video_to_one_capture_epoch` explicit because the bundled path must not let network receive cadence become video playout cadence.
+    /// Inputs are one bundle's client capture PTS values; output proves audio
+    /// and video are planned from the same epoch before handoff workers sleep.
+    fn media_v2_preparation_anchors_audio_and_video_to_one_capture_epoch() {
+        let runtime = UpstreamMediaRuntime::new();
+        runtime.set_playout_offsets(0, 0);
+        let epoch = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        let base = 1_000_000;
+        let mut audio = vec![
+            AudioPacket {
+                client_capture_pts_us: base,
+                ..Default::default()
+            },
+            AudioPacket {
+                client_capture_pts_us: base + 10_000,
+                ..Default::default()
+            },
+        ];
+        let video = VideoPacket {
+            client_capture_pts_us: base + 33_333,
+            ..Default::default()
+        };
+
+        let scheduled_audio =
+            prepare_media_v2_audio(&mut audio, &runtime, base, epoch).expect("audio plan");
+        let scheduled_video = prepare_media_v2_video(
+            Some(video),
+            &runtime,
+            base,
+            epoch,
+            media_v2_frame_step_us(30),
+        )
+        .expect("video plan");
+
+        assert_eq!(scheduled_audio.packets[0].pts, 0);
+        assert_eq!(scheduled_audio.packets[1].pts, 10_000);
+        assert_eq!(scheduled_video.packet.pts, 33_333);
+        assert_eq!(scheduled_audio.due_at, epoch);
+        assert_eq!(
+            scheduled_video.due_at.duration_since(epoch).as_micros(),
+            33_333
+        );
     }
 
     #[test]

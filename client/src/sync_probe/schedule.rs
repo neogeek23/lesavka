@@ -9,6 +9,7 @@ pub struct PulseSchedule {
     pulse_period: Duration,
     pulse_width: Duration,
     marker_tick_period: u32,
+    event_width_codes: Vec<u32>,
 }
 
 impl PulseSchedule {
@@ -34,6 +35,46 @@ impl PulseSchedule {
             pulse_period,
             pulse_width,
             marker_tick_period,
+            event_width_codes: Vec::new(),
+        }
+    }
+
+    /// Build a schedule whose pulses carry explicit event identities.
+    ///
+    /// Inputs: timing parameters plus a finite code sequence.
+    /// Outputs: a schedule that emits one normal-width pulse per code.
+    /// Why: client-to-RCT tests need identity-rich pulses so final capture
+    /// analysis can join observations back to the client timeline after startup
+    /// drops.
+    pub fn with_event_width_codes(
+        warmup: Duration,
+        pulse_period: Duration,
+        pulse_width: Duration,
+        marker_tick_period: u32,
+        event_width_codes: Vec<u32>,
+    ) -> Self {
+        /// Validate the event code sequence before it reaches renderers.
+        ///
+        /// Inputs: event code slice.
+        /// Outputs: panic on invalid operator/test configuration.
+        /// Why: a zero code has no stable audio/video signature, and failing
+        /// here is clearer than letting the final RCT analyzer miss events.
+        fn validate_event_width_codes(event_width_codes: &[u32]) {
+            assert!(
+                !event_width_codes.is_empty(),
+                "event width code list must not be empty"
+            );
+            assert!(
+                event_width_codes.iter().all(|code| *code > 0),
+                "event width codes must be positive"
+            );
+        }
+
+        validate_event_width_codes(&event_width_codes);
+        let schedule = Self::new(warmup, pulse_period, pulse_width, marker_tick_period);
+        Self {
+            event_width_codes,
+            ..schedule
         }
     }
 
@@ -51,6 +92,16 @@ impl PulseSchedule {
 
     pub fn pulse_width(&self) -> Duration {
         self.pulse_width
+    }
+
+    /// Return the explicit event identity sequence for coded probes.
+    ///
+    /// Inputs: schedule state.
+    /// Outputs: event code slice, empty for legacy marker-mode probes.
+    /// Why: the generator and timeline writer must use the same code sequence
+    /// that the RCT analyzer will use for final event pairing.
+    pub fn event_width_codes(&self) -> &[u32] {
+        &self.event_width_codes
     }
 
     pub fn pulse_index(&self, pts: Duration) -> u64 {
@@ -72,7 +123,16 @@ impl PulseSchedule {
         Duration::from_nanos(offset_ns)
     }
 
+    /// Decide whether a timestamp belongs to a legacy marker pulse.
+    ///
+    /// Inputs: media PTS in the synthetic source timeline.
+    /// Outputs: `true` only for widened marker pulses in non-coded mode.
+    /// Why: coded probes use explicit color/tone identity, so marker widening
+    /// must be disabled to avoid mixing two identity schemes.
     pub fn pulse_is_marker(&self, pts: Duration) -> bool {
+        if !self.event_width_codes.is_empty() {
+            return false;
+        }
         pts >= self.warmup_boundary()
             && self
                 .pulse_index(pts)
@@ -88,12 +148,46 @@ impl PulseSchedule {
         if pts < self.warmup_boundary() {
             return false;
         }
-        let width = if self.pulse_is_marker(pts) {
+        let width = self.active_pulse_width(pts);
+        if width.is_zero() {
+            return false;
+        }
+        self.pulse_offset(pts) < width
+    }
+
+    /// Return the event code active at a timestamp.
+    ///
+    /// Inputs: media PTS in the synthetic source timeline.
+    /// Outputs: one-based event code for coded probes, or `None`.
+    /// Why: audio and video renderers need a shared identity decision per PTS
+    /// so the same client-origin event reaches the server as one bundled unit.
+    pub fn event_code(&self, pts: Duration) -> Option<u32> {
+        if pts < self.warmup_boundary() {
+            return None;
+        }
+        self.event_width_codes
+            .get(self.pulse_index(pts) as usize)
+            .copied()
+    }
+
+    /// Return the physical pulse width active at a timestamp.
+    ///
+    /// Inputs: media PTS in the synthetic source timeline.
+    /// Outputs: actual flash/tone gate width.
+    /// Why: coded probes carry identity through color and tone frequency, not by
+    /// making late events multi-second-long and destroying cadence.
+    pub fn active_pulse_width(&self, pts: Duration) -> Duration {
+        if !self.event_width_codes.is_empty() {
+            return self
+                .event_code(pts)
+                .map(|_| self.pulse_width)
+                .unwrap_or(Duration::ZERO);
+        }
+        if self.pulse_is_marker(pts) {
             self.marker_pulse_width()
         } else {
             self.pulse_width
-        };
-        self.pulse_offset(pts) < width
+        }
     }
 
     pub fn warmup_boundary(&self) -> Duration {
@@ -213,6 +307,37 @@ mod tests {
         assert!(!schedule.flash_active(Duration::from_millis(1_241)));
         assert!(!schedule.pulse_is_marker(Duration::from_millis(2_000)));
         assert!(!schedule.flash_active(Duration::from_millis(2_200)));
+    }
+
+    /// Verifies coded schedules keep identity without widening physical pulses.
+    ///
+    /// Inputs: synthetic timing schedule.
+    /// Outputs: assertions on code lookup, pulse width, and end-of-code gating.
+    /// Why: final RCT analysis depends on color/tone identity while preserving
+    /// a regular one-second cadence.
+    #[test]
+    fn coded_pulses_preserve_identity_and_duration() {
+        let schedule = PulseSchedule::with_event_width_codes(
+            Duration::from_secs(1),
+            Duration::from_millis(1_000),
+            Duration::from_millis(100),
+            5,
+            vec![1, 3],
+        );
+
+        assert_eq!(schedule.event_width_codes(), &[1, 3]);
+        assert_eq!(schedule.event_code(Duration::from_millis(1_000)), Some(1));
+        assert_eq!(
+            schedule.active_pulse_width(Duration::from_millis(1_000)),
+            Duration::from_millis(100)
+        );
+        assert_eq!(schedule.event_code(Duration::from_millis(2_000)), Some(3));
+        assert_eq!(
+            schedule.active_pulse_width(Duration::from_millis(2_000)),
+            Duration::from_millis(100)
+        );
+        assert!(!schedule.pulse_is_marker(Duration::from_millis(1_000)));
+        assert!(!schedule.flash_active(Duration::from_millis(3_000)));
     }
 
     #[test]

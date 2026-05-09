@@ -371,6 +371,27 @@ mod tests {
 
     #[test]
     fn blind_healer_refuses_when_under_sampled_or_unstable() {
+        let mut disabled = config();
+        disabled.enabled = false;
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&snapshot(), disabled),
+            BlindHealDecision::Wait("disabled")
+        );
+
+        let mut not_live = snapshot();
+        not_live.phase = "starting";
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&not_live, config()),
+            BlindHealDecision::Wait("not-live")
+        );
+
+        let mut low_client_samples = snapshot();
+        low_client_samples.client_timing_window_samples = 1;
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&low_client_samples, config()),
+            BlindHealDecision::Wait("not-enough-client-samples")
+        );
+
         let mut low_samples = snapshot();
         low_samples.sink_handoff_window_samples = 1;
         assert_eq!(
@@ -378,11 +399,53 @@ mod tests {
             BlindHealDecision::Wait("not-enough-sink-samples")
         );
 
+        let mut missing_skew = snapshot();
+        missing_skew.sink_handoff_skew_ms = None;
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&missing_skew, config()),
+            BlindHealDecision::Wait("missing-sink-skew")
+        );
+
+        let mut inside_deadband = snapshot();
+        inside_deadband.sink_handoff_skew_ms = Some(4.0);
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&inside_deadband, config()),
+            BlindHealDecision::Wait("inside-deadband")
+        );
+
         let mut noisy_network = snapshot();
         noisy_network.server_receive_abs_skew_p95_ms = Some(400.0);
         assert_eq!(
             evaluate_blind_heal_snapshot(&noisy_network, config()),
             BlindHealDecision::Wait("server-receive-p95-unstable")
+        );
+
+        let mut noisy_client_send = snapshot();
+        noisy_client_send.client_send_abs_skew_p95_ms = Some(400.0);
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&noisy_client_send, config()),
+            BlindHealDecision::Wait("client-send-p95-unstable")
+        );
+
+        let mut queued_client = snapshot();
+        queued_client.camera_client_queue_age_p95_ms = Some(400.0);
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&queued_client, config()),
+            BlindHealDecision::Wait("client-queue-p95-unstable")
+        );
+
+        let mut late_sink = snapshot();
+        late_sink.microphone_sink_late_p95_ms = Some(400.0);
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&late_sink, config()),
+            BlindHealDecision::Wait("sink-late-p95-unstable")
+        );
+
+        let mut rounded_zero = config();
+        rounded_zero.gain = 0.000_001;
+        assert_eq!(
+            evaluate_blind_heal_snapshot(&snapshot(), rounded_zero),
+            BlindHealDecision::Wait("rounded-zero")
         );
 
         let mut noisy_handoff = snapshot();

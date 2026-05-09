@@ -6,24 +6,12 @@ const MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS: u64 = 1_000;
 const MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US: u64 = 250_000;
 
 #[cfg(not(coverage))]
-#[derive(Clone, Copy, Debug, Default)]
-struct MediaV2Clock {
-    base_capture_pts_us: Option<u64>,
-}
-
-#[cfg(not(coverage))]
-impl MediaV2Clock {
-    fn local_pts_us(&mut self, capture_pts_us: u64) -> u64 {
-        let base = *self.base_capture_pts_us.get_or_insert(capture_pts_us);
-        capture_pts_us.saturating_sub(base)
-    }
-}
-
-#[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct MediaV2BundleFacts {
     has_audio: bool,
     has_video: bool,
+    capture_start_us: u64,
+    capture_end_us: u64,
     capture_span_us: u64,
     max_queue_age_ms: u32,
 }
@@ -36,6 +24,18 @@ struct MediaV2HandoffSchedule {
     common_delay: Duration,
     relative_audio_delay: Duration,
     relative_video_delay: Duration,
+}
+
+#[cfg(not(coverage))]
+struct MediaV2ScheduledAudio {
+    packets: Vec<AudioPacket>,
+    due_at: tokio::time::Instant,
+}
+
+#[cfg(not(coverage))]
+struct MediaV2ScheduledVideo {
+    packet: VideoPacket,
+    due_at: tokio::time::Instant,
 }
 
 #[cfg(not(coverage))]
@@ -68,6 +68,8 @@ fn summarize_media_v2_bundle(bundle: &UpstreamMediaBundle) -> Option<MediaV2Bund
     Some(MediaV2BundleFacts {
         has_audio,
         has_video,
+        capture_start_us,
+        capture_end_us,
         capture_span_us: capture_end_us.saturating_sub(capture_start_us),
         max_queue_age_ms,
     })
@@ -158,6 +160,19 @@ fn media_v2_handoff_schedule(
 }
 
 #[cfg(not(coverage))]
+fn media_v2_frame_step_us(fps: u32) -> u64 {
+    if fps == 0 {
+        return 1;
+    }
+    (1_000_000_u64 / u64::from(fps)).max(1)
+}
+
+#[cfg(not(coverage))]
+fn media_v2_drop_late_plan(plan: &PlannedUpstreamPacket) -> bool {
+    plan.late_by >= media_v2_max_live_age()
+}
+
+#[cfg(not(coverage))]
 /// Keeps `sleep_until_media_v2` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
 /// Inputs are the typed parameters; output is the return value or side effect.
 async fn sleep_until_media_v2(due_at: tokio::time::Instant) {
@@ -167,58 +182,135 @@ async fn sleep_until_media_v2(due_at: tokio::time::Instant) {
 }
 
 #[cfg(not(coverage))]
-/// Keeps `push_media_v2_audio` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
-/// Inputs are the typed parameters; output is the return value or side effect.
-async fn push_media_v2_audio(
+/// Rebase audio packet PTS before scheduling UAC handoff.
+///
+/// Inputs: bundle audio packets and the shared v2 media clock.
+/// Outputs: audio packets with server-local PTS.
+/// Why: ingress must keep draining gRPC while a separate handoff worker sleeps,
+/// so clock rebasing has to happen before packets leave the receive loop.
+fn prepare_media_v2_audio(
     audio_packets: &mut Vec<AudioPacket>,
-    clock: &mut MediaV2Clock,
-    sink: &mut lesavka_server::audio::Voice,
     upstream_media_rt: &UpstreamMediaRuntime,
-    due_at: tokio::time::Instant,
-) {
-    sleep_until_media_v2(due_at).await;
-    for mut audio in audio_packets.drain(..) {
-        let capture_pts_us = packet_audio_capture_pts_us(&audio);
-        audio.pts = clock.local_pts_us(capture_pts_us);
-        sink.push(&audio);
-        upstream_media_rt.mark_audio_presented(audio.pts, due_at);
+    bundle_base_remote_pts_us: u64,
+    bundle_epoch: tokio::time::Instant,
+) -> Option<MediaV2ScheduledAudio> {
+    let mut due_at: Option<tokio::time::Instant> = None;
+    let packets: Vec<AudioPacket> = audio_packets
+        .drain(..)
+        .filter_map(|mut audio| {
+            let capture_pts_us = packet_audio_capture_pts_us(&audio);
+            match upstream_media_rt.plan_bundled_pts(
+                UpstreamMediaKind::Microphone,
+                capture_pts_us,
+                1,
+                bundle_base_remote_pts_us,
+                bundle_epoch,
+            ) {
+                UpstreamPlanDecision::Play(plan) if !media_v2_drop_late_plan(&plan) => {
+                    due_at = Some(due_at.map_or(plan.due_at, |current| current.min(plan.due_at)));
+                    audio.pts = plan.local_pts_us;
+                    Some(audio)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    Some(MediaV2ScheduledAudio {
+        packets,
+        due_at: due_at?,
+    })
+    .filter(|scheduled| !scheduled.packets.is_empty())
+}
+
+#[cfg(not(coverage))]
+/// Rebase one video packet before scheduling UVC handoff.
+///
+/// Inputs: optional bundle video packet and the shared v2 media clock.
+/// Outputs: video packet with server-local PTS.
+/// Why: the receive loop should never wait for presentation timing; it only
+/// prepares media for the handoff worker.
+fn prepare_media_v2_video(
+    video: Option<VideoPacket>,
+    upstream_media_rt: &UpstreamMediaRuntime,
+    bundle_base_remote_pts_us: u64,
+    bundle_epoch: tokio::time::Instant,
+    frame_step_us: u64,
+) -> Option<MediaV2ScheduledVideo> {
+    let mut video = video?;
+    let capture_pts_us = packet_video_capture_pts_us(&video);
+    match upstream_media_rt.plan_bundled_pts(
+        UpstreamMediaKind::Camera,
+        capture_pts_us,
+        frame_step_us,
+        bundle_base_remote_pts_us,
+        bundle_epoch,
+    ) {
+        UpstreamPlanDecision::Play(plan) if !media_v2_drop_late_plan(&plan) => {
+            video.pts = plan.local_pts_us;
+            Some(MediaV2ScheduledVideo {
+                packet: video,
+                due_at: plan.due_at,
+            })
+        }
+        _ => None,
     }
 }
 
 #[cfg(not(coverage))]
-#[allow(clippy::too_many_arguments)]
-/// Keeps `feed_media_v2_video` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
-/// Inputs are the typed parameters; output is the return value or side effect.
-async fn feed_media_v2_video(
-    video: Option<VideoPacket>,
-    clock: &mut MediaV2Clock,
-    relay: &Arc<lesavka_server::video::CameraRelay>,
-    upstream_media_rt: &UpstreamMediaRuntime,
-    due_at: tokio::time::Instant,
-    video_presented_once: &mut bool,
+/// Push scheduled audio packets to UAC without blocking gRPC ingress.
+///
+/// Inputs: scheduled audio queue, UAC sink, and upstream timing runtime.
+/// Outputs: sink writes and presentation telemetry.
+/// Why: sleeping in the receive loop created HTTP/2 backlog, so handoff timing
+/// belongs in a worker that can lag or catch up independently.
+async fn run_media_v2_audio_handoff(
+    mut rx: tokio::sync::mpsc::Receiver<MediaV2ScheduledAudio>,
+    mut sink: lesavka_server::audio::Voice,
+    upstream_media_rt: Arc<UpstreamMediaRuntime>,
+) {
+    while let Some(item) = rx.recv().await {
+        sleep_until_media_v2(item.due_at).await;
+        for audio in item.packets {
+            let pts = audio.pts;
+            sink.push(&audio);
+            upstream_media_rt.mark_audio_presented(pts, item.due_at);
+        }
+    }
+    sink.finish();
+}
+
+#[cfg(not(coverage))]
+/// Feed scheduled video packets to UVC without blocking gRPC ingress.
+///
+/// Inputs: scheduled video queue, camera relay, timing runtime, and log IDs.
+/// Outputs: relay feeds and presentation telemetry.
+/// Why: UVC sync offsets still require sleeping, but that sleep must not slow
+/// the network receive loop.
+async fn run_media_v2_video_handoff(
+    mut rx: tokio::sync::mpsc::Receiver<MediaV2ScheduledVideo>,
+    relay: Arc<lesavka_server::video::CameraRelay>,
+    upstream_media_rt: Arc<UpstreamMediaRuntime>,
     rpc_id: u64,
     session_id: u64,
     camera_session_id: u64,
 ) {
-    let Some(mut video) = video else {
-        return;
-    };
-    sleep_until_media_v2(due_at).await;
-    let capture_pts_us = packet_video_capture_pts_us(&video);
-    video.pts = clock.local_pts_us(capture_pts_us);
-    let presented_pts = video.pts;
-    relay.feed(video);
-    if !*video_presented_once {
-        info!(
-            rpc_id,
-            session_id,
-            camera_session_id,
-            pts = presented_pts,
-            "📦 first v2 bundled video frame fed to camera sink"
-        );
-        *video_presented_once = true;
+    let mut video_presented_once = false;
+    while let Some(item) = rx.recv().await {
+        sleep_until_media_v2(item.due_at).await;
+        let presented_pts = item.packet.pts;
+        relay.feed(item.packet);
+        if !video_presented_once {
+            info!(
+                rpc_id,
+                session_id,
+                camera_session_id,
+                pts = presented_pts,
+                "📦 first v2 bundled video frame fed to camera sink"
+            );
+            video_presented_once = true;
+        }
+        upstream_media_rt.mark_video_presented(presented_pts, item.due_at);
     }
-    upstream_media_rt.mark_video_presented(presented_pts, due_at);
 }
 
 #[cfg(not(coverage))]

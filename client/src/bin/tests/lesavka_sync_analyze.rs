@@ -35,12 +35,56 @@ fn parse_args_accepts_analysis_window() {
 }
 
 #[test]
+fn parse_args_accepts_inline_options_and_open_ended_windows() {
+    let args = parse_args([
+        "capture.mkv",
+        "--report-dir=/tmp/probe",
+        "--event-width-codes=1, 2, 3",
+        "--analysis-window-s=:26.5",
+    ])
+    .expect("args");
+    assert_eq!(
+        args.report_dir,
+        Some(std::path::PathBuf::from("/tmp/probe"))
+    );
+    assert_eq!(args.options.event_width_codes, vec![1, 2, 3]);
+    assert_eq!(args.options.analysis_start_s, None);
+    assert_eq!(args.options.analysis_end_s, Some(26.5));
+
+    let args = parse_args(["capture.mkv", "--analysis-window-s=8.25:"]).expect("args");
+    assert_eq!(args.options.analysis_start_s, Some(8.25));
+    assert_eq!(args.options.analysis_end_s, None);
+
+    let args = parse_args([
+        "capture.mkv",
+        "--analysis-start-s=1.25",
+        "--analysis-end-s",
+        "9.5",
+    ])
+    .expect("args");
+    assert_eq!(args.options.analysis_start_s, Some(1.25));
+    assert_eq!(args.options.analysis_end_s, Some(9.5));
+}
+
+#[test]
 fn parse_args_rejects_extra_positional_arguments() {
     assert!(parse_args(["one.mkv", "two.mkv"]).is_err());
+    assert!(parse_args(["one.mkv", "--report-dir"]).is_err());
+    assert!(parse_args(["one.mkv", "--report-dir="]).is_err());
+    assert!(parse_args(["one.mkv", "--event-width-codes"]).is_err());
     assert!(parse_args(["one.mkv", "--event-width-codes", ""]).is_err());
+    assert!(parse_args(["one.mkv", "--event-width-codes="]).is_err());
     assert!(parse_args(["one.mkv", "--event-width-codes", "0"]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-window-s"]).is_err());
     assert!(parse_args(["one.mkv", "--analysis-window-s", "wat:10"]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-window-s", "10"]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-window-s="]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-start-s"]).is_err());
     assert!(parse_args(["one.mkv", "--analysis-start-s", "-1"]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-start-s="]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-end-s"]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-end-s=wat"]).is_err());
+    assert!(parse_args(["one.mkv", "--analysis-end-s="]).is_err());
 }
 
 #[test]
@@ -194,4 +238,35 @@ fn signature_coverage_reports_missing_and_unknown_coded_pairs() {
     assert!(text.contains("- missing paired signature ids: 1, 2"));
     assert!(text.contains("- missing paired signature codes: 2, 3"));
     assert!(text.contains("- paired signatures without identity: 1"));
+}
+
+#[test]
+/// Keeps `formatting_helpers_cover_empty_and_truncated_lists` explicit because analyzer text should stay readable when a probe has no extra onsets or many noisy detections.
+/// Inputs are empty and oversized helper lists; output is stable operator-facing text.
+fn formatting_helpers_cover_empty_and_truncated_lists() {
+    let report = SyncAnalysisReport {
+        video_event_count: 0,
+        audio_event_count: 0,
+        paired_event_count: 0,
+        coded_events: false,
+        activity_start_delta_ms: 0.0,
+        raw_first_video_activity_s: 0.0,
+        raw_first_audio_activity_s: 0.0,
+        first_skew_ms: 0.0,
+        last_skew_ms: 0.0,
+        mean_skew_ms: 0.0,
+        median_skew_ms: 0.0,
+        max_abs_skew_ms: 0.0,
+        drift_ms: 0.0,
+        skews_ms: Vec::new(),
+        video_onsets_s: (0..14).map(f64::from).collect(),
+        audio_onsets_s: Vec::new(),
+        paired_events: Vec::new(),
+    };
+
+    assert!(super::signature_coverage(&[], &report).is_none());
+    assert_eq!(super::format_usize_list(&[]), "none");
+    assert_eq!(super::format_u32_list(&[]), "none");
+    assert_eq!(super::format_onset_list(&[]), "none");
+    assert!(super::format_onset_list(&report.video_onsets_s).contains("...+2"));
 }

@@ -119,3 +119,93 @@ use super::*;
             "video capture timestamp should not resurrect stale source timing"
         );
     }
+
+    /// Verifies the live uplink queue emits one physically bundled HEVC frame and PCM span.
+    ///
+    /// Inputs: pre-stamped HEVC video plus two nearby audio packets, exactly as
+    /// physical capture workers would hand them to the bundler. Outputs:
+    /// assertions over the queued `UpstreamMediaBundle`. Why: the real
+    /// client-to-server stream should preserve the same pairing contract as the
+    /// synthetic probe before gRPC can add network timing noise.
+    #[cfg(not(coverage))]
+    #[tokio::test]
+    async fn hevc_video_and_nearby_audio_leave_live_uplink_as_one_bundle() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let telemetry_path = temp_dir.path().join("uplink.json");
+        let telemetry =
+            crate::uplink_telemetry::UplinkTelemetryPublisher::new(telemetry_path, true, true);
+        let camera_telemetry =
+            telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Camera);
+        let microphone_telemetry =
+            telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Microphone);
+        let queue: crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle> =
+            crate::uplink_fresh_queue::FreshPacketQueue::new(BUNDLED_MEDIA_UPLINK_QUEUE);
+        let drop_log = std::sync::Arc::new(std::sync::Mutex::new(UplinkDropLogLimiter::new(
+            "test-bundled-hevc",
+            "test",
+        )));
+        let mut bundle_seq = 0_u64;
+        let video = VideoPacket {
+            pts: 1_000_000,
+            data: vec![0, 0, 0, 1, 0x26, 0x01, 0xaa],
+            seq: 10,
+            effective_fps: 30,
+            client_capture_pts_us: 1_000_000,
+            client_send_pts_us: 1_005_000,
+            client_queue_depth: 1,
+            client_queue_age_ms: 5,
+            ..Default::default()
+        };
+        let audio = vec![
+            AudioPacket {
+                pts: 980_000,
+                data: vec![0x11; 1_920],
+                seq: 20,
+                client_capture_pts_us: 980_000,
+                client_send_pts_us: 1_005_000,
+                client_queue_depth: 1,
+                client_queue_age_ms: 25,
+                ..Default::default()
+            },
+            AudioPacket {
+                pts: 1_010_000,
+                data: vec![0x22; 1_920],
+                seq: 21,
+                client_capture_pts_us: 1_010_000,
+                client_send_pts_us: 1_015_000,
+                client_queue_depth: 1,
+                client_queue_age_ms: 5,
+                ..Default::default()
+            },
+        ];
+
+        emit_bundled_media(
+            42,
+            &mut bundle_seq,
+            Some(video),
+            audio,
+            &queue,
+            &camera_telemetry,
+            &microphone_telemetry,
+            &drop_log,
+        );
+
+        let popped = queue.pop_fresh().await;
+        let bundle = popped.packet.expect("queued bundled media");
+        let video = bundle.video.as_ref().expect("bundled video");
+        assert_eq!(bundle.session_id, 42);
+        assert_eq!(bundle.seq, 1);
+        assert_eq!(bundle.capture_start_us, 980_000);
+        assert_eq!(bundle.capture_end_us, 1_010_000);
+        assert_eq!(bundle.audio.len(), 2);
+        assert!(video.data.windows(4).any(|window| window == [0, 0, 0, 1]));
+        assert_eq!(video.client_capture_pts_us, 1_000_000);
+        assert_eq!(video.client_send_pts_us, 1_005_000);
+        assert_eq!(video.client_queue_depth, popped.queue_depth as u32);
+        assert!(bundle.audio.iter().all(|packet| {
+            packet.client_capture_pts_us >= bundle.capture_start_us
+                && packet.client_capture_pts_us <= bundle.capture_end_us
+                && packet.client_send_pts_us >= packet.client_capture_pts_us
+                && packet.client_queue_depth == popped.queue_depth as u32
+        }));
+    }

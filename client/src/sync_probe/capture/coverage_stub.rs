@@ -33,4 +33,8 @@ impl SyncProbeCapture {
             },
         )
     }
+
+    pub fn start_unix_ns(&self) -> u64 {
+        1
+    }
 }

@@ -1,13 +1,8 @@
+use super::video_packets::{
+    ProbeFrameKind, VideoPacketSource, build_video_packet_source, probe_frame_kind,
+    stop_video_packet_source, video_packet_data,
+};
 use super::*;
-
-fn rebase_probe_audio_packet_pts(
-    pts_rebaser: &crate::live_capture_clock::DurationPacedSourcePtsRebaser,
-    source_pts_us: u64,
-    packet_duration_us: u64,
-    lag_cap: Duration,
-) -> crate::live_capture_clock::RebasedSourcePts {
-    pts_rebaser.rebase_with_packet_duration(Some(source_pts_us), packet_duration_us, lag_cap)
-}
 
 #[cfg(test)]
 pub(super) fn rebase_probe_packet_pts(
@@ -21,8 +16,9 @@ pub(super) fn rebase_probe_packet_pts(
 }
 
 pub struct SyncProbeCapture {
-    pipeline: gst::Pipeline,
     running: Arc<AtomicBool>,
+    probe_start: Instant,
+    start_unix_ns: u64,
     video_queue: FreshPacketQueue<VideoPacket>,
     audio_queue: FreshPacketQueue<AudioPacket>,
     video_thread: Option<JoinHandle<()>>,
@@ -33,30 +29,15 @@ impl SyncProbeCapture {
     pub fn new(camera: CameraConfig, schedule: PulseSchedule, duration: Duration) -> Result<Self> {
         gst::init().context("gst init")?;
 
-        let pipeline = build_pipeline(camera, &schedule)?;
-        let video_src = pipeline
-            .by_name("sync_probe_video_src")
-            .context("missing sync probe video appsrc")?
-            .downcast::<gst_app::AppSrc>()
-            .expect("video appsrc");
-        let video_sink = pipeline
-            .by_name("sync_probe_video_sink")
-            .context("missing sync probe video appsink")?
-            .downcast::<gst_app::AppSink>()
-            .expect("video appsink");
-
-        pipeline
-            .set_state(gst::State::Playing)
-            .context("starting sync probe pipeline")?;
-
         let running = Arc::new(AtomicBool::new(true));
-        let probe_start = Instant::now();
         let video_queue = FreshPacketQueue::new(PROBE_VIDEO_QUEUE);
         let audio_queue = FreshPacketQueue::new(PROBE_AUDIO_QUEUE);
+        let packet_source = build_video_packet_source(camera, &schedule)?;
+        let start_unix_ns = super::unix_now_ns();
+        let probe_start = Instant::now();
 
         let video_thread = spawn_video_thread(VideoThreadConfig {
-            src: video_src,
-            sink: video_sink,
+            packet_source,
             camera,
             schedule: schedule.clone(),
             duration,
@@ -73,8 +54,9 @@ impl SyncProbeCapture {
         );
 
         Ok(Self {
-            pipeline,
             running,
+            probe_start,
+            start_unix_ns,
             video_queue,
             audio_queue,
             video_thread: Some(video_thread),
@@ -89,6 +71,20 @@ impl SyncProbeCapture {
     pub fn audio_queue(&self) -> FreshPacketQueue<AudioPacket> {
         self.audio_queue.clone()
     }
+
+    pub fn start_unix_ns(&self) -> u64 {
+        self.start_unix_ns
+    }
+
+    /// Return the local monotonic instant associated with synthetic PTS zero.
+    ///
+    /// Inputs: none.
+    /// Outputs: the `Instant` used to pace the probe's capture threads.
+    /// Why: the transport sender needs send-age telemetry on the same clock as
+    /// synthetic capture PTS, not the global physical-capture clock.
+    pub fn probe_start(&self) -> Instant {
+        self.probe_start
+    }
 }
 
 impl Drop for SyncProbeCapture {
@@ -96,7 +92,6 @@ impl Drop for SyncProbeCapture {
         self.running.store(false, Ordering::Release);
         self.video_queue.close();
         self.audio_queue.close();
-        let _ = self.pipeline.set_state(gst::State::Null);
         if let Some(handle) = self.video_thread.take() {
             let _ = handle.join();
         }
@@ -106,57 +101,8 @@ impl Drop for SyncProbeCapture {
     }
 }
 
-fn build_pipeline(camera: CameraConfig, _schedule: &PulseSchedule) -> Result<gst::Pipeline> {
-    let video_caps = format!(
-        "video/x-raw,format=GRAY8,width={},height={},framerate={}/1",
-        camera.width,
-        camera.height,
-        camera.fps.max(1)
-    );
-    let video_branch = match camera.codec {
-        CameraCodec::Mjpeg => format!(
-            "appsrc name=sync_probe_video_src is-live=true format=time do-timestamp=false caps={video_caps} ! \
-             queue max-size-buffers=4 leaky=downstream ! videoconvert ! \
-             jpegenc quality=90 ! image/jpeg,parsed=true,width={},height={},framerate={}/1 ! \
-             appsink name=sync_probe_video_sink emit-signals=false sync=false max-buffers=4 drop=true",
-            camera.width,
-            camera.height,
-            camera.fps.max(1),
-        ),
-        CameraCodec::H264 => format!(
-            "appsrc name=sync_probe_video_src is-live=true format=time do-timestamp=false caps={video_caps} ! \
-             queue max-size-buffers=4 leaky=downstream ! videoconvert ! \
-             {} ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! \
-             appsink name=sync_probe_video_sink emit-signals=false sync=false max-buffers=4 drop=true",
-            pick_h264_encoder(camera.fps.max(1))?
-        ),
-    };
-
-    gst::parse::launch(&video_branch)
-        .with_context(|| format!("building sync probe pipeline: {video_branch}"))?
-        .downcast::<gst::Pipeline>()
-        .map_err(|_| anyhow::anyhow!("sync probe description did not build a pipeline"))
-}
-
-fn pick_h264_encoder(fps: u32) -> Result<String> {
-    if gst::ElementFactory::find("x264enc").is_some() {
-        return Ok(format!(
-            "x264enc tune=zerolatency speed-preset=ultrafast bitrate=2500 key-int-max={}",
-            fps.max(1)
-        ));
-    }
-    if gst::ElementFactory::find("openh264enc").is_some() {
-        return Ok("openh264enc bitrate=2500000".to_string());
-    }
-    if gst::ElementFactory::find("v4l2h264enc").is_some() {
-        return Ok("v4l2h264enc".to_string());
-    }
-    bail!("no usable H.264 encoder found for sync probe")
-}
-
 struct VideoThreadConfig {
-    src: gst_app::AppSrc,
-    sink: gst_app::AppSink,
+    packet_source: VideoPacketSource,
     camera: CameraConfig,
     schedule: PulseSchedule,
     duration: Duration,
@@ -165,10 +111,84 @@ struct VideoThreadConfig {
     queue: FreshPacketQueue<VideoPacket>,
 }
 
+/// Raw RGB signatures needed only by live encoder probe paths.
+///
+/// Inputs: camera dimensions and event-code schedule.
+/// Outputs: reusable frame buffers for H.264 encoding.
+/// Why: MJPEG probes already carry pre-encoded signatures, so building these
+/// large raw frames for MJPEG would delay the synthetic capture clock.
+struct RawProbeFrames {
+    dark_frame: Vec<u8>,
+    regular_pulse_frame: Vec<u8>,
+    marker_pulse_frame: Vec<u8>,
+    coded_pulse_frames: BTreeMap<u32, Vec<u8>>,
+}
+
+impl RawProbeFrames {
+    /// Build raw frames only when the packet source still needs them.
+    ///
+    /// Inputs: packet source, camera profile, and pulse schedule.
+    /// Outputs: raw RGB frames for live encoders or `None` for pre-encoded MJPEG.
+    /// Why: client-origin freshness must not include one-time test-pattern
+    /// setup work that would never happen inside physical camera capture.
+    fn maybe_new(
+        packet_source: &VideoPacketSource,
+        camera: CameraConfig,
+        schedule: &PulseSchedule,
+    ) -> Option<Self> {
+        if !matches!(packet_source, VideoPacketSource::Pipeline { .. }) {
+            return None;
+        }
+        Some(Self {
+            dark_frame: build_dark_probe_frame(camera.width as usize, camera.height as usize),
+            regular_pulse_frame: build_regular_probe_frame(
+                camera.width as usize,
+                camera.height as usize,
+            ),
+            marker_pulse_frame: build_marker_probe_frame(
+                camera.width as usize,
+                camera.height as usize,
+            ),
+            coded_pulse_frames: schedule
+                .event_width_codes()
+                .iter()
+                .copied()
+                .map(|code| {
+                    (
+                        code,
+                        build_coded_probe_frame(
+                            camera.width as usize,
+                            camera.height as usize,
+                            code,
+                        ),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+        })
+    }
+
+    /// Return the raw RGB frame for one probe frame kind.
+    ///
+    /// Inputs: selected frame kind from the shared pulse schedule.
+    /// Outputs: borrowed raw frame bytes.
+    /// Why: H.264 encoding still needs the same visual signatures as MJPEG so
+    /// analyzer identity stays comparable across codecs.
+    fn frame(&self, frame_kind: ProbeFrameKind) -> &[u8] {
+        match frame_kind {
+            ProbeFrameKind::Dark => &self.dark_frame,
+            ProbeFrameKind::RegularPulse => &self.regular_pulse_frame,
+            ProbeFrameKind::MarkerPulse => &self.marker_pulse_frame,
+            ProbeFrameKind::Coded(code) => self
+                .coded_pulse_frames
+                .get(&code)
+                .unwrap_or(&self.regular_pulse_frame),
+        }
+    }
+}
+
 fn spawn_video_thread(config: VideoThreadConfig) -> JoinHandle<()> {
     let VideoThreadConfig {
-        src,
-        sink,
+        mut packet_source,
         camera,
         schedule,
         duration,
@@ -177,13 +197,7 @@ fn spawn_video_thread(config: VideoThreadConfig) -> JoinHandle<()> {
         queue,
     } = config;
     thread::spawn(move || {
-        let pts_rebaser = crate::live_capture_clock::DurationPacedSourcePtsRebaser::default();
-        let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();
-        let dark_frame = build_dark_probe_frame(camera.width as usize, camera.height as usize);
-        let regular_pulse_frame =
-            build_regular_probe_frame(camera.width as usize, camera.height as usize);
-        let marker_pulse_frame =
-            build_marker_probe_frame(camera.width as usize, camera.height as usize);
+        let raw_frames = RawProbeFrames::maybe_new(&packet_source, camera, &schedule);
         let frame_step = Duration::from_nanos(1_000_000_000u64 / u64::from(camera.fps.max(1)));
         let mut frame_index = 0u64;
 
@@ -200,45 +214,19 @@ fn spawn_video_thread(config: VideoThreadConfig) -> JoinHandle<()> {
                 thread::sleep(remaining);
             }
 
-            let frame = if schedule.flash_active(pts) && schedule.pulse_is_marker(pts) {
-                &marker_pulse_frame
-            } else if schedule.flash_active(pts) {
-                &regular_pulse_frame
-            } else {
-                &dark_frame
-            };
-            let mut buffer = gst::Buffer::from_slice(frame.clone());
-            if let Some(meta) = buffer.get_mut() {
-                let pts_time = gst::ClockTime::from_nseconds(pts.as_nanos() as u64);
-                meta.set_pts(Some(pts_time));
-                meta.set_dts(Some(pts_time));
-                meta.set_duration(Some(gst::ClockTime::from_nseconds(
-                    frame_step.as_nanos() as u64
-                )));
-            }
-            if src.push_buffer(buffer).is_err() {
-                break;
-            }
-
-            if let Some(sample) = freshest_probe_video_sample(&sink)
-                && let Some(buffer) = sample.buffer()
-                && let Ok(map) = buffer.map_readable()
+            let frame_kind = probe_frame_kind(&schedule, pts);
+            let raw_frame = raw_frames
+                .as_ref()
+                .map(|frames| frames.frame(frame_kind))
+                .unwrap_or(&[]);
+            if let Some(encoded) =
+                video_packet_data(&mut packet_source, frame_kind, raw_frame, pts, frame_step)
             {
-                let source_pts_us = buffer.pts().unwrap_or(gst::ClockTime::ZERO).nseconds() / 1_000;
-                let packet_duration_us = buffer
-                    .duration()
-                    .map(|ts| (ts.nseconds() / 1_000).max(1))
-                    .unwrap_or(frame_step.as_micros().min(u64::MAX as u128) as u64);
+                let source_pts_us = encoded.pts.as_micros().min(u64::MAX as u128) as u64;
                 let packet = VideoPacket {
                     id: 2,
-                    pts: pts_rebaser
-                        .rebase_with_packet_duration(
-                            Some(source_pts_us),
-                            packet_duration_us,
-                            lag_cap,
-                        )
-                        .packet_pts_us,
-                    data: map.as_slice().to_vec(),
+                    pts: source_pts_us,
+                    data: encoded.data,
                     ..Default::default()
                 };
                 let _ = queue.push(packet, Duration::ZERO);
@@ -247,17 +235,9 @@ fn spawn_video_thread(config: VideoThreadConfig) -> JoinHandle<()> {
             frame_index = frame_index.saturating_add(1);
         }
 
-        let _ = src.end_of_stream();
+        stop_video_packet_source(packet_source);
         queue.close();
     })
-}
-
-fn freshest_probe_video_sample(sink: &gst_app::AppSink) -> Option<gst::Sample> {
-    let mut newest = sink.try_pull_sample(gst::ClockTime::from_mseconds(250));
-    while let Some(sample) = sink.try_pull_sample(gst::ClockTime::ZERO) {
-        newest = Some(sample);
-    }
-    newest
 }
 
 fn spawn_audio_thread(
@@ -268,8 +248,6 @@ fn spawn_audio_thread(
     queue: FreshPacketQueue<AudioPacket>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
-        let pts_rebaser = crate::live_capture_clock::DurationPacedSourcePtsRebaser::default();
-        let lag_cap = crate::live_capture_clock::upstream_source_lag_cap();
         let chunk_duration = Duration::from_millis(AUDIO_CHUNK_MS);
         let samples_per_chunk =
             (AUDIO_SAMPLE_RATE as usize * AUDIO_CHUNK_MS as usize / 1_000).max(1);
@@ -289,15 +267,10 @@ fn spawn_audio_thread(
             }
 
             let chunk = render_audio_chunk(&schedule, pts, samples_per_chunk);
-            let timing = rebase_probe_audio_packet_pts(
-                &pts_rebaser,
-                pts.as_micros().min(u64::MAX as u128) as u64,
-                chunk_duration.as_micros().min(u64::MAX as u128) as u64,
-                lag_cap,
-            );
+            let source_pts_us = pts.as_micros().min(u64::MAX as u128) as u64;
             let packet = AudioPacket {
                 id: 0,
-                pts: timing.packet_pts_us,
+                pts: source_pts_us,
                 data: chunk,
                 ..Default::default()
             };

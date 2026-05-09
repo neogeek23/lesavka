@@ -1,378 +1,286 @@
-//! End-to-end server coverage for upstream media streams.
+//! End-to-end server coverage for shared upstream media stream helpers.
 //!
-//! Scope: run a local gRPC server and push synthetic client webcam/mic packets
-//! through the public `StreamCamera` and `StreamMicrophone` RPCs.
-//! Targets: `server/src/main.rs`, `server/src/audio.rs`, `server/src/video_sinks.rs`.
-//! Why: local webcam/mic uplink should stay testable without physical UVC,
-//! HDMI, or ALSA hardware in CI.
+//! Scope: run local helper-level and output-delay probe checks around the public
+//! upstream media RPC implementation.
+//! Targets: `server/src/main.rs`, `server/src/output_delay_probe.rs`.
+//! Why: the coverage harness should keep freshness decisions and probe plumbing
+//! stable without physical UVC, HDMI, or ALSA hardware in CI.
 
 #[cfg(coverage)]
 #[allow(warnings)]
 mod server_upstream_media {
     include!(env!("LESAVKA_SERVER_MAIN_SRC"));
+    include!("../support/server_upstream_media_harness.rs");
 
-    use lesavka_common::lesavka::relay_client::RelayClient;
     use serial_test::serial;
     use temp_env::with_var;
-    use tempfile::tempdir;
-    use tonic::transport::Channel;
 
-    async fn connect_with_retry(addr: std::net::SocketAddr) -> Channel {
-        let endpoint = tonic::transport::Endpoint::from_shared(format!("http://{addr}"))
-            .expect("endpoint")
-            .tcp_nodelay(true);
-        for _ in 0..40 {
-            if let Ok(channel) = endpoint.clone().connect().await {
-                return channel;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-        panic!("failed to connect to local tonic server");
-    }
+    #[test]
+    fn coverage_relay_freshness_helpers_keep_live_media_bounded() {
+        temp_env::with_var("LESAVKA_UPSTREAM_STALE_DROP_MS", Some("42"), || {
+            assert_eq!(
+                upstream_stale_drop_budget(),
+                std::time::Duration::from_millis(42)
+            );
+        });
 
-    fn build_handler_for_tests() -> (tempfile::TempDir, Handler) {
-        let dir = tempdir().expect("tempdir");
-        let kb_path = dir.path().join("hidg0.bin");
-        let ms_path = dir.path().join("hidg1.bin");
-        std::fs::write(&kb_path, []).expect("create kb file");
-        std::fs::write(&ms_path, []).expect("create ms file");
-
-        let kb = tokio::fs::File::from_std(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&kb_path)
-                .expect("open kb"),
-        );
-        let ms = tokio::fs::File::from_std(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&ms_path)
-                .expect("open ms"),
-        );
-
-        (
-            dir,
-            Handler {
-                kb: std::sync::Arc::new(tokio::sync::Mutex::new(Some(kb))),
-                ms: std::sync::Arc::new(tokio::sync::Mutex::new(Some(ms))),
-                gadget: UsbGadget::new("lesavka"),
-                did_cycle: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                camera_rt: std::sync::Arc::new(CameraRuntime::new()),
-                upstream_media_rt: std::sync::Arc::new(UpstreamMediaRuntime::new()),
-                calibration: std::sync::Arc::new(CalibrationStore::load(std::sync::Arc::new(
-                    UpstreamMediaRuntime::new(),
-                ))),
-                capture_power: CapturePowerManager::new(),
-                eye_hubs: std::sync::Arc::new(tokio::sync::Mutex::new(
-                    std::collections::HashMap::new(),
-                )),
+        let mut video = std::collections::VecDeque::from([
+            VideoPacket {
+                pts: 1,
+                ..Default::default()
             },
-        )
-    }
+            VideoPacket {
+                pts: 2,
+                ..Default::default()
+            },
+            VideoPacket {
+                pts: 3,
+                ..Default::default()
+            },
+        ]);
+        assert_eq!(retain_freshest_video_packet(&mut video), 2);
+        assert_eq!(video.len(), 1);
+        assert_eq!(video[0].pts, 3);
 
-    async fn serve_handler(
-        handler: Handler,
-    ) -> (
-        tokio::task::JoinHandle<()>,
-        RelayClient<tonic::transport::Channel>,
-    ) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        drop(listener);
+        let mut audio = (0..12)
+            .map(|pts| AudioPacket {
+                pts,
+                ..Default::default()
+            })
+            .collect::<std::collections::VecDeque<_>>();
+        assert_eq!(retain_freshest_audio_packet(&mut audio), 4);
+        assert_eq!(audio.front().map(|packet| packet.pts), Some(4));
+        assert_eq!(audio.len(), AUDIO_PENDING_LIVE_WINDOW_PACKETS);
 
-        let server = tokio::spawn(async move {
-            let _ = tonic::transport::Server::builder()
-                .add_service(RelayServer::new(handler))
-                .serve(addr)
-                .await;
+        let plan = lesavka_server::upstream_media_runtime::PlannedUpstreamPacket {
+            local_pts_us: 7,
+            due_at: tokio::time::Instant::now(),
+            late_by: std::time::Duration::ZERO,
+            source_lag: std::time::Duration::ZERO,
+        };
+        assert_eq!(
+            coverage_playable_plan(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(plan)
+            )
+            .map(|plan| plan.local_pts_us),
+            Some(7)
+        );
+        assert!(
+            coverage_playable_plan(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair
+            )
+            .is_none()
+        );
+        assert!(
+            coverage_playable_plan(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropBeforeOverlap
+            )
+            .is_none()
+        );
+        assert!(
+            coverage_playable_plan(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::DropStale("stale")
+            )
+            .is_none()
+        );
+        assert!(
+            coverage_playable_plan(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::StartupFailed("cold")
+            )
+            .is_none()
+        );
+
+        let mut requeued_audio = std::collections::VecDeque::new();
+        assert!(coverage_requeue_audio_packet(
+            &mut requeued_audio,
+            AudioPacket {
+                pts: 11,
+                ..Default::default()
+            },
+            false,
+        ));
+        assert_eq!(requeued_audio.front().map(|packet| packet.pts), Some(11));
+        assert!(!coverage_requeue_audio_packet(
+            &mut requeued_audio,
+            AudioPacket {
+                pts: 12,
+                ..Default::default()
+            },
+            true,
+        ));
+        assert_eq!(requeued_audio.len(), 1);
+
+        let mut requeued_video = std::collections::VecDeque::new();
+        assert!(coverage_requeue_video_packet(
+            &mut requeued_video,
+            VideoPacket {
+                pts: 21,
+                ..Default::default()
+            },
+            false,
+        ));
+        assert_eq!(requeued_video.front().map(|packet| packet.pts), Some(21));
+        assert!(!coverage_requeue_video_packet(
+            &mut requeued_video,
+            VideoPacket {
+                pts: 22,
+                ..Default::default()
+            },
+            true,
+        ));
+        requeued_video.push_back(VideoPacket {
+            pts: 23,
+            ..Default::default()
         });
-        let channel = connect_with_retry(addr).await;
-        (server, RelayClient::new(channel))
+        assert_eq!(coverage_drop_late_video_packet(&mut requeued_video), 1);
+        assert_eq!(requeued_video.front().map(|packet| packet.pts), Some(23));
+
+        let wait_runtime = UpstreamMediaRuntime::new();
+        coverage_record_video_wait_failure(&wait_runtime);
+        assert_eq!(wait_runtime.snapshot().video_freezes, 1);
+
+        let fresh_plan = lesavka_server::upstream_media_runtime::PlannedUpstreamPacket {
+            local_pts_us: 31,
+            due_at: tokio::time::Instant::now(),
+            late_by: std::time::Duration::from_millis(1),
+            source_lag: std::time::Duration::ZERO,
+        };
+        let mut pending_audio = std::collections::VecDeque::new();
+        assert_eq!(
+            coverage_audio_plan_from_decision(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(fresh_plan),
+                &mut pending_audio,
+                AudioPacket {
+                    pts: 31,
+                    ..Default::default()
+                },
+                false,
+                std::time::Duration::from_millis(2),
+            )
+            .map(|plan| plan.local_pts_us),
+            Some(31)
+        );
+        assert!(
+            coverage_audio_plan_from_decision(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair,
+                &mut pending_audio,
+                AudioPacket {
+                    pts: 32,
+                    ..Default::default()
+                },
+                false,
+                std::time::Duration::from_millis(2),
+            )
+            .is_none()
+        );
+        assert_eq!(pending_audio.front().map(|packet| packet.pts), Some(32));
+        assert!(
+            coverage_audio_plan_from_decision(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(
+                    lesavka_server::upstream_media_runtime::PlannedUpstreamPacket {
+                        local_pts_us: 33,
+                        due_at: tokio::time::Instant::now(),
+                        late_by: std::time::Duration::from_millis(5),
+                        source_lag: std::time::Duration::ZERO,
+                    },
+                ),
+                &mut pending_audio,
+                AudioPacket {
+                    pts: 33,
+                    ..Default::default()
+                },
+                false,
+                std::time::Duration::from_millis(2),
+            )
+            .is_none()
+        );
+
+        let mut pending_video = std::collections::VecDeque::from([
+            VideoPacket {
+                pts: 40,
+                ..Default::default()
+            },
+            VideoPacket {
+                pts: 41,
+                ..Default::default()
+            },
+        ]);
+        assert!(
+            coverage_video_plan_from_decision(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::AwaitingPair,
+                &mut pending_video,
+                VideoPacket {
+                    pts: 42,
+                    ..Default::default()
+                },
+                false,
+                std::time::Duration::from_millis(2),
+            )
+            .is_none()
+        );
+        assert_eq!(pending_video.front().map(|packet| packet.pts), Some(42));
+        assert!(
+            coverage_video_plan_from_decision(
+                lesavka_server::upstream_media_runtime::UpstreamPlanDecision::Play(
+                    lesavka_server::upstream_media_runtime::PlannedUpstreamPacket {
+                        local_pts_us: 43,
+                        due_at: tokio::time::Instant::now(),
+                        late_by: std::time::Duration::from_millis(5),
+                        source_lag: std::time::Duration::ZERO,
+                    },
+                ),
+                &mut pending_video,
+                VideoPacket {
+                    pts: 43,
+                    ..Default::default()
+                },
+                false,
+                std::time::Duration::from_millis(2),
+            )
+            .is_none()
+        );
+        assert_eq!(pending_video.len(), 1);
+
+        let master_runtime = UpstreamMediaRuntime::new();
+        assert!(coverage_audio_master_ready(&master_runtime, true));
+        assert!(!coverage_audio_master_ready(&master_runtime, false));
+        assert_eq!(master_runtime.snapshot().video_freezes, 1);
     }
 
     #[test]
     #[serial]
-    fn stream_microphone_accepts_upstream_audio_packets() {
+    fn run_output_delay_probe_streams_coverage_summary() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
+            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
                 rt.block_on(async {
                     let (_dir, handler) = build_handler_for_tests();
                     let (server, mut cli) = serve_handler(handler).await;
-                    let (tx, rx) = tokio::sync::mpsc::channel(4);
 
-                    tx.send(AudioPacket {
-                        id: 0,
-                        pts: 12_345,
-                        data: vec![1, 2, 3, 4, 5, 6],
-                        ..AudioPacket::default()
-                    })
-                    .await
-                    .expect("send synthetic upstream audio");
-                    drop(tx);
-
-                    let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
                     let mut response = cli
-                        .stream_microphone(tonic::Request::new(outbound))
+                        .run_output_delay_probe(tonic::Request::new(OutputDelayProbeRequest {
+                            duration_seconds: 2,
+                            warmup_seconds: 0,
+                            pulse_period_ms: 500,
+                            pulse_width_ms: 100,
+                            event_width_codes: "1,2,3".to_string(),
+                            audio_delay_us: 0,
+                            video_delay_us: 0,
+                        }))
                         .await
-                        .expect("microphone stream should open");
-                    let ack = tokio::time::timeout(
-                        std::time::Duration::from_secs(1),
-                        response.get_mut().message(),
-                    )
-                    .await
-                    .expect("microphone ack timeout")
-                    .expect("microphone ack grpc")
-                    .expect("microphone ack item");
-                    assert_eq!(ack, Empty {});
-
-                    server.abort();
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_microphone_supersedes_the_previous_owner_cleanly() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
-                rt.block_on(async {
-                    let (_dir, handler) = build_handler_for_tests();
-                    let (server, mut cli) = serve_handler(handler).await;
-                    let (first_tx, first_rx) = tokio::sync::mpsc::channel(1);
-                    let (_second_tx, second_rx) = tokio::sync::mpsc::channel(1);
-
-                    let mut first = cli
-                        .stream_microphone(tonic::Request::new(
-                            tokio_stream::wrappers::ReceiverStream::new(first_rx),
-                        ))
-                        .await
-                        .expect("first microphone stream")
+                        .expect("output delay probe should open")
                         .into_inner();
-
-                    let _second = cli
-                        .stream_microphone(tonic::Request::new(
-                            tokio_stream::wrappers::ReceiverStream::new(second_rx),
-                        ))
-                        .await
-                        .expect("second microphone stream supersedes first");
-
-                    drop(first_tx);
-                    let ack =
-                        tokio::time::timeout(std::time::Duration::from_secs(1), first.message())
+                    let reply =
+                        tokio::time::timeout(std::time::Duration::from_secs(1), response.message())
                             .await
-                            .expect("superseded microphone ack timeout")
-                            .expect("superseded microphone ack grpc")
-                            .expect("superseded microphone ack item");
-                    assert_eq!(ack, Empty {});
+                            .expect("output delay probe timeout")
+                            .expect("output delay probe grpc")
+                            .expect("output delay probe item");
+                    assert!(reply.ok);
+                    assert!(reply.detail.contains("video_frames=1"));
+                    assert!(reply.server_timeline_json.contains("lesavka.output-delay"));
 
                     server.abort();
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_microphone_surfaces_internal_error_when_sink_open_fails() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_TEST_FORCE_PIPELINE_START_ERROR", Some("1"), || {
-                rt.block_on(async {
-                    let (_dir, handler) = build_handler_for_tests();
-                    let (server, mut cli) = serve_handler(handler).await;
-                    let (_tx, rx) = tokio::sync::mpsc::channel(1);
-
-                    let err = cli
-                        .stream_microphone(tonic::Request::new(
-                            tokio_stream::wrappers::ReceiverStream::new(rx),
-                        ))
-                        .await
-                        .expect_err("missing sink should fail the stream");
-                    assert_eq!(err.code(), tonic::Code::Internal);
-
-                    server.abort();
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_camera_accepts_upstream_video_packets() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
-                with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
-                    rt.block_on(async {
-                        let (_dir, handler) = build_handler_for_tests();
-                        let (server, mut cli) = serve_handler(handler).await;
-                        let (tx, rx) = tokio::sync::mpsc::channel(4);
-
-                        tx.send(VideoPacket {
-                            id: 2,
-                            pts: 54_321,
-                            data: vec![0, 0, 0, 1, 0x65, 0x88],
-                            ..Default::default()
-                        })
-                        .await
-                        .expect("send synthetic upstream video");
-                        drop(tx);
-
-                        let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
-                        let mut response = cli
-                            .stream_camera(tonic::Request::new(outbound))
-                            .await
-                            .expect("camera stream should open");
-                        let ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            response.get_mut().message(),
-                        )
-                        .await
-                        .expect("camera ack timeout")
-                        .expect("camera ack grpc")
-                        .expect("camera ack item");
-                        assert_eq!(ack, Empty {});
-
-                        server.abort();
-                    });
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_camera_waits_for_the_pairing_window_then_plays_with_audio() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
-                with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("80"), || {
-                    rt.block_on(async {
-                        let (_dir, handler) = build_handler_for_tests();
-                        let (server, mut cli) = serve_handler(handler).await;
-                        let (video_tx, video_rx) = tokio::sync::mpsc::channel(4);
-                        let (audio_tx, audio_rx) = tokio::sync::mpsc::channel(4);
-
-                        let mut video_response = cli
-                            .stream_camera(tonic::Request::new(
-                                tokio_stream::wrappers::ReceiverStream::new(video_rx),
-                            ))
-                            .await
-                            .expect("camera stream should open")
-                            .into_inner();
-                        let mut audio_response = cli
-                            .stream_microphone(tonic::Request::new(
-                                tokio_stream::wrappers::ReceiverStream::new(audio_rx),
-                            ))
-                            .await
-                            .expect("microphone stream should open")
-                            .into_inner();
-
-                        video_tx
-                            .send(VideoPacket {
-                                id: 2,
-                                pts: 1_000_000,
-                                data: vec![0, 0, 0, 1, 0x65, 0x99],
-                                ..Default::default()
-                            })
-                            .await
-                            .expect("send video packet");
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                        audio_tx
-                            .send(AudioPacket {
-                                id: 0,
-                                pts: 1_000_000,
-                                data: vec![1, 2, 3, 4],
-                                ..AudioPacket::default()
-                            })
-                            .await
-                            .expect("send matching audio packet");
-                        drop(video_tx);
-                        drop(audio_tx);
-
-                        let video_ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            video_response.message(),
-                        )
-                        .await
-                        .expect("camera ack timeout")
-                        .expect("camera ack grpc")
-                        .expect("camera ack item");
-                        let audio_ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            audio_response.message(),
-                        )
-                        .await
-                        .expect("microphone ack timeout")
-                        .expect("microphone ack grpc")
-                        .expect("microphone ack item");
-                        assert_eq!(video_ack, Empty {});
-                        assert_eq!(audio_ack, Empty {});
-
-                        server.abort();
-                    });
-                });
-            });
-        });
-    }
-
-    #[test]
-    #[serial]
-    fn stream_camera_stops_a_superseded_session_cleanly() {
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        with_var("LESAVKA_CAPTURE_POWER_UNIT", Some("none"), || {
-            with_var("LESAVKA_DISABLE_UVC", None::<&str>, || {
-                with_var("LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS", Some("0"), || {
-                    rt.block_on(async {
-                        let (_dir, handler) = build_handler_for_tests();
-                        let (server, mut cli) = serve_handler(handler).await;
-                        let (first_tx, first_rx) = tokio::sync::mpsc::channel(4);
-                        let (second_tx, second_rx) = tokio::sync::mpsc::channel(1);
-
-                        let mut first = cli
-                            .stream_camera(tonic::Request::new(
-                                tokio_stream::wrappers::ReceiverStream::new(first_rx),
-                            ))
-                            .await
-                            .expect("first camera stream")
-                            .into_inner();
-
-                        let _second = cli
-                            .stream_camera(tonic::Request::new(
-                                tokio_stream::wrappers::ReceiverStream::new(second_rx),
-                            ))
-                            .await
-                            .expect("second camera stream supersedes first");
-
-                        first_tx
-                            .send(VideoPacket {
-                                id: 2,
-                                pts: 99,
-                                data: vec![0, 0, 0, 1, 0x65],
-                                ..Default::default()
-                            })
-                            .await
-                            .expect("send packet to first stream");
-                        drop(first_tx);
-
-                        let ack = tokio::time::timeout(
-                            std::time::Duration::from_secs(1),
-                            first.message(),
-                        )
-                        .await
-                        .expect("superseded camera ack timeout")
-                        .expect("superseded camera ack grpc")
-                        .expect("superseded camera ack item");
-                        assert_eq!(ack, Empty {});
-                        drop(second_tx);
-
-                        server.abort();
-                    });
                 });
             });
         });

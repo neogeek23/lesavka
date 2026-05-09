@@ -11,6 +11,7 @@ const SERVER_INSTALL: &str = include_str!("../../scripts/install/server.sh");
 fn server_install_pins_hdmi_camera_and_display_defaults() {
     for expected in [
         "LESAVKA_CAM_OUTPUT=%s",
+        "LESAVKA_CAM_CODEC=%s",
         "LESAVKA_CAM_WIDTH=%s",
         "LESAVKA_CAM_HEIGHT=%s",
         "LESAVKA_CAM_FPS=%s",
@@ -35,6 +36,8 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UVC_WIDTH=",
         "LESAVKA_UVC_HEIGHT=",
         "LESAVKA_UVC_CODEC=",
+        "LESAVKA_UVC_FRAME_META=%s",
+        "LESAVKA_UVC_FRAME_META_LOG_PATH=%s",
         "LESAVKA_UVC_CONTROL_READ_ONLY=",
         "LESAVKA_REQUIRE_TLS=%s",
         "LESAVKA_TLS_CERT=%s",
@@ -50,7 +53,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_FPS:-30}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_CAM_OUTPUT:-uvc}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}"));
+    assert!(
+        SERVER_INSTALL.contains("${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}")
+    );
+    assert!(SERVER_INSTALL.contains(
+        "${LESAVKA_INSTALL_UVC_FRAME_META_LOG_PATH:-${LESAVKA_UVC_FRAME_META_LOG_PATH:-/tmp/lesavka-uvc-frame-meta.jsonl}}"
+    ));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_WIDTH:-1920}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_SINK:-fbdevsink}"));
@@ -64,6 +74,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     ));
     assert!(SERVER_INSTALL.contains(
         "DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952"
+    ));
+    assert!(SERVER_INSTALL.contains("DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=0"));
+    assert!(SERVER_INSTALL.contains("DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=110000"));
+    assert!(SERVER_INSTALL.contains(
+        "DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952"
     ));
     assert!(
         SERVER_INSTALL.contains("resolve_upstream_video_playout_offset_us"),
@@ -109,6 +124,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_PAIR_SLACK_US:-80000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS:-350}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"));
+    assert!(
+        SERVER_INSTALL.contains("LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_MODE_OFFSETS_US"),
+        "installer should persist MJPEG-specific calibration maps"
+    );
+    assert!(
+        SERVER_INSTALL.contains("LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US"),
+        "installer should persist HEVC-specific calibration maps"
+    );
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_MAXPACKET:-1024}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_INTERVAL:-333333}"));
@@ -118,6 +141,18 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         !SERVER_INSTALL.contains("LESAVKA_UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}"),
         "install script should not let ambient LESAVKA_UVC_CODEC leak into persisted defaults"
+    );
+    assert!(
+        SERVER_INSTALL.contains("ensure_hevc_decode_support"),
+        "install script should prepare HEVC decode dependencies for the default uplink codec"
+    );
+    assert!(
+        SERVER_INSTALL.contains("rpi_hevc_dec"),
+        "install script should try the Raspberry Pi HEVC decoder before relying on CPU fallback"
+    );
+    assert!(
+        SERVER_INSTALL.contains("avdec_h265"),
+        "install script should keep a software HEVC fallback available when hardware probing fails"
     );
     assert!(
         !SERVER_INSTALL
@@ -307,6 +342,32 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("failed to reach active/running state"),
         "install script should explain server startup failures instead of claiming success"
+    );
+}
+
+#[test]
+fn server_install_prefers_invoked_checkout_for_development_installs() {
+    for expected in [
+        "INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}",
+        "resolve_source_checkout",
+        "Using local source checkout",
+        "set LESAVKA_INSTALL_SOURCE=ref",
+        "LESAVKA_INSTALL_SOURCE=local requested",
+        "unsupported LESAVKA_INSTALL_SOURCE",
+        "source_revision",
+        "+dirty",
+    ] {
+        assert!(
+            SERVER_INSTALL.contains(expected),
+            "server installer should preserve local-source install marker {expected}"
+        );
+    }
+    assert!(
+        SERVER_INSTALL.find("resolve_source_checkout").unwrap()
+            < SERVER_INSTALL
+                .find("cargo clean && cargo build --release --bins")
+                .unwrap(),
+        "server installer should resolve source before building"
     );
 }
 
