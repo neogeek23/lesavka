@@ -53,6 +53,10 @@ const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 #[cfg(coverage)]
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
+#[cfg(coverage)]
+const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
+#[cfg(coverage)]
+const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 #[cfg(coverage)]
 #[repr(C)]

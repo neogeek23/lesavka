@@ -1,6 +1,6 @@
 use crate::video_support::env_u32;
 
-const DEFAULT_HEVC_JPEG_QUALITY: u32 = 82;
+const DEFAULT_HEVC_JPEG_QUALITY: u32 = 72;
 const DEFAULT_HEVC_SIZE_DROP_PCT: u32 = 45;
 const DEFAULT_HEVC_MIN_REFERENCE_BYTES: u32 = 64 * 1024;
 
@@ -8,8 +8,8 @@ const DEFAULT_HEVC_MIN_REFERENCE_BYTES: u32 = 64 * 1024;
 ///
 /// Inputs: optional `LESAVKA_UVC_HEVC_JPEG_QUALITY`, clamped to 1..=100.
 /// Output: the `jpegenc` quality value. Why: HEVC ingress must become MJPEG
-/// for the existing UVC gadget path, and a slightly smaller JPEG lowers USB
-/// and browser pressure without changing the calibrated A/V timing model.
+/// for the existing UVC gadget path, and smaller JPEGs avoid UVC/browser
+/// partial-frame smears without changing the calibrated A/V timing model.
 pub(super) fn hevc_jpeg_quality() -> u32 {
     env_u32("LESAVKA_UVC_HEVC_JPEG_QUALITY", DEFAULT_HEVC_JPEG_QUALITY).clamp(1, 100)
 }
@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn hevc_jpeg_quality_defaults_to_moderate_transport_pressure() {
         temp_env::with_var_unset("LESAVKA_UVC_HEVC_JPEG_QUALITY", || {
-            assert_eq!(super::hevc_jpeg_quality(), 82);
+            assert_eq!(super::hevc_jpeg_quality(), 72);
         });
 
         temp_env::with_var("LESAVKA_UVC_HEVC_JPEG_QUALITY", Some("101"), || {

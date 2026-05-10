@@ -1,7 +1,7 @@
 use super::*;
 use serial_test::serial;
 use std::fs;
-use temp_env::with_var;
+use temp_env::{with_var, with_vars};
 use tempfile::NamedTempFile;
 
 fn sample_cfg() -> UvcConfig {
@@ -67,6 +67,34 @@ fn io_helpers_cover_empty_and_missing_sources() {
 
     let missing = format!("/tmp/lesavka-uvc-missing-{}", std::process::id());
     assert_eq!(read_fifo_min(&missing), None);
+}
+
+#[test]
+fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
+    with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_MAX_BYTES", None::<&str>),
+            ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", None::<&str>),
+        ],
+        || {
+            let cfg = sample_cfg();
+            assert_eq!(uvc_frame_max_bytes(cfg), 400_000);
+        },
+    );
+
+    with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_MAX_BYTES", Some("123456")),
+            ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("1")),
+        ],
+        || {
+            assert_eq!(uvc_frame_max_bytes(sample_cfg()), 123_456);
+        },
+    );
+
+    with_var("LESAVKA_UVC_FRAME_MAX_BYTES", Some("0"), || {
+        assert_eq!(uvc_frame_max_bytes(sample_cfg()), MAX_MJPEG_FRAME_BYTES);
+    });
 }
 
 #[test]

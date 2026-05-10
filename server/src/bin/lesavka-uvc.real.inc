@@ -50,6 +50,7 @@ const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
 const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
+const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 
 #[repr(C)]
 struct V4l2EventSubscription {
@@ -239,6 +240,7 @@ struct UvcVideoStream {
     buffers: Vec<MmapBuffer>,
     frame_path: std::path::PathBuf,
     latest_frame: Vec<u8>,
+    frame_max_bytes: usize,
     streaming: bool,
 }
 
@@ -249,12 +251,14 @@ impl UvcVideoStream {
             buffers: Vec::new(),
             frame_path: frame_spool_path(),
             latest_frame: EMPTY_MJPEG_FRAME.to_vec(),
+            frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
             streaming: false,
         }
     }
 
     fn start(&mut self, cfg: UvcConfig) -> Result<()> {
         self.stop();
+        self.frame_max_bytes = uvc_frame_max_bytes(cfg);
         self.set_format(cfg)?;
         self.request_buffers(uvc_buffer_count())?;
         for index in 0..self.buffers.len() {
@@ -406,6 +410,11 @@ impl UvcVideoStream {
             unsafe {
                 std::ptr::copy_nonoverlapping(frame.as_ptr(), buffer.ptr, bytes);
             }
+            if bytes < buffer.len {
+                unsafe {
+                    std::ptr::write_bytes(buffer.ptr.add(bytes), 0, buffer.len - bytes);
+                }
+            }
         } else {
             unsafe {
                 std::ptr::write_bytes(buffer.ptr, 0, buffer.len);
@@ -446,6 +455,7 @@ impl UvcVideoStream {
             .map(|buffer| buffer.len)
             .min()
             .unwrap_or(MAX_MJPEG_FRAME_BYTES)
+            .min(self.frame_max_bytes)
     }
 
     fn frame_for_buffer(&self, buffer_len: usize) -> &[u8] {
@@ -513,6 +523,32 @@ fn uvc_idle_pump_sleep() -> Duration {
         "LESAVKA_UVC_IDLE_PUMP_MS",
         DEFAULT_UVC_IDLE_PUMP_MS,
     ))
+}
+
+/// Bound MJPEG frames before they enter the USB UVC helper.
+///
+/// Inputs: UVC mode plus optional `LESAVKA_UVC_FRAME_MAX_BYTES` or
+/// `LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC`. Output: maximum accepted JPEG
+/// byte length. Why: oversized frames are the most common cause of browser
+/// half-frame grey smears, and freezing the last good frame is preferable to
+/// queueing a frame that is likely to arrive incomplete.
+fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
+    if let Some(limit) = env_u32_opt("LESAVKA_UVC_FRAME_MAX_BYTES") {
+        return if limit == 0 {
+            MAX_MJPEG_FRAME_BYTES
+        } else {
+            limit as usize
+        };
+    }
+
+    let fps = cfg.fps.max(1);
+    let budget_per_sec = env_u32(
+        "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
+        DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC,
+    )
+    .max(1);
+    let per_frame = (budget_per_sec / fps).max(64 * 1024);
+    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
 }
 
 fn frame_spool_max_age() -> Option<Duration> {

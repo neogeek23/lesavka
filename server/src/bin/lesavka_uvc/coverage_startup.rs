@@ -152,6 +152,32 @@ fn uvc_idle_pump_sleep() -> std::time::Duration {
 }
 
 #[cfg(coverage)]
+/// Bound MJPEG frames before they enter the USB UVC helper.
+///
+/// Inputs: UVC mode plus optional `LESAVKA_UVC_FRAME_MAX_BYTES` or
+/// `LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC`. Output: maximum accepted JPEG
+/// byte length. Why: coverage tests should lock the artifact-prevention budget
+/// that turns oversized UVC frames into freezes instead of grey half-frames.
+fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
+    if let Some(limit) = env_u32_opt("LESAVKA_UVC_FRAME_MAX_BYTES") {
+        return if limit == 0 {
+            MAX_MJPEG_FRAME_BYTES
+        } else {
+            limit as usize
+        };
+    }
+
+    let fps = cfg.fps.max(1);
+    let budget_per_sec = env_u32(
+        "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
+        DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC,
+    )
+    .max(1);
+    let per_frame = (budget_per_sec / fps).max(64 * 1024);
+    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+}
+
+#[cfg(coverage)]
 /// Returns the optional maximum age for a spooled MJPEG frame.
 ///
 /// Inputs: `LESAVKA_UVC_FRAME_MAX_AGE_MS`. Outputs: `None` when the TTL is
