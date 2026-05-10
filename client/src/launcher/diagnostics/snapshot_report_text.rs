@@ -90,9 +90,10 @@ impl SnapshotReport {
         let _ = writeln!(text, "media staging");
         let _ = writeln!(
             text,
-            "  camera: {} | quality={} | enabled={}",
+            "  camera: {} | quality={} | transport={} | enabled={}",
             self.selected_camera.as_deref().unwrap_or("auto"),
             self.camera_quality_label,
+            self.upstream_camera_transport,
             self.media_channels.camera
         );
         let _ = writeln!(

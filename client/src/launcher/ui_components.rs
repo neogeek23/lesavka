@@ -9,7 +9,7 @@ use super::{
     preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::{
         BreakoutSizeChoice, BreakoutSizePreset, CaptureSizeChoice, CaptureSizePreset,
-        FeedSourceChoice, FeedSourcePreset, LauncherState,
+        FeedSourceChoice, FeedSourcePreset, LauncherState, WebcamTransport,
     },
 };
 

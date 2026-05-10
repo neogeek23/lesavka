@@ -330,14 +330,14 @@
     camera_preview_shell.append(&camera_preview_stack);
     let webcam_transport_combo = gtk::ComboBoxText::new();
     webcam_transport_combo.add_css_class("compact-combo");
-    webcam_transport_combo.append(Some("mjpeg"), "MJPEG");
-    webcam_transport_combo.append(Some("yuy2"), "YUY2");
-    webcam_transport_combo.append(Some("h264"), "H.264");
-    webcam_transport_combo.set_active_id(Some("mjpeg"));
-    webcam_transport_combo.set_sensitive(false);
+    for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg] {
+        webcam_transport_combo.append(Some(transport.as_id()), transport.label());
+    }
+    webcam_transport_combo.set_active_id(Some(state.webcam_transport.as_id()));
+    webcam_transport_combo.set_sensitive(true);
     webcam_transport_combo.set_size_request(112, -1);
     webcam_transport_combo.set_tooltip_text(Some(
-        "Upstream transport format. MJPEG is pinned while sync hardening is in progress.",
+        "Upstream webcam transport for the next relay connection. HEVC is the low-latency default; MJPEG is the calibrated fallback.",
     ));
     let webcam_group =
         build_subgroup_with_action("Webcam Preview", Some(webcam_transport_combo.upcast_ref()));

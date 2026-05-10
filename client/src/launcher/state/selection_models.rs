@@ -28,6 +28,66 @@ impl InputRouting {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WebcamTransport {
+    Hevc,
+    Mjpeg,
+}
+
+impl WebcamTransport {
+    /// Return the stable GTK row id for the upstream webcam transport.
+    ///
+    /// Inputs: the selected transport. Output: the id stored in the combo box.
+    /// Why: the UI must map operator intent onto the exact codec environment
+    /// variable the relay child consumes when it starts its webcam pipeline.
+    pub const fn as_id(self) -> &'static str {
+        match self {
+            Self::Hevc => "hevc",
+            Self::Mjpeg => "mjpeg",
+        }
+    }
+
+    /// Parse a GTK row id back into an upstream webcam transport.
+    ///
+    /// Inputs: raw combo id. Output: a supported transport when recognized.
+    /// Why: unsupported codecs should never silently enter launcher state,
+    /// since the server decoder path is calibrated per ingress codec.
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "hevc" | "h265" | "h.265" => Some(Self::Hevc),
+            "mjpeg" | "mjpg" | "jpeg" => Some(Self::Mjpeg),
+            _ => None,
+        }
+    }
+
+    /// Return the environment value consumed by the relay child.
+    ///
+    /// Inputs: the selected transport. Output: canonical `LESAVKA_CAM_CODEC`.
+    /// Why: the launcher and headless client share the same camera pipeline
+    /// selector, so keeping this value canonical prevents HEVC/MJPEG drift.
+    pub const fn env_value(self) -> &'static str {
+        self.as_id()
+    }
+
+    /// Short label displayed in the launcher dropdown.
+    ///
+    /// Inputs: the selected transport. Output: a human-readable label. Why:
+    /// this makes the compact control understandable without implying YUY2 or
+    /// H.264 are ready for the current calibrated upstream path.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Hevc => "HEVC",
+            Self::Mjpeg => "MJPEG",
+        }
+    }
+}
+
+impl Default for WebcamTransport {
+    fn default() -> Self {
+        Self::Hevc
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     Unified,
     Breakout,

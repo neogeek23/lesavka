@@ -22,7 +22,10 @@ pub fn resolve_server_addr(args: &[String], env_addr: Option<&str>) -> String {
 #[must_use]
 /// Build local camera capture settings from negotiated peer capabilities.
 pub fn camera_config_from_caps(caps: &PeerCaps) -> Option<CameraConfig> {
-    let codec = parse_camera_codec(caps.camera_codec.as_deref()?)?;
+    let codec = std::env::var("LESAVKA_CAM_CODEC")
+        .ok()
+        .and_then(|value| parse_camera_codec(&value))
+        .or_else(|| parse_camera_codec(caps.camera_codec.as_deref()?))?;
     Some(CameraConfig {
         codec,
         width: caps.camera_width?,
@@ -63,6 +66,7 @@ mod tests {
     };
     use crate::handshake::PeerCaps;
     use crate::input::camera::CameraCodec;
+    use serial_test::serial;
     use std::time::Duration;
 
     #[test]
@@ -94,14 +98,47 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn camera_config_from_caps_requires_complete_profile() {
-        let mut caps = PeerCaps {
+        temp_env::with_var("LESAVKA_CAM_CODEC", None::<&str>, || {
+            let mut caps = PeerCaps {
+                camera: true,
+                microphone: false,
+                bundled_webcam_media: false,
+                server_version: None,
+                camera_output: Some(String::from("uvc")),
+                camera_codec: Some(String::from("mjpeg")),
+                camera_width: Some(1280),
+                camera_height: Some(720),
+                camera_fps: Some(25),
+                eye_width: None,
+                eye_height: None,
+                eye_fps: None,
+            };
+
+            let config = camera_config_from_caps(&caps).expect("complete caps should map");
+            assert!(matches!(config.codec, CameraCodec::Mjpeg));
+            assert_eq!(config.width, 1280);
+
+            caps.camera_codec = Some(String::from("h265"));
+            let config = camera_config_from_caps(&caps).expect("h265 alias should map");
+            assert!(matches!(config.codec, CameraCodec::Hevc));
+
+            caps.camera_codec = Some(String::from("vp9"));
+            assert!(camera_config_from_caps(&caps).is_none());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn camera_config_from_caps_honors_launcher_codec_override() {
+        let caps = PeerCaps {
             camera: true,
             microphone: false,
             bundled_webcam_media: false,
             server_version: None,
             camera_output: Some(String::from("uvc")),
-            camera_codec: Some(String::from("mjpeg")),
+            camera_codec: Some(String::from("hevc")),
             camera_width: Some(1280),
             camera_height: Some(720),
             camera_fps: Some(25),
@@ -110,16 +147,10 @@ mod tests {
             eye_fps: None,
         };
 
-        let config = camera_config_from_caps(&caps).expect("complete caps should map");
-        assert!(matches!(config.codec, CameraCodec::Mjpeg));
-        assert_eq!(config.width, 1280);
-
-        caps.camera_codec = Some(String::from("h265"));
-        let config = camera_config_from_caps(&caps).expect("h265 alias should map");
-        assert!(matches!(config.codec, CameraCodec::Hevc));
-
-        caps.camera_codec = Some(String::from("vp9"));
-        assert!(camera_config_from_caps(&caps).is_none());
+        temp_env::with_var("LESAVKA_CAM_CODEC", Some("mjpeg"), || {
+            let config = camera_config_from_caps(&caps).expect("override should map");
+            assert!(matches!(config.codec, CameraCodec::Mjpeg));
+        });
     }
 
     #[test]

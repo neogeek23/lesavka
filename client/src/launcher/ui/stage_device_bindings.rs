@@ -55,6 +55,35 @@
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let transport_combo = widgets.webcam_transport_combo.clone();
+                let transport_combo_read = transport_combo.clone();
+                transport_combo.connect_changed(move |_| {
+                    let selected = transport_combo_read
+                        .active_id()
+                        .as_deref()
+                        .and_then(WebcamTransport::from_id)
+                        .unwrap_or_default();
+                    state.borrow_mut().select_webcam_transport(selected);
+                    let relay_live = child_proc.borrow().is_some();
+                    if relay_live {
+                        widgets.status_label.set_text(&format!(
+                            "Webcam transport changed to {} for the next reconnect; keeping the live decoder path stable.",
+                            selected.label()
+                        ));
+                    } else {
+                        widgets.status_label.set_text(&format!(
+                            "Webcam transport set to {} for the next relay launch.",
+                            selected.label()
+                        ));
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), relay_live);
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
                 let camera_quality_syncing = Rc::clone(&camera_quality_syncing);
                 let camera_quality_combo = camera_quality_combo.clone();

@@ -154,6 +154,7 @@ pub struct SnapshotReport {
     pub right_rendered_caps_label: String,
     pub selected_camera: Option<String>,
     pub camera_quality_label: String,
+    pub upstream_camera_transport: String,
     pub selected_microphone: Option<String>,
     pub selected_speaker: Option<String>,
     pub media_channels: MediaChannelState,

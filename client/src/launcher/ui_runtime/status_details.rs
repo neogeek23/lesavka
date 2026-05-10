@@ -162,7 +162,7 @@ fn recovery_uac_health(
     media_stream_health(stream, MediaStreamKind::Microphone)
 }
 
-/// Summarize whether the UVC camera function is advertised with the expected codec.
+/// Summarize whether the UVC camera function is advertised with the selected upstream codec.
 fn recovery_uvc_health(
     state: &LauncherState,
     relay_live: bool,
@@ -171,11 +171,7 @@ fn recovery_uvc_health(
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
     }
-    let codec = state
-        .server_camera_codec
-        .as_deref()
-        .map(|value| value.to_ascii_uppercase())
-        .unwrap_or_else(|| "READY".to_string());
+    let codec = state.webcam_transport.label().to_string();
     if state.server_camera == Some(false) {
         return (StatusLightState::Warning, "Missing".to_string());
     }

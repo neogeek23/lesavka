@@ -226,7 +226,23 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .speaker_test_button
         .set_sensitive(!relay_live && state.channels.audio);
-    widgets.webcam_transport_combo.set_sensitive(false);
+    if widgets.webcam_transport_combo.active_id().as_deref()
+        != Some(state.webcam_transport.as_id())
+    {
+        widgets
+            .webcam_transport_combo
+            .set_active_id(Some(state.webcam_transport.as_id()));
+    }
+    widgets
+        .webcam_transport_combo
+        .set_sensitive(!relay_live && state.channels.camera);
+    widgets
+        .webcam_transport_combo
+        .set_tooltip_text(Some(if relay_live {
+            "Reconnect before changing the upstream webcam transport; the server decoder is calibrated per ingress codec."
+        } else {
+            "Choose HEVC for low-latency upstream video or MJPEG as the calibrated fallback for the next relay launch."
+        }));
     widgets.input_toggle_button.set_label(match state.routing {
         InputRouting::Remote => "Route Local",
         InputRouting::Local => "Route Remote",

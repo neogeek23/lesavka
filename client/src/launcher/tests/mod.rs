@@ -1,4 +1,5 @@
 use super::*;
+use crate::launcher::state::WebcamTransport;
 use serial_test::serial;
 
 #[cfg(not(coverage))]
@@ -161,6 +162,7 @@ fn runtime_env_vars_emit_selected_controls() {
             );
             assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"2.000".to_string()));
             assert_eq!(envs.get("LESAVKA_MIC_GAIN"), Some(&"1.000".to_string()));
+            assert_eq!(envs.get("LESAVKA_CAM_CODEC"), Some(&"hevc".to_string()));
             assert_eq!(envs.get("LESAVKA_CAM_WIDTH"), Some(&"1920".to_string()));
             assert_eq!(envs.get("LESAVKA_CAM_HEIGHT"), Some(&"1080".to_string()));
             assert_eq!(envs.get("LESAVKA_CAM_FPS"), Some(&"30".to_string()));
@@ -250,6 +252,21 @@ fn runtime_env_vars_keeps_remote_failsafe_disabled_for_invalid_launch_option() {
             Some(&DEFAULT_REMOTE_INPUT_FAILSAFE_SECONDS.to_string())
         );
     });
+}
+
+#[test]
+fn runtime_env_vars_emit_selected_webcam_transport() {
+    let mut state = LauncherState::new();
+    assert_eq!(
+        runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
+        Some(&"hevc".to_string())
+    );
+
+    state.select_webcam_transport(WebcamTransport::Mjpeg);
+    assert_eq!(
+        runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
+        Some(&"mjpeg".to_string())
+    );
 }
 
 #[test]

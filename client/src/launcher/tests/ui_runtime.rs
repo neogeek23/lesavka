@@ -2,7 +2,7 @@ use super::*;
 use crate::launcher::{
     devices::{CameraMode, DeviceCatalog},
     preview::PreviewBinding,
-    state::{BreakoutSizePreset, LauncherState, PreviewSourceSize},
+    state::{BreakoutSizePreset, LauncherState, PreviewSourceSize, WebcamTransport},
     ui_components::build_launcher_view,
 };
 use crate::uplink_telemetry::UpstreamStreamTelemetry;
@@ -324,6 +324,59 @@ fn recovery_buttons_use_upstream_device_labels() {
 
 #[gtk::test]
 #[serial]
+fn webcam_transport_combo_tracks_selected_upstream_codec() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-webcam-transport")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let mut state = LauncherState::new();
+    state.set_camera_channel_enabled(true);
+    let view = build_launcher_view(
+        &app,
+        "http://127.0.0.1:50051",
+        &DeviceCatalog::default(),
+        &state,
+    );
+
+    assert_eq!(
+        view.device_stage
+            .webcam_transport_combo
+            .active_id()
+            .as_deref(),
+        Some("hevc")
+    );
+    assert!(view.device_stage.webcam_transport_combo.is_sensitive());
+
+    state.select_webcam_transport(WebcamTransport::Mjpeg);
+    refresh_launcher_ui(&view.widgets, &state, false);
+    assert_eq!(
+        view.device_stage
+            .webcam_transport_combo
+            .active_id()
+            .as_deref(),
+        Some("mjpeg")
+    );
+    assert!(view.device_stage.webcam_transport_combo.is_sensitive());
+
+    refresh_launcher_ui(&view.widgets, &state, true);
+    assert!(!view.device_stage.webcam_transport_combo.is_sensitive());
+    assert!(
+        view.device_stage
+            .webcam_transport_combo
+            .tooltip_text()
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Reconnect")
+    );
+}
+
+#[gtk::test]
+#[serial]
 fn diagnostics_and_log_popouts_install_native_window_chrome() {
     if gtk::gdk::Display::default().is_none() {
         return;
@@ -515,7 +568,7 @@ fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
 
     assert_eq!(
         recovery_uvc_health(&state, false, None),
-        (StatusLightState::Live, "MJPEG".to_string())
+        (StatusLightState::Live, "HEVC".to_string())
     );
     assert_eq!(
         recovery_uvc_health(&state, true, None),
@@ -531,6 +584,12 @@ fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
         queue_depth: 3,
         ..UpstreamStreamTelemetry::default()
     };
+    assert_eq!(
+        recovery_uvc_health(&state, true, Some(&healthy)),
+        (StatusLightState::Live, "HEVC".to_string())
+    );
+
+    state.select_webcam_transport(WebcamTransport::Mjpeg);
     assert_eq!(
         recovery_uvc_health(&state, true, Some(&healthy)),
         (StatusLightState::Live, "MJPEG".to_string())

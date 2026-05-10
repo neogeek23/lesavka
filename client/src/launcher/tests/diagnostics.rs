@@ -1,6 +1,7 @@
 use super::*;
 use crate::launcher::state::{
     CaptureSizePreset, DeviceSelection, DisplaySurface, FeedSourcePreset, LauncherState,
+    WebcamTransport,
 };
 use crate::uplink_telemetry::UpstreamStreamTelemetry;
 
@@ -157,6 +158,7 @@ fn snapshot_report_contains_state_fields_and_samples() {
     assert!(report.left_stream_caps_label.contains("video/x-h264"));
     assert!(report.left_decoded_caps_label.contains("video/x-raw"));
     assert!(report.left_rendered_caps_label.contains("video/x-raw"));
+    assert_eq!(report.upstream_camera_transport, "HEVC");
     assert_eq!(report.upstream_camera.queue_peak, 7);
     assert_eq!(report.upstream_microphone.reconnect_count, 1);
 }
@@ -240,6 +242,7 @@ fn snapshot_text_reflects_live_media_control_changes() {
     state.select_camera_quality(Some(crate::launcher::devices::CameraMode::new(
         1920, 1080, 30,
     )));
+    state.select_webcam_transport(WebcamTransport::Mjpeg);
     state.select_microphone(Some("alsa_input.usb".to_string()));
     state.select_speaker(Some("alsa_output.usb".to_string()));
     state.set_audio_gain_percent(250);
@@ -254,7 +257,9 @@ fn snapshot_text_reflects_live_media_control_changes() {
     );
     let text = report.to_pretty_text();
 
-    assert!(text.contains("camera: /dev/video9 | quality=1080p@30 | enabled=false"));
+    assert!(
+        text.contains("camera: /dev/video9 | quality=1080p@30 | transport=MJPEG | enabled=false")
+    );
     assert!(text.contains("speaker: alsa_output.usb | volume=250% | enabled=true"));
     assert!(text.contains("microphone: alsa_input.usb | gain=125% | enabled=true"));
 }

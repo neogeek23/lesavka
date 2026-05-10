@@ -310,6 +310,10 @@ impl LauncherState {
         self.camera_quality = mode;
     }
 
+    pub fn select_webcam_transport(&mut self, transport: WebcamTransport) {
+        self.webcam_transport = transport;
+    }
+
     pub fn camera_quality_options(&self, catalog: &DeviceCatalog) -> Vec<CameraMode> {
         self.devices
             .camera
