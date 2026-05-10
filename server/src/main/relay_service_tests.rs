@@ -8,8 +8,8 @@ mod tests {
         prepare_media_v2_video, retain_freshest_audio_packet, retain_freshest_video_packet,
         summarize_media_v2_bundle,
     };
-    use crate::camera::CameraCodec;
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
+    use lesavka_server::camera::CameraCodec;
     use lesavka_server::upstream_media_runtime::{
         UpstreamClientTiming, UpstreamMediaKind, UpstreamMediaRuntime,
     };

@@ -28,7 +28,7 @@
     "client/src/app/uplink_media.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 17
+      "loc": 19
     },
     "client/src/app/uplink_media/bundled_media_queue.rs": {
       "clippy_warnings": 0,
@@ -55,6 +55,11 @@
       "doc_debt": 0,
       "loc": 212
     },
+    "client/src/app/uplink_media/video_keyframes.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 103
+    },
     "client/src/app/uplink_media/voice_loop.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
@@ -63,17 +68,17 @@
     "client/src/app/uplink_media/webcam_media_loop.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 295
+      "loc": 421
     },
     "client/src/app_support.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 138
+      "loc": 174
     },
     "client/src/bin/lesavka-relayctl.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 423
+      "loc": 425
     },
     "client/src/bin/lesavka-sync-analyze.rs": {
       "clippy_warnings": 0,
@@ -113,7 +118,7 @@
     "client/src/input/camera.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 206
+      "loc": 232
     },
     "client/src/input/camera/bus_and_encoder.rs": {
       "clippy_warnings": 0,
@@ -123,7 +128,7 @@
     "client/src/input/camera/capture_pipeline.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 404
+      "loc": 420
     },
     "client/src/input/camera/device_selection.rs": {
       "clippy_warnings": 0,
@@ -268,7 +273,7 @@
     "client/src/launcher/diagnostics/diagnostics_models.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 199
+      "loc": 200
     },
     "client/src/launcher/diagnostics/recommendations.rs": {
       "clippy_warnings": 0,
@@ -278,17 +283,17 @@
     "client/src/launcher/diagnostics/snapshot_report.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 303
+      "loc": 304
     },
     "client/src/launcher/diagnostics/snapshot_report_text.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 329
+      "loc": 330
     },
     "client/src/launcher/mod.rs": {
       "clippy_warnings": 0,
       "doc_debt": 5,
-      "loc": 240
+      "loc": 244
     },
     "client/src/launcher/power.rs": {
       "clippy_warnings": 0,
@@ -333,12 +338,12 @@
     "client/src/launcher/state/launcher_state_impl.rs": {
       "clippy_warnings": 0,
       "doc_debt": 17,
-      "loc": 459
+      "loc": 463
     },
     "client/src/launcher/state/launcher_status_line.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 48
+      "loc": 49
     },
     "client/src/launcher/state/profile_helpers.rs": {
       "clippy_warnings": 0,
@@ -348,27 +353,27 @@
     "client/src/launcher/state/selection_models.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 325
+      "loc": 380
     },
     "client/src/launcher/state/selection_models/sync_and_state_status.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 329
+      "loc": 331
     },
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 201
+      "loc": 202
     },
     "client/src/launcher/ui/activation_context.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 45
+      "loc": 46
     },
     "client/src/launcher/ui/activation_setup.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 187
+      "loc": 189
     },
     "client/src/launcher/ui/control_requests.rs": {
       "clippy_warnings": 0,
@@ -408,7 +413,7 @@
     "client/src/launcher/ui/message_and_network_state.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 141
+      "loc": 157
     },
     "client/src/launcher/ui/power_display_key_bindings.rs": {
       "clippy_warnings": 0,
@@ -423,12 +428,17 @@
     "client/src/launcher/ui/relay_input_bindings.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 190
+      "loc": 201
     },
     "client/src/launcher/ui/runtime_poll.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 497
+      "loc": 476
+    },
+    "client/src/launcher/ui/runtime_poll/runtime_monitor_tick.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 40
     },
     "client/src/launcher/ui/session_preview_coverage.rs": {
       "clippy_warnings": 0,
@@ -438,7 +448,7 @@
     "client/src/launcher/ui/stage_device_bindings.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 190
+      "loc": 219
     },
     "client/src/launcher/ui/startup_window_guard.rs": {
       "clippy_warnings": 0,
@@ -548,12 +558,12 @@
     "client/src/launcher/ui_runtime/status_details.rs": {
       "clippy_warnings": 0,
       "doc_debt": 12,
-      "loc": 427
+      "loc": 423
     },
     "client/src/launcher/ui_runtime/status_refresh.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 350
+      "loc": 366
     },
     "client/src/layout.rs": {
       "clippy_warnings": 0,
@@ -893,12 +903,12 @@
     "server/src/bin/lesavka_uvc/coverage_model.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 137
+      "loc": 141
     },
     "server/src/bin/lesavka_uvc/coverage_startup.rs": {
       "clippy_warnings": 0,
       "doc_debt": 5,
-      "loc": 203
+      "loc": 229
     },
     "server/src/bin/lesavka_uvc/payload_limits.rs": {
       "clippy_warnings": 0,
@@ -998,7 +1008,7 @@
     "server/src/main.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 109
+      "loc": 112
     },
     "server/src/main/entrypoint.rs": {
       "clippy_warnings": 0,
@@ -1023,7 +1033,7 @@
     "server/src/main/relay_service.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 414
+      "loc": 494
     },
     "server/src/main/relay_service/camera_stream_rpc.rs": {
       "clippy_warnings": 0,
@@ -1053,7 +1063,7 @@
     "server/src/main/relay_service/upstream_media_rpc.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 251
+      "loc": 285
     },
     "server/src/main/relay_service_coverage.rs": {
       "clippy_warnings": 0,
@@ -1073,7 +1083,7 @@
     "server/src/main/relay_service_tests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 220
+      "loc": 308
     },
     "server/src/main/relay_stream_lifecycle.rs": {
       "clippy_warnings": 0,
@@ -1198,7 +1208,7 @@
     "server/src/video_sinks.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 4
+      "loc": 7
     },
     "server/src/video_sinks/camera_relay.rs": {
       "clippy_warnings": 0,
@@ -1210,6 +1220,11 @@
       "doc_debt": 7,
       "loc": 466
     },
+    "server/src/video_sinks/hevc_mjpeg_guard.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 2,
+      "loc": 120
+    },
     "server/src/video_sinks/mjpeg_spool.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
@@ -1218,12 +1233,12 @@
     "server/src/video_sinks/webcam_sink.rs": {
       "clippy_warnings": 0,
       "doc_debt": 6,
-      "loc": 479
+      "loc": 494
     },
     "server/src/video_support.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 301
+      "loc": 340
     },
     "testing/src/lib.rs": {
       "clippy_warnings": 0,

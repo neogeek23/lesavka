@@ -160,6 +160,11 @@ fn media_v2_handoff_schedule(
 }
 
 #[cfg(not(coverage))]
+/// Convert a negotiated video FPS into a microsecond frame step.
+///
+/// Inputs: frames per second from the camera config. Output: at least one
+/// microsecond per frame. Why: recovery keyframe cadence and audio/video
+/// bundle planning both need a bounded step even when a bad mode reports zero.
 fn media_v2_frame_step_us(fps: u32) -> u64 {
     if fps == 0 {
         return 1;

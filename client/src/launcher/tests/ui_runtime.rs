@@ -237,6 +237,51 @@ fn populated_launcher_runtime_widgets_stay_compact() {
 
 #[gtk::test]
 #[serial]
+fn relay_connect_button_aligns_with_recovery_video_column() {
+    if gtk::gdk::Display::default().is_none() {
+        return;
+    }
+
+    let app = gtk::Application::builder()
+        .application_id("dev.lesavka.test-relay-row-alignment")
+        .build();
+    let _ = app.register(None::<&gtk::gio::Cancellable>);
+
+    let view = build_launcher_view(
+        &app,
+        "https://38.28.125.112:50051",
+        &realistic_device_catalog(),
+        &LauncherState::new(),
+    );
+    present_and_settle(&view.window);
+
+    let connect_bounds = view
+        .widgets
+        .start_button
+        .compute_bounds(&view.window)
+        .expect("connect button bounds");
+    let video_bounds = view
+        .widgets
+        .uvc_recover_button
+        .compute_bounds(&view.window)
+        .expect("video recovery button bounds");
+
+    assert!(
+        (connect_bounds.x() - video_bounds.x()).abs() <= 8.0,
+        "Connect should visually align with the Video recovery column: connect_x={} video_x={}",
+        connect_bounds.x(),
+        video_bounds.x()
+    );
+    assert!(
+        connect_bounds.width() >= video_bounds.width() - 2.0,
+        "Connect should be at least as stable as the Video recovery button: connect_w={} video_w={}",
+        connect_bounds.width(),
+        video_bounds.width()
+    );
+}
+
+#[gtk::test]
+#[serial]
 fn launcher_shell_installs_native_window_chrome() {
     if gtk::gdk::Display::default().is_none() {
         return;

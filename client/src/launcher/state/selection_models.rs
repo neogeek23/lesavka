@@ -27,8 +27,9 @@ impl InputRouting {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WebcamTransport {
+    #[default]
     Hevc,
     Mjpeg,
 }
@@ -78,12 +79,6 @@ impl WebcamTransport {
             Self::Hevc => "HEVC",
             Self::Mjpeg => "MJPEG",
         }
-    }
-}
-
-impl Default for WebcamTransport {
-    fn default() -> Self {
-        Self::Hevc
     }
 }
 

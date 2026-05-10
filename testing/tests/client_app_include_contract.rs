@@ -51,6 +51,8 @@ mod app_support {
     #[derive(Clone, Copy, Debug)]
     pub enum CameraCodec {
         H264,
+        Hevc,
+        Mjpeg,
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -96,7 +98,7 @@ mod relay_transport {
 
 mod input {
     pub mod camera {
-        pub use crate::app_support::CameraConfig;
+        pub use crate::app_support::{CameraCodec, CameraConfig};
         use lesavka_common::lesavka::VideoPacket;
 
         pub struct CameraCapture;

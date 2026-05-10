@@ -10,7 +10,7 @@
     ));
     let relay_grid = gtk::Grid::new();
     relay_grid.set_column_homogeneous(false);
-    relay_grid.set_column_spacing(6);
+    relay_grid.set_column_spacing(8);
     relay_grid.set_hexpand(true);
     relay_grid.set_row_spacing(8);
     relay_grid.attach(&server_entry, 0, 0, 1, 1);
@@ -23,7 +23,6 @@
     let start_button = rail_button("Connect", "Start or stop relay.");
     start_button.add_css_class("suggested-action");
     start_button.set_hexpand(false);
-    stabilize_button(&start_button, 76);
     relay_grid.attach(&start_button, 2, 0, 1, 1);
 
     connection_body.append(&relay_grid);
