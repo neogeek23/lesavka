@@ -129,9 +129,15 @@ fn client_install_reports_nvidia_and_open_source_media_routes() {
 fn client_install_treats_pipewire_as_one_coherent_transaction() {
     for expected in [
         "pacman_install()",
-        "libpipewire pipewire pipewire-audio pipewire-alsa pipewire-jack pipewire-pulse",
+        "pipewire_package_set()",
+        "libpipewire pipewire pipewire-audio pipewire-pulse",
+        "for package in pipewire-alsa pipewire-jack",
+        "pacman -Q \"$package\"",
+        "\"${PIPEWIRE_PACKAGES[@]}\"",
         "breaks dependency '.*pipewire",
         "PipeWire packages are at mixed exact versions",
+        "Lesavka does not require JACK",
+        "do not remove jack2 just for Lesavka",
         "sudo pacman -Syu",
         "failed retrieving file",
         "sudo pacman -Syu --disable-download-timeout",

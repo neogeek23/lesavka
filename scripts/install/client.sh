@@ -313,9 +313,25 @@ MSG
      sudo pacman -Syu --disable-download-timeout
    If mirrors keep timing out, refresh /etc/pacman.d/mirrorlist before retrying.
 MSG
+  elif grep -Eq "pipewire-jack.*jack2|jack2.*pipewire-jack|are in conflict \\(jack\\)" "$log_file"; then
+    cat >&2 <<'MSG'
+❌ Arch refused to install pipewire-jack because JACK is already provided by jack2.
+   Lesavka does not require JACK. The installer only keeps pipewire-jack coherent
+   on hosts that already use it; do not remove jack2 just for Lesavka.
+   Pull the latest installer and rerun the Lesavka client install.
+MSG
   fi
   echo "   pacman log: $log_file" >&2
   exit 1
+}
+
+pipewire_package_set() {
+  printf '%s\n' libpipewire pipewire pipewire-audio pipewire-pulse
+  for package in pipewire-alsa pipewire-jack; do
+    if pacman -Q "$package" >/dev/null 2>&1; then
+      printf '%s\n' "$package"
+    fi
+  done
 }
 
 fetch_client_pki_bundle() {
@@ -386,9 +402,10 @@ fi
 REPO_URL=${REPO_URL:-$DEFAULT_REPO_URL}
 
 log "1. Installing base packages"
+mapfile -t PIPEWIRE_PACKAGES < <(pipewire_package_set)
 pacman_install \
   git rustup protobuf abseil-cpp gcc clang llvm-libs compiler-rt evtest base-devel libpulse \
-  libpipewire pipewire pipewire-audio pipewire-alsa pipewire-jack pipewire-pulse wireplumber \
+  "${PIPEWIRE_PACKAGES[@]}" wireplumber \
   alsa-utils gst-plugin-pipewire \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils openssl
