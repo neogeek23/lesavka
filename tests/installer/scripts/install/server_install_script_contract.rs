@@ -214,6 +214,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "attached UVC descriptor/runtime changes should be deferred instead of half-applied"
     );
     assert!(
+        SERVER_INSTALL.contains("pause_recovery_ladder_timer"),
+        "server installs should stop any stale recovery timer before a long build/install cycle"
+    );
+    assert!(
         SERVER_INSTALL
             .contains("Leaving /etc/lesavka/server.env and /etc/lesavka/uvc.env unchanged"),
         "deferred attached-gadget installs should preserve the last known live runtime env"
@@ -221,6 +225,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("binaries were installed but running services were left untouched"),
         "deferred attached-gadget installs must not restart live services"
+    );
+    assert!(
+        SERVER_INSTALL
+            .contains("Recovery ladder: installed, enabled, and started in server-only mode"),
+        "deferred attached-gadget installs should leave a safe recovery ladder in place"
     );
     assert!(
         SERVER_INSTALL.contains("LIVE_UVC_DESCRIPTOR_MISMATCH"),
@@ -438,6 +447,7 @@ fn server_install_provisions_non_rebooting_recovery_ladder() {
         "lesavka-recovery-ladder.service",
         "lesavka-recovery-ladder.timer",
         "ExecStart=/usr/local/bin/lesavka-recovery-ladder recover",
+        "Environment=LESAVKA_RECOVERY_ALLOW_UVC_RESTART=0",
         "Environment=LESAVKA_RECOVERY_ALLOW_CORE_RESTART=0",
         "Environment=LESAVKA_RECOVERY_ALLOW_REBOOT=0",
         "OnUnitActiveSec=60s",
@@ -455,6 +465,15 @@ fn server_install_provisions_non_rebooting_recovery_ladder() {
                 .find("sudo /usr/local/bin/lesavka-recovery-ladder snapshot || true")
                 .unwrap(),
         "last-known-good snapshots should only be refreshed after the installed server is verified"
+    );
+    assert!(
+        SERVER_INSTALL
+            .find("install_recovery_ladder_units")
+            .unwrap()
+            < SERVER_INSTALL
+                .find("ATTACHED_UVC_CHANGE_DEFERRED=0")
+                .unwrap(),
+        "recovery ladder units should be installed before any attached-gadget deferral can exit"
     );
 }
 

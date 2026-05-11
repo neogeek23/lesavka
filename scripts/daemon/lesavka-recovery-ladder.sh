@@ -6,6 +6,7 @@ ACTION=${1:-recover}
 LOG_PATH=${LESAVKA_RECOVERY_LOG:-/var/log/lesavka/recovery-ladder.log}
 LAST_GOOD_DIR=${LESAVKA_RECOVERY_LAST_GOOD_DIR:-/var/lib/lesavka/recovery/last-good}
 CHECK_TIMEOUT_SECONDS=${LESAVKA_RECOVERY_TIMEOUT_SECONDS:-60}
+ALLOW_UVC_RESTART=${LESAVKA_RECOVERY_ALLOW_UVC_RESTART:-0}
 ALLOW_CORE_RESTART=${LESAVKA_RECOVERY_ALLOW_CORE_RESTART:-0}
 ALLOW_REBOOT=${LESAVKA_RECOVERY_ALLOW_REBOOT:-0}
 SERVER_BIND_ADDR=${LESAVKA_SERVER_BIND_ADDR:-0.0.0.0:50051}
@@ -116,6 +117,10 @@ restart_server_only() {
 }
 
 restart_uvc_and_server() {
+  if [[ $ALLOW_UVC_RESTART == 0 || $ALLOW_UVC_RESTART == false || $ALLOW_UVC_RESTART == no ]]; then
+    log "step 2: UVC helper restart disabled; preserving attached USB gadget"
+    return 1
+  fi
   log "step 2: restarting UVC helper and server"
   systemctl reset-failed lesavka-uvc.service lesavka-server.service >/dev/null 2>&1 || true
   systemctl restart lesavka-uvc.service
@@ -171,6 +176,11 @@ recover() {
 
   log "step 3: restoring last-known-good entrypoints"
   if restore_last_good; then
+    restart_server_only || true
+    if wait_for_health; then
+      snapshot_last_good
+      return 0
+    fi
     restart_uvc_and_server || true
     if wait_for_health; then
       snapshot_last_good

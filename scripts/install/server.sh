@@ -1046,6 +1046,45 @@ install_verified_executable() {
   sudo chmod 0755 "$dest"
 }
 
+pause_recovery_ladder_timer() {
+  sudo systemctl stop lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
+}
+
+install_recovery_ladder_units() {
+  cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-recovery-ladder.service >/dev/null
+[Unit]
+Description=lesavka soft recovery ladder
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lesavka-recovery-ladder recover
+Environment=LESAVKA_RECOVERY_TIMEOUT_SECONDS=60
+Environment=LESAVKA_RECOVERY_ALLOW_UVC_RESTART=0
+Environment=LESAVKA_RECOVERY_ALLOW_CORE_RESTART=0
+Environment=LESAVKA_RECOVERY_ALLOW_REBOOT=0
+EnvironmentFile=-/etc/lesavka/server.env
+EnvironmentFile=-/etc/lesavka/uvc.env
+UNIT
+
+  cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-recovery-ladder.timer >/dev/null
+[Unit]
+Description=periodically check and softly recover lesavka services
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+  sudo systemctl daemon-reload
+  sudo systemctl enable lesavka-recovery-ladder.timer
+}
+
 CAPTURE_DISCOVERY_RELAY_PRESENT=0
 CAPTURE_DISCOVERY_RELAY_WAS_ACTIVE=0
 CAPTURE_DISCOVERY_POWER_BORROWED=0
@@ -1094,6 +1133,7 @@ while [[ $# -gt 0 ]]; do
 done
 echo "==> Using git ref: $REF"
 mkdir -p "$TMPDIR"
+pause_recovery_ladder_timer
 
 if [[ -z $REPO_URL ]] && [[ -d $SCRIPT_REPO_ROOT/.git ]]; then
   REPO_URL=$(git -C "$SCRIPT_REPO_ROOT" config --get remote.origin.url || true)
@@ -1236,6 +1276,7 @@ install_verified_executable "$SRC_DIR/scripts/daemon/lesavka-core.sh" /usr/local
 install_verified_executable "$SRC_DIR/scripts/daemon/lesavka-uvc.sh" /usr/local/bin/lesavka-uvc.sh "lesavka-uvc.sh"
 install_verified_executable "$SRC_DIR/scripts/daemon/lesavka-recovery-ladder.sh" /usr/local/bin/lesavka-recovery-ladder "lesavka-recovery-ladder"
 install_verified_executable "$SRC_DIR/scripts/manual/run_uac_output_sanity.sh" /usr/local/bin/lesavka-uac-sanity "lesavka-uac-sanity"
+install_recovery_ladder_units
 
 echo "==> 5b. Runtime environment defaults"
 sudo install -d -m 0755 /etc/lesavka
@@ -1358,8 +1399,10 @@ if [[ "$ATTACHED_UVC_CHANGE_DEFERRED" == "1" ]]; then
   rm -f "$SERVER_ENV_TMP" "$UVC_ENV_TMP"
   INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
   INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
+  sudo systemctl start lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
   echo "✅  lesavka-server binaries installed; live service restart deferred for attached-gadget safety."
   echo "➡️  Installed binaries: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+  echo "➡️  Recovery ladder: installed, enabled, and started in server-only mode"
   echo "➡️  Deferred UVC codec request: ${INSTALL_UVC_CODEC}"
   exit 0
 fi
@@ -1372,8 +1415,10 @@ if [[ "$ATTACHED_UVC_RESTART_DEFERRED" == "1" ]]; then
   echo "    Rerun the installer with the same UVC settings to restart services after the env is stable, or use LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1 during a maintenance window." >&2
   INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
   INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
+  sudo systemctl start lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
   echo "✅  lesavka-server binaries and runtime env installed; live service restart deferred for attached-gadget safety."
   echo "➡️  Installed binaries: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+  echo "➡️  Recovery ladder: installed, enabled, and started in server-only mode"
   echo "➡️  Deferred restart UVC codec: ${INSTALL_UVC_CODEC}"
   exit 0
 fi
@@ -1532,37 +1577,7 @@ sudo rm -f /etc/systemd/system/lesavka-watchdog.timer \
           /etc/lesavka/watchdog.touch
 
 echo "==> 6e. Systemd units - recovery ladder"
-cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-recovery-ladder.service >/dev/null
-[Unit]
-Description=lesavka soft recovery ladder
-After=network.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/lesavka-recovery-ladder recover
-Environment=LESAVKA_RECOVERY_TIMEOUT_SECONDS=60
-Environment=LESAVKA_RECOVERY_ALLOW_CORE_RESTART=0
-Environment=LESAVKA_RECOVERY_ALLOW_REBOOT=0
-EnvironmentFile=-/etc/lesavka/server.env
-EnvironmentFile=-/etc/lesavka/uvc.env
-UNIT
-
-cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-recovery-ladder.timer >/dev/null
-[Unit]
-Description=periodically check and softly recover lesavka services
-
-[Timer]
-OnBootSec=90s
-OnUnitActiveSec=60s
-AccuracySec=10s
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-UNIT
-
-sudo systemctl daemon-reload
-sudo systemctl enable lesavka-recovery-ladder.timer
+echo "✅  recovery ladder unit files installed and timer enabled; activation waits for successful service verification."
 
 if [[ "$UVC_ENV_CHANGED" == "1" ]] && systemctl is-active --quiet lesavka-uvc; then
   sudo systemctl restart lesavka-uvc

@@ -126,8 +126,10 @@ fn recovery_ladder_restores_before_rebooting_or_touching_the_core_gadget() {
         "restore_last_good",
         "restart_server_only",
         "restart_uvc_and_server",
+        "LESAVKA_RECOVERY_ALLOW_UVC_RESTART:-0",
         "LESAVKA_RECOVERY_ALLOW_CORE_RESTART:-0",
         "LESAVKA_RECOVERY_ALLOW_REBOOT:-0",
+        "UVC helper restart disabled; preserving attached USB gadget",
         "core restart disabled; preserving attached USB gadget",
         "reboot disabled; leaving host online for operator inspection",
     ] {
