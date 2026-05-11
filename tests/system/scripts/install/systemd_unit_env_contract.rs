@@ -16,15 +16,22 @@ fn generated_systemd_units_load_runtime_env_files_in_the_right_places() {
     for marker in [
         "EnvironmentFile=-/etc/lesavka/server.env",
         "EnvironmentFile=-/etc/lesavka/uvc.env",
-        "ExecStartPre=/usr/local/bin/lesavka-core.sh --attach",
         "ExecStart=/usr/local/bin/lesavka-server",
         "ExecStart=/usr/local/bin/lesavka-uvc.sh",
-        "Wants=lesavka-uvc.service",
         "Requires=lesavka-core.service",
     ] {
         assert!(
             SERVER_INSTALL.contains(marker),
             "generated units should preserve marker {marker}"
+        );
+    }
+    for marker in [
+        "ExecStartPre=/usr/local/bin/lesavka-core.sh --attach",
+        "Wants=lesavka-uvc.service",
+    ] {
+        assert!(
+            !SERVER_INSTALL.contains(marker),
+            "server restarts should not implicitly touch gadget/UVC setup through {marker}"
         );
     }
 }

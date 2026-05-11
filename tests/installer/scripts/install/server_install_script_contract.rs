@@ -61,7 +61,12 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         SERVER_INSTALL
             .contains("${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}")
     );
-    assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}"));
+    assert!(
+        SERVER_INSTALL.contains(
+            "INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}"
+        ),
+        "plain upgrade installs should preserve the already-installed UVC codec"
+    );
     assert!(
         SERVER_INSTALL.contains("${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}")
     );
@@ -145,11 +150,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "installer should persist HEVC-specific calibration maps"
     );
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_MAXPACKET:-1024}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_INTERVAL:-333333}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_WIDTH:-1280}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEIGHT:-720}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_CONTROL_READ_ONLY:-0}"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_MAXPACKET 1024"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_INTERVAL 333333"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_WIDTH 1280"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_HEIGHT 720"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_CONTROL_READ_ONLY 0"));
     assert!(
         !SERVER_INSTALL.contains("LESAVKA_UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}"),
         "install script should not let ambient LESAVKA_UVC_CODEC leak into persisted defaults"
@@ -238,6 +243,12 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("LIVE_UVC_FUNCTION_MISSING"),
         "installer should not rebuild a missing attached UVC function without explicit maintenance-window force"
+    );
+    assert!(
+        SERVER_INSTALL.contains("live_gadget_bound")
+            && SERVER_INSTALL.contains("HOST_GADGET_PROTECTED=1")
+            && SERVER_INSTALL.contains("bound=${LIVE_GADGET_BOUND}"),
+        "installer should protect a bound gadget even when the UDC state is ambiguous"
     );
     assert!(
         SERVER_INSTALL.contains("ATTACHED_UVC_RESTART_DEFERRED=1"),
@@ -339,6 +350,12 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should avoid unnecessary UVC restarts when nothing changed"
     );
     assert!(
+        SERVER_INSTALL.contains("CAN_TOUCH_UVC_SERVICE=0")
+            && SERVER_INSTALL.contains("preserving it during attached-gadget version update")
+            && SERVER_INSTALL.contains("not starting it during a version-only install"),
+        "ordinary attached-gadget version updates must not start or restart the UVC helper"
+    );
+    assert!(
         SERVER_INSTALL.contains("sudo systemctl start lesavka-uvc"),
         "install script should start the UVC helper so the host enumerates the UVC function"
     );
@@ -347,8 +364,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should report when it starts the UVC helper for enumeration"
     );
     assert!(
-        SERVER_INSTALL.contains("Wants=lesavka-uvc.service"),
-        "server unit should pull in the external UVC helper on UVC installs"
+        !SERVER_INSTALL.contains("Wants=lesavka-uvc.service")
+            && !SERVER_INSTALL.contains("ExecStartPre=/usr/local/bin/lesavka-core.sh --attach"),
+        "server restarts during ordinary installs must not implicitly start UVC or touch the gadget"
     );
     assert!(
         !SERVER_INSTALL.contains("Environment=LESAVKA_ALLOW_GADGET_CYCLE=1"),

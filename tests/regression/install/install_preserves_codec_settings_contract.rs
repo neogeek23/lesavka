@@ -18,11 +18,13 @@ const CLIENT_CAMERA: &str = include_str!(concat!(
 #[test]
 fn server_install_defaults_to_hevc_ingress_and_mjpeg_uvc_output() {
     for marker in [
-        "INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}",
+        "PERSISTED_UVC_CODEC=$(persisted_uvc_value LESAVKA_UVC_CODEC || true)",
+        "INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}",
         "INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}",
         "printf 'LESAVKA_CAM_CODEC=%s\\n' \"${INSTALL_CAM_CODEC}\"",
         "printf 'LESAVKA_UVC_CODEC=%s\\n' \"${INSTALL_UVC_CODEC}\"",
         "\"LESAVKA_UVC_CODEC=${INSTALL_UVC_CODEC}\"",
+        "uvc_env_value LESAVKA_UVC_WIDTH 1280",
     ] {
         assert!(
             SERVER_INSTALL.contains(marker),
