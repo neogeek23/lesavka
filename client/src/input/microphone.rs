@@ -3,7 +3,10 @@ use anyhow::{Context, Result, bail};
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as gst_app;
-use lesavka_common::lesavka::AudioPacket;
+use lesavka_common::{
+    audio_transport::{self, UpstreamAudioCodec},
+    lesavka::AudioPacket,
+};
 use shell_escape::unix::escape;
 #[cfg(not(coverage))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,6 +31,7 @@ const MIC_PULSE_BUFFER_TIME_ENV: &str = "LESAVKA_MIC_PULSE_BUFFER_TIME_US";
 const MIC_PULSE_LATENCY_TIME_ENV: &str = "LESAVKA_MIC_PULSE_LATENCY_TIME_US";
 const MIC_PACKET_TARGET_DURATION_ENV: &str = "LESAVKA_MIC_PACKET_TARGET_US";
 const REQUIRE_EXPLICIT_MEDIA_SOURCES_ENV: &str = "LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES";
+const MIC_NOISE_SUPPRESSION_ENV: &str = "LESAVKA_MIC_NOISE_SUPPRESSION";
 const MIC_SAMPLE_RATE: u64 = 48_000;
 const MIC_CHANNELS: usize = 2;
 const MIC_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
@@ -45,6 +49,7 @@ pub struct MicrophoneCapture {
     level_tap_running: Option<Arc<AtomicBool>>,
     pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser,
     pending_packets: Mutex<VecDeque<AudioPacket>>,
+    audio_encoder: Mutex<Option<crate::input::audio_codec::OpusPacketEncoder>>,
 }
 
 include!("microphone/capture_runtime.rs");
@@ -58,13 +63,20 @@ fn mic_level_tap_path() -> Option<PathBuf> {
 
 /// Keeps `microphone_pipeline_desc` explicit because it sits on microphone capture setup, where host audio stacks expose different source names and latency controls.
 /// Inputs are the typed parameters; output is the return value or side effect.
-fn microphone_pipeline_desc(source_desc: &str, gain: f64, level_tap_enabled: bool) -> String {
+fn microphone_pipeline_desc(
+    source_desc: &str,
+    gain: f64,
+    level_tap_enabled: bool,
+    noise_suppression: bool,
+) -> String {
     let gain = format_mic_gain_for_gst(gain);
+    let noise_stage = microphone_noise_suppression_stage(noise_suppression);
     if level_tap_enabled {
         format!(
             "{source_desc} ! \
              audioconvert ! audioresample ! \
              audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
+             {noise_stage}\
              volume name=mic_input_gain volume={gain} ! \
              tee name=t \
              t. ! queue max-size-buffers={MIC_MAIN_QUEUE_MAX_BUFFERS} max-size-time={MIC_MAIN_QUEUE_MAX_TIME_NS} leaky=downstream ! \
@@ -79,10 +91,19 @@ fn microphone_pipeline_desc(source_desc: &str, gain: f64, level_tap_enabled: boo
             "{source_desc} ! \
              audioconvert ! audioresample ! \
              audio/x-raw,format=S16LE,channels={MIC_CHANNELS},rate={MIC_SAMPLE_RATE} ! \
+             {noise_stage}\
              volume name=mic_input_gain volume={gain} ! \
              queue max-size-buffers={MIC_MAIN_QUEUE_MAX_BUFFERS} max-size-time={MIC_MAIN_QUEUE_MAX_TIME_NS} leaky=downstream ! \
              appsink name=asink emit-signals=true max-buffers={MIC_APPSINK_MAX_BUFFERS} drop=true"
         )
+    }
+}
+
+fn microphone_noise_suppression_stage(enabled: bool) -> &'static str {
+    if enabled && gst::ElementFactory::find("webrtcdsp").is_some() {
+        "webrtcdsp echo-cancel=false noise-suppression=true noise-suppression-level=high high-pass-filter=true gain-control=false limiter=true ! "
+    } else {
+        ""
     }
 }
 
@@ -149,12 +170,16 @@ fn split_audio_sample(base_pts_us: u64, data: &[u8], target_bytes: usize) -> Vec
         if end == offset {
             break;
         }
-        packets.push_back(AudioPacket {
+        let duration_us = pcm_payload_duration_us(take);
+        let mut packet = AudioPacket {
             id: 0,
             pts: base_pts_us.saturating_add(pcm_payload_duration_us(offset)),
             data: data[offset..end].to_vec(),
+            frame_duration_us: duration_us.min(u64::from(u32::MAX)) as u32,
             ..Default::default()
-        });
+        };
+        audio_transport::mark_packet_pcm_s16le(&mut packet);
+        packets.push_back(packet);
         offset = end;
     }
     packets
@@ -215,6 +240,10 @@ fn positive_u64_env(name: &str, default_value: u64) -> u64 {
 
 fn explicit_media_sources_required() -> bool {
     bool_env_enabled(REQUIRE_EXPLICIT_MEDIA_SOURCES_ENV)
+}
+
+fn mic_noise_suppression_from_env() -> bool {
+    bool_env_enabled(MIC_NOISE_SUPPRESSION_ENV)
 }
 
 fn bool_env_enabled(name: &str) -> bool {

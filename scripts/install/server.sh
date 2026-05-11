@@ -13,6 +13,7 @@ INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-mjpeg}
 INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}
+INSTALL_UPLINK_AUDIO_CODEC=${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}
 INSTALL_UVC_FRAME_META=${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}
 INSTALL_UVC_FRAME_META_LOG_PATH=${LESAVKA_INSTALL_UVC_FRAME_META_LOG_PATH:-${LESAVKA_UVC_FRAME_META_LOG_PATH:-/tmp/lesavka-uvc-frame-meta.jsonl}}
 INSTALL_SERVER_BIND_ADDR=${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}
@@ -26,6 +27,14 @@ DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=0
 DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=110000
 DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0
 DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952
+DEFAULT_MJPEG_PCM_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US
+DEFAULT_MJPEG_PCM_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US
+DEFAULT_HEVC_PCM_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US
+DEFAULT_HEVC_PCM_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US
+DEFAULT_MJPEG_OPUS_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US
+DEFAULT_MJPEG_OPUS_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US
+DEFAULT_HEVC_OPUS_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US
+DEFAULT_HEVC_OPUS_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US
 LEGACY_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=-45000
 PREVIOUS_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=720000
 PREVIOUS_TUNED_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=1260000
@@ -148,6 +157,12 @@ ensure_hevc_decode_support() {
     echo "⚠️  hardware HEVC decoder not exposed; Lesavka can fall back to avdec_h265"
   else
     echo "⚠️  no HEVC decoder exposed to GStreamer; install gst-libav or a v4l2 HEVC decoder before enabling HEVC transport"
+  fi
+
+  if gst-inspect-1.0 opusdec >/dev/null 2>&1; then
+    echo "✅  Opus upstream audio decoder exposed: opusdec"
+  else
+    echo "⚠️  no Opus decoder exposed to GStreamer; upstream Opus audio will be dropped until gst-plugins-base is available"
   fi
 }
 
@@ -911,6 +926,67 @@ run_as_user() {
   sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
 }
 
+pacman_install() {
+  local log_file
+  log_file=$(mktemp --tmpdir="$TMPDIR" lesavka-pacman.XXXXXX.log)
+  if sudo pacman -Sq --needed --noconfirm "$@" 2>&1 | tee "$log_file"; then
+    rm -f "$log_file"
+    return 0
+  fi
+  if grep -Eq "breaks dependency '.*pipewire" "$log_file"; then
+    cat >&2 <<'MSG'
+❌ Arch stopped the package transaction because PipeWire packages are at mixed exact versions.
+   Lesavka installs PipeWire as one coherent set, but this host still needs a sync transaction.
+   Run during a safe maintenance window:
+     sudo pacman -Syu
+   Then rerun the Lesavka server installer.
+MSG
+  elif grep -Eq "failed retrieving file|failed to retrieve some files|failed to commit transaction \\(failed to retrieve some files\\)" "$log_file"; then
+    cat >&2 <<'MSG'
+❌ Arch failed while downloading packages from the configured mirrors.
+   No Lesavka files were replaced. Refresh or choose healthier mirrors, then rerun the installer.
+   Good first retry:
+     sudo pacman -Syu --disable-download-timeout
+   If mirrors keep timing out, refresh /etc/pacman.d/mirrorlist before retrying.
+MSG
+  fi
+  echo "   pacman log: $log_file" >&2
+  exit 1
+}
+
+install_verified_executable() {
+  local src=$1
+  local dest=$2
+  local label=${3:-$dest}
+  local dest_dir dest_base tmp
+
+  if [[ ! -s "$src" ]]; then
+    echo "❌ refusing to install $label: source '$src' is missing or empty." >&2
+    echo "   Preserving the existing installed executable at '$dest'." >&2
+    exit 1
+  fi
+  if [[ ! -x "$src" ]]; then
+    echo "❌ refusing to install $label: source '$src' is not executable." >&2
+    echo "   Preserving the existing installed executable at '$dest'." >&2
+    exit 1
+  fi
+
+  dest_dir=$(dirname "$dest")
+  dest_base=$(basename "$dest")
+  sudo install -d -m 0755 "$dest_dir"
+  tmp=$(sudo mktemp "$dest_dir/.${dest_base}.install.XXXXXX")
+  sudo rm -f "$tmp"
+  sudo install -Dm755 "$src" "$tmp"
+  if ! sudo test -s "$tmp" || ! sudo test -x "$tmp"; then
+    sudo rm -f "$tmp"
+    echo "❌ refusing to replace $label: staged install output was not a non-empty executable." >&2
+    echo "   Preserving the existing installed executable at '$dest'." >&2
+    exit 1
+  fi
+  sudo mv -f "$tmp" "$dest"
+  sudo chmod 0755 "$dest"
+}
+
 CAPTURE_DISCOVERY_RELAY_PRESENT=0
 CAPTURE_DISCOVERY_RELAY_WAS_ACTIVE=0
 CAPTURE_DISCOVERY_POWER_BORROWED=0
@@ -966,28 +1042,32 @@ fi
 REPO_URL=${REPO_URL:-$DEFAULT_REPO_URL}
 
 echo "==> 1a. Base packages"
-sudo pacman -Sq --needed --noconfirm git \
-                                      rustup \
-                                      protobuf \
-                                      abseil-cpp \
-                                      gcc \
-                                      alsa-utils \
-                                      pipewire \
-                                      pipewire-pulse \
-                                      tailscale \
-                                      base-devel \
-                                      v4l-utils \
-                                      gstreamer \
-                                      gst-plugins-base \
-                                      gst-plugins-base-libs \
-                                      gst-plugins-good \
-                                      gst-plugins-bad \
-                                      gst-plugins-bad-libs \
-                                      gst-plugins-ugly \
-                                      gst-libav \
-                                      tcpdump \
-                                      lsof \
-                                      openssl
+pacman_install git \
+               rustup \
+               protobuf \
+               abseil-cpp \
+               gcc \
+               alsa-utils \
+               libpipewire \
+               pipewire \
+               pipewire-audio \
+               pipewire-alsa \
+               pipewire-jack \
+               pipewire-pulse \
+               tailscale \
+               base-devel \
+               v4l-utils \
+               gstreamer \
+               gst-plugins-base \
+               gst-plugins-base-libs \
+               gst-plugins-good \
+               gst-plugins-bad \
+               gst-plugins-bad-libs \
+               gst-plugins-ugly \
+               gst-libav \
+               tcpdump \
+               lsof \
+               openssl
 if ! command -v yay >/dev/null 2>&1; then
   echo "==> 1b. installing yay from AUR ..."
   run_as_user env TMPDIR="$TMPDIR" bash -c '
@@ -1095,11 +1175,12 @@ echo "==> 4c. Source build"
 run_as_user env TMPDIR="$TMPDIR" bash -c "cd '$SRC_DIR/server' && cargo clean && cargo build --release --bins"
 
 echo "==> 5. Install binaries"
-sudo install -Dm755 "$SRC_DIR/target/release/lesavka-server" /usr/local/bin/lesavka-server
-sudo install -Dm755 "$SRC_DIR/target/release/lesavka-uvc"    /usr/local/bin/lesavka-uvc
-sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-core.sh"       /usr/local/bin/lesavka-core.sh
-sudo install -Dm755 "$SRC_DIR/scripts/daemon/lesavka-uvc.sh"        /usr/local/bin/lesavka-uvc.sh
-sudo install -Dm755 "$SRC_DIR/scripts/manual/run_uac_output_sanity.sh" /usr/local/bin/lesavka-uac-sanity
+install_verified_executable "$SRC_DIR/target/release/lesavka-server" /usr/local/bin/lesavka-server "lesavka-server"
+install_verified_executable "$SRC_DIR/target/release/lesavka-uvc" /usr/local/bin/lesavka-uvc "lesavka-uvc"
+install_verified_executable "$SRC_DIR/scripts/daemon/lesavka-core.sh" /usr/local/bin/lesavka-core.sh "lesavka-core.sh"
+install_verified_executable "$SRC_DIR/scripts/daemon/lesavka-uvc.sh" /usr/local/bin/lesavka-uvc.sh "lesavka-uvc.sh"
+install_verified_executable "$SRC_DIR/scripts/daemon/lesavka-recovery-ladder.sh" /usr/local/bin/lesavka-recovery-ladder "lesavka-recovery-ladder"
+install_verified_executable "$SRC_DIR/scripts/manual/run_uac_output_sanity.sh" /usr/local/bin/lesavka-uac-sanity "lesavka-uac-sanity"
 
 echo "==> 5b. Runtime environment defaults"
 sudo install -d -m 0755 /etc/lesavka
@@ -1119,6 +1200,8 @@ fi
   fi
   printf 'LESAVKA_CAM_OUTPUT=%s\n' "${LESAVKA_INSTALL_CAM_OUTPUT:-uvc}"
   printf 'LESAVKA_CAM_CODEC=%s\n' "${INSTALL_CAM_CODEC}"
+  printf 'LESAVKA_UPLINK_CAMERA_CODEC=%s\n' "${INSTALL_CAM_CODEC}"
+  printf 'LESAVKA_UPLINK_AUDIO_CODEC=%s\n' "${INSTALL_UPLINK_AUDIO_CODEC}"
   printf 'LESAVKA_CAM_WIDTH=%s\n' "${LESAVKA_CAM_WIDTH:-1920}"
   printf 'LESAVKA_CAM_HEIGHT=%s\n' "${LESAVKA_CAM_HEIGHT:-1080}"
   printf 'LESAVKA_CAM_FPS=%s\n' "${LESAVKA_CAM_FPS:-30}"
@@ -1143,6 +1226,14 @@ fi
   printf 'LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US}"
   printf 'LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_HEVC_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
   printf 'LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_OFFSET_US:-$DEFAULT_HEVC_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_PCM_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_PCM_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_PCM_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_MJPEG_PCM_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_HEVC_PCM_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_HEVC_PCM_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_OPUS_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_MJPEG_OPUS_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_MJPEG_OPUS_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_MJPEG_OPUS_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_HEVC_OPUS_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
+  printf 'LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_OFFSET_US=%s\n' "${LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_OFFSET_US:-$DEFAULT_HEVC_OPUS_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US}"
   printf 'LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US}"
   printf 'LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s\n' "${LESAVKA_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US:-$DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_MODE_OFFSETS_US}"
   printf 'LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=%s\n' "$(resolve_upstream_audio_playout_offset_us)"
@@ -1154,6 +1245,8 @@ fi
   printf 'LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP=%s\n' "${LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP:-1}"
   printf 'LESAVKA_UVC_HEVC_SIZE_DROP_PCT=%s\n' "${LESAVKA_UVC_HEVC_SIZE_DROP_PCT:-45}"
   printf 'LESAVKA_UVC_HEVC_MIN_REFERENCE_BYTES=%s\n' "${LESAVKA_UVC_HEVC_MIN_REFERENCE_BYTES:-65536}"
+  printf 'LESAVKA_UVC_HEVC_MIN_PAYLOAD_DISTINCT_BYTES=%s\n' "${LESAVKA_UVC_HEVC_MIN_PAYLOAD_DISTINCT_BYTES:-12}"
+  printf 'LESAVKA_UVC_HEVC_DOMINANT_BYTE_PCT=%s\n' "${LESAVKA_UVC_HEVC_DOMINANT_BYTE_PCT:-92}"
   printf 'LESAVKA_SERVER_BIND_ADDR=%s\n' "${INSTALL_SERVER_BIND_ADDR}"
   printf 'LESAVKA_UVC_CODEC=%s\n' "${INSTALL_UVC_CODEC}"
   printf 'LESAVKA_UVC_WIDTH=%s\n' "${LESAVKA_UVC_WIDTH:-1280}"
@@ -1327,7 +1420,38 @@ sudo rm -f /etc/systemd/system/lesavka-watchdog.timer \
           /usr/local/bin/lesavka-watchdog.sh \
           /etc/lesavka/watchdog.touch
 
+echo "==> 6e. Systemd units - recovery ladder"
+cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-recovery-ladder.service >/dev/null
+[Unit]
+Description=lesavka soft recovery ladder
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lesavka-recovery-ladder recover
+Environment=LESAVKA_RECOVERY_TIMEOUT_SECONDS=60
+Environment=LESAVKA_RECOVERY_ALLOW_CORE_RESTART=0
+Environment=LESAVKA_RECOVERY_ALLOW_REBOOT=0
+EnvironmentFile=-/etc/lesavka/server.env
+EnvironmentFile=-/etc/lesavka/uvc.env
+UNIT
+
+cat <<'UNIT' | sudo tee /etc/systemd/system/lesavka-recovery-ladder.timer >/dev/null
+[Unit]
+Description=periodically check and softly recover lesavka services
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 sudo systemctl daemon-reload
+sudo systemctl enable lesavka-recovery-ladder.timer
 
 if [[ "$UVC_ENV_CHANGED" == "1" ]] && systemctl is-active --quiet lesavka-uvc; then
   sudo systemctl restart lesavka-uvc
@@ -1348,6 +1472,8 @@ clear_stale_server_listener
 sudo systemctl reset-failed lesavka-server >/dev/null 2>&1 || true
 sudo systemctl restart lesavka-server
 validate_server_ready
+sudo /usr/local/bin/lesavka-recovery-ladder snapshot || true
+sudo systemctl start lesavka-recovery-ladder.timer
 INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
 INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
 PERSISTED_CAM_OUTPUT=$(grep '^LESAVKA_CAM_OUTPUT=' /etc/lesavka/server.env 2>/dev/null | tail -n1 | cut -d= -f2- || true)

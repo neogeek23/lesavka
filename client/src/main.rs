@@ -25,6 +25,12 @@ async fn main() -> Result<()> {
     #[cfg(not(test))]
     let args = env::args().skip(1).collect::<Vec<_>>();
 
+    #[cfg(not(test))]
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("lesavka-client {}", lesavka_client::VERSION);
+        return Ok(());
+    }
+
     let headless = env::var("LESAVKA_HEADLESS").is_ok();
     if !headless {
         ensure_runtime_dir();

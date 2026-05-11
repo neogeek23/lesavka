@@ -1,4 +1,3 @@
-#[cfg(not(coverage))]
 /// Detect whether an Annex-B HEVC access unit contains an intra recovery point.
 ///
 /// Inputs: one encoded HEVC packet in byte-stream form. Output: `true` when the
@@ -20,7 +19,6 @@ fn contains_hevc_irap(data: &[u8]) -> bool {
     false
 }
 
-#[cfg(not(coverage))]
 /// Locate the next Annex-B start code in an encoded video packet.
 ///
 /// Inputs: encoded bytes plus the search offset. Output: the start index and
@@ -42,7 +40,6 @@ fn find_annex_b_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
-#[cfg(not(coverage))]
 /// Decide whether a bundled HEVC packet is safe after a freshness drop.
 ///
 /// Inputs: the recovery state and the next outbound bundle. Output: `true`
@@ -60,7 +57,6 @@ fn should_hold_hevc_bundle_for_keyframe_recovery(
             .is_some_and(|video| !contains_hevc_irap(&video.data))
 }
 
-#[cfg(not(coverage))]
 /// Report whether a bundle carries the HEVC recovery frame we were waiting for.
 ///
 /// Inputs: an outbound media bundle. Output: true when its video packet can
@@ -73,7 +69,6 @@ fn bundle_has_hevc_recovery_keyframe(bundle: &UpstreamMediaBundle) -> bool {
         .is_some_and(|video| contains_hevc_irap(&video.data))
 }
 
-#[cfg(not(coverage))]
 /// Mark HEVC as needing recovery after capture produced a gap.
 ///
 /// Inputs: whether HEVC recovery applies and the mutable wait flag. Output:
@@ -86,7 +81,6 @@ fn note_hevc_capture_gap(recover_hevc_after_drops: bool, waiting_for_keyframe: &
     }
 }
 
-#[cfg(not(coverage))]
 /// Resolve whether the active upstream camera codec needs HEVC recovery.
 ///
 /// Inputs: the negotiated camera config plus optional env fallback. Output:

@@ -314,6 +314,14 @@ impl LauncherState {
         self.webcam_transport = transport;
     }
 
+    pub fn select_upstream_audio_transport(&mut self, transport: UpstreamAudioTransport) {
+        self.upstream_audio_transport = transport;
+    }
+
+    pub fn set_mic_noise_suppression(&mut self, enabled: bool) {
+        self.mic_noise_suppression = enabled;
+    }
+
     pub fn camera_quality_options(&self, catalog: &DeviceCatalog) -> Vec<CameraMode> {
         self.devices
             .camera

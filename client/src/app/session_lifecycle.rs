@@ -62,12 +62,15 @@ impl LesavkaClientApp {
         let initial_cam_profile = initial_camera_profile_id_from_env();
         let initial_mic_source = std::env::var("LESAVKA_MIC_SOURCE").ok();
         let initial_audio_sink = std::env::var("LESAVKA_AUDIO_SINK").ok();
+        let initial_audio_codec = crate::input::audio_codec::requested_upstream_audio_codec_from_env();
+        let initial_noise_suppression =
+            env_flag_enabled("LESAVKA_MIC_NOISE_SUPPRESSION").unwrap_or(false);
         let camera_enabled = caps.camera && std::env::var("LESAVKA_CAM_DISABLE").is_err();
         let microphone_available = caps.microphone && std::env::var("LESAVKA_MIC_DISABLE").is_err();
         let bundled_webcam_media =
             camera_enabled && microphone_available && caps.bundled_webcam_media;
         let media_controls = crate::live_media_control::LiveMediaControls::from_env(
-            crate::live_media_control::MediaControlState::with_devices(
+            crate::live_media_control::MediaControlState::with_devices_and_audio(
                 camera_enabled,
                 microphone_available || bundled_webcam_media,
                 std::env::var("LESAVKA_AUDIO_DISABLE").is_err(),
@@ -75,6 +78,8 @@ impl LesavkaClientApp {
                 initial_cam_profile.clone(),
                 initial_mic_source.clone(),
                 initial_audio_sink.clone(),
+                initial_audio_codec,
+                initial_noise_suppression,
             ),
         );
         let media_state = media_controls.refresh();
@@ -343,4 +348,13 @@ impl LesavkaClientApp {
         Ok(())
     }
 
+}
+
+fn env_flag_enabled(name: &str) -> Option<bool> {
+    let raw = std::env::var(name).ok()?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }

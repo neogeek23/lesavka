@@ -32,6 +32,9 @@ spec:
 
   parameters {
     booleanParam(name: 'PUSH_IMAGES', defaultValue: false, description: 'Push images to registry (enable for release runs)')
+    choice(name: 'LESAVKA_CI_PROFILE', choices: ['safe', 'daily', 'lab'], description: 'Safe is the normal non-disruptive gate; daily is intended for scheduled master/main runs; lab enables explicitly configured bare-metal probes.')
+    booleanParam(name: 'RUN_DISRUPTIVE_INPUT_TESTS', defaultValue: false, description: 'Run virtual HID tests only on an isolated worker/session; these can emit keyboard/mouse events.')
+    booleanParam(name: 'RUN_LAB_HARDWARE_GATES', defaultValue: false, description: 'Run opt-in bare-metal lab gates for Theia/Tethys/RCT probes when the Jenkins worker is prepared for them.')
     string(name: 'QUALITY_GATE_PUSHGATEWAY_URL', defaultValue: 'http://platform-quality-gateway.monitoring.svc.cluster.local:9091', description: 'Pushgateway base URL for quality gate metrics')
     string(name: 'REGISTRY_CREDENTIALS_ID', defaultValue: 'registry-bstein-dev', description: 'Jenkins credentials id for registry.bstein.dev')
   }
@@ -41,6 +44,7 @@ spec:
     IMAGE_PREFIX = "${REGISTRY}/lesavka"
     CARGO_TERM_COLOR = 'always'
     DOCKER_BUILDKIT = '1'
+    LESAVKA_CI_PROFILE = "${params.LESAVKA_CI_PROFILE}"
   }
 
   stages {
@@ -83,7 +87,21 @@ spec:
       }
     }
 
+    stage('Daily Master Gate') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE == 'daily' }
+      }
+      steps {
+        container('rust-ci') {
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/daily_master_gate.sh'
+        }
+      }
+    }
+
     stage('Style Docs LOC Naming') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'scripts/ci/hygiene_gate.sh'
@@ -92,6 +110,9 @@ spec:
     }
 
     stage('Coverage') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/quality_gate.sh'
@@ -100,6 +121,9 @@ spec:
     }
 
     stage('Tests') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/test_gate.sh'
@@ -107,7 +131,21 @@ spec:
       }
     }
 
+    stage('Performance') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
+      steps {
+        container('rust-ci') {
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/performance_gate.sh'
+        }
+      }
+    }
+
     stage('Media Reliability') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/media_reliability_gate.sh'
@@ -115,7 +153,32 @@ spec:
       }
     }
 
+    stage('Input Transport (Isolated Opt-In)') {
+      when {
+        expression { return params.RUN_DISRUPTIVE_INPUT_TESTS }
+      }
+      steps {
+        container('rust-ci') {
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" LESAVKA_ALLOW_DISRUPTIVE_INPUT_TESTS=1 scripts/ci/input_transport_gate.sh'
+        }
+      }
+    }
+
+    stage('Bare-Metal Lab Gates (Opt-In)') {
+      when {
+        expression { return params.RUN_LAB_HARDWARE_GATES || params.LESAVKA_CI_PROFILE == 'lab' }
+      }
+      steps {
+        container('rust-ci') {
+          sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" LESAVKA_ALLOW_LAB_HARDWARE_TESTS=1 scripts/ci/baremetal_lab_gate.sh'
+        }
+      }
+    }
+
     stage('Gate Glue') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/gate_glue_gate.sh'
@@ -124,6 +187,9 @@ spec:
     }
 
     stage('SonarQube') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/sonarqube_gate.sh'
@@ -132,6 +198,9 @@ spec:
     }
 
     stage('Build Dist') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'scripts/ci/build-dist.sh'
@@ -140,6 +209,9 @@ spec:
     }
 
     stage('Supply Chain Artifact Security') {
+      when {
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' }
+      }
       steps {
         container('rust-ci') {
           sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/supply_chain_gate.sh'
@@ -149,7 +221,7 @@ spec:
 
     stage('Docker Login') {
       when {
-        expression { return params.PUSH_IMAGES }
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' && params.PUSH_IMAGES }
       }
       steps {
         withCredentials([
@@ -166,7 +238,7 @@ spec:
 
     stage('Build Images') {
       when {
-        expression { return params.PUSH_IMAGES }
+        expression { return params.LESAVKA_CI_PROFILE != 'daily' && params.PUSH_IMAGES }
       }
       steps {
         sh 'PUSH_IMAGES=${PUSH_IMAGES} scripts/ci/build-images.sh'
@@ -178,7 +250,7 @@ spec:
     always {
       script {
         try {
-          archiveArtifacts artifacts: 'dist/**,target/test-gate/**,target/quality-gate/**,target/hygiene-gate/**,target/media-reliability-gate/**,target/gate-glue-gate/**,target/sonarqube-gate/**,target/supply-chain-gate/**', fingerprint: true, allowEmptyArchive: true
+          archiveArtifacts artifacts: 'dist/**,target/test-gate/**,target/quality-gate/**,target/hygiene-gate/**,target/daily-master-gate/**,target/performance-gate/**,target/media-reliability-gate/**,target/input-transport-gate/**,target/baremetal-lab-gate/**,target/video-downstream-gate/**,target/gate-glue-gate/**,target/sonarqube-gate/**,target/supply-chain-gate/**', fingerprint: true, allowEmptyArchive: true
         } catch (Throwable err) {
           echo "archive step unavailable: ${err.class.simpleName}"
         }

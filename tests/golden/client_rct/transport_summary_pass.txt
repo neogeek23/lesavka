@@ -1,0 +1,5 @@
+Client-to-RCT transport summary
+- verdict: pass
+- sync: preferred p95=12.3ms paired=16/13 evidence=complete
+- freshness: pass budget=642.5ms limit=1000.0ms bottleneck=within_limit
+- smoothness: pass video_hiccups=0 audio_hiccups=0 video_freezes=1

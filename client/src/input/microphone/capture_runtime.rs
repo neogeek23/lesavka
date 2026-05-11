@@ -11,11 +11,45 @@ impl MicrophoneCapture {
         Self::new_with_source_and_env(None, false)
     }
 
+    pub fn new_with_source_options(
+        source_override: Option<&str>,
+        codec: UpstreamAudioCodec,
+        noise_suppression: bool,
+    ) -> Result<Self> {
+        Self::new_with_source_env_and_options(source_override, true, codec, noise_suppression)
+    }
+
+    pub fn new_default_source_options(
+        codec: UpstreamAudioCodec,
+        noise_suppression: bool,
+    ) -> Result<Self> {
+        Self::new_with_source_env_and_options(None, false, codec, noise_suppression)
+    }
+
     /// Keeps `new_with_source_and_env` explicit because it sits on microphone capture setup, where host audio stacks expose different source names and latency controls.
     /// Inputs are the typed parameters; output is the return value or side effect.
     fn new_with_source_and_env(
         source_override: Option<&str>,
         allow_env_source: bool,
+    ) -> Result<Self> {
+        Self::new_with_source_env_and_options(
+            source_override,
+            allow_env_source,
+            crate::input::audio_codec::requested_upstream_audio_codec_from_env(),
+            mic_noise_suppression_from_env(),
+        )
+    }
+
+    /// Build a microphone capture pipeline with explicit uplink codec/noise choices.
+    ///
+    /// Inputs: selected source, audio codec, and noise suppression flag. Output:
+    /// a live capture object. Why: live UI changes must rebuild only the mic
+    /// path while preserving the established camera/session transport.
+    fn new_with_source_env_and_options(
+        source_override: Option<&str>,
+        allow_env_source: bool,
+        codec: UpstreamAudioCodec,
+        noise_suppression: bool,
     ) -> Result<Self> {
         gst::init().ok(); // idempotent
 
@@ -43,7 +77,8 @@ impl MicrophoneCapture {
         debug!("🎤 source: {source_desc}");
         let gain = mic_gain_from_env();
         let level_tap_path = mic_level_tap_path();
-        let desc = microphone_pipeline_desc(&source_desc, gain, level_tap_path.is_some());
+        let desc =
+            microphone_pipeline_desc(&source_desc, gain, level_tap_path.is_some(), noise_suppression);
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?.downcast().expect("pipeline");
         let sink: gst_app::AppSink = pipeline.by_name("asink").unwrap().downcast().unwrap();
@@ -97,19 +132,38 @@ impl MicrophoneCapture {
             None
         };
 
+        let audio_encoder = match codec {
+            UpstreamAudioCodec::PcmS16le => None,
+            UpstreamAudioCodec::Opus => {
+                match crate::input::audio_codec::OpusPacketEncoder::new() {
+                    Ok(encoder) => {
+                        info!("🎤 upstream microphone Opus encoder enabled");
+                        Some(encoder)
+                    }
+                    Err(err) => {
+                        warn!(
+                            "🎤⚠️ Opus requested but unavailable ({err:#}); falling back to PCM"
+                        );
+                        None
+                    }
+                }
+            }
+        };
+
         Ok(Self {
             pipeline,
             sink,
             level_tap_running,
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
             pending_packets: Mutex::default(),
+            audio_encoder: Mutex::new(audio_encoder),
         })
     }
 
     /// Blocking pull; call from an async wrapper
     pub fn pull(&self) -> Option<AudioPacket> {
         if let Some(packet) = self.pending_packets.lock().ok()?.pop_front() {
-            return Some(packet);
+            return Some(self.encode_for_transport(packet));
         }
         match self.sink.pull_sample() {
             Ok(sample) => {
@@ -170,9 +224,26 @@ impl MicrophoneCapture {
                 {
                     pending.extend(packets);
                 }
-                first_packet
+                first_packet.map(|packet| self.encode_for_transport(packet))
             }
             Err(_) => None,
+        }
+    }
+
+    fn encode_for_transport(&self, packet: AudioPacket) -> AudioPacket {
+        let Some(mut guard) = self.audio_encoder.lock().ok() else {
+            return packet;
+        };
+        let Some(encoder) = guard.as_mut() else {
+            return packet;
+        };
+        match encoder.encode_packet(packet.clone()) {
+            Ok(Some(encoded)) => encoded,
+            Ok(None) => packet,
+            Err(err) => {
+                warn!("🎤⚠️ Opus encode failed; sending PCM fallback for this packet: {err:#}");
+                packet
+            }
         }
     }
 
@@ -294,4 +365,3 @@ impl MicrophoneCapture {
         Self::pulse_source_desc(None)
     }
 }
-

@@ -1,0 +1,30 @@
+{
+  "schema": "lesavka.client-rct-transport-summary.v1",
+  "verdict": "fail",
+  "sync": {
+    "verdict": "preferred",
+    "p95_abs_skew_ms": 18.1,
+    "paired_events": 16,
+    "min_paired_events": 13,
+    "evidence_complete": true
+  },
+  "freshness": {
+    "verdict": "fail",
+    "budget_ms": 1248.0,
+    "limit_ms": 1000.0,
+    "freshness_bottleneck": "server_receive_or_ingress_queue",
+    "stages": {
+      "client_queue_p95_ms": 42.0,
+      "server_receive_age_p95_ms": 612.0,
+      "decode_spool_p95_ms": 108.0,
+      "final_rct_age_p95_ms": 486.0,
+      "sink_late_p95_ms": 6.0
+    }
+  },
+  "smoothness": {
+    "verdict": "warn",
+    "video_hiccups": 2,
+    "audio_hiccups": 0,
+    "video_freezes": 4
+  }
+}

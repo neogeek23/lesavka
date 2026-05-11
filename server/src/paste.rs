@@ -1,7 +1,7 @@
 // server/src/paste.rs
 #![forbid(unsafe_code)]
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use std::{path::PathBuf, sync::Arc};
@@ -23,6 +23,7 @@ pub fn decrypt(req: &PasteRequest) -> Result<String> {
     if !req.encrypted {
         anyhow::bail!("paste request must be encrypted");
     }
+    ensure!(req.nonce.len() == 12, "paste nonce must be 12 bytes");
     let key = load_key()?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
     let nonce = Nonce::from_slice(&req.nonce);
@@ -97,8 +98,7 @@ fn unsupported_chars(chars: impl Iterator<Item = char>) -> (usize, String) {
 }
 
 fn load_key() -> Result<[u8; 32]> {
-    let raw = load_key_material()?;
-    decode_shared_key(&raw)
+    decode_shared_key(&load_key_material()?)
 }
 
 fn load_key_material() -> Result<String> {

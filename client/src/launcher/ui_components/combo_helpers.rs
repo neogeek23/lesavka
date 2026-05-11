@@ -253,11 +253,11 @@ fn human_audio_node_label(value: &str) -> String {
 }
 
 fn shorten_label(value: &str) -> String {
-    shorten_label_with_limit(value, 20)
+    shorten_label_with_limit(value, 34)
 }
 
 fn shorten_input_label(value: &str) -> String {
-    shorten_label_with_limit(value, 22)
+    shorten_label_with_limit(value, 34)
 }
 
 fn shorten_label_with_limit(value: &str, max: usize) -> String {

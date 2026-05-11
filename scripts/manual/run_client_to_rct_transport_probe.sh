@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
 # scripts/manual/run_client_to_rct_transport_probe.sh
-# Manual: client-origin bundled transport probe to the RCT UVC/UAC endpoints.
-# Not part of CI; hardware/lab manual only.
-#
-# This runner keeps server->RCT calibration tooling untouched. It starts an
-# RCT capture, injects deterministic flash/tone media through
-# `lesavka-sync-probe`, then measures final sync, freshness, and smoothness from
-# the captured UVC/UAC output.
-
+# Manual hardware probe: inject bundled synthetic client media, then measure
+# final RCT UVC/UAC sync, freshness, and smoothness without mutating the server.
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." >/dev/null 2>&1 && pwd)"
@@ -27,6 +21,7 @@ REMOTE_PULSE_AUDIO_ANCHOR_SILENCE=${REMOTE_PULSE_AUDIO_ANCHOR_SILENCE:-1}
 REMOTE_CAPTURE_READY_TIMEOUT_SECONDS=${REMOTE_CAPTURE_READY_TIMEOUT_SECONDS:-30}
 REMOTE_CAPTURE_READY_SETTLE_SECONDS=${REMOTE_CAPTURE_READY_SETTLE_SECONDS:-1}
 REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS=${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS:-3}
+REMOTE_CAPTURE_PREROLL_SETTLE_SECONDS=${REMOTE_CAPTURE_PREROLL_SETTLE_SECONDS:-1}
 LESAVKA_CLIENT_RCT_START_DELAY_SECONDS=${LESAVKA_CLIENT_RCT_START_DELAY_SECONDS:-0}
 
 PROBE_DURATION_SECONDS=${PROBE_DURATION_SECONDS:-20}
@@ -195,6 +190,7 @@ start_tethys_capture() {
     "${REMOTE_PULSE_VIDEO_MODE}" \
     "${REMOTE_PULSE_AUDIO_ANCHOR_SILENCE}" \
     "${REMOTE_CAPTURE_PREROLL_DISCARD_SECONDS}" \
+    "${REMOTE_CAPTURE_PREROLL_SETTLE_SECONDS}" \
     "${REMOTE_CAPTURE_READY_SETTLE_SECONDS}" \
     "${CAPTURE_READY_MARKER}" \
     >"${LOCAL_CAPTURE_LOG}" 2>&1 <<'REMOTE_CAPTURE_SCRIPT' &
@@ -209,8 +205,9 @@ pulse_tool=$7
 video_mode=$8
 anchor_silence=$9
 preroll_discard=${10}
-ready_settle=${11}
-ready_marker=${12}
+preroll_settle=${11}
+ready_settle=${12}
+ready_marker=${13}
 
 resolve_video_device() {
   find /dev/v4l/by-id -maxdepth 1 -type l \
@@ -270,10 +267,14 @@ run_preroll() {
   local seconds=$2
   [[ "${seconds}" =~ ^[0-9]+$ && "${seconds}" -gt 0 ]] || return 0
   printf 'discarding %ss of post-enumeration capture before probe\n' "${seconds}" >&2
-  timeout --kill-after=2 --signal=INT "${seconds}" \
+  timeout --kill-after=5 --signal=INT "$((seconds + 5))" \
     gst-launch-1.0 -q -e v4l2src device="${video_device}" do-timestamp=true num-buffers="$((fps * seconds))" \
       ! "image/jpeg,width=${width},height=${height},framerate=${fps}/1" ! fakesink \
     >/dev/null 2>&1 || true
+  if [[ "${preroll_settle}" =~ ^[0-9]+$ && "${preroll_settle}" -gt 0 ]]; then
+    printf 'settling %ss after preroll discard\n' "${preroll_settle}" >&2
+    sleep "${preroll_settle}"
+  fi
 }
 
 run_gst_pulse_capture() {

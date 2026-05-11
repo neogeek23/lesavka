@@ -54,6 +54,7 @@ pub struct Voice {
     _pipe: gst::Pipeline, // keep pipeline alive
     clock_aligned: bool,
     tap: ClipTap,
+    opus_decoder: Option<opus_decode::OpusPacketDecoder>,
 }
 
 impl Drop for Voice {
@@ -206,6 +207,7 @@ impl Voice {
             _pipe: pipeline,
             clock_aligned: false,
             tap: ClipTap::new("voice", Duration::from_secs(60)),
+            opus_decoder: opus_decode::OpusPacketDecoder::new().ok(),
         })
     }
 
@@ -362,12 +364,65 @@ impl Voice {
             _pipe: pipeline,
             clock_aligned: !clock_align_enabled,
             tap: ClipTap::new("voice", Duration::from_secs(60)),
+            opus_decoder: opus_decode::OpusPacketDecoder::new().ok(),
         })
     }
 
     /// Keeps `push` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
     /// Inputs are the typed parameters; output is the return value or side effect.
     pub fn push(&mut self, pkt: &AudioPacket) {
+        let decoded;
+        let pkt = if lesavka_common::audio_transport::packet_is_raw_pcm_s16le(pkt) {
+            pkt
+        } else if lesavka_common::audio_transport::normalize_audio_encoding(pkt.encoding)
+            == lesavka_common::lesavka::AudioEncoding::Opus
+        {
+            let Some(decoder) = self.opus_decoder.as_mut() else {
+                tracing::warn!(
+                    target: "lesavka_server::audio",
+                    pts = pkt.pts,
+                    bytes = pkt.data.len(),
+                    encoding = pkt.encoding,
+                    "🎤⚠️  dropping Opus microphone packet because opusdec is unavailable"
+                );
+                return;
+            };
+            match decoder.decode_packet(pkt) {
+                Ok(Some(packet)) => {
+                    decoded = packet;
+                    &decoded
+                }
+                Ok(None) => {
+                    tracing::debug!(
+                        target: "lesavka_server::audio",
+                        pts = pkt.pts,
+                        bytes = pkt.data.len(),
+                        "🎤 Opus decoder produced no PCM yet"
+                    );
+                    return;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        target: "lesavka_server::audio",
+                        %err,
+                        pts = pkt.pts,
+                        bytes = pkt.data.len(),
+                        "🎤⚠️  dropping Opus microphone packet after decode failure"
+                    );
+                    return;
+                }
+            }
+        } else {
+            tracing::warn!(
+                target: "lesavka_server::audio",
+                pts = pkt.pts,
+                bytes = pkt.data.len(),
+                encoding = pkt.encoding,
+                "🎤⚠️  dropping upstream microphone packet with unsupported audio encoding"
+            );
+            return;
+        };
+
         self.tap.feed(&pkt.data);
         if !self.clock_aligned {
             crate::media_timing::align_pipeline_to_session_clock(&self._pipe, pkt.pts);

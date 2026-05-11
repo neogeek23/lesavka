@@ -82,6 +82,61 @@ impl WebcamTransport {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpstreamAudioTransport {
+    #[default]
+    Opus,
+    Pcm,
+}
+
+impl UpstreamAudioTransport {
+    /// Return the stable GTK row id for upstream microphone transport.
+    #[must_use]
+    pub const fn as_id(self) -> &'static str {
+        match self {
+            Self::Opus => "opus",
+            Self::Pcm => "pcm",
+        }
+    }
+
+    /// Parse a GTK row id back into an upstream microphone transport.
+    ///
+    /// Inputs: compact id or familiar operator alias. Output: a supported
+    /// transport. Why: Opus is now the optimized path, but PCM must remain
+    /// one click away as the known-good audio fallback.
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "opus" | "compressed" => Some(Self::Opus),
+            "pcm" | "raw" | "s16le" | "uncompressed" => Some(Self::Pcm),
+            _ => None,
+        }
+    }
+
+    /// Return the environment/control value consumed by the relay child.
+    #[must_use]
+    pub const fn env_value(self) -> &'static str {
+        self.as_id()
+    }
+
+    /// Return a short label displayed in the launcher dropdown.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Opus => "Opus",
+            Self::Pcm => "PCM",
+        }
+    }
+
+    /// Convert the UI enum into the shared transport enum.
+    #[must_use]
+    pub const fn as_common_codec(self) -> lesavka_common::audio_transport::UpstreamAudioCodec {
+        match self {
+            Self::Opus => lesavka_common::audio_transport::UpstreamAudioCodec::Opus,
+            Self::Pcm => lesavka_common::audio_transport::UpstreamAudioCodec::PcmS16le,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     Unified,

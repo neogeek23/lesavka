@@ -1,11 +1,7 @@
-#[cfg(not(coverage))]
 const MEDIA_V2_DEFAULT_PLAYOUT_DELAY_MS: u64 = 20;
-#[cfg(not(coverage))]
 const MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS: u64 = 1_000;
-#[cfg(not(coverage))]
 const MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US: u64 = 250_000;
 
-#[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct MediaV2BundleFacts {
     has_audio: bool,
@@ -16,7 +12,6 @@ struct MediaV2BundleFacts {
     max_queue_age_ms: u32,
 }
 
-#[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug)]
 struct MediaV2HandoffSchedule {
     audio_due_at: Option<tokio::time::Instant>,
@@ -38,7 +33,6 @@ struct MediaV2ScheduledVideo {
     due_at: tokio::time::Instant,
 }
 
-#[cfg(not(coverage))]
 /// Keeps `summarize_media_v2_bundle` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn summarize_media_v2_bundle(bundle: &UpstreamMediaBundle) -> Option<MediaV2BundleFacts> {
@@ -75,7 +69,6 @@ fn summarize_media_v2_bundle(bundle: &UpstreamMediaBundle) -> Option<MediaV2Bund
     })
 }
 
-#[cfg(not(coverage))]
 /// Keeps `packet_audio_capture_pts_us` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn packet_audio_capture_pts_us(packet: &AudioPacket) -> u64 {
@@ -86,7 +79,6 @@ fn packet_audio_capture_pts_us(packet: &AudioPacket) -> u64 {
     }
 }
 
-#[cfg(not(coverage))]
 /// Keeps `packet_video_capture_pts_us` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn packet_video_capture_pts_us(packet: &VideoPacket) -> u64 {
@@ -97,7 +89,6 @@ fn packet_video_capture_pts_us(packet: &VideoPacket) -> u64 {
     }
 }
 
-#[cfg(not(coverage))]
 fn media_v2_playout_delay() -> Duration {
     std::env::var("LESAVKA_UPSTREAM_V2_PLAYOUT_DELAY_MS")
         .or_else(|_| std::env::var("LESAVKA_UPSTREAM_BUNDLED_PLAYOUT_DELAY_MS"))
@@ -107,7 +98,6 @@ fn media_v2_playout_delay() -> Duration {
         .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_PLAYOUT_DELAY_MS))
 }
 
-#[cfg(not(coverage))]
 fn media_v2_max_live_age() -> Duration {
     std::env::var("LESAVKA_UPSTREAM_V2_MAX_LIVE_AGE_MS")
         .or_else(|_| std::env::var("LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS"))
@@ -117,7 +107,6 @@ fn media_v2_max_live_age() -> Duration {
         .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS))
 }
 
-#[cfg(not(coverage))]
 /// Keeps `media_v2_handoff_schedule` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn media_v2_handoff_schedule(
@@ -159,7 +148,6 @@ fn media_v2_handoff_schedule(
     })
 }
 
-#[cfg(not(coverage))]
 /// Convert a negotiated video FPS into a microsecond frame step.
 ///
 /// Inputs: frames per second from the camera config. Output: at least one
@@ -177,7 +165,6 @@ fn media_v2_drop_late_plan(plan: &PlannedUpstreamPacket) -> bool {
     plan.late_by >= media_v2_max_live_age()
 }
 
-#[cfg(not(coverage))]
 /// Decide whether server-side HEVC recovery should hold a video packet.
 ///
 /// Inputs: current recovery state, camera codec, and candidate video packet.
@@ -196,7 +183,6 @@ fn media_v2_should_hold_hevc_video_for_recovery(
         })
 }
 
-#[cfg(not(coverage))]
 /// Report whether a video packet can repair a server-side HEVC reference gap.
 ///
 /// Inputs: camera codec and candidate video packet. Output: true for HEVC IRAP

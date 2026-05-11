@@ -1,0 +1,5 @@
+Client-to-RCT transport summary
+- verdict: fail
+- sync: preferred p95=18.1ms paired=16/13 evidence=complete
+- freshness: fail budget=1248.0ms limit=1000.0ms bottleneck=server_receive_or_ingress_queue
+- smoothness: warn video_hiccups=2 audio_hiccups=0 video_freezes=4

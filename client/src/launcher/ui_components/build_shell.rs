@@ -50,7 +50,7 @@
     let (routing_chip, routing_light, routing_value) =
         build_status_chip_with_light("Inputs", "Local");
     let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Unknown");
-    let (usb_chip, usb_light, usb_value) = build_status_chip_with_light("USB", "Unknown");
+    let (usb_chip, usb_light, usb_value) = build_status_chip_with_light("HID", "Unknown");
     let (uac_chip, uac_light, uac_value) = build_status_chip_with_light("UAC", "Unknown");
     let (uvc_chip, uvc_light, uvc_value) = build_status_chip_with_light("UVC", "Unknown");
     let (shortcut_chip, shortcut_value) = build_status_chip("Swap Key", "Pause");

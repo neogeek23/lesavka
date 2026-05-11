@@ -8,6 +8,10 @@ cd "$ROOT"
 VIDEO_TESTS=(
   --test client_launcher_layout_contract
   --test video_downstream_feed_contract
+  --test downstream_blackout_recovery_contract
+  --test downstream_video_latency_budget_contract
+  --test downstream_video_mode_decoder_matrix_contract
+  --test downstream_video_stall_chaos_contract
   --test server_video_include_contract
   --test video_support_contract
   --test client_output_video_include_contract
@@ -15,11 +19,12 @@ VIDEO_TESTS=(
   --test server_video_sink_smoke_contract
 )
 
-VIDEO_IGNORE_REGEX='(/common/src/(hid|paste|process_metrics)\.rs|/server/src/(audio|camera|camera_runtime|capture_power|gadget|paste|runtime_support|uvc_runtime)\.rs)'
+VIDEO_IGNORE_REGEX='(^|/)(common/src/(hid|paste|process_metrics)\.rs|server/src/(audio|camera|calibration|capture_power|gadget|output_delay_probe|runtime_support|upstream_media_runtime)(/.*)?|server/src/(blind_healer|camera_runtime|handshake|paste|security|uvc_runtime)\.rs)'
 
 cargo fmt --all -- --check
-cargo check -q --bin lesavka-client --bin lesavka-server
-cargo test -q -p lesavka_testing "${VIDEO_TESTS[@]}"
+cargo check -q -p lesavka_client --bin lesavka-client
+cargo check -q -p lesavka_server --bin lesavka-server
+cargo test -q -p lesavka_tests "${VIDEO_TESTS[@]}"
 
 cargo llvm-cov clean --workspace
 cargo llvm-cov --workspace "${VIDEO_TESTS[@]}" \

@@ -7,7 +7,7 @@ COVERAGE_LCOV="${REPORT_DIR}/coverage.lcov"
 SUMMARY_TXT="${REPORT_DIR}/summary.txt"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
 BASELINE_JSON="${ROOT_DIR}/scripts/ci/quality_gate_baseline.json"
-COVERAGE_CONTRACT_JSON="${ROOT_DIR}/testing/coverage_contract.json"
+COVERAGE_CONTRACT_JSON="${ROOT_DIR}/tests/coverage_contract.json"
 PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
 
 mkdir -p "${REPORT_DIR}"
@@ -294,7 +294,7 @@ metrics.append(f'platform_quality_gate_source_lines_over_500_total{{{labels}}} {
 metrics.append('# HELP platform_quality_gate_repo_source_lines_over_500_total Count of repo source files over 500 LOC, including untracked working-tree files.')
 metrics.append('# TYPE platform_quality_gate_repo_source_lines_over_500_total gauge')
 metrics.append(f'platform_quality_gate_repo_source_lines_over_500_total{{{labels}}} {len(source_loc_over_500)}')
-metrics.append('# HELP platform_quality_gate_contract_files_total Count of files covered by the strict testing coverage contract.')
+metrics.append('# HELP platform_quality_gate_contract_files_total Count of files covered by the strict test coverage contract.')
 metrics.append('# TYPE platform_quality_gate_contract_files_total gauge')
 metrics.append(f'platform_quality_gate_contract_files_total{{{labels}}} {len(contract_files)}')
 metrics.append('# HELP platform_quality_gate_contract_files_at_target_total Count of strict contract files meeting the line coverage target.')
@@ -350,7 +350,7 @@ for item in files:
 
 if contract_files:
     lines.append('')
-    lines.append('strict testing coverage contract')
+    lines.append('strict test coverage contract')
     lines.append('-' * 86)
     for path in contract_files:
         current = current_by_path.get(path)

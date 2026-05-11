@@ -1,7 +1,7 @@
 impl LauncherState {
     pub fn status_line(&self) -> String {
         format!(
-            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} camera_quality={} camera_transport={} mic={} speaker={} channels=cam:{}/mic:{}/audio:{} remote_caps=cam:{:?}/mic:{:?}/output:{:?}/codec:{:?} cal={}:{:+.1}ms audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
+            "server={} mode={} view={} active={} power={} source={}x{} d1={} d2={} s1={} s2={} camera={} camera_quality={} camera_transport={} mic={} mic_transport={} noise_suppression={} speaker={} channels=cam:{}/mic:{}/audio:{} remote_caps=cam:{:?}/mic:{:?}/output:{:?}/codec:{:?} cal={}:{:+.1}ms audio_gain={} mic_gain={} kbd={} mouse={} swap={}",
             self.server_available,
             match self.routing {
                 InputRouting::Local => "local",
@@ -29,6 +29,8 @@ impl LauncherState {
                 .unwrap_or_else(|| "default".to_string()),
             self.webcam_transport.label(),
             media_status_label(self.channels.microphone, self.devices.microphone.as_deref()),
+            self.upstream_audio_transport.label(),
+            self.mic_noise_suppression,
             media_status_label(self.channels.audio, self.devices.speaker.as_deref()),
             self.channels.camera,
             self.channels.microphone,

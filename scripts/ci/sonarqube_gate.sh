@@ -31,8 +31,8 @@ if [[ -n "${SONARQUBE_HOST_URL:-}" && -n "${SONARQUBE_TOKEN:-}" ]] && command -v
   if ! sonar-scanner \
       -Dsonar.projectKey=lesavka \
       -Dsonar.projectName=lesavka \
-      -Dsonar.sources=client/src,server/src,common/src,testing/src \
-      -Dsonar.tests=testing/tests \
+      -Dsonar.sources=client/src,server/src,common/src \
+      -Dsonar.tests=tests \
       -Dsonar.host.url="${SONARQUBE_HOST_URL}" \
       -Dsonar.token="${SONARQUBE_TOKEN}" \
       >"${REPORT_DIR}/sonar-scanner.log" 2>&1; then

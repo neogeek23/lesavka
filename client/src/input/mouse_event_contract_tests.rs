@@ -55,6 +55,14 @@ fn build_relative_mouse(name: &str) -> Option<(evdev::uinput::VirtualDevice, evd
     Some((vdev, dev))
 }
 
+/// Returns whether this run may emit virtual mouse events into the OS input stack.
+///
+/// The default is false because local test gates often share the user's active
+/// desktop, where a uinput mouse can steal focus or move the pointer.
+fn disruptive_input_tests_enabled() -> bool {
+    std::env::var("LESAVKA_ALLOW_DISRUPTIVE_INPUT_TESTS").as_deref() == Ok("1")
+}
+
 struct StateHarness {
     buttons: u8,
     dx: i8,
@@ -397,7 +405,12 @@ fn log_event_batch_tolerates_empty_and_populated_batches() {
 
 #[test]
 #[serial]
+/// Exercises the live uinput read path only when an isolated test worker opts in.
 fn process_events_emits_live_relative_packets_for_the_real_crate_path() {
+    if !disruptive_input_tests_enabled() {
+        return;
+    }
+
     let Some((mut vdev, dev)) = build_relative_mouse("lesavka-unit-mouse-rel") else {
         return;
     };
@@ -425,7 +438,12 @@ fn process_events_emits_live_relative_packets_for_the_real_crate_path() {
 
 #[test]
 #[serial]
+/// Verifies disconnect recovery only when virtual-device events are safe to emit.
 fn process_events_handles_disconnected_virtual_devices_without_panicking() {
+    if !disruptive_input_tests_enabled() {
+        return;
+    }
+
     let Some((vdev, dev)) = build_relative_mouse("lesavka-unit-mouse-err") else {
         return;
     };

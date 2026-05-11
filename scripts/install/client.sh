@@ -131,6 +131,102 @@ require_gst_element() {
   exit 1
 }
 
+gst_element_available() {
+  gst-inspect-1.0 "$1" >/dev/null 2>&1
+}
+
+first_available_gst_element() {
+  local element
+  for element in "$@"; do
+    if gst_element_available "$element"; then
+      printf '%s\n' "$element"
+      return 0
+    fi
+  done
+  return 1
+}
+
+report_client_media_acceleration() {
+  log "1e. Inspecting client media acceleration routes"
+
+  local hevc_encoder=""
+  local h264_decoder=""
+  local opus_encoder=""
+  local opus_decoder=""
+  local webrtc_dsp=""
+  local proprietary_bits=()
+  local opensource_bits=()
+
+  hevc_encoder=$(first_available_gst_element \
+    nvh265enc \
+    vah265enc \
+    vaapih265enc \
+    v4l2h265enc \
+    x265enc || true)
+  h264_decoder=$(first_available_gst_element \
+    nvh264dec \
+    nvh264sldec \
+    vah264dec \
+    vaapih264dec \
+    v4l2h264dec \
+    v4l2slh264dec \
+    avdec_h264 \
+    openh264dec || true)
+  opus_encoder=$(first_available_gst_element opusenc || true)
+  opus_decoder=$(first_available_gst_element opusdec || true)
+  webrtc_dsp=$(first_available_gst_element webrtcdsp || true)
+
+  for element in nvh265enc nvh264dec nvh264sldec; do
+    if gst_element_available "$element"; then
+      proprietary_bits+=("$element")
+    fi
+  done
+  for element in vah265enc vaapih265enc v4l2h265enc vah264dec vaapih264dec v4l2h264dec v4l2slh264dec; do
+    if gst_element_available "$element"; then
+      opensource_bits+=("$element")
+    fi
+  done
+
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    echo "   ↪ nvidia-smi is available; proprietary NVIDIA driver tooling is present"
+  else
+    echo "   ↪ nvidia-smi is not available; NVIDIA proprietary tooling was not detected"
+  fi
+
+  if [[ ${#proprietary_bits[@]} -gt 0 ]]; then
+    echo "   ↪ proprietary NVIDIA GStreamer route: ${proprietary_bits[*]}"
+  else
+    echo "   ↪ proprietary NVIDIA GStreamer route: not exposed"
+  fi
+  if [[ ${#opensource_bits[@]} -gt 0 ]]; then
+    echo "   ↪ open-source VAAPI/V4L2 GStreamer route: ${opensource_bits[*]}"
+  else
+    echo "   ↪ open-source VAAPI/V4L2 GStreamer route: not exposed"
+  fi
+
+  if [[ -n $hevc_encoder ]]; then
+    echo "   ↪ upstream HEVC encoder candidate: $hevc_encoder"
+  else
+    echo "⚠️  no HEVC encoder was detected; upstream HEVC will need NVIDIA/VAAPI/V4L2 or x265enc"
+  fi
+  if [[ -n $h264_decoder ]]; then
+    echo "   ↪ downstream H.264 decoder candidate: $h264_decoder"
+  else
+    echo "⚠️  no H.264 decoder was detected; downstream eye preview may fall back to decodebin"
+  fi
+  if [[ -n $opus_encoder && -n $opus_decoder ]]; then
+    echo "✅  Opus upstream audio transport route: encoder=$opus_encoder decoder=$opus_decoder"
+  else
+    echo "⚠️  Opus upstream audio route is not fully exposed; Lesavka will fall back to PCM"
+  fi
+  if [[ -n $webrtc_dsp ]]; then
+    echo "✅  microphone noise suppression route: $webrtc_dsp"
+  else
+    echo "   ↪ microphone noise suppression route: unavailable; raw microphone path still works"
+  fi
+  echo "   ↪ override decoder route with LESAVKA_H264_DECODER=<element> or LESAVKA_H264_DECODER_PREFERENCE=software"
+}
+
 require_kernel_module() {
   local module=$1
   local why=$2
@@ -159,6 +255,67 @@ require_kernel_module() {
 
 run_as_user() {
   sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
+}
+
+install_verified_executable() {
+  local src=$1
+  local dest=$2
+  local label=${3:-$dest}
+  local dest_dir dest_base tmp
+
+  if [[ ! -s "$src" ]]; then
+    echo "❌ refusing to install $label: source '$src' is missing or empty." >&2
+    echo "   Preserving the existing installed executable at '$dest'." >&2
+    exit 1
+  fi
+  if [[ ! -x "$src" ]]; then
+    echo "❌ refusing to install $label: source '$src' is not executable." >&2
+    echo "   Preserving the existing installed executable at '$dest'." >&2
+    exit 1
+  fi
+
+  dest_dir=$(dirname "$dest")
+  dest_base=$(basename "$dest")
+  sudo install -d -m 0755 "$dest_dir"
+  tmp=$(sudo mktemp "$dest_dir/.${dest_base}.install.XXXXXX")
+  sudo rm -f "$tmp"
+  sudo install -Dm755 "$src" "$tmp"
+  if ! sudo test -s "$tmp" || ! sudo test -x "$tmp"; then
+    sudo rm -f "$tmp"
+    echo "❌ refusing to replace $label: staged install output was not a non-empty executable." >&2
+    echo "   Preserving the existing installed executable at '$dest'." >&2
+    exit 1
+  fi
+  sudo mv -f "$tmp" "$dest"
+  sudo chmod 0755 "$dest"
+}
+
+pacman_install() {
+  local log_file
+  log_file=$(mktemp --tmpdir="$TMPDIR" lesavka-pacman.XXXXXX.log)
+  if sudo pacman -Sq --needed --noconfirm "$@" 2>&1 | tee "$log_file"; then
+    rm -f "$log_file"
+    return 0
+  fi
+  if grep -Eq "breaks dependency '.*pipewire" "$log_file"; then
+    cat >&2 <<'MSG'
+❌ Arch stopped the package transaction because PipeWire packages are at mixed exact versions.
+   Lesavka now installs PipeWire as one coherent set, but this host still needs a sync transaction.
+   Run:
+     sudo pacman -Syu
+   Then rerun the Lesavka client installer.
+MSG
+  elif grep -Eq "failed retrieving file|failed to retrieve some files|failed to commit transaction \\(failed to retrieve some files\\)" "$log_file"; then
+    cat >&2 <<'MSG'
+❌ Arch failed while downloading packages from the configured mirrors.
+   No Lesavka files were replaced. Refresh or choose healthier mirrors, then rerun the installer.
+   Good first retry:
+     sudo pacman -Syu --disable-download-timeout
+   If mirrors keep timing out, refresh /etc/pacman.d/mirrorlist before retrying.
+MSG
+  fi
+  echo "   pacman log: $log_file" >&2
+  exit 1
 }
 
 fetch_client_pki_bundle() {
@@ -229,9 +386,10 @@ fi
 REPO_URL=${REPO_URL:-$DEFAULT_REPO_URL}
 
 log "1. Installing base packages"
-sudo pacman -Sq --needed --noconfirm \
+pacman_install \
   git rustup protobuf abseil-cpp gcc clang llvm-libs compiler-rt evtest base-devel libpulse \
-  pipewire pipewire-pulse wireplumber alsa-utils gst-plugin-pipewire \
+  libpipewire pipewire pipewire-audio pipewire-alsa pipewire-jack pipewire-pulse wireplumber \
+  alsa-utils gst-plugin-pipewire \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils openssl
 
@@ -248,7 +406,7 @@ ensure_yay() {
 
 log "1b. Installing grpcurl"
 if sudo pacman -Si grpcurl >/dev/null 2>&1; then
-  sudo pacman -Sq --needed --noconfirm grpcurl
+  pacman_install grpcurl
 else
   ensure_yay
   if ! run_as_user yay -S --needed --noconfirm grpcurl-bin; then
@@ -284,6 +442,7 @@ require_kernel_module snd_usb_audio "USB microphones and USB headsets"
 require_gst_element pulsesrc
 require_gst_element pulsesink
 require_gst_element pipewiresrc
+report_client_media_acceleration
 protoc --version >/dev/null
 if ! run_as_user pactl info >/dev/null 2>&1; then
   echo "⚠️  pactl is installed, but no PulseAudio/PipeWire Pulse server is reachable right now."
@@ -305,7 +464,7 @@ run_as_user env TMPDIR="$TMPDIR" bash -c "cd '$SRC/client' && cargo clean && car
 
 # 5. install binary
 log "5. Installing launchable client binaries"
-sudo install -Dm755 "$SRC/target/release/lesavka-client" /usr/local/bin/lesavka-client
+install_verified_executable "$SRC/target/release/lesavka-client" /usr/local/bin/lesavka-client "lesavka-client"
 sudo ln -sf /usr/local/bin/lesavka-client /usr/local/bin/lesavka
 sudo install -d -m 0755 -o "$ORIG_USER" -g "$ORIG_USER" "$USER_HOME/.local/bin"
 sudo ln -sf /usr/local/bin/lesavka-client "$USER_HOME/.local/bin/lesavka-client"

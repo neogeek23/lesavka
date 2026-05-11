@@ -98,7 +98,15 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     );
     set_status_light(&widgets.summary.uac_light, uac_state);
     widgets.summary.uac_value.set_text(&uac_value);
-    widgets.summary.uac_value.set_tooltip_text(Some(&uac_value));
+    widgets.summary.uac_value.set_tooltip_text(Some(&format!(
+        "Upstream microphone transport: {}. {}",
+        state.upstream_audio_transport.label(),
+        if state.mic_noise_suppression {
+            "Noise suppression is enabled before transport."
+        } else {
+            "Raw microphone audio is sent before transport."
+        }
+    )));
     let (uvc_state, uvc_value) = recovery_uvc_health(
         state,
         relay_live,
@@ -108,7 +116,10 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     );
     set_status_light(&widgets.summary.uvc_light, uvc_state);
     widgets.summary.uvc_value.set_text(&uvc_value);
-    widgets.summary.uvc_value.set_tooltip_text(Some(&uvc_value));
+    widgets.summary.uvc_value.set_tooltip_text(Some(&format!(
+        "Upstream webcam transport: {}. Server calibration is profile-specific.",
+        state.webcam_transport.label()
+    )));
 
     let power_detail = if state.server_available {
         capture_power_detail(&state.capture_power)
@@ -137,6 +148,11 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         widgets
             .microphone_channel_toggle
             .set_active(state.channels.microphone);
+    }
+    if widgets.noise_suppression_toggle.is_active() != state.mic_noise_suppression {
+        widgets
+            .noise_suppression_toggle
+            .set_active(state.mic_noise_suppression);
     }
     if widgets.audio_channel_toggle.is_active() != state.channels.audio {
         widgets
@@ -198,6 +214,9 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .microphone_channel_toggle
         .set_sensitive(!relay_live || state.devices.microphone.is_some());
     widgets
+        .noise_suppression_toggle
+        .set_sensitive(state.channels.microphone);
+    widgets
         .audio_channel_toggle
         .set_sensitive(!relay_live || state.devices.speaker.is_some());
     let media_toggle_tooltip = if relay_live {
@@ -211,6 +230,13 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .microphone_channel_toggle
         .set_tooltip_text(Some(media_toggle_tooltip));
+    widgets
+        .noise_suppression_toggle
+        .set_tooltip_text(Some(if state.mic_noise_suppression {
+            "Noise cancellation is on. Toggle to send raw microphone audio aside from gain."
+        } else {
+            "Noise cancellation is off. Toggle to suppress steady room, street, and fan noise."
+        }));
     widgets
         .audio_channel_toggle
         .set_tooltip_text(Some(media_toggle_tooltip));
@@ -242,6 +268,26 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
             "Reconnect before changing the upstream webcam transport; the server decoder is calibrated per ingress codec."
         } else {
             "Choose HEVC for low-latency upstream video or MJPEG as the calibrated fallback for the next relay launch."
+        }));
+    if widgets
+        .upstream_audio_transport_combo
+        .active_id()
+        .as_deref()
+        != Some(state.upstream_audio_transport.as_id())
+    {
+        widgets
+            .upstream_audio_transport_combo
+            .set_active_id(Some(state.upstream_audio_transport.as_id()));
+    }
+    widgets
+        .upstream_audio_transport_combo
+        .set_sensitive(state.channels.microphone);
+    widgets
+        .upstream_audio_transport_combo
+        .set_tooltip_text(Some(if relay_live {
+            "Changing upstream audio transport restarts the microphone path; Opus compresses, PCM is the fallback."
+        } else {
+            "Choose Opus for compressed upstream audio or PCM as the known-good fallback."
         }));
     widgets.input_toggle_button.set_label(match state.routing {
         InputRouting::Remote => "Route Local",

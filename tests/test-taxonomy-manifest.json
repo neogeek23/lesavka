@@ -1,0 +1,390 @@
+[
+  {
+    "category": "contract",
+    "new": "tests/contract/client/app/client_app_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/app/client_app_process_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/sync_probe/client_browser_sync_script_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/camera/client_camera_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/camera/client_camera_timing_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/sync_probe/client_hevc_bundle_audit_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/inputs/client_inputs_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/inputs/client_inputs_extra_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/inputs/client_inputs_routing_contract.rs"
+  },
+  {
+    "category": "regression",
+    "new": "tests/regression/client/input/inputs/client_inputs_toggle_contract.rs"
+  },
+  {
+    "category": "installer",
+    "new": "tests/installer/scripts/install/client_install_script_contract.rs"
+  },
+  {
+    "category": "regression",
+    "new": "tests/regression/client/input/keyboard/client_keyboard_activation_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/keyboard/client_keyboard_clipboard_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/keyboard/client_keyboard_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/keyboard/client_keyboard_include_extra_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/client/input/keyboard/client_keyboard_paste_rpc_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/keyboard/client_keyboard_process_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/keyboard/client_keyboard_shift_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/keyboard/client_keymap_contract.rs"
+  },
+  {
+    "category": "ui",
+    "new": "tests/ui/client/launcher/client_launcher_layout_contract.rs"
+  },
+  {
+    "category": "ui",
+    "new": "tests/ui/client/launcher/client_launcher_runtime_contract.rs"
+  },
+  {
+    "category": "ui",
+    "new": "tests/ui/client/launcher/client_layout_contract.rs"
+  },
+  {
+    "category": "reliability",
+    "new": "tests/reliability/client/diagnostics/client_log_noise_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/main/client_main_binary_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/main/client_main_process_contract.rs"
+  },
+  {
+    "category": "manual",
+    "new": "tests/manual/client/sync_probe/client_manual_sync_script_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/microphone/client_microphone_gain_control_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/microphone/client_microphone_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/microphone/client_microphone_requested_source_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/microphone/client_microphone_source_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/microphone/client_microphone_startup_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/microphone/client_microphone_tap_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/mouse/client_mouse_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/mouse/client_mouse_include_extra_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/input/mouse/client_mouse_uinput_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/output/audio/client_output_audio_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/output/display/client_output_display_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/output/video/client_output_video_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/client/paste/client_paste_contract.rs"
+  },
+  {
+    "category": "manual",
+    "new": "tests/manual/client/sync_probe/client_rct_transport_probe_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/client/bin/lesavka_relayctl/client_relayctl_binary_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/client/bin/lesavka_relayctl/client_relayctl_process_contract.rs"
+  },
+  {
+    "category": "smoke",
+    "new": "tests/smoke/client/runtime/client_runtime_smoke_contract.rs"
+  },
+  {
+    "category": "manual",
+    "new": "tests/manual/client/sync_probe/client_server_rc_matrix_script_contract.rs"
+  },
+  {
+    "category": "reliability",
+    "new": "tests/reliability/client/uplink/client_uplink_freshness_contract.rs"
+  },
+  {
+    "category": "performance",
+    "new": "tests/performance/client/uplink/client_uplink_performance_contract.rs"
+  },
+  {
+    "category": "compatibility",
+    "new": "tests/compatibility/client/video_support/client_video_support_include_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/common/cli/common_cli_binary_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/common/cli/common_cli_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/common/handshake/handshake_camera_contract.rs"
+  },
+  {
+    "category": "performance",
+    "new": "tests/performance/scripts/ci/performance_gate_script_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/audio/server_audio_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/camera/server_camera_contract.rs"
+  },
+  {
+    "category": "compatibility",
+    "new": "tests/compatibility/server/camera/server_camera_runtime_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/scripts/daemon/server_core_script_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/gadget/server_gadget_include_contract.rs"
+  },
+  {
+    "category": "regression",
+    "new": "tests/regression/server/gadget/server_gadget_recovery_contract.rs"
+  },
+  {
+    "category": "installer",
+    "new": "tests/installer/scripts/install/server_install_script_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/main/server_main_binary_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/main/server_main_binary_extra_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/main/server_main_eye_hub_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/main/server_main_media_extra_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/main/server_main_process_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/main/server_main_rpc_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/main/server_main_rpc_reset_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/main/server_main_state_rpc_contract.rs"
+  },
+  {
+    "category": "regression",
+    "new": "tests/regression/server/main/server_main_usb_recovery_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/runtime_support/server_runtime_contract.rs"
+  },
+  {
+    "category": "smoke",
+    "new": "tests/smoke/server/runtime_support/server_runtime_smoke_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/upstream_media_runtime/server_upstream_media_audio_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/upstream_media_runtime/server_upstream_media_bundle_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/upstream_media_runtime/server_upstream_media_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/upstream_media_runtime/server_upstream_media_pairing_contract.rs"
+  },
+  {
+    "category": "reliability",
+    "new": "tests/reliability/server/upstream_media_runtime/server_upstream_media_pairing_freshness_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/upstream_media_runtime/server_upstream_media_v2_handoff_contract.rs"
+  },
+  {
+    "category": "api",
+    "new": "tests/api/server/upstream_media_runtime/server_upstream_media_video_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/uvc/server_uvc_binary_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/uvc/server_uvc_binary_extra_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/uvc/server_uvc_process_contract.rs"
+  },
+  {
+    "category": "compatibility",
+    "new": "tests/compatibility/server/uvc/server_uvc_runtime_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/uvc/server_uvc_script_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/video/server_video_include_contract.rs"
+  },
+  {
+    "category": "smoke",
+    "new": "tests/smoke/server/video_sinks/server_video_sink_smoke_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/server/video_sinks/server_video_sinks_include_contract.rs"
+  },
+  {
+    "category": "contract",
+    "new": "tests/contract/common/hid/shared_hid_contract.rs"
+  },
+  {
+    "category": "manual",
+    "new": "tests/manual/scripts/manual/uvc_frame_meta_log_contract.rs"
+  },
+  {
+    "category": "reliability",
+    "new": "tests/reliability/video/video_downstream_feed_contract.rs"
+  },
+  {
+    "category": "compatibility",
+    "new": "tests/compatibility/video/video_support_contract.rs"
+  },
+  {
+    "category": "unit",
+    "new": "tests/unit/common/hid/common_hid_unit.rs"
+  },
+  {
+    "category": "component",
+    "new": "tests/component/client/uplink/client_uplink_component_contract.rs"
+  },
+  {
+    "category": "integration",
+    "new": "tests/integration/common/proto/relay_proto_integration_contract.rs"
+  },
+  {
+    "category": "e2e",
+    "new": "tests/e2e/scripts/manual/upstream_media_e2e_contract.rs"
+  },
+  {
+    "category": "system",
+    "new": "tests/system/scripts/install/system_installation_contract.rs"
+  },
+  {
+    "category": "chaos",
+    "new": "tests/chaos/client/uplink/uplink_backpressure_chaos_contract.rs"
+  },
+  {
+    "category": "security",
+    "new": "tests/security/scripts/install/tls_security_contract.rs"
+  },
+  {
+    "category": "helpers",
+    "new": "tests/helpers/support/live_capture_clock_shim.rs"
+  },
+  {
+    "category": "helpers",
+    "new": "tests/helpers/support/server_upstream_media_harness.rs"
+  }
+]

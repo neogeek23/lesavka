@@ -410,7 +410,8 @@ impl WebcamSink {
                 .last_decoded_mjpeg_bytes
                 .load(std::sync::atomic::Ordering::Relaxed);
             let decoded_bytes = map.as_slice().len();
-            if hevc_mjpeg_guard::should_freeze_decoded_mjpeg(previous_bytes, decoded_bytes) {
+            if hevc_mjpeg_guard::should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())
+            {
                 warn!(
                     target:"lesavka_server::video",
                     previous_bytes,

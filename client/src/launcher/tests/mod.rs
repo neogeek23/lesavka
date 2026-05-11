@@ -1,5 +1,5 @@
 use super::*;
-use crate::launcher::state::WebcamTransport;
+use crate::launcher::state::{UpstreamAudioTransport, WebcamTransport};
 use serial_test::serial;
 
 #[cfg(not(coverage))]
@@ -163,6 +163,14 @@ fn runtime_env_vars_emit_selected_controls() {
             assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"2.000".to_string()));
             assert_eq!(envs.get("LESAVKA_MIC_GAIN"), Some(&"1.000".to_string()));
             assert_eq!(envs.get("LESAVKA_CAM_CODEC"), Some(&"hevc".to_string()));
+            assert_eq!(
+                envs.get("LESAVKA_UPLINK_AUDIO_CODEC"),
+                Some(&"opus".to_string())
+            );
+            assert_eq!(
+                envs.get("LESAVKA_MIC_NOISE_SUPPRESSION"),
+                Some(&"0".to_string())
+            );
             assert_eq!(envs.get("LESAVKA_CAM_WIDTH"), Some(&"1920".to_string()));
             assert_eq!(envs.get("LESAVKA_CAM_HEIGHT"), Some(&"1080".to_string()));
             assert_eq!(envs.get("LESAVKA_CAM_FPS"), Some(&"30".to_string()));
@@ -266,6 +274,31 @@ fn runtime_env_vars_emit_selected_webcam_transport() {
     assert_eq!(
         runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
         Some(&"mjpeg".to_string())
+    );
+}
+
+#[test]
+fn runtime_env_vars_emit_selected_audio_transport_and_noise_mode() {
+    let mut state = LauncherState::new();
+    assert_eq!(
+        runtime_env_vars(&state).get("LESAVKA_UPLINK_AUDIO_CODEC"),
+        Some(&"opus".to_string())
+    );
+    assert_eq!(
+        runtime_env_vars(&state).get("LESAVKA_MIC_NOISE_SUPPRESSION"),
+        Some(&"0".to_string())
+    );
+
+    state.select_upstream_audio_transport(UpstreamAudioTransport::Pcm);
+    state.set_mic_noise_suppression(true);
+    let envs = runtime_env_vars(&state);
+    assert_eq!(
+        envs.get("LESAVKA_UPLINK_AUDIO_CODEC"),
+        Some(&"pcm".to_string())
+    );
+    assert_eq!(
+        envs.get("LESAVKA_MIC_NOISE_SUPPRESSION"),
+        Some(&"1".to_string())
     );
 }
 

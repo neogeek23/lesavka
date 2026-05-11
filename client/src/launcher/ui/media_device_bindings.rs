@@ -132,6 +132,43 @@
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let toggle = widgets.noise_suppression_toggle.clone();
+                toggle.connect_toggled(move |toggle| {
+                    let enabled = toggle.is_active();
+                    if let Ok(mut state) = state.try_borrow_mut() {
+                        state.set_mic_noise_suppression(enabled);
+                    }
+                    let label = if enabled {
+                        "Noise cancellation enabled"
+                    } else {
+                        "Noise cancellation disabled"
+                    };
+                    if let Ok(state_snapshot) = state.try_borrow().map(|state| state.clone()) {
+                        if child_proc.borrow().is_some() {
+                            apply_live_media_device_change(
+                                &state_snapshot,
+                                &widgets,
+                                &child_proc,
+                                "Microphone noise suppression",
+                            );
+                        } else {
+                            widgets.status_label.set_text(&format!(
+                                "{label} for the next relay launch."
+                            ));
+                        }
+                        refresh_launcher_ui(
+                            &widgets,
+                            &state_snapshot,
+                            child_proc.borrow().is_some(),
+                        );
+                    }
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
                 let toggle = widgets.microphone_channel_toggle.clone();
                 toggle.connect_toggled(move |toggle| {

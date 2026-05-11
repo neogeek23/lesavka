@@ -34,6 +34,10 @@ impl LesavkaClientApp {
             let active_microphone_source = state
                 .microphone_source
                 .resolve(initial_microphone_source.as_deref());
+            let active_audio_codec = state
+                .audio_codec
+                .resolve(lesavka_common::audio_transport::UpstreamAudioCodec::Opus);
+            let active_noise_suppression = state.noise_suppression.resolve(false);
             let capture_profile = active_camera_profile
                 .as_deref()
                 .and_then(parse_camera_profile_id);
@@ -46,9 +50,16 @@ impl LesavkaClientApp {
 
             let setup = tokio::task::spawn_blocking(move || {
                 let microphone = if use_default_microphone {
-                    MicrophoneCapture::new_default_source()
+                    MicrophoneCapture::new_default_source_options(
+                        active_audio_codec,
+                        active_noise_suppression,
+                    )
                 } else {
-                    MicrophoneCapture::new_with_source(setup_microphone_source.as_deref())
+                    MicrophoneCapture::new_with_source_options(
+                        setup_microphone_source.as_deref(),
+                        active_audio_codec,
+                        active_noise_suppression,
+                    )
                 }?;
                 let camera = if camera_requested {
                     Some(CameraCapture::new_with_capture_profile(
@@ -255,6 +266,8 @@ impl LesavkaClientApp {
                         let media_controls = media_controls.clone();
                         let initial_microphone_source = initial_microphone_source.clone();
                         let active_microphone_source = active_microphone_source.clone();
+                        let active_audio_codec = active_audio_codec;
+                        let active_noise_suppression = active_noise_suppression;
                         let active_camera_requested = camera_requested;
                         std::thread::spawn(move || {
                             while !stop.load(Ordering::Relaxed) {
@@ -262,9 +275,16 @@ impl LesavkaClientApp {
                                 let desired_source = state
                                     .microphone_source
                                     .resolve(initial_microphone_source.as_deref());
+                                let desired_audio_codec = state
+                                    .audio_codec
+                                    .resolve(lesavka_common::audio_transport::UpstreamAudioCodec::Opus);
+                                let desired_noise_suppression =
+                                    state.noise_suppression.resolve(false);
                                 if state.camera != active_camera_requested
                                     || !(state.microphone || state.camera)
                                     || desired_source != active_microphone_source
+                                    || desired_audio_codec != active_audio_codec
+                                    || desired_noise_suppression != active_noise_suppression
                                 {
                                     stop.store(true, Ordering::Relaxed);
                                     let _ = event_tx.try_send(BundledCaptureEvent::Restart);
@@ -370,7 +390,6 @@ fn upstream_epoch_auto_heal_delay() -> Option<Duration> {
 /// Inputs are optional raw environment values. Output is a bounded delay, or
 /// `None` when the operator opted out. Why: the default needs to be safe enough
 /// for real calls while tests can pin the behavior without racing process env.
-#[cfg(not(coverage))]
 fn parse_upstream_epoch_auto_heal_delay(
     enabled: Option<&str>,
     delay_ms: Option<&str>,
@@ -385,7 +404,6 @@ fn parse_upstream_epoch_auto_heal_delay(
 }
 
 /// Return whether a text env value disables startup A/V epoch healing.
-#[cfg(not(coverage))]
 fn disables_upstream_epoch_auto_heal(raw: &str) -> bool {
     matches!(
         raw.trim().to_ascii_lowercase().as_str(),

@@ -227,8 +227,8 @@
     },
     "client/src/input/mouse_event_contract_tests.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 14,
-      "loc": 439
+      "doc_debt": 13,
+      "loc": 457
     },
     "client/src/launcher/calibration.rs": {
       "clippy_warnings": 0,
@@ -1223,7 +1223,7 @@
     "server/src/video_sinks/hevc_mjpeg_guard.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 120
+      "loc": 264
     },
     "server/src/video_sinks/mjpeg_spool.rs": {
       "clippy_warnings": 0,
@@ -1233,17 +1233,12 @@
     "server/src/video_sinks/webcam_sink.rs": {
       "clippy_warnings": 0,
       "doc_debt": 6,
-      "loc": 494
+      "loc": 495
     },
     "server/src/video_support.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
       "loc": 340
-    },
-    "testing/src/lib.rs": {
-      "clippy_warnings": 0,
-      "doc_debt": 0,
-      "loc": 10
     }
   }
 }

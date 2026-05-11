@@ -33,6 +33,11 @@ message VideoPacket    {
   uint32 client_queue_depth = 15;
   uint32 client_queue_age_ms = 16;
 }
+enum AudioEncoding {
+  AUDIO_UNSPECIFIED = 0;
+  PCM_S16LE = 1;
+  OPUS = 2;
+}
 message AudioPacket    {
   uint32 id = 1;
   uint64 pts = 2;
@@ -44,6 +49,12 @@ message AudioPacket    {
   uint64 client_send_pts_us = 6;
   uint32 client_queue_depth = 7;
   uint32 client_queue_age_ms = 8;
+  // Explicit payload encoding. Older/unstamped packets are interpreted as
+  // PCM_S16LE so the current stable raw-audio path stays backward compatible.
+  AudioEncoding encoding = 9;
+  uint32 sample_rate = 10;
+  uint32 channels = 11;
+  uint32 frame_duration_us = 12;
 }
 
 message UpstreamMediaBundle {
@@ -61,6 +72,9 @@ message UpstreamMediaBundle {
   uint32 video_width = 9;
   uint32 video_height = 10;
   uint32 video_fps = 11;
+  // Batch-level audio encoding. This mirrors the packet encoding so receivers
+  // can route a bundle before inspecting every audio payload.
+  AudioEncoding audio_encoding = 12;
 }
 
 message OutputDelayProbeRequest {

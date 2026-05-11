@@ -1,4 +1,3 @@
-#[cfg(not(coverage))]
 fn audio_usb_auto_recover_enabled() -> bool {
     std::env::var("LESAVKA_AUDIO_AUTO_RECOVER_USB")
         .map(|raw| {
@@ -10,7 +9,6 @@ fn audio_usb_auto_recover_enabled() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(coverage))]
 fn audio_usb_recover_after() -> u32 {
     std::env::var("LESAVKA_AUDIO_AUTO_RECOVER_AFTER")
         .ok()
@@ -19,7 +17,6 @@ fn audio_usb_recover_after() -> u32 {
         .unwrap_or(3)
 }
 
-#[cfg(not(coverage))]
 fn audio_usb_recover_cooldown() -> Duration {
     let millis = std::env::var("LESAVKA_AUDIO_AUTO_RECOVER_COOLDOWN_MS")
         .ok()
@@ -28,7 +25,6 @@ fn audio_usb_recover_cooldown() -> Duration {
     Duration::from_millis(millis)
 }
 
-#[cfg(not(coverage))]
 fn is_recoverable_remote_audio_error(message: &str) -> bool {
     message.contains("remote speaker capture produced no audio samples")
         || message.contains("remote speaker capture stalled")

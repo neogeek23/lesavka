@@ -34,7 +34,30 @@ fn with_clean_offset_env(test: impl FnOnce()) {
             ("LESAVKA_CAM_FPS", None::<&str>),
             ("LESAVKA_CAM_CODEC", None::<&str>),
             ("LESAVKA_UPLINK_CAMERA_CODEC", None::<&str>),
+            ("LESAVKA_UPLINK_AUDIO_CODEC", None::<&str>),
+            ("LESAVKA_AUDIO_CODEC", None::<&str>),
+            ("LESAVKA_CALIBRATION_AUDIO_CODEC", None::<&str>),
             ("LESAVKA_CALIBRATION_PROFILE", None::<&str>),
+            (
+                "LESAVKA_UPSTREAM_MJPEG_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_MJPEG_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_OFFSET_US",
+                None::<&str>,
+            ),
             (
                 "LESAVKA_UPSTREAM_HEVC_AUDIO_PLAYOUT_MODE_OFFSETS_US",
                 None::<&str>,
@@ -169,7 +192,7 @@ fn uvc_mode_detection_falls_back_to_camera_fields_after_invalid_modes() {
 fn default_snapshot_uses_factory_mjpeg_calibration() {
     with_clean_offset_env(|| {
         let state = snapshot_from_env();
-        assert_eq!(state.profile, "mjpeg");
+        assert_eq!(state.profile, "mjpeg+pcm");
         assert_eq!(state.default_audio_offset_us, 0);
         assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
         assert_eq!(state.source, "factory");
@@ -188,7 +211,7 @@ fn hevc_profile_uses_hevc_factory_calibration_without_changing_mjpeg_defaults() 
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.profile, "hevc");
+                assert_eq!(state.profile, "hevc+pcm");
                 assert_eq!(
                     state.factory_video_offset_us,
                     FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US
@@ -198,6 +221,65 @@ fn hevc_profile_uses_hevc_factory_calibration_without_changing_mjpeg_defaults() 
                     FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US
                 );
                 assert_eq!(FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US, 162_659);
+            },
+        );
+    });
+}
+
+#[test]
+fn opus_audio_profile_gets_its_own_factory_and_env_namespace() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("hevc")),
+                ("LESAVKA_UPLINK_AUDIO_CODEC", Some("opus")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+            ],
+            || {
+                let state = snapshot_from_env();
+                assert_eq!(state.profile, "hevc+opus");
+                assert_eq!(
+                    state.factory_audio_offset_us,
+                    FACTORY_HEVC_OPUS_AUDIO_OFFSET_US
+                );
+                assert_eq!(
+                    state.factory_video_offset_us,
+                    FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US
+                );
+            },
+        );
+    });
+}
+
+#[test]
+fn opus_audio_profile_specific_map_does_not_overwrite_pcm_baseline() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("hevc")),
+                ("LESAVKA_UPLINK_AUDIO_CODEC", Some("opus")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                (
+                    "LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                    Some("1280x720@30=11111"),
+                ),
+                (
+                    "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                    Some("1280x720@30=22222"),
+                ),
+            ],
+            || {
+                let state = snapshot_from_env();
+                assert_eq!(state.profile, "hevc+opus");
+                assert_eq!(state.default_audio_offset_us, 22_222);
+                assert_eq!(
+                    FACTORY_HEVC_PCM_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_AUDIO_MODE_OFFSETS_US,
+                    "PCM factory map remains the established golden baseline"
+                );
             },
         );
     });
@@ -223,7 +305,7 @@ fn hevc_profile_specific_env_map_overrides_generic_map() {
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.profile, "hevc");
+                assert_eq!(state.profile, "hevc+pcm");
                 assert_eq!(state.default_video_offset_us, 222_222);
                 assert_eq!(state.source, "env");
             },
@@ -247,7 +329,7 @@ fn hevc_profile_ignores_legacy_generic_mjpeg_map() {
             ],
             || {
                 let state = snapshot_from_env();
-                assert_eq!(state.profile, "hevc");
+                assert_eq!(state.profile, "hevc+pcm");
                 assert_eq!(
                     state.default_video_offset_us,
                     FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US
@@ -831,7 +913,7 @@ fn restore_factory_rebuilds_current_profile_and_mode() {
                         ..CalibrationRequest::default()
                     })
                     .expect("factory restore");
-                assert_eq!(factory.profile, "hevc");
+                assert_eq!(factory.profile, "hevc+pcm");
                 assert_eq!(
                     factory.active_video_offset_us,
                     FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US

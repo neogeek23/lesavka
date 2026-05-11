@@ -15,10 +15,14 @@ mod profile_offsets;
 use mode_env::{current_uvc_mode, lookup_mode_offset_us};
 pub use profile_offsets::{
     FACTORY_HEVC_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_AUDIO_OFFSET_US,
+    FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_OPUS_AUDIO_OFFSET_US,
+    FACTORY_HEVC_PCM_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_PCM_AUDIO_OFFSET_US,
     FACTORY_HEVC_VIDEO_MODE_OFFSETS_US, FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US,
     FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US, FACTORY_HEVC_VIDEO_OFFSET_1920X1080_20_US,
     FACTORY_HEVC_VIDEO_OFFSET_1920X1080_30_US, FACTORY_HEVC_VIDEO_OFFSET_US,
     FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_AUDIO_OFFSET_US,
+    FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_OPUS_AUDIO_OFFSET_US,
+    FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_PCM_AUDIO_OFFSET_US,
     FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US,
     FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US, FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US,
     FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US, FACTORY_MJPEG_VIDEO_OFFSET_US,
@@ -39,6 +43,12 @@ const PREVIOUS_OVERSHOT_FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 1_090_000;
 const FACTORY_CONFIDENCE: &str = "factory";
 const PREVIOUS_OFFSET_LIMIT_US: i64 = 500_000;
 const OFFSET_LIMIT_US: i64 = 1_500_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalibrationMedia {
+    Audio,
+    Video,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CalibrationSnapshot {
@@ -225,6 +235,37 @@ pub fn calibration_path() -> PathBuf {
         .filter(|path| !path.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/var/lib/lesavka/calibration.toml"))
+}
+
+/// Resolve the startup playout offset for the current calibration profile.
+///
+/// Inputs: media kind plus process env. Output: microsecond offset selected
+/// from profile-specific env or factory maps. Why: the upstream runtime starts
+/// before the persisted calibration store is loaded, so it still needs the same
+/// camera/audio profile fork used by the durable calibration state.
+pub fn configured_playout_offset_us(media: CalibrationMedia) -> i64 {
+    let mode = current_uvc_mode();
+    let profile = current_profile();
+    let (media_name, factory_map, factory_scalar, stale) = match media {
+        CalibrationMedia::Audio => (
+            "AUDIO",
+            factory_audio_mode_offsets_us(&profile),
+            factory_audio_scalar_offset_us(&profile),
+            is_stale_audio_offset_us as fn(i64) -> bool,
+        ),
+        CalibrationMedia::Video => (
+            "VIDEO",
+            factory_video_mode_offsets_us(&profile),
+            factory_video_scalar_offset_us(&profile),
+            is_stale_video_offset_us as fn(i64) -> bool,
+        ),
+    };
+    configured_profile_offset_us(&profile, media_name, mode.as_deref(), stale)
+        .or_else(|| {
+            mode.as_deref()
+                .and_then(|mode| lookup_mode_offset_us(factory_map, mode))
+        })
+        .unwrap_or(factory_scalar)
 }
 
 /// Keeps `snapshot_from_env` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.

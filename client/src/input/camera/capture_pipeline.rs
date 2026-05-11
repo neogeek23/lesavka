@@ -106,12 +106,12 @@ impl CameraCapture {
             // Jetson (has nvvidconv)      Desktop (falls back to videoconvert)
             // ───────────────────────────────────────────────────────────────────
             #[cfg(not(coverage))]
-            "nvh264enc" if have_nvvidconv =>
+            "nvh264enc" | "nvh265enc" if have_nvvidconv =>
                 format!(
                     "nvvidconv ! video/x-raw(memory:NVMM),format=NV12,width={width},height={height},framerate={fps}/1 !"
                 ),
             #[cfg(not(coverage))]
-            "nvh264enc" /* else */ =>
+            "nvh264enc" | "nvh265enc" /* else */ =>
                 format!(
                     "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 !"
                 ),
@@ -121,7 +121,7 @@ impl CameraCapture {
                     "videoconvert ! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1 !"
                 ),
             #[cfg(not(coverage))]
-            "vaapih264enc" =>
+            "vaapih264enc" | "vah265enc" | "vaapih265enc" | "v4l2h265enc" =>
                 format!(
                     "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 !"
                 ),
@@ -139,9 +139,9 @@ impl CameraCapture {
         // );
         // tracing::debug!(%desc, "📸 pipeline-desc");
         // Build a pipeline that works for any of the three encoders.
-        //  * nvh264enc needs NVMM memory caps;
-        //  * vaapih264enc wants system-memory caps;
-        //  * x264enc needs the usual raw caps.
+        //  * NVIDIA encoders prefer NV12, using NVMM when Jetson's converter is present.
+        //  * VAAPI/V4L2 hardware encoders also get explicit NV12 system-memory caps.
+        //  * x264enc/x265enc keep their software-friendly raw caps.
         let preview_tap_path = camera_preview_tap_path();
         let preview_tap_branch = camera_preview_tap_branch(width, height, fps);
         let source_raw_caps = format!(

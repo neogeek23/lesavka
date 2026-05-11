@@ -57,6 +57,8 @@ const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 #[cfg(coverage)]
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(coverage)]
+const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
 
 #[cfg(coverage)]
 #[repr(C)]
@@ -138,4 +140,77 @@ struct ConfigfsSnapshot {
     frame_interval: u32,
     maxpacket: u32,
     maxburst: u32,
+}
+
+#[cfg(coverage)]
+struct MmapBuffer {
+    ptr: *mut u8,
+    len: usize,
+}
+
+#[cfg(coverage)]
+struct UvcVideoStream {
+    buffers: Vec<MmapBuffer>,
+    frame_path: std::path::PathBuf,
+    latest_frame: Vec<u8>,
+    frame_max_bytes: usize,
+}
+
+#[cfg(coverage)]
+impl UvcVideoStream {
+    fn new(_fd: i32) -> Self {
+        Self {
+            buffers: Vec::new(),
+            frame_path: frame_spool_path(),
+            latest_frame: EMPTY_MJPEG_FRAME.to_vec(),
+            frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
+        }
+    }
+
+    fn refresh_latest_frame(&mut self) {
+        let stale = frame_spool_is_stale(&self.frame_path, frame_spool_max_age());
+        if stale && looks_like_mjpeg_frame(&self.latest_frame) {
+            return;
+        }
+        let max_frame_bytes = self.frame_payload_limit();
+        if let Ok(frame) = std::fs::read(&self.frame_path)
+            && frame.len() <= max_frame_bytes
+            && looks_like_mjpeg_frame(&frame)
+        {
+            self.latest_frame = frame;
+        } else if !looks_like_mjpeg_frame(&self.latest_frame) {
+            self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
+        }
+    }
+
+    fn frame_payload_limit(&self) -> usize {
+        self.buffers
+            .iter()
+            .map(|buffer| buffer.len)
+            .min()
+            .unwrap_or(MAX_MJPEG_FRAME_BYTES)
+            .min(self.frame_max_bytes)
+    }
+
+    fn frame_for_buffer(&self, buffer_len: usize) -> &[u8] {
+        if self.latest_frame.len() <= buffer_len && looks_like_mjpeg_frame(&self.latest_frame) {
+            &self.latest_frame
+        } else {
+            EMPTY_MJPEG_FRAME
+        }
+    }
+}
+
+#[cfg(coverage)]
+fn frame_spool_path() -> std::path::PathBuf {
+    env::var("LESAVKA_UVC_FRAME_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
+}
+
+#[cfg(coverage)]
+fn looks_like_mjpeg_frame(frame: &[u8]) -> bool {
+    frame.len() > EMPTY_MJPEG_FRAME.len()
+        && frame.starts_with(&[0xff, 0xd8])
+        && frame.ends_with(&[0xff, 0xd9])
 }

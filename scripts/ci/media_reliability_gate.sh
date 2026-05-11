@@ -58,7 +58,7 @@ set +e
   camera_status=${PIPESTATUS[0]}
   echo
   echo '==> media reliability contract tests'
-  cargo test -p lesavka_testing --color never "${MEDIA_TESTS[@]}"
+  cargo test -p lesavka_tests --color never "${MEDIA_TESTS[@]}"
   contract_status=${PIPESTATUS[0]}
   if [[ "${camera_status}" -ne 0 || "${contract_status}" -ne 0 ]]; then
     exit 1
@@ -183,7 +183,7 @@ summary = {
     'status': 'ok' if final_status == 0 else 'failed',
     'deterministic_status': 'ok' if status == 0 else 'failed',
     'duration_seconds': duration_seconds,
-    'deterministic_tests': 'cargo test -p lesavka_testing media reliability contract subset',
+    'deterministic_tests': 'cargo test -p lesavka_tests media reliability contract subset',
     'tracked_media_signals': tracked_signals,
     'manual_checks': manual_checks,
     'sync_probe': {

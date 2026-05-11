@@ -2,7 +2,10 @@ use super::*;
 use crate::launcher::{
     devices::{CameraMode, DeviceCatalog},
     preview::PreviewBinding,
-    state::{BreakoutSizePreset, LauncherState, PreviewSourceSize, WebcamTransport},
+    state::{
+        BreakoutSizePreset, LauncherState, PreviewSourceSize, UpstreamAudioTransport,
+        WebcamTransport,
+    },
     ui_components::build_launcher_view,
 };
 use crate::uplink_telemetry::UpstreamStreamTelemetry;
@@ -420,6 +423,26 @@ fn webcam_transport_combo_tracks_selected_upstream_codec() {
     );
 }
 
+#[test]
+fn audio_transport_model_defaults_to_compressed_with_raw_fallback() {
+    assert_eq!(
+        UpstreamAudioTransport::default(),
+        UpstreamAudioTransport::Opus
+    );
+    assert_eq!(UpstreamAudioTransport::Opus.as_id(), "opus");
+    assert_eq!(UpstreamAudioTransport::Opus.label(), "Opus");
+    assert_eq!(UpstreamAudioTransport::Pcm.as_id(), "pcm");
+    assert_eq!(UpstreamAudioTransport::Pcm.label(), "PCM");
+    assert_eq!(
+        UpstreamAudioTransport::from_id("raw"),
+        Some(UpstreamAudioTransport::Pcm)
+    );
+    assert_eq!(
+        UpstreamAudioTransport::from_id("compressed"),
+        Some(UpstreamAudioTransport::Opus)
+    );
+}
+
 #[gtk::test]
 #[serial]
 fn diagnostics_and_log_popouts_install_native_window_chrome() {
@@ -571,7 +594,7 @@ fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
 
     assert_eq!(
         recovery_uac_health(&state, false, None),
-        (StatusLightState::Live, "Ready".to_string())
+        (StatusLightState::Live, "Opus".to_string())
     );
     assert_eq!(
         recovery_uac_health(&state, true, None),
@@ -589,7 +612,13 @@ fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
     };
     assert_eq!(
         recovery_uac_health(&state, true, Some(&healthy)),
-        (StatusLightState::Live, "Flowing".to_string())
+        (StatusLightState::Live, "Opus".to_string())
+    );
+
+    state.select_upstream_audio_transport(UpstreamAudioTransport::Pcm);
+    assert_eq!(
+        recovery_uac_health(&state, true, Some(&healthy)),
+        (StatusLightState::Live, "PCM".to_string())
     );
 
     state.set_microphone_channel_enabled(false);

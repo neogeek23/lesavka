@@ -185,6 +185,7 @@ fn build_probe_bundle(
         audio,
         audio_sample_rate: 48_000,
         audio_channels: 2,
+        audio_encoding: lesavka_common::lesavka::AudioEncoding::PcmS16le as i32,
         video_width: camera.width,
         video_height: camera.height,
         video_fps: camera.fps,

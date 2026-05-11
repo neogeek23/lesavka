@@ -9,7 +9,7 @@ use super::{
     preview::{LauncherPreview, PreviewBinding, PreviewSurface},
     state::{
         BreakoutSizeChoice, BreakoutSizePreset, CaptureSizeChoice, CaptureSizePreset,
-        FeedSourceChoice, FeedSourcePreset, LauncherState, WebcamTransport,
+        FeedSourceChoice, FeedSourcePreset, LauncherState, UpstreamAudioTransport, WebcamTransport,
     },
 };
 
@@ -60,6 +60,7 @@ pub fn build_launcher_view(
         mouse_combo,
         camera_channel_toggle,
         microphone_channel_toggle,
+        noise_suppression_toggle,
         audio_channel_toggle,
         audio_gain_scale,
         audio_gain_value,
@@ -73,6 +74,7 @@ pub fn build_launcher_view(
         camera_preview_frame,
         camera_preview,
         webcam_transport_combo,
+        upstream_audio_transport_combo,
         camera_mirror_button,
         camera_mirror_revealer,
         camera_status,

@@ -149,6 +149,10 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             border-radius: 999px;
             background: rgba(91, 179, 162, 0.88);
         }
+        scale slider {
+            min-width: 14px;
+            min-height: 14px;
+        }
         entry.server-entry {
             min-height: 38px;
         }

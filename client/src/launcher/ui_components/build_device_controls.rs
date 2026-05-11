@@ -92,7 +92,17 @@
     microphone_channel_toggle.set_tooltip_text(Some("Send mic during relay."));
     microphone_channel_toggle.add_css_class("pill-toggle");
     microphone_channel_toggle.add_css_class("media-toggle");
-    stabilize_button(&microphone_channel_toggle, 92);
+    stabilize_button(&microphone_channel_toggle, 46);
+    let noise_suppression_toggle = gtk::ToggleButton::with_label("🧹");
+    noise_suppression_toggle.set_active(state.mic_noise_suppression);
+    noise_suppression_toggle.set_tooltip_text(Some(if state.mic_noise_suppression {
+        "Noise cancellation is on for the upstream microphone."
+    } else {
+        "Noise cancellation is off; upstream microphone is raw aside from gain."
+    }));
+    noise_suppression_toggle.add_css_class("pill-toggle");
+    noise_suppression_toggle.add_css_class("media-toggle");
+    stabilize_button(&noise_suppression_toggle, 42);
 
     let audio_gain_adjustment = gtk::Adjustment::new(
         f64::from(state.audio_gain_percent),
@@ -176,10 +186,13 @@
     microphone_combo.set_hexpand(true);
     microphone_selectors.append(&microphone_combo);
     microphone_selectors.append(&mic_gain_scale);
+    let microphone_toggle_group = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    microphone_toggle_group.append(&microphone_channel_toggle);
+    microphone_toggle_group.append(&noise_suppression_toggle);
     attach_device_control_row(
         &media_grid,
         2,
-        &microphone_channel_toggle,
+        &microphone_toggle_group,
         &microphone_selectors,
         &microphone_test_button,
     );
@@ -196,7 +209,38 @@
     devices_body.append(&media_group);
     staging_row.append(&devices_panel);
 
-    let (preview_panel, preview_body) = build_panel("Upstream Media");
+    let upstream_transport_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    upstream_transport_row.set_halign(gtk::Align::End);
+
+    let webcam_transport_combo = gtk::ComboBoxText::new();
+    webcam_transport_combo.add_css_class("compact-combo");
+    for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg] {
+        webcam_transport_combo.append(Some(transport.as_id()), transport.label());
+    }
+    webcam_transport_combo.set_active_id(Some(state.webcam_transport.as_id()));
+    webcam_transport_combo.set_sensitive(true);
+    webcam_transport_combo.set_size_request(98, -1);
+    webcam_transport_combo.set_tooltip_text(Some(
+        "Upstream webcam transport for the next relay connection. HEVC is the low-latency default; MJPEG is the calibrated fallback.",
+    ));
+
+    let upstream_audio_transport_combo = gtk::ComboBoxText::new();
+    upstream_audio_transport_combo.add_css_class("compact-combo");
+    for transport in [UpstreamAudioTransport::Opus, UpstreamAudioTransport::Pcm] {
+        upstream_audio_transport_combo.append(Some(transport.as_id()), transport.label());
+    }
+    upstream_audio_transport_combo.set_active_id(Some(state.upstream_audio_transport.as_id()));
+    upstream_audio_transport_combo.set_sensitive(true);
+    upstream_audio_transport_combo.set_size_request(88, -1);
+    upstream_audio_transport_combo.set_tooltip_text(Some(
+        "Upstream microphone transport for the live relay. Opus is compressed and low-bandwidth; PCM is the known-good fallback.",
+    ));
+
+    upstream_transport_row.append(&webcam_transport_combo);
+    upstream_transport_row.append(&upstream_audio_transport_combo);
+
+    let (preview_panel, preview_body) =
+        build_panel_with_action("Upstream Media", Some(upstream_transport_row.upcast_ref()));
     preview_panel.set_hexpand(true);
     preview_panel.set_vexpand(true);
     preview_panel.set_valign(gtk::Align::Fill);
@@ -328,19 +372,7 @@
     camera_preview_stack.add_named(&camera_preview_overlay, Some("live"));
     camera_preview_stack.set_visible_child_name("idle");
     camera_preview_shell.append(&camera_preview_stack);
-    let webcam_transport_combo = gtk::ComboBoxText::new();
-    webcam_transport_combo.add_css_class("compact-combo");
-    for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg] {
-        webcam_transport_combo.append(Some(transport.as_id()), transport.label());
-    }
-    webcam_transport_combo.set_active_id(Some(state.webcam_transport.as_id()));
-    webcam_transport_combo.set_sensitive(true);
-    webcam_transport_combo.set_size_request(112, -1);
-    webcam_transport_combo.set_tooltip_text(Some(
-        "Upstream webcam transport for the next relay connection. HEVC is the low-latency default; MJPEG is the calibrated fallback.",
-    ));
-    let webcam_group =
-        build_subgroup_with_action("Webcam Preview", Some(webcam_transport_combo.upcast_ref()));
+    let webcam_group = build_subgroup("Webcam Preview");
     webcam_group.set_hexpand(true);
     webcam_group.set_vexpand(true);
     webcam_group.set_valign(gtk::Align::Fill);
@@ -383,6 +415,7 @@
         mouse_combo,
         camera_channel_toggle,
         microphone_channel_toggle,
+        noise_suppression_toggle,
         audio_channel_toggle,
         audio_gain_scale,
         audio_gain_value,
@@ -396,6 +429,7 @@
         camera_preview_frame,
         camera_preview,
         webcam_transport_combo,
+        upstream_audio_transport_combo,
         camera_mirror_button,
         camera_mirror_revealer,
         camera_status,

@@ -401,7 +401,7 @@ impl Drop for MouseAggregator {
     fn drop(&mut self) {
         let _ = self.dev.ungrab();
         let _ = self.tx.send(MouseReport {
-            data: [0; 8].into(),
+            data: [0; 4].into(),
         });
     }
 }

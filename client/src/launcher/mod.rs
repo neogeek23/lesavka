@@ -163,6 +163,19 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
         "LESAVKA_CAM_CODEC".to_string(),
         state.webcam_transport.env_value().to_string(),
     );
+    envs.insert(
+        "LESAVKA_UPLINK_AUDIO_CODEC".to_string(),
+        state.upstream_audio_transport.env_value().to_string(),
+    );
+    envs.insert(
+        "LESAVKA_MIC_NOISE_SUPPRESSION".to_string(),
+        if state.mic_noise_suppression {
+            "1"
+        } else {
+            "0"
+        }
+        .to_string(),
+    );
     if matches!(state.view_mode, ViewMode::Unified) {
         envs.insert("LESAVKA_DISABLE_VIDEO_RENDER".to_string(), "1".to_string());
     }

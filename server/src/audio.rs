@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 //! Server-side audio capture, watchdogs, and microphone gadget input handling.
 include!("audio/ear_capture.rs");
+mod opus_decode {
+    include!("audio/opus_decode.rs");
+}
 include!("audio/voice_input.rs");
 
 #[cfg(test)]

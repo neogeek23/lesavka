@@ -20,7 +20,7 @@ use {
     super::state::{
         BreakoutSizePreset, CalibrationStatus, CapturePowerStatus, CaptureSizePreset,
         DisplaySurface, FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
-        MAX_MIC_GAIN_PERCENT, UpstreamSyncStatus, WebcamTransport,
+        MAX_MIC_GAIN_PERCENT, UpstreamAudioTransport, UpstreamSyncStatus, WebcamTransport,
     },
     super::ui_components::{
         ConsoleLogLevel, build_launcher_view, sync_camera_quality_combo, sync_input_device_combo,

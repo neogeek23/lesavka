@@ -153,13 +153,19 @@ fn recovery_uac_health(
     if state.server_microphone.is_none() {
         return (StatusLightState::Caution, "Unknown".to_string());
     }
+    let codec = state.upstream_audio_transport.label().to_string();
     if !relay_live {
-        return (StatusLightState::Live, "Ready".to_string());
+        return (StatusLightState::Live, codec);
     }
     if !state.channels.microphone {
         return (StatusLightState::Idle, "Paused".to_string());
     }
-    media_stream_health(stream, MediaStreamKind::Microphone)
+    let (health, label) = media_stream_health(stream, MediaStreamKind::Microphone);
+    if matches!(health, StatusLightState::Live) {
+        (health, codec)
+    } else {
+        (health, label)
+    }
 }
 
 /// Summarize whether the UVC camera function is advertised with the selected upstream codec.

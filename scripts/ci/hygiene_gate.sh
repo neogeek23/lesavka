@@ -46,7 +46,7 @@ commit = sys.argv[7]
 fn_re = re.compile(r'^\s*(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+\w+')
 env_re = re.compile(r'LESAVKA_[A-Z0-9_]+')
 lazy_name_tokens = {'part', 'piece', 'chunk', 'misc', 'stuff', 'helpers2', 'new', 'old', 'tmp'}
-expected_workspace_members = {'common', 'client', 'server', 'testing'}
+expected_workspace_members = {'common', 'client', 'server'}
 required_binary_paths = {
     'lesavka-client': 'client/Cargo.toml',
     'lesavka-server': 'server/Cargo.toml',
@@ -190,7 +190,7 @@ def env_doc_violations(files: list[str]) -> list[str]:
     docs_text = docs_path.read_text(encoding='utf-8')
 
     found: set[str] = set()
-    scan_prefixes = ('client/', 'common/', 'server/', 'testing/', 'scripts/')
+    scan_prefixes = ('client/', 'common/', 'server/', 'scripts/')
     scan_files = [
         path for path in files
         if path == 'Jenkinsfile' or path.endswith('.toml') or path.startswith(scan_prefixes)
@@ -302,24 +302,43 @@ def integration_layout_violations() -> list[str]:
     violations: list[str] = []
     for file in sorted(root.rglob('*.rs')):
         rel = repo_relative(str(file))
-        if rel is None or rel.startswith('target/') or rel.startswith('testing/'):
+        if rel is None or rel.startswith('target/'):
             continue
         parts = pathlib.Path(rel).parts
         if len(parts) >= 2 and parts[1] == 'tests':
             violations.append(
-                f'{rel}: integration tests must live under testing/tests/ instead of package-local tests/'
+                f'{rel}: integration tests must live under top-level tests/ instead of package-local tests/'
             )
     return violations
 
 def testing_contract_violations() -> list[str]:
     violations: list[str] = []
-    contract_dir = root / 'testing' / 'tests'
-    if not contract_dir.exists():
-        return ['testing/tests: missing dedicated top-level integration test directory']
+    taxonomy_dir = root / 'tests'
+    required_categories = {
+        'unit', 'component', 'integration', 'api', 'contract', 'e2e', 'system',
+        'performance', 'reliability', 'chaos', 'security', 'ui', 'installer',
+        'compatibility', 'regression', 'smoke', 'fixtures', 'helpers', 'golden',
+        'manual',
+    }
+    if not taxonomy_dir.exists():
+        return ['tests: missing repository-level test taxonomy directory']
 
-    test_files = sorted(contract_dir.rglob('*.rs'))
+    present_categories = {
+        path.name
+        for path in taxonomy_dir.iterdir()
+        if path.is_dir()
+    }
+    for category in sorted(required_categories - present_categories):
+        violations.append(f'tests/{category}: missing standard test category directory')
+
+    test_files = [
+        file
+        for file in sorted(taxonomy_dir.rglob('*.rs'))
+        if file != taxonomy_dir / 'lib.rs'
+        and 'helpers' not in file.relative_to(taxonomy_dir).parts
+    ]
     if not test_files:
-        return ['testing/tests: no integration test files found']
+        violations.append('tests: no categorized test bodies found')
 
     filename_re = re.compile(r'^[a-z0-9_]+\.rs$')
     required_markers = ('Scope:', 'Targets:', 'Why:')
@@ -340,6 +359,9 @@ def testing_contract_violations() -> list[str]:
                 violations.append(f'{rel}: missing required module contract marker {marker}')
         if '#[test]' not in text and '#[tokio::test]' not in text:
             violations.append(f'{rel}: missing test entrypoints')
+        if 'misc' in pathlib.Path(rel).parts:
+            violations.append(f'{rel}: tests must use descriptive subsystem paths, not misc')
+
     return violations
 
 current = {}
@@ -411,7 +433,7 @@ lines.append(f"files over 500 LOC: {totals['over_500']}")
 lines.append(f"clippy warnings tracked: {totals['clippy_warnings']}")
 lines.append(f"non-trivial undocumented functions tracked: {totals['doc_debt']}")
 lines.append(f'legacy integration-test layout violations: {len(layout_violations)}')
-lines.append(f'testing module contract violations: {len(testing_violations)}')
+lines.append(f'test module contract violations: {len(testing_violations)}')
 lines.append(f'repository policy violations: {len(repo_violations)}')
 lines.append(f'naming policy violations: {len(naming_violations)}')
 lines.append(f'script policy violations: {len(script_violations)}')
@@ -451,7 +473,7 @@ if layout_violations:
 
 if testing_violations:
     lines.append('')
-    lines.append('testing module contract violations')
+    lines.append('test module contract violations')
     lines.append('-' * 78)
     lines.extend(testing_violations)
 

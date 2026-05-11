@@ -84,6 +84,39 @@
                 let state = Rc::clone(&state);
                 let widgets = widgets.clone();
                 let child_proc = Rc::clone(&child_proc);
+                let audio_combo = widgets.upstream_audio_transport_combo.clone();
+                let audio_combo_read = audio_combo.clone();
+                audio_combo.connect_changed(move |_| {
+                    let selected = audio_combo_read
+                        .active_id()
+                        .as_deref()
+                        .and_then(UpstreamAudioTransport::from_id)
+                        .unwrap_or_default();
+                    state
+                        .borrow_mut()
+                        .select_upstream_audio_transport(selected);
+                    let relay_live = child_proc.borrow().is_some();
+                    if relay_live {
+                        apply_live_media_device_change(
+                            &state.borrow(),
+                            &widgets,
+                            &child_proc,
+                            "Microphone transport",
+                        );
+                    } else {
+                        widgets.status_label.set_text(&format!(
+                            "Upstream microphone transport set to {} for the next relay launch.",
+                            selected.label()
+                        ));
+                    }
+                    refresh_launcher_ui(&widgets, &state.borrow(), relay_live);
+                });
+            }
+
+            {
+                let state = Rc::clone(&state);
+                let widgets = widgets.clone();
+                let child_proc = Rc::clone(&child_proc);
                 let tests = Rc::clone(&tests);
                 let camera_quality_syncing = Rc::clone(&camera_quality_syncing);
                 let camera_quality_combo = camera_quality_combo.clone();

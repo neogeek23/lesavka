@@ -64,6 +64,10 @@ pub async fn run_server_output_delay_probe(
                 client_send_pts_us: pts_us,
                 client_queue_depth: 0,
                 client_queue_age_ms: 0,
+                encoding: lesavka_common::lesavka::AudioEncoding::PcmS16le as i32,
+                sample_rate: AUDIO_SAMPLE_RATE,
+                channels: AUDIO_CHANNELS as u32,
+                frame_duration_us: AUDIO_CHUNK_MS.saturating_mul(1_000) as u32,
             });
             if let Some(slot) = event_slot {
                 let monotonic_us = monotonic_us_since(start);

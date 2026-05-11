@@ -26,6 +26,10 @@ impl LesavkaClientApp {
             }
             let microphone_source_choice = state.microphone_source.clone();
             let active_source = microphone_source_choice.resolve(initial_source.as_deref());
+            let active_audio_codec = state
+                .audio_codec
+                .resolve(lesavka_common::audio_transport::UpstreamAudioCodec::Opus);
+            let active_noise_suppression = state.noise_suppression.resolve(false);
             let use_default_source = matches!(
                 microphone_source_choice,
                 crate::live_media_control::MediaDeviceChoice::Auto
@@ -33,9 +37,16 @@ impl LesavkaClientApp {
             let setup_source = active_source.clone();
             let result = tokio::task::spawn_blocking(move || {
                 if use_default_source {
-                    MicrophoneCapture::new_default_source()
+                    MicrophoneCapture::new_default_source_options(
+                        active_audio_codec,
+                        active_noise_suppression,
+                    )
                 } else {
-                    MicrophoneCapture::new_with_source(setup_source.as_deref())
+                    MicrophoneCapture::new_with_source_options(
+                        setup_source.as_deref(),
+                        active_audio_codec,
+                        active_noise_suppression,
+                    )
                 }
             })
             .await;
@@ -118,6 +129,8 @@ impl LesavkaClientApp {
                     let media_controls_thread = media_controls.clone();
                     let initial_source_thread = initial_source.clone();
                     let active_source_thread = active_source.clone();
+                    let active_audio_codec_thread = active_audio_codec;
+                    let active_noise_suppression_thread = active_noise_suppression;
                     let mic_worker = std::thread::spawn(move || {
                         let mut paused = false;
                         while stop_rx.try_recv().is_err() {
@@ -125,17 +138,29 @@ impl LesavkaClientApp {
                             let desired_source = state
                                 .microphone_source
                                 .resolve(initial_source_thread.as_deref());
+                            let desired_audio_codec = state
+                                .audio_codec
+                                .resolve(lesavka_common::audio_transport::UpstreamAudioCodec::Opus);
+                            let desired_noise_suppression =
+                                state.noise_suppression.resolve(false);
                             if pause_when_camera_active && state.camera {
                                 tracing::info!(
                                     "🎤 microphone-only uplink yielding to bundled webcam A/V"
                                 );
                                 break;
                             }
-                            if desired_source != active_source_thread {
+                            if desired_source != active_source_thread
+                                || desired_audio_codec != active_audio_codec_thread
+                                || desired_noise_suppression != active_noise_suppression_thread
+                            {
                                 tracing::info!(
                                     from = active_source_thread.as_deref().unwrap_or("auto"),
                                     to = desired_source.as_deref().unwrap_or("auto"),
-                                    "🎤 microphone source changed; restarting live uplink pipeline"
+                                    from_codec = active_audio_codec_thread.as_id(),
+                                    to_codec = desired_audio_codec.as_id(),
+                                    from_noise_suppression = active_noise_suppression_thread,
+                                    to_noise_suppression = desired_noise_suppression,
+                                    "🎤 microphone route changed; restarting live uplink pipeline"
                                 );
                                 break;
                             }

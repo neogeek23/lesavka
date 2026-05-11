@@ -140,6 +140,7 @@ pub struct LauncherWidgets {
     pub mouse_combo: gtk::ComboBoxText,
     pub camera_channel_toggle: gtk::ToggleButton,
     pub microphone_channel_toggle: gtk::ToggleButton,
+    pub noise_suppression_toggle: gtk::ToggleButton,
     pub audio_channel_toggle: gtk::ToggleButton,
     pub power_auto_button: gtk::Button,
     pub power_on_button: gtk::Button,
@@ -164,6 +165,7 @@ pub struct LauncherWidgets {
     pub camera_test_button: gtk::Button,
     pub camera_preview_stack: gtk::Stack,
     pub webcam_transport_combo: gtk::ComboBoxText,
+    pub upstream_audio_transport_combo: gtk::ComboBoxText,
     pub camera_mirror_button: gtk::ToggleButton,
     pub camera_mirror_revealer: gtk::Revealer,
     pub microphone_test_button: gtk::Button,
@@ -187,6 +189,7 @@ pub struct DeviceStageWidgets {
     pub camera_preview_frame: gtk::AspectFrame,
     pub camera_preview: gtk::Picture,
     pub webcam_transport_combo: gtk::ComboBoxText,
+    pub upstream_audio_transport_combo: gtk::ComboBoxText,
     pub camera_mirror_button: gtk::ToggleButton,
     pub camera_status: gtk::Label,
 }

@@ -11,6 +11,12 @@ use std::process::Command;
 use tracing::{debug, error, info, warn};
 
 /// Pick the first H.264 decoder that can be built on this client.
+///
+/// Inputs: optional `LESAVKA_H264_DECODER` override and
+/// `LESAVKA_H264_DECODER_PREFERENCE=hardware|software`. Output: a decoder
+/// element name. Why: breakout windows should benefit from NVIDIA proprietary
+/// decode when it is present, while keeping VAAPI/V4L2 and CPU routes usable
+/// for open-source-driver machines and debugging.
 fn pick_h264_decoder() -> String {
     if let Ok(raw) = std::env::var("LESAVKA_H264_DECODER") {
         let name = raw.trim();
@@ -22,22 +28,50 @@ fn pick_h264_decoder() -> String {
         }
     }
 
-    for name in [
-        "avdec_h264",
-        "openh264dec",
-        "nvh264dec",
-        "nvh264sldec",
-        "vah264dec",
-        "vaapih264dec",
-        "v4l2h264dec",
-        "v4l2slh264dec",
-    ] {
+    for name in h264_decoder_preference_order() {
         if buildable_decoder(name) {
             return name.to_string();
         }
     }
 
     "decodebin".to_string()
+}
+
+/// Return automatic decoder candidates in the same order breakout windows use.
+///
+/// Inputs: `LESAVKA_H264_DECODER_PREFERENCE`, if set. Output: ordered decoder
+/// element names. Why: include-based tests need to protect the same hardware
+/// and software route order as the launcher preview path.
+fn h264_decoder_preference_order() -> Vec<&'static str> {
+    const HARDWARE: &[&str] = &[
+        "nvh264dec",
+        "nvh264sldec",
+        "vah264dec",
+        "vaapih264dec",
+        "v4l2h264dec",
+        "v4l2slh264dec",
+    ];
+    const SOFTWARE: &[&str] = &["avdec_h264", "openh264dec"];
+
+    let prefer_software = std::env::var("LESAVKA_H264_DECODER_PREFERENCE")
+        .ok()
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "software" | "sw" | "cpu"
+            )
+        })
+        .unwrap_or(false);
+
+    let mut candidates = Vec::with_capacity(HARDWARE.len() + SOFTWARE.len());
+    if prefer_software {
+        candidates.extend_from_slice(SOFTWARE);
+        candidates.extend_from_slice(HARDWARE);
+    } else {
+        candidates.extend_from_slice(HARDWARE);
+        candidates.extend_from_slice(SOFTWARE);
+    }
+    candidates
 }
 
 #[cfg(coverage)]

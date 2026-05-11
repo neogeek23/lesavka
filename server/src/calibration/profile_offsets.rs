@@ -16,6 +16,14 @@ pub const FACTORY_HEVC_AUDIO_MODE_OFFSETS_US: &str =
     "1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0";
 pub const FACTORY_HEVC_VIDEO_MODE_OFFSETS_US: &str =
     "1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952";
+pub const FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US: &str = FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US;
+pub const FACTORY_HEVC_PCM_AUDIO_MODE_OFFSETS_US: &str = FACTORY_HEVC_AUDIO_MODE_OFFSETS_US;
+pub const FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US: &str = FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US;
+pub const FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US: &str = FACTORY_HEVC_AUDIO_MODE_OFFSETS_US;
+pub const FACTORY_MJPEG_PCM_AUDIO_OFFSET_US: i64 = FACTORY_MJPEG_AUDIO_OFFSET_US;
+pub const FACTORY_HEVC_PCM_AUDIO_OFFSET_US: i64 = FACTORY_HEVC_AUDIO_OFFSET_US;
+pub const FACTORY_MJPEG_OPUS_AUDIO_OFFSET_US: i64 = FACTORY_MJPEG_AUDIO_OFFSET_US;
+pub const FACTORY_HEVC_OPUS_AUDIO_OFFSET_US: i64 = FACTORY_HEVC_AUDIO_OFFSET_US;
 // Direct UVC/UAC output-delay probes against the lab RC target showed a
 // per-mode sync center for MJPEG/UVC video. This is output-path compensation,
 // not a freshness buffer. The scalar fallback follows the default UVC mode.
@@ -24,6 +32,8 @@ pub const FACTORY_HEVC_VIDEO_OFFSET_US: i64 = FACTORY_HEVC_VIDEO_OFFSET_1280X720
 
 const MJPEG_PROFILE: &str = "mjpeg";
 const HEVC_PROFILE: &str = "hevc";
+const PCM_AUDIO_PROFILE: &str = "pcm";
+const OPUS_AUDIO_PROFILE: &str = "opus";
 
 use super::mode_env::{env_i64, env_mode_offset_us};
 
@@ -40,24 +50,40 @@ pub(super) fn configured_profile_offset_us(
     mode: Option<&str>,
     is_stale_scalar: impl Fn(i64) -> bool,
 ) -> Option<i64> {
-    let profile_prefix = profile.to_ascii_uppercase();
+    let camera_profile = camera_profile_from_calibration_profile(profile);
+    let audio_profile = audio_profile_from_calibration_profile(profile);
+    let combined_prefix = format!(
+        "{}_{}",
+        camera_profile.to_ascii_uppercase(),
+        audio_profile.to_ascii_uppercase()
+    );
+    let camera_prefix = camera_profile.to_ascii_uppercase();
+    let combined_mode_map_name =
+        format!("LESAVKA_UPSTREAM_{combined_prefix}_{media}_PLAYOUT_MODE_OFFSETS_US");
+    let combined_scalar_name =
+        format!("LESAVKA_UPSTREAM_{combined_prefix}_{media}_PLAYOUT_OFFSET_US");
     let profile_mode_map_name =
-        format!("LESAVKA_UPSTREAM_{profile_prefix}_{media}_PLAYOUT_MODE_OFFSETS_US");
-    let profile_scalar_name =
-        format!("LESAVKA_UPSTREAM_{profile_prefix}_{media}_PLAYOUT_OFFSET_US");
+        format!("LESAVKA_UPSTREAM_{camera_prefix}_{media}_PLAYOUT_MODE_OFFSETS_US");
+    let profile_scalar_name = format!("LESAVKA_UPSTREAM_{camera_prefix}_{media}_PLAYOUT_OFFSET_US");
     let generic_mode_map_name = format!("LESAVKA_UPSTREAM_{media}_PLAYOUT_MODE_OFFSETS_US");
     let generic_scalar_name = format!("LESAVKA_UPSTREAM_{media}_PLAYOUT_OFFSET_US");
-    let profile_offset = mode
+    let combined_offset = mode
+        .and_then(|mode| env_mode_offset_us(&combined_mode_map_name, mode))
+        .or_else(|| env_i64(&combined_scalar_name).filter(|offset| !is_stale_scalar(*offset)));
+    if combined_offset.is_some() {
+        return combined_offset;
+    }
+    let camera_offset = mode
         .and_then(|mode| env_mode_offset_us(&profile_mode_map_name, mode))
         .or_else(|| env_i64(&profile_scalar_name).filter(|offset| !is_stale_scalar(*offset)));
-    if profile_offset.is_some() {
-        return profile_offset;
+    if camera_offset.is_some() {
+        return camera_offset;
     }
 
     // Generic playout variables predate ingress profiles and were written by
-    // MJPEG installs. Do not let those stale maps silently override HEVC decode
-    // factory offsets; HEVC deployments can still opt in with the profile knobs.
-    if profile != MJPEG_PROFILE {
+    // MJPEG/PCM installs. Do not let those stale maps silently override HEVC or
+    // Opus factory offsets; new deployments can still opt in with profile knobs.
+    if camera_profile != MJPEG_PROFILE || audio_profile != PCM_AUDIO_PROFILE {
         return None;
     }
 
@@ -67,24 +93,63 @@ pub(super) fn configured_profile_offset_us(
 
 /// Resolve the active calibration profile from explicit and codec env hints.
 ///
-/// Inputs: process environment. Output: normalized profile string. Why:
-/// persisted calibration must follow the ingress codec, not just the UVC output
-/// codec, because HEVC media pays decode/re-encode cost before reaching RCT.
+/// Inputs: process environment. Output: normalized `camera+audio` profile
+/// string. Why: persisted calibration must follow both the video ingress codec
+/// and the microphone transport, because HEVC and Opus can each add timing cost
+/// before media reaches the RCT.
 pub(super) fn current_profile() -> String {
+    let camera_profile = current_camera_profile();
+    let audio_profile = current_audio_profile();
+    format!("{camera_profile}+{audio_profile}")
+}
+
+/// Resolve the camera side of the active calibration profile.
+///
+/// Inputs: process environment. Output: `mjpeg` or `hevc`. Why: the camera
+/// ingress codec and microphone transport can now fork independently while
+/// still sharing the old profile spellings for compatibility.
+fn current_camera_profile() -> String {
     std::env::var("LESAVKA_CALIBRATION_PROFILE")
         .ok()
-        .and_then(|value| normalize_profile(&value))
+        .and_then(|value| normalize_camera_profile(&value))
         .or_else(|| {
             std::env::var("LESAVKA_UPLINK_CAMERA_CODEC")
                 .ok()
-                .and_then(|value| normalize_profile(&value))
+                .and_then(|value| normalize_camera_profile(&value))
         })
         .or_else(|| {
             std::env::var("LESAVKA_CAM_CODEC")
                 .ok()
-                .and_then(|value| normalize_profile(&value))
+                .and_then(|value| normalize_camera_profile(&value))
         })
         .unwrap_or_else(|| MJPEG_PROFILE.to_string())
+}
+
+/// Resolve the microphone side of the active calibration profile.
+///
+/// Inputs: process environment. Output: `pcm` or `opus`. Why: Opus adds codec
+/// delay before UAC, so it needs its own calibration namespace without erasing
+/// the already measured PCM factory values.
+fn current_audio_profile() -> String {
+    std::env::var("LESAVKA_CALIBRATION_PROFILE")
+        .ok()
+        .and_then(|value| normalize_audio_profile(&value))
+        .or_else(|| {
+            std::env::var("LESAVKA_CALIBRATION_AUDIO_CODEC")
+                .ok()
+                .and_then(|value| normalize_audio_profile(&value))
+        })
+        .or_else(|| {
+            std::env::var("LESAVKA_UPLINK_AUDIO_CODEC")
+                .ok()
+                .and_then(|value| normalize_audio_profile(&value))
+        })
+        .or_else(|| {
+            std::env::var("LESAVKA_AUDIO_CODEC")
+                .ok()
+                .and_then(|value| normalize_audio_profile(&value))
+        })
+        .unwrap_or_else(|| PCM_AUDIO_PROFILE.to_string())
 }
 
 /// Normalize user-facing codec spellings into calibration profile names.
@@ -93,12 +158,51 @@ pub(super) fn current_profile() -> String {
 /// ingress profiles. Why: operators and install scripts use `h265`, `h.265`,
 /// `mjpg`, and `jpeg` spellings interchangeably, but the stored calibration
 /// profile must remain stable.
-fn normalize_profile(value: &str) -> Option<String> {
-    match value.trim().to_ascii_lowercase().as_str() {
+fn normalize_camera_profile(value: &str) -> Option<String> {
+    let normalized = value.trim().to_ascii_lowercase();
+    for token in normalized.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.') {
+        match token {
+            "hevc" | "h265" | "h.265" => return Some(HEVC_PROFILE.to_string()),
+            "mjpeg" | "mjpg" | "jpeg" => return Some(MJPEG_PROFILE.to_string()),
+            _ => {}
+        }
+    }
+    match normalized.as_str() {
         "hevc" | "h265" | "h.265" => Some(HEVC_PROFILE.to_string()),
         "mjpeg" | "mjpg" | "jpeg" => Some(MJPEG_PROFILE.to_string()),
         _ => None,
     }
+}
+
+/// Normalize user-facing microphone transport spellings into calibration names.
+///
+/// Inputs: a codec/profile string. Output: `Some(profile)` for known upstream
+/// audio transports. Why: Opus can be selected in the client UI while PCM
+/// remains the known-good fallback, and each side needs a stable profile key.
+fn normalize_audio_profile(value: &str) -> Option<String> {
+    let normalized = value.trim().to_ascii_lowercase();
+    for token in normalized.split(|ch: char| !ch.is_ascii_alphanumeric()) {
+        match token {
+            "opus" | "compressed" | "voice" => return Some(OPUS_AUDIO_PROFILE.to_string()),
+            "pcm" | "raw" | "s16le" | "uncompressed" => {
+                return Some(PCM_AUDIO_PROFILE.to_string());
+            }
+            _ => {}
+        }
+    }
+    match normalized.as_str() {
+        "opus" | "compressed" | "voice" => Some(OPUS_AUDIO_PROFILE.to_string()),
+        "pcm" | "raw" | "s16le" | "uncompressed" => Some(PCM_AUDIO_PROFILE.to_string()),
+        _ => None,
+    }
+}
+
+fn camera_profile_from_calibration_profile(profile: &str) -> String {
+    normalize_camera_profile(profile).unwrap_or_else(|| MJPEG_PROFILE.to_string())
+}
+
+fn audio_profile_from_calibration_profile(profile: &str) -> String {
+    normalize_audio_profile(profile).unwrap_or_else(|| PCM_AUDIO_PROFILE.to_string())
 }
 
 /// Return the factory per-mode audio offset map for a calibration profile.
@@ -107,9 +211,13 @@ fn normalize_profile(value: &str) -> Option<String> {
 /// audio maps profile-aware lets future decode paths diverge without changing
 /// the persisted calibration schema again.
 pub(super) fn factory_audio_mode_offsets_us(profile: &str) -> &'static str {
-    match profile {
-        HEVC_PROFILE => FACTORY_HEVC_AUDIO_MODE_OFFSETS_US,
-        _ => FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US,
+    let camera = camera_profile_from_calibration_profile(profile);
+    let audio = audio_profile_from_calibration_profile(profile);
+    match (camera.as_str(), audio.as_str()) {
+        (HEVC_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US,
+        (HEVC_PROFILE, _) => FACTORY_HEVC_PCM_AUDIO_MODE_OFFSETS_US,
+        (MJPEG_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US,
+        _ => FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US,
     }
 }
 
@@ -119,7 +227,7 @@ pub(super) fn factory_audio_mode_offsets_us(profile: &str) -> &'static str {
 /// where HEVC decode and MJPEG re-emission can shift sync, so each ingress
 /// profile needs its own baked server-to-RCT center points.
 pub(super) fn factory_video_mode_offsets_us(profile: &str) -> &'static str {
-    match profile {
+    match camera_profile_from_calibration_profile(profile).as_str() {
         HEVC_PROFILE => FACTORY_HEVC_VIDEO_MODE_OFFSETS_US,
         _ => FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
     }
@@ -131,9 +239,13 @@ pub(super) fn factory_video_mode_offsets_us(profile: &str) -> &'static str {
 /// callers still need a safe default when no UVC mode is visible during early
 /// process startup.
 pub(super) fn factory_audio_scalar_offset_us(profile: &str) -> i64 {
-    match profile {
-        HEVC_PROFILE => FACTORY_HEVC_AUDIO_OFFSET_US,
-        _ => FACTORY_MJPEG_AUDIO_OFFSET_US,
+    let camera = camera_profile_from_calibration_profile(profile);
+    let audio = audio_profile_from_calibration_profile(profile);
+    match (camera.as_str(), audio.as_str()) {
+        (HEVC_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_HEVC_OPUS_AUDIO_OFFSET_US,
+        (HEVC_PROFILE, _) => FACTORY_HEVC_PCM_AUDIO_OFFSET_US,
+        (MJPEG_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_MJPEG_OPUS_AUDIO_OFFSET_US,
+        _ => FACTORY_MJPEG_PCM_AUDIO_OFFSET_US,
     }
 }
 
@@ -144,7 +256,7 @@ pub(super) fn factory_audio_scalar_offset_us(profile: &str) -> i64 {
 /// most common calibrated profile instead of silently borrowing stale MJPEG
 /// values for HEVC.
 pub(super) fn factory_video_scalar_offset_us(profile: &str) -> i64 {
-    match profile {
+    match camera_profile_from_calibration_profile(profile).as_str() {
         HEVC_PROFILE => FACTORY_HEVC_VIDEO_OFFSET_US,
         _ => FACTORY_MJPEG_VIDEO_OFFSET_US,
     }

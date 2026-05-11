@@ -19,6 +19,15 @@ fn with_clean_offset_env(test: impl FnOnce()) {
             ("LESAVKA_UVC_HEIGHT", None::<&str>),
             ("LESAVKA_UVC_FPS", None::<&str>),
             ("LESAVKA_UVC_INTERVAL", None::<&str>),
+            ("LESAVKA_CAM_CODEC", None::<&str>),
+            ("LESAVKA_UPLINK_CAMERA_CODEC", None::<&str>),
+            ("LESAVKA_UPLINK_AUDIO_CODEC", None::<&str>),
+            ("LESAVKA_CALIBRATION_AUDIO_CODEC", None::<&str>),
+            ("LESAVKA_CALIBRATION_PROFILE", None::<&str>),
+            (
+                "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
         ],
         test,
     );
@@ -73,6 +82,29 @@ fn runtime_prefers_mode_offset_map_over_scalar_fallback() {
             || {
                 let runtime = UpstreamMediaRuntime::new();
                 assert_eq!(runtime.playout_offsets(), (135_090, 0));
+            },
+        );
+    });
+}
+
+#[test]
+fn runtime_can_start_with_opus_specific_audio_calibration_profile() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("hevc")),
+                ("LESAVKA_UPLINK_AUDIO_CODEC", Some("opus")),
+                (
+                    "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                    Some("1280x720@30=24000"),
+                ),
+            ],
+            || {
+                let runtime = UpstreamMediaRuntime::new();
+                assert_eq!(runtime.playout_offsets(), (110_000, 24_000));
             },
         );
     });

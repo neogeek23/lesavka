@@ -32,7 +32,7 @@ PERFORMANCE_TESTS=(
 start_seconds=$(date +%s)
 status=0
 set +e
-cargo test -p lesavka_testing "${PERFORMANCE_TESTS[@]}" --color never 2>&1 | tee "${TEST_LOG}"
+cargo test -p lesavka_tests "${PERFORMANCE_TESTS[@]}" --color never 2>&1 | tee "${TEST_LOG}"
 status=${PIPESTATUS[0]}
 set -e
 duration_seconds=$(($(date +%s) - start_seconds))

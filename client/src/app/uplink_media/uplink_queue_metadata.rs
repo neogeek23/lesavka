@@ -42,6 +42,12 @@ fn emit_bundled_media(
         audio,
         ..UpstreamMediaBundle::default()
     };
+    if has_audio {
+        let profile = lesavka_common::audio_transport::packet_audio_profile(
+            bundle.audio.first().expect("audio was checked as present"),
+        );
+        lesavka_common::audio_transport::mark_bundle_audio_profile(&mut bundle, profile);
+    }
     attach_bundle_queue_metadata(&mut bundle, 0, enqueue_age);
     let stats = queue.push(bundle, enqueue_age);
     if stats.dropped_queue_full > 0 {
@@ -174,6 +180,9 @@ fn attach_audio_queue_metadata(
     queue_depth: usize,
     delivery_age: Duration,
 ) {
+    if packet.encoding == 0 {
+        lesavka_common::audio_transport::mark_packet_pcm_s16le(packet);
+    }
     if packet.seq == 0 {
         let _ = stamp_audio_timing_metadata_at_enqueue(packet);
     }

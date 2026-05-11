@@ -1,0 +1,190 @@
+// Server-side Opus decode for upstream microphone packets.
+//
+// Why: UAC output remains a raw PCM gadget sink; compressed transport packets
+// must be decoded immediately at ingress so existing playout timing and
+// calibration continue to operate on the same PCM contract.
+
+use anyhow::{Context, Result, bail};
+use gst::prelude::*;
+use gstreamer as gst;
+use gstreamer_app as gst_app;
+use lesavka_common::{
+    audio_transport,
+    lesavka::AudioPacket,
+};
+use std::time::Duration;
+
+const OPUS_DECODE_PULL_TIMEOUT: Duration = Duration::from_millis(30);
+
+pub(super) struct OpusPacketDecoder {
+    _pipeline: gst::Pipeline,
+    appsrc: gst_app::AppSrc,
+    appsink: gst_app::AppSink,
+}
+
+impl OpusPacketDecoder {
+    pub(super) fn new() -> Result<Self> {
+        gst::init().context("gst init")?;
+        if gst::ElementFactory::find("opusdec").is_none() {
+            bail!("GStreamer opusdec plugin is not available");
+        }
+
+        let desc = "\
+            appsrc name=src is-live=true block=false format=time \
+                caps=audio/x-opus,channel-mapping-family=0 ! \
+            opusdec plc=true use-inband-fec=false ! \
+            audioconvert ! audioresample ! \
+            audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! \
+            appsink name=sink emit-signals=false sync=false max-buffers=8 drop=true";
+        let pipeline: gst::Pipeline = gst::parse::launch(desc)?.downcast().expect("pipeline");
+        let appsrc = pipeline
+            .by_name("src")
+            .context("missing opus decoder appsrc")?
+            .downcast::<gst_app::AppSrc>()
+            .expect("opus decoder appsrc");
+        let appsink = pipeline
+            .by_name("sink")
+            .context("missing opus decoder appsink")?
+            .downcast::<gst_app::AppSink>()
+            .expect("opus decoder appsink");
+        pipeline
+            .set_state(gst::State::Playing)
+            .context("start opus decoder pipeline")?;
+
+        Ok(Self {
+            _pipeline: pipeline,
+            appsrc,
+            appsink,
+        })
+    }
+
+    pub(super) fn decode_packet(&mut self, packet: &AudioPacket) -> Result<Option<AudioPacket>> {
+        let mut buffer = gst::Buffer::from_slice(packet.data.clone());
+        if let Some(meta) = buffer.get_mut() {
+            let pts = gst::ClockTime::from_useconds(packet.pts);
+            meta.set_pts(Some(pts));
+            meta.set_dts(Some(pts));
+            meta.set_duration(Some(gst::ClockTime::from_useconds(u64::from(
+                packet.frame_duration_us.max(1),
+            ))));
+        }
+        self.appsrc
+            .push_buffer(buffer)
+            .context("push opus into decoder")?;
+
+        let Some(sample) =
+            self.appsink
+                .try_pull_sample(gst::ClockTime::from_nseconds(
+                    OPUS_DECODE_PULL_TIMEOUT
+                        .as_nanos()
+                        .min(u128::from(u64::MAX)) as u64,
+                ))
+        else {
+            return Ok(None);
+        };
+        let decoded = sample
+            .buffer()
+            .context("opus decoder sample missing buffer")?
+            .map_readable()
+            .context("map decoded pcm")?
+            .to_vec();
+        if decoded.is_empty() {
+            return Ok(None);
+        }
+
+        let mut output = AudioPacket {
+            data: decoded,
+            ..packet.clone()
+        };
+        audio_transport::mark_packet_pcm_s16le(&mut output);
+        Ok(Some(output))
+    }
+}
+
+impl Drop for OpusPacketDecoder {
+    fn drop(&mut self) {
+        let _ = self._pipeline.set_state(gst::State::Null);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lesavka_common::lesavka::AudioEncoding;
+
+    #[test]
+    fn opus_decoder_roundtrips_to_pcm_when_plugins_are_available() {
+        let _ = gst::init();
+        if gst::ElementFactory::find("opusenc").is_none()
+            || gst::ElementFactory::find("opusdec").is_none()
+        {
+            return;
+        }
+
+        let Some(opus_payload) = encode_silent_opus_payload() else {
+            return;
+        };
+        let packet = AudioPacket {
+            pts: 42_000,
+            encoding: AudioEncoding::Opus as i32,
+            sample_rate: 48_000,
+            channels: 2,
+            frame_duration_us: 20_000,
+            data: opus_payload,
+            ..AudioPacket::default()
+        };
+
+        let mut decoder = OpusPacketDecoder::new().expect("opus decoder");
+        let decoded = decoder
+            .decode_packet(&packet)
+            .expect("decode")
+            .expect("decoded pcm");
+
+        assert_eq!(decoded.pts, 42_000);
+        assert_eq!(decoded.encoding, AudioEncoding::PcmS16le as i32);
+        assert_eq!(decoded.sample_rate, 48_000);
+        assert_eq!(decoded.channels, 2);
+        assert!(
+            decoded.data.len() >= 1_000,
+            "decoded PCM should be far larger than one compressed Opus frame"
+        );
+    }
+
+    fn encode_silent_opus_payload() -> Option<Vec<u8>> {
+        let desc = "\
+            appsrc name=src is-live=true block=false format=time \
+                caps=audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! \
+            opusenc audio-type=voice bitrate=64000 bitrate-type=constrained-vbr complexity=5 frame-size=20 ! \
+            appsink name=sink emit-signals=false sync=false max-buffers=8 drop=true";
+        let pipeline: gst::Pipeline = gst::parse::launch(desc).ok()?.downcast().ok()?;
+        let appsrc = pipeline
+            .by_name("src")?
+            .downcast::<gst_app::AppSrc>()
+            .ok()?;
+        let appsink = pipeline
+            .by_name("sink")?
+            .downcast::<gst_app::AppSink>()
+            .ok()?;
+        pipeline.set_state(gst::State::Playing).ok()?;
+
+        for index in 0..4u64 {
+            let mut buffer = gst::Buffer::from_slice(vec![0; 3_840]);
+            if let Some(meta) = buffer.get_mut() {
+                let pts = gst::ClockTime::from_useconds(index * 20_000);
+                meta.set_pts(Some(pts));
+                meta.set_dts(Some(pts));
+                meta.set_duration(Some(gst::ClockTime::from_useconds(20_000)));
+            }
+            appsrc.push_buffer(buffer).ok()?;
+            if let Some(sample) = appsink.try_pull_sample(gst::ClockTime::from_mseconds(50)) {
+                let payload = sample.buffer()?.map_readable().ok()?.to_vec();
+                let _ = pipeline.set_state(gst::State::Null);
+                if !payload.is_empty() {
+                    return Some(payload);
+                }
+            }
+        }
+        let _ = pipeline.set_state(gst::State::Null);
+        None
+    }
+}
