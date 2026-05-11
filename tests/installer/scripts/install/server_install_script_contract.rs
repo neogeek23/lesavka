@@ -210,6 +210,80 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "installer should distinguish organic rebuild needs from an explicit operator hard-reset request"
     );
     assert!(
+        SERVER_INSTALL.contains("ATTACHED_UVC_CHANGE_DEFERRED=1"),
+        "attached UVC descriptor/runtime changes should be deferred instead of half-applied"
+    );
+    assert!(
+        SERVER_INSTALL
+            .contains("Leaving /etc/lesavka/server.env and /etc/lesavka/uvc.env unchanged"),
+        "deferred attached-gadget installs should preserve the last known live runtime env"
+    );
+    assert!(
+        SERVER_INSTALL.contains("binaries were installed but running services were left untouched"),
+        "deferred attached-gadget installs must not restart live services"
+    );
+    assert!(
+        SERVER_INSTALL.contains("LIVE_UVC_DESCRIPTOR_MISMATCH"),
+        "installer should catch partial previous runs where env already changed but live descriptors did not"
+    );
+    assert!(
+        SERVER_INSTALL.contains("LIVE_UVC_FUNCTION_MISSING"),
+        "installer should not rebuild a missing attached UVC function without explicit maintenance-window force"
+    );
+    assert!(
+        SERVER_INSTALL.contains("ATTACHED_UVC_RESTART_DEFERRED=1"),
+        "attached UVC env changes that match the live descriptor should still defer service restarts"
+    );
+    assert!(
+        SERVER_INSTALL.contains("Updated /etc/lesavka/server.env and /etc/lesavka/uvc.env without restarting live services"),
+        "safe env repairs should not immediately restart the attached gadget path"
+    );
+    assert!(
+        SERVER_INSTALL.contains("dwDefaultFrameInterval"),
+        "live descriptor matching should include frame interval, not only codec labels"
+    );
+    assert!(
+        SERVER_INSTALL.contains("streaming/header/h/mjpeg")
+            && SERVER_INSTALL.contains("streaming/header/h/yuyv"),
+        "live descriptor codec detection should prefer the active UVC header links"
+    );
+    assert!(
+        SERVER_INSTALL
+            .find("sudo install -m 0644 \"$UVC_ENV_TMP\" /etc/lesavka/uvc.env")
+            .unwrap()
+            < SERVER_INSTALL
+                .find("if [[ \"$ATTACHED_UVC_RESTART_DEFERRED\" == \"1\" ]]")
+                .unwrap(),
+        "safe env repair should install env files before exiting without service restarts"
+    );
+    assert!(
+        SERVER_INSTALL
+            .find("if [[ \"$ATTACHED_UVC_RESTART_DEFERRED\" == \"1\" ]]")
+            .unwrap()
+            < SERVER_INSTALL
+                .find("sudo systemctl restart lesavka-uvc")
+                .unwrap(),
+        "safe env repair must exit before live UVC helper restarts"
+    );
+    assert!(
+        SERVER_INSTALL
+            .find("ATTACHED_UVC_CHANGE_DEFERRED=1")
+            .unwrap()
+            < SERVER_INSTALL
+                .find("sudo install -m 0644 \"$SERVER_ENV_TMP\" /etc/lesavka/server.env")
+                .unwrap(),
+        "attached UVC deferral must run before runtime env files are rewritten"
+    );
+    assert!(
+        SERVER_INSTALL
+            .find("ATTACHED_UVC_CHANGE_DEFERRED=1")
+            .unwrap()
+            < SERVER_INSTALL
+                .find("sudo systemctl restart lesavka-uvc")
+                .unwrap(),
+        "attached UVC deferral must run before any live UVC helper restart"
+    );
+    assert!(
         SERVER_INSTALL.contains("[[ \"$EXPLICIT_GADGET_REBUILD\" != \"1\" ]] || [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]]"),
         "attached-host hard rebuilds should require both allow and explicit force flags"
     );
