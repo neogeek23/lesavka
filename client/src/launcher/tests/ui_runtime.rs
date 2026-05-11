@@ -152,7 +152,7 @@ fn populated_launcher_runtime_widgets_stay_compact() {
     let (camera_min_h, camera_nat_h, _, _) = view
         .device_stage
         .camera_preview
-        .measure(gtk::Orientation::Vertical, 420);
+        .measure(gtk::Orientation::Vertical, 520);
     let (testing_panel_min_h, testing_panel_nat_h, _, _) = view
         .device_stage
         .preview_panel
@@ -165,18 +165,27 @@ fn populated_launcher_runtime_widgets_stay_compact() {
         .measure(gtk::Orientation::Vertical, 720);
     let (server_min_w, server_nat_w, _, _) =
         view.server_entry.measure(gtk::Orientation::Horizontal, -1);
+    let (device_panel_min_w, device_panel_nat_w, _, _) = view
+        .device_stage
+        .devices_panel
+        .measure(gtk::Orientation::Horizontal, -1);
 
     assert!(
-        camera_min_w >= 400 && camera_nat_w >= 400,
+        camera_min_w >= 480 && camera_nat_w >= 480,
         "camera preview width regressed: min={camera_min_w}, natural={camera_nat_w}"
     );
     assert!(
-        camera_min_h >= 225 && camera_nat_h >= 225,
+        camera_min_h >= 270 && camera_nat_h >= 270,
         "camera preview height regressed: min={camera_min_h}, natural={camera_nat_h}"
     );
     assert!(
-        testing_panel_min_h <= 420 && testing_panel_nat_h <= 420,
+        testing_panel_min_h <= 465 && testing_panel_nat_h <= 465,
         "device testing panel height regressed: min={testing_panel_min_h}, natural={testing_panel_nat_h}"
+    );
+    let device_panel_width = view.device_stage.devices_panel.width();
+    assert!(
+        device_panel_min_w <= 610 && device_panel_width <= 610,
+        "device staging should leave width for upstream media: min={device_panel_min_w}, natural={device_panel_nat_w}, allocated={device_panel_width}"
     );
     assert!(
         left_min_w <= 700 && left_nat_w <= 720,
@@ -232,9 +241,15 @@ fn populated_launcher_runtime_widgets_stay_compact() {
         view.widgets.display_panes[0].preview_frame.width()
     );
     assert!(
-        view.device_stage.camera_preview_frame.height() >= 225,
+        view.device_stage.camera_preview_frame.height() >= 270,
         "webcam preview should use the taller upstream media space: {}",
         view.device_stage.camera_preview_frame.height()
+    );
+    assert!(
+        view.device_stage.preview_panel.width() > view.device_stage.devices_panel.width(),
+        "upstream media should receive extra width: staging={}, upstream={}",
+        view.device_stage.devices_panel.width(),
+        view.device_stage.preview_panel.width()
     );
 }
 

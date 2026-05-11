@@ -71,6 +71,7 @@ pub fn sync_stage_device_combo(
         append_stage_choice(combo, value);
     }
     set_stage_combo_active_text(combo, selected);
+    refresh_device_choice_combo_child(combo);
 }
 
 pub fn sync_camera_quality_combo(
@@ -108,6 +109,44 @@ pub fn sync_input_device_combo(
         append_input_choice(combo, value);
     }
     super::ui_runtime::set_combo_active_text(combo, selected);
+    refresh_device_choice_combo_child(combo);
+}
+
+fn install_device_choice_combo_behavior(combo: &gtk::ComboBoxText) {
+    combo.add_css_class("device-choice-combo");
+    combo.set_popup_fixed_width(false);
+    combo.set_tooltip_text(Some(
+        "Open the dropdown for full device names; hover clipped popup choices to scroll them.",
+    ));
+
+    combo.connect_changed(move |combo| {
+        refresh_device_choice_combo_child(combo);
+    });
+    refresh_device_choice_combo_child(combo);
+}
+
+fn refresh_device_choice_combo_child(combo: &gtk::ComboBoxText) {
+    let full = combo_active_full_label(combo);
+    combo.set_tooltip_text(Some(&format!(
+        "Selected: {full}. Open the dropdown for compact choices; hover clipped popup choices to scroll them."
+    )));
+}
+
+fn combo_active_full_label(combo: &gtk::ComboBoxText) -> String {
+    let Some(active_id) = combo.active_id() else {
+        return "No device".to_string();
+    };
+    if active_id.as_str() == "all" {
+        return combo
+            .active_text()
+            .map(|text| text.to_string())
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| "all devices".to_string());
+    }
+    Device::open(active_id.as_str())
+        .ok()
+        .and_then(|device| device.name().map(ToString::to_string))
+        .unwrap_or_else(|| stage_choice_label(active_id.as_str()))
 }
 
 fn attach_device_control_row(
@@ -159,11 +198,14 @@ fn append_input_choice(combo: &gtk::ComboBoxText, value: &str) {
         .ok()
         .and_then(|device| device.name().map(ToString::to_string))
         .unwrap_or_else(|| short.to_string());
-    combo.append(Some(value), &shorten_input_label(&label));
+    combo.append(Some(value), &shorten_label_with_limit(&label, DEVICE_COMBO_BUTTON_LABEL_LIMIT));
 }
 
 fn append_stage_choice(combo: &gtk::ComboBoxText, value: &str) {
-    combo.append(Some(value), &compact_stage_label(value));
+    combo.append(
+        Some(value),
+        &shorten_label_with_limit(&stage_choice_label(value), DEVICE_COMBO_BUTTON_LABEL_LIMIT),
+    );
 }
 
 /// Keeps eye capture labels short so GTK does not widen the whole launcher.
@@ -195,7 +237,7 @@ fn set_stage_combo_active_text(combo: &gtk::ComboBoxText, selected: Option<&str>
     combo.set_active(Some(0));
 }
 
-fn compact_stage_label(value: &str) -> String {
+fn stage_choice_label(value: &str) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return "No device".to_string();
@@ -207,29 +249,29 @@ fn compact_stage_label(value: &str) -> String {
         .next()
         .unwrap_or(trimmed);
     if camera != trimmed {
-        return shorten_label(camera);
+        return camera.to_string();
     }
     if let Some(rest) = trimmed
         .strip_prefix("alsa_input.")
         .or_else(|| trimmed.strip_prefix("alsa_output."))
     {
-        return shorten_label(&human_audio_node_label(rest));
+        return human_audio_node_label(rest);
     }
     if let Some(rest) = trimmed
         .strip_prefix("bluez_input.")
         .or_else(|| trimmed.strip_prefix("bluez_output."))
     {
-        return shorten_label(&format!(
+        return format!(
             "Bluetooth {}",
             rest.split('.').next().unwrap_or(rest).replace('_', ":")
-        ));
+        );
     }
     if let Some(short) = trimmed.rsplit('/').next()
         && short != trimmed
     {
-        return shorten_label(short);
+        return short.to_string();
     }
-    shorten_label(trimmed)
+    trimmed.to_string()
 }
 
 fn human_audio_node_label(value: &str) -> String {
@@ -252,13 +294,7 @@ fn human_audio_node_label(value: &str) -> String {
     }
 }
 
-fn shorten_label(value: &str) -> String {
-    shorten_label_with_limit(value, 34)
-}
-
-fn shorten_input_label(value: &str) -> String {
-    shorten_label_with_limit(value, 34)
-}
+const DEVICE_COMBO_BUTTON_LABEL_LIMIT: usize = 24;
 
 fn shorten_label_with_limit(value: &str, max: usize) -> String {
     let compact = value.replace('_', " ");

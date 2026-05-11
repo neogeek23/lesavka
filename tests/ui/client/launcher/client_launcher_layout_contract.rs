@@ -153,8 +153,20 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
     assert!(UI_LAYOUT_SRC.contains("fn compact_capture_mode_label("));
     assert!(UI_LAYOUT_SRC.contains("format!(\"{size}@{fps}\")"));
     assert!(UI_LAYOUT_SRC.contains("format!(\"Source {}\", compact_size_label(option.height))"));
-    assert!(UI_LAYOUT_SRC.contains("fn shorten_input_label("));
-    assert!(UI_LAYOUT_SRC.contains("shorten_label_with_limit(value, 34)"));
+    assert!(UI_LAYOUT_SRC.contains("fn install_device_choice_combo_behavior("));
+    assert!(UI_LAYOUT_SRC.contains("combo.set_popup_fixed_width(false);"));
+    assert!(UI_LAYOUT_SRC.contains("fn combo_active_full_label("));
+    assert!(UI_LAYOUT_SRC.contains("Selected: {full}. Open the dropdown for compact choices"));
+    assert!(UI_LAYOUT_SRC.contains("const DEVICE_COMBO_BUTTON_LABEL_LIMIT: usize = 24;"));
+    assert!(UI_LAYOUT_SRC.contains("append_input_choice(combo, value);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("shorten_label_with_limit(&label, DEVICE_COMBO_BUTTON_LABEL_LIMIT)")
+    );
+    assert!(UI_LAYOUT_SRC.contains(
+        "shorten_label_with_limit(&stage_choice_label(value), DEVICE_COMBO_BUTTON_LABEL_LIMIT)"
+    ));
+    assert!(UI_LAYOUT_SRC.contains("hover clipped popup choices to scroll"));
+    assert!(UI_LAYOUT_SRC.contains("combobox.device-choice-combo popover row:hover label"));
     assert!(
         !UI_LAYOUT_SRC.contains("@ {} fps (Device H.264)"),
         "long capture labels force a huge GTK combo natural width"
@@ -162,6 +174,7 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
     assert!(!UI_LAYOUT_SRC.contains("(Source Size)"));
     assert!(!UI_LAYOUT_SRC.contains("(Display Size)"));
     assert!(UI_LAYOUT_SRC.contains("combobox.compact-combo"));
+    assert!(UI_LAYOUT_SRC.contains("combobox.device-choice-combo"));
     assert!(
         UI_LAYOUT_SRC
             .matches(".add_css_class(\"compact-combo\")")
@@ -175,6 +188,11 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
 fn device_staging_and_testing_stay_independent_so_preview_does_not_fill_dead_height() {
     assert!(UI_LAYOUT_SRC.contains("staging_row.set_homogeneous(false);"));
     assert!(UI_LAYOUT_SRC.contains("staging_row.set_vexpand(false);"));
+    assert_eq!(const_i32("DEVICE_STAGING_PANEL_WIDTH"), 560);
+    assert!(UI_LAYOUT_SRC.contains("devices_panel.set_hexpand(false);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("devices_panel.set_size_request(DEVICE_STAGING_PANEL_WIDTH, -1);")
+    );
     assert!(UI_LAYOUT_SRC.contains("devices_panel.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_panel.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("preview_panel.set_hexpand(true);"));
@@ -207,8 +225,8 @@ fn eye_placeholders_use_overlay_art_without_reflowing_the_shell() {
 
 #[test]
 fn device_testing_keeps_webcam_and_mic_playback_compact() {
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 400);
-    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 225);
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_WIDTH"), 480);
+    assert_eq!(const_i32("CAMERA_PREVIEW_VIEWPORT_HEIGHT"), 270);
     assert!(UI_LAYOUT_SRC.contains("devices_panel.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("devices_body.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("media_group.set_vexpand(true);"));
@@ -233,8 +251,10 @@ fn device_testing_keeps_webcam_and_mic_playback_compact() {
             .contains("camera_preview_stack.add_named(&camera_preview_overlay, Some(\"live\"));")
     );
     assert!(UI_LAYOUT_SRC.contains("camera_preview_stack.set_visible_child_name(\"idle\");"));
-    assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_vexpand(false);"));
-    assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_valign(gtk::Align::End);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_frame.set_valign(gtk::Align::Fill);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_idle_frame.set_vexpand(true);"));
+    assert!(UI_LAYOUT_SRC.contains("camera_preview_idle_frame.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("playback_group.set_valign(gtk::Align::Fill);"));
     assert!(UI_LAYOUT_SRC.contains("playback_group.set_vexpand(true);"));
     assert!(UI_LAYOUT_SRC.contains("preview_body.set_vexpand(true);"));
@@ -425,7 +445,18 @@ fn media_controls_own_stream_toggles_and_inline_gain_controls() {
     assert!(UI_LAYOUT_SRC.contains("camera_channel_toggle.add_css_class(\"media-toggle\");"));
     assert!(UI_LAYOUT_SRC.contains("audio_channel_toggle.add_css_class(\"media-toggle\");"));
     assert!(UI_LAYOUT_SRC.contains("microphone_channel_toggle.add_css_class(\"media-toggle\");"));
+    assert!(
+        UI_LAYOUT_SRC.contains("microphone_channel_toggle.add_css_class(\"media-toggle-split\");")
+    );
+    assert!(UI_LAYOUT_SRC.contains("stabilize_button(&microphone_channel_toggle, 44);"));
+    assert!(
+        UI_LAYOUT_SRC.contains("noise_suppression_toggle.add_css_class(\"media-toggle-split\");")
+    );
+    assert!(UI_LAYOUT_SRC.contains("stabilize_button(&noise_suppression_toggle, 44);"));
+    assert!(UI_LAYOUT_SRC.contains("microphone_toggle_group.set_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("microphone_toggle_group.set_size_request(92, -1);"));
     assert!(UI_LAYOUT_SRC.contains("button.media-toggle:checked"));
+    assert!(UI_LAYOUT_SRC.contains("button.media-toggle-split"));
     assert!(UI_LAYOUT_SRC.contains("let camera_quality_combo = gtk::ComboBoxText::new();"));
     assert!(UI_LAYOUT_SRC.contains("sync_camera_quality_combo("));
     assert!(UI_LAYOUT_SRC.contains("camera_quality_combo.set_size_request(88, -1);"));

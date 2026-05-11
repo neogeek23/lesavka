@@ -182,6 +182,17 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
         button.media-toggle:disabled {
             opacity: 0.7;
         }
+        button.media-toggle-split {
+            padding-left: 7px;
+            padding-right: 7px;
+        }
+        combobox.device-choice-combo popover label {
+            transition: margin-left 160ms ease-out;
+        }
+        combobox.device-choice-combo popover row:hover label {
+            margin-left: -120px;
+            transition: margin-left 3200ms linear;
+        }
         button.pill-toggle-active {
             background: rgba(91, 179, 162, 0.2);
             border-color: rgba(91, 179, 162, 0.45);

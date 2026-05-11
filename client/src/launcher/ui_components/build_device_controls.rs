@@ -4,7 +4,8 @@
     device_refresh_button.set_tooltip_text(Some("Re-scan connected devices."));
     let (devices_panel, devices_body) =
         build_panel_with_action("Device Staging", Some(device_refresh_button.upcast_ref()));
-    devices_panel.set_hexpand(true);
+    devices_panel.set_hexpand(false);
+    devices_panel.set_size_request(DEVICE_STAGING_PANEL_WIDTH, -1);
     devices_panel.set_vexpand(true);
     devices_panel.set_valign(gtk::Align::Fill);
     devices_body.set_vexpand(true);
@@ -16,6 +17,7 @@
 
     let camera_combo = gtk::ComboBoxText::new();
     camera_combo.add_css_class("compact-combo");
+    install_device_choice_combo_behavior(&camera_combo);
     sync_stage_device_combo(
         &camera_combo,
         &catalog.cameras,
@@ -36,6 +38,7 @@
 
     let speaker_combo = gtk::ComboBoxText::new();
     speaker_combo.add_css_class("compact-combo");
+    install_device_choice_combo_behavior(&speaker_combo);
     sync_stage_device_combo(
         &speaker_combo,
         &catalog.speakers,
@@ -47,6 +50,7 @@
 
     let keyboard_combo = gtk::ComboBoxText::new();
     keyboard_combo.add_css_class("compact-combo");
+    install_device_choice_combo_behavior(&keyboard_combo);
     keyboard_combo.append(Some("all"), "all keyboards");
     for keyboard in &catalog.keyboards {
         append_input_choice(&keyboard_combo, keyboard);
@@ -58,6 +62,7 @@
 
     let mouse_combo = gtk::ComboBoxText::new();
     mouse_combo.add_css_class("compact-combo");
+    install_device_choice_combo_behavior(&mouse_combo);
     mouse_combo.append(Some("all"), "all mice");
     for mouse in &catalog.mice {
         append_input_choice(&mouse_combo, mouse);
@@ -92,7 +97,8 @@
     microphone_channel_toggle.set_tooltip_text(Some("Send mic during relay."));
     microphone_channel_toggle.add_css_class("pill-toggle");
     microphone_channel_toggle.add_css_class("media-toggle");
-    stabilize_button(&microphone_channel_toggle, 46);
+    microphone_channel_toggle.add_css_class("media-toggle-split");
+    stabilize_button(&microphone_channel_toggle, 44);
     let noise_suppression_toggle = gtk::ToggleButton::with_label("🧹");
     noise_suppression_toggle.set_active(state.mic_noise_suppression);
     noise_suppression_toggle.set_tooltip_text(Some(if state.mic_noise_suppression {
@@ -102,7 +108,8 @@
     }));
     noise_suppression_toggle.add_css_class("pill-toggle");
     noise_suppression_toggle.add_css_class("media-toggle");
-    stabilize_button(&noise_suppression_toggle, 42);
+    noise_suppression_toggle.add_css_class("media-toggle-split");
+    stabilize_button(&noise_suppression_toggle, 44);
 
     let audio_gain_adjustment = gtk::Adjustment::new(
         f64::from(state.audio_gain_percent),
@@ -173,6 +180,7 @@
 
     let microphone_combo = gtk::ComboBoxText::new();
     microphone_combo.add_css_class("compact-combo");
+    install_device_choice_combo_behavior(&microphone_combo);
     sync_stage_device_combo(
         &microphone_combo,
         &catalog.microphones,
@@ -187,6 +195,8 @@
     microphone_selectors.append(&microphone_combo);
     microphone_selectors.append(&mic_gain_scale);
     let microphone_toggle_group = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    microphone_toggle_group.set_homogeneous(true);
+    microphone_toggle_group.set_size_request(92, -1);
     microphone_toggle_group.append(&microphone_channel_toggle);
     microphone_toggle_group.append(&noise_suppression_toggle);
     attach_device_control_row(
@@ -308,9 +318,9 @@
     );
     let camera_preview_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     camera_preview_frame.set_hexpand(true);
-    camera_preview_frame.set_vexpand(false);
+    camera_preview_frame.set_vexpand(true);
     camera_preview_frame.set_halign(gtk::Align::Fill);
-    camera_preview_frame.set_valign(gtk::Align::End);
+    camera_preview_frame.set_valign(gtk::Align::Fill);
     camera_preview_frame.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
@@ -345,9 +355,9 @@
     camera_preview_overlay.add_controller(hover_controller);
     let camera_preview_idle_frame = gtk::AspectFrame::new(0.5, 0.5, 16.0 / 9.0, false);
     camera_preview_idle_frame.set_hexpand(true);
-    camera_preview_idle_frame.set_vexpand(false);
+    camera_preview_idle_frame.set_vexpand(true);
     camera_preview_idle_frame.set_halign(gtk::Align::Fill);
-    camera_preview_idle_frame.set_valign(gtk::Align::End);
+    camera_preview_idle_frame.set_valign(gtk::Align::Fill);
     camera_preview_idle_frame.set_size_request(
         CAMERA_PREVIEW_VIEWPORT_WIDTH,
         CAMERA_PREVIEW_VIEWPORT_HEIGHT,
