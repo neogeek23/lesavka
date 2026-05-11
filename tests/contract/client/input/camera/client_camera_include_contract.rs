@@ -98,7 +98,7 @@ mod camera_include_contract {
         assert!(
             matches!(
                 enc,
-                "nvh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
+                "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
             ),
             "unexpected encoder: {enc}"
         );
@@ -106,7 +106,7 @@ mod camera_include_contract {
         assert!(
             matches!(
                 enc,
-                "nvh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
+                "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
             ),
             "unexpected encoder: {enc}"
         );
@@ -125,8 +125,10 @@ mod camera_include_contract {
         for expected in [
             "\"nvh264enc\" | \"nvh265enc\" if have_nvvidconv",
             "\"nvh264enc\" | \"nvh265enc\" /* else */",
+            "\"vulkanh264enc\"",
             "\"vaapih264enc\" | \"vah265enc\" | \"vaapih265enc\" | \"v4l2h265enc\"",
             "video/x-raw(memory:NVMM),format=NV12",
+            "video/x-raw(memory:VulkanImage),format=NV12",
             "video/x-raw,format=NV12",
             "video/x-raw,format=I420",
         ] {
@@ -466,6 +468,10 @@ mod camera_include_contract {
         assert_eq!(
             CameraCapture::encoder_options("nvh264enc", None, 30),
             "nvh264enc"
+        );
+        assert_eq!(
+            CameraCapture::encoder_options("vulkanh264enc", Some("idr-period"), 30),
+            "vulkanh264enc bitrate=4500 rate-control=cbr idr-period=30"
         );
     }
 

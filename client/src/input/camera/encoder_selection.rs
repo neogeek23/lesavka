@@ -4,6 +4,7 @@ impl CameraCapture {
     fn pick_encoder() -> (&'static str, &'static str) {
         let encoders = &[
             ("nvh264enc", "video/x-raw(memory:NVMM),format=NV12"),
+            ("vulkanh264enc", "video/x-raw(memory:VulkanImage),format=NV12"),
             ("vaapih264enc", "video/x-raw,format=NV12"),
             ("v4l2h264enc", "video/x-raw"), // RPi, Jetson, etc.
             ("x264enc", "video/x-raw"),     // software
@@ -33,6 +34,12 @@ impl CameraCapture {
                 ),
             );
         }
+        if buildable_encoder("vulkanh264enc") {
+            return (
+                "vulkanh264enc",
+                supported_encoder_property("vulkanh264enc", &["idr-period"]),
+            );
+        }
         if buildable_encoder("vaapih264enc") {
             return (
                 "vaapih264enc",
@@ -56,6 +63,7 @@ impl CameraCapture {
             .map(str::trim)
         {
             Some("nvh264enc") => ("nvh264enc", None),
+            Some("vulkanh264enc") => ("vulkanh264enc", Some("idr-period")),
             Some("vaapih264enc") => ("vaapih264enc", Some("keyframe-period")),
             Some("v4l2h264enc") => ("v4l2h264enc", Some("idrcount")),
             _ => ("x264enc", Some("key-int-max")),
@@ -107,6 +115,12 @@ impl CameraCapture {
             format!(
                 "{enc} tune=zerolatency speed-preset=faster bitrate={bitrate_kbit}{keyframe_opt}"
             )
+        } else if enc == "vulkanh264enc" {
+            let bitrate_kbit = env_u32("LESAVKA_CAM_H264_KBIT", 4500);
+            let keyframe_opt = kf_prop
+                .map(|property| format!(" {property}={keyframe_interval}"))
+                .unwrap_or_default();
+            format!("{enc} bitrate={bitrate_kbit} rate-control=cbr{keyframe_opt}")
         } else if enc == "x265enc" {
             let bitrate_kbit = env_u32("LESAVKA_CAM_HEVC_KBIT", 3000);
             let keyframe_opt = kf_prop

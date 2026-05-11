@@ -45,6 +45,7 @@ fn decoder_auto_order_supports_proprietary_and_open_source_routes() {
         let order = video_support::h264_decoder_preference_order();
         assert_eq!(order.first(), Some(&"nvh264dec"));
         assert!(order.contains(&"nvh264sldec"));
+        assert!(order.contains(&"vulkanh264dec"));
         assert!(order.contains(&"vah264dec"));
         assert!(order.contains(&"vaapih264dec"));
         assert!(order.contains(&"v4l2h264dec"));
@@ -58,6 +59,19 @@ fn decoder_auto_order_supports_proprietary_and_open_source_routes() {
             "hardware routes should be attempted before CPU fallback by default"
         );
     });
+}
+
+#[test]
+fn vulkan_decoder_fragment_downloads_gpu_memory_before_cpu_sinks() {
+    let fragment = video_support::h264_decoder_launch_fragment("vulkanh264dec");
+    assert!(fragment.contains("vulkanh264dec name=decoder"));
+    assert!(fragment.contains("discard-corrupted-frames=true"));
+    assert!(fragment.contains("automatic-request-sync-points=true"));
+    assert!(fragment.contains("vulkandownload"));
+
+    let named = video_support::h264_decoder_launch_fragment_named("vulkanh264dec", "decoder1");
+    assert!(named.contains("vulkanh264dec name=decoder1"));
+    assert!(named.contains("vulkandownload"));
 }
 
 #[test]

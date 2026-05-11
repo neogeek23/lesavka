@@ -135,6 +135,7 @@ mod video_include_contract {
             let order = h264_decoder_preference_order();
             assert_eq!(order.first(), Some(&"nvh264dec"));
             assert!(order.contains(&"nvh264sldec"));
+            assert!(order.contains(&"vulkanh264dec"));
             assert!(order.contains(&"vah264dec"));
             assert!(order.contains(&"vaapih264dec"));
             assert!(order.contains(&"v4l2h264dec"));
@@ -159,6 +160,19 @@ mod video_include_contract {
                     < order.iter().position(|name| *name == "nvh264dec").unwrap()
             );
         });
+    }
+
+    #[test]
+    fn vulkan_decoder_fragment_names_each_decoder_and_downloads_frames() {
+        let fragment = h264_decoder_launch_fragment("vulkanh264dec");
+        assert!(fragment.contains("vulkanh264dec name=decoder"));
+        assert!(fragment.contains("discard-corrupted-frames=true"));
+        assert!(fragment.contains("automatic-request-sync-points=true"));
+        assert!(fragment.contains("vulkandownload"));
+
+        let named = h264_decoder_launch_fragment_named("vulkanh264dec", "decoder1");
+        assert!(named.contains("vulkanh264dec name=decoder1"));
+        assert!(named.contains("vulkandownload"));
     }
 
     #[test]

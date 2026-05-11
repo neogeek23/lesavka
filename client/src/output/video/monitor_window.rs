@@ -15,7 +15,7 @@ use tracing::{debug, error, info, warn};
 /// Inputs: optional `LESAVKA_H264_DECODER` override and
 /// `LESAVKA_H264_DECODER_PREFERENCE=hardware|software`. Output: a decoder
 /// element name. Why: breakout windows should benefit from NVIDIA proprietary
-/// decode when it is present, while keeping VAAPI/V4L2 and CPU routes usable
+/// decode when it is present, while keeping Vulkan/VAAPI/V4L2 and CPU routes usable
 /// for open-source-driver machines and debugging.
 fn pick_h264_decoder() -> String {
     if let Ok(raw) = std::env::var("LESAVKA_H264_DECODER") {
@@ -46,6 +46,7 @@ fn h264_decoder_preference_order() -> Vec<&'static str> {
     const HARDWARE: &[&str] = &[
         "nvh264dec",
         "nvh264sldec",
+        "vulkanh264dec",
         "vah264dec",
         "vaapih264dec",
         "v4l2h264dec",
@@ -87,6 +88,26 @@ fn buildable_decoder(name: &str) -> bool {
 /// Probe decoder availability through the local GStreamer registry.
 fn buildable_decoder(name: &str) -> bool {
     gst::ElementFactory::find(name).is_some() && gst::ElementFactory::make(name).build().is_ok()
+}
+
+/// Build the decoder stage selected by `pick_h264_decoder`.
+///
+/// Vulkan decode is the hardware route exposed by some proprietary NVIDIA
+/// installs. It outputs Vulkan memory, so download before handing frames to the
+/// existing sink path.
+fn h264_decoder_launch_fragment(decoder_name: &str) -> String {
+    h264_decoder_launch_fragment_named(decoder_name, "decoder")
+}
+
+fn h264_decoder_launch_fragment_named(decoder_name: &str, element_name: &str) -> String {
+    match decoder_name {
+        "vulkanh264dec" => concat!(
+            "vulkanh264dec name={element_name} discard-corrupted-frames=true ",
+            "automatic-request-sync-points=true ! vulkandownload"
+        )
+        .replace("{element_name}", element_name),
+        name => format!("{name} name={element_name}"),
+    }
 }
 
 pub struct MonitorWindow {
@@ -218,11 +239,12 @@ impl MonitorWindow {
             "glimagesink name=sink sync=false"
         };
 
+        let decoder_fragment = h264_decoder_launch_fragment(&decoder_name);
         let desc = format!(
             "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
              queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
-             h264parse disable-passthrough=true ! {decoder_name} name=decoder ! videoconvert ! {sink}"
+             h264parse disable-passthrough=true ! {decoder_fragment} ! videoconvert ! {sink}"
         );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?

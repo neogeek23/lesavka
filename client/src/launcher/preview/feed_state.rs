@@ -39,6 +39,7 @@ struct PreviewFeed {
     session_active: Arc<AtomicBool>,
     active_bindings: Arc<AtomicUsize>,
     running: Arc<AtomicBool>,
+    worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     profile: PreviewProfile,
     disabled: bool,
 }

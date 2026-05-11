@@ -42,6 +42,7 @@ fn client_decoder_matrix_prefers_known_h264_decoders_with_decodebin_fallback() {
         "openh264dec",
         "nvh264dec",
         "nvh264sldec",
+        "vulkanh264dec",
         "vah264dec",
         "vaapih264dec",
         "v4l2h264dec",

@@ -75,7 +75,7 @@ impl CameraCapture {
             if output_hevc {
                 Self::choose_hevc_encoder()
             } else {
-                ("x264enc", Some("key-int-max"))
+                Self::choose_encoder()
             }
         } else if output_hevc {
             Self::choose_hevc_encoder()
@@ -84,7 +84,7 @@ impl CameraCapture {
         };
         match source_profile {
             CameraSourceProfile::Mjpeg if !output_mjpeg => {
-                tracing::info!("📸 using MJPG source with software encode");
+                tracing::info!("📸 using MJPG source with transcoded output");
             }
             CameraSourceProfile::AutoDecode => {
                 tracing::info!("📸 using auto-decoded webcam source (raw/MJPEG accepted)");
@@ -121,6 +121,12 @@ impl CameraCapture {
                     "videoconvert ! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1 !"
                 ),
             #[cfg(not(coverage))]
+            "vulkanh264enc" =>
+                format!(
+                    "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 ! \
+                     vulkanupload ! video/x-raw(memory:VulkanImage),format=NV12,width={width},height={height},framerate={fps}/1 !"
+                ),
+            #[cfg(not(coverage))]
             "vaapih264enc" | "vah265enc" | "vaapih265enc" | "v4l2h265enc" =>
                 format!(
                     "videoconvert ! video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1 !"
@@ -140,7 +146,7 @@ impl CameraCapture {
         // tracing::debug!(%desc, "📸 pipeline-desc");
         // Build a pipeline that works for any of the three encoders.
         //  * NVIDIA encoders prefer NV12, using NVMM when Jetson's converter is present.
-        //  * VAAPI/V4L2 hardware encoders also get explicit NV12 system-memory caps.
+        //  * Vulkan/VAAPI/V4L2 hardware encoders also get explicit NV12 caps.
         //  * x264enc/x265enc keep their software-friendly raw caps.
         let preview_tap_path = camera_preview_tap_path();
         let preview_tap_branch = camera_preview_tap_branch(width, height, fps);

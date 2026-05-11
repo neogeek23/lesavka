@@ -197,6 +197,20 @@ mod tests {
 
     #[test]
     #[serial]
+    /// Vulkan H.264 hardware encode should stay live-call shaped when available.
+    fn vulkan_h264_encoder_options_keep_cbr_and_keyframes() {
+        temp_env::with_var("LESAVKA_CAM_H264_KBIT", Some("6000"), || {
+            let options = CameraCapture::encoder_options("vulkanh264enc", Some("idr-period"), 30);
+
+            assert_eq!(
+                options,
+                "vulkanh264enc bitrate=6000 rate-control=cbr idr-period=30"
+            );
+        });
+    }
+
+    #[test]
+    #[serial]
     /// HEVC should recover quickly after freshness drops without changing H.264 knobs.
     fn hevc_keyframe_interval_defaults_short_and_honors_overrides() {
         temp_env::with_vars(

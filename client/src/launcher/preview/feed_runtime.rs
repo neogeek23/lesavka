@@ -14,7 +14,7 @@ impl PreviewFeed {
         let session_active_flag = Arc::clone(&session_active);
         let active_bindings_flag = Arc::clone(&active_bindings);
         let running_flag = Arc::clone(&running);
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
             if let Err(err) = run_preview_feed(
                 server_addr,
                 monitor_id,
@@ -46,6 +46,7 @@ impl PreviewFeed {
             session_active,
             active_bindings,
             running,
+            worker: Arc::new(Mutex::new(Some(worker))),
             profile,
             disabled: false,
         })
@@ -61,6 +62,7 @@ impl PreviewFeed {
             session_active: Arc::new(AtomicBool::new(false)),
             active_bindings: Arc::new(AtomicUsize::new(0)),
             running: Arc::new(AtomicBool::new(false)),
+            worker: Arc::new(Mutex::new(None)),
             profile,
             disabled: true,
         }
@@ -95,6 +97,11 @@ impl PreviewFeed {
             },
             true,
         );
+        if let Ok(mut worker) = self.worker.lock()
+            && let Some(handle) = worker.take()
+        {
+            let _ = handle.join();
+        }
     }
 
     fn replace_status(&self, status: impl Into<String>, clear_picture: bool) {
@@ -236,7 +243,7 @@ fn run_preview_feed(
             }
         });
     }
-    {
+    let sample_worker = {
         let shared = Arc::clone(&shared);
         let appsink = appsink.clone();
         let parser = parser.clone();
@@ -268,19 +275,20 @@ fn run_preview_feed(
                         }
                 }
             }
-        });
-    }
+        })
+    };
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("building preview tokio runtime")?;
 
+    let running_for_loop = Arc::clone(&running);
     let _ = rt.block_on(async move {
         let mut was_active = false;
         let mut retry_delay = Duration::from_millis(750);
         loop {
-            if !running.load(Ordering::Relaxed) {
+            if !running_for_loop.load(Ordering::Relaxed) {
                 break;
             }
             let active_now = session_active.load(Ordering::Relaxed)
@@ -391,7 +399,7 @@ fn run_preview_feed(
                     );
                     loop {
                         if !session_active.load(Ordering::Relaxed)
-                            || !running.load(Ordering::Relaxed)
+                            || !running_for_loop.load(Ordering::Relaxed)
                             || active_bindings.load(Ordering::Relaxed) == 0
                         {
                             break;
@@ -487,6 +495,8 @@ fn run_preview_feed(
     });
 
     let _ = pipeline.set_state(gst::State::Null);
+    running.store(false, Ordering::Relaxed);
+    let _ = sample_worker.join();
 
     Ok(())
 }

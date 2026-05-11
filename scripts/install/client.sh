@@ -150,6 +150,7 @@ report_client_media_acceleration() {
   log "1e. Inspecting client media acceleration routes"
 
   local hevc_encoder=""
+  local h264_encoder=""
   local h264_decoder=""
   local opus_encoder=""
   local opus_decoder=""
@@ -163,9 +164,16 @@ report_client_media_acceleration() {
     vaapih265enc \
     v4l2h265enc \
     x265enc || true)
+  h264_encoder=$(first_available_gst_element \
+    nvh264enc \
+    vulkanh264enc \
+    vaapih264enc \
+    v4l2h264enc \
+    x264enc || true)
   h264_decoder=$(first_available_gst_element \
     nvh264dec \
     nvh264sldec \
+    vulkanh264dec \
     vah264dec \
     vaapih264dec \
     v4l2h264dec \
@@ -181,6 +189,11 @@ report_client_media_acceleration() {
       proprietary_bits+=("$element")
     fi
   done
+  for element in vulkanh264enc vulkanh264dec vulkanh265dec; do
+    if gst_element_available "$element"; then
+      opensource_bits+=("$element")
+    fi
+  done
   for element in vah265enc vaapih265enc v4l2h265enc vah264dec vaapih264dec v4l2h264dec v4l2slh264dec; do
     if gst_element_available "$element"; then
       opensource_bits+=("$element")
@@ -189,6 +202,12 @@ report_client_media_acceleration() {
 
   if command -v nvidia-smi >/dev/null 2>&1; then
     echo "   ↪ nvidia-smi is available; proprietary NVIDIA driver tooling is present"
+    if [[ -z $hevc_encoder ]] || [[ $hevc_encoder == x265enc ]]; then
+      if gst-inspect-1.0 nvcodec 2>&1 | grep -q 'Unable to initialize CUDA library'; then
+        echo "⚠️  NVIDIA nvcodec is installed but CUDA initialization failed; NVENC HEVC is unavailable to GStreamer."
+        echo "    Vulkan H.264 hardware encode/decode can still be used when the relay profile is H.264."
+      fi
+    fi
   else
     echo "   ↪ nvidia-smi is not available; NVIDIA proprietary tooling was not detected"
   fi
@@ -199,15 +218,20 @@ report_client_media_acceleration() {
     echo "   ↪ proprietary NVIDIA GStreamer route: not exposed"
   fi
   if [[ ${#opensource_bits[@]} -gt 0 ]]; then
-    echo "   ↪ open-source VAAPI/V4L2 GStreamer route: ${opensource_bits[*]}"
+    echo "   ↪ Vulkan/VAAPI/V4L2 GStreamer route: ${opensource_bits[*]}"
   else
-    echo "   ↪ open-source VAAPI/V4L2 GStreamer route: not exposed"
+    echo "   ↪ Vulkan/VAAPI/V4L2 GStreamer route: not exposed"
   fi
 
   if [[ -n $hevc_encoder ]]; then
     echo "   ↪ upstream HEVC encoder candidate: $hevc_encoder"
   else
     echo "⚠️  no HEVC encoder was detected; upstream HEVC will need NVIDIA/VAAPI/V4L2 or x265enc"
+  fi
+  if [[ -n $h264_encoder ]]; then
+    echo "   ↪ upstream H.264 encoder candidate: $h264_encoder"
+  else
+    echo "⚠️  no H.264 encoder was detected; hardware H.264 uplink will need NVIDIA/Vulkan/VAAPI/V4L2 or x264enc"
   fi
   if [[ -n $h264_decoder ]]; then
     echo "   ↪ downstream H.264 decoder candidate: $h264_decoder"

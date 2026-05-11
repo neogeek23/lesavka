@@ -113,11 +113,15 @@ fn sanitize_preview_request(
     requested_fps: u32,
     max_bitrate_kbit: u32,
 ) -> (i32, i32, u32, u32) {
+    let requested_width = requested_width.max(2);
+    let requested_height = requested_height.max(2);
+    let requested_fps = requested_fps.max(1);
+    let max_bitrate_kbit = max_bitrate_kbit.max(800);
     (
-        requested_width.max(2),
-        requested_height.max(2),
-        requested_fps.max(1),
-        max_bitrate_kbit.max(800),
+        requested_width.min(INLINE_PREVIEW_REQUEST_WIDTH),
+        requested_height.min(INLINE_PREVIEW_REQUEST_HEIGHT),
+        requested_fps.min(INLINE_PREVIEW_REQUEST_FPS),
+        max_bitrate_kbit.min(INLINE_PREVIEW_MAX_KBIT),
     )
 }
 

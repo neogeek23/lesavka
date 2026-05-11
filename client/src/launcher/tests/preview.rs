@@ -232,9 +232,9 @@ fn breakout_preview_profile_defaults_to_higher_quality() {
 }
 
 #[test]
-fn preview_request_sanitizer_keeps_requested_source_geometry() {
+fn preview_request_sanitizer_caps_docked_preview_budget() {
     let adapted = sanitize_preview_request(1920, 1080, 60, 18_000);
-    assert_eq!(adapted, (1920, 1080, 60, 18_000));
+    assert_eq!(adapted, (1280, 720, 30, 6_000));
 }
 
 #[test]
@@ -333,10 +333,10 @@ fn inline_preview_requests_selected_source_profile_on_wire() {
         if let Some(request) = requests.lock().unwrap().last().cloned() {
             assert_eq!(request.id, 1);
             assert_eq!(request.source_id, Some(1));
-            assert_eq!(request.requested_width, 1920);
-            assert_eq!(request.requested_height, 1080);
-            assert_eq!(request.requested_fps, 60);
-            assert_eq!(request.max_bitrate, 18_000);
+            assert_eq!(request.requested_width, 1280);
+            assert_eq!(request.requested_height, 720);
+            assert_eq!(request.requested_fps, 30);
+            assert_eq!(request.max_bitrate, 6_000);
             preview.shutdown_all();
             return;
         }
@@ -385,10 +385,10 @@ fn inline_preview_requests_honest_source_profile_on_wire() {
         if let Some(request) = requests.lock().unwrap().last().cloned() {
             assert_eq!(request.id, 1);
             assert_eq!(request.source_id, Some(1));
-            assert_eq!(request.requested_width, 1920);
-            assert_eq!(request.requested_height, 1080);
-            assert_eq!(request.requested_fps, 60);
-            assert_eq!(request.max_bitrate, 18_000);
+            assert_eq!(request.requested_width, 1280);
+            assert_eq!(request.requested_height, 720);
+            assert_eq!(request.requested_fps, 30);
+            assert_eq!(request.max_bitrate, 6_000);
             preview.shutdown_all();
             return;
         }
@@ -439,8 +439,8 @@ fn inline_preview_requests_native_720p_source_mode_on_wire() {
             assert_eq!(request.source_id, Some(1));
             assert_eq!(request.requested_width, 1280);
             assert_eq!(request.requested_height, 720);
-            assert_eq!(request.requested_fps, 60);
-            assert_eq!(request.max_bitrate, 12_000);
+            assert_eq!(request.requested_fps, 30);
+            assert_eq!(request.max_bitrate, 6_000);
             preview.shutdown_all();
             return;
         }
@@ -491,8 +491,8 @@ fn inline_preview_legacy_low_modes_fall_forward_to_720p_on_wire() {
             assert_eq!(request.source_id, Some(1));
             assert_eq!(request.requested_width, 1280);
             assert_eq!(request.requested_height, 720);
-            assert_eq!(request.requested_fps, 60);
-            assert_eq!(request.max_bitrate, 12_000);
+            assert_eq!(request.requested_fps, 30);
+            assert_eq!(request.max_bitrate, 6_000);
             preview.shutdown_all();
             return;
         }
@@ -531,8 +531,10 @@ fn preview_can_request_other_eye_as_a_distinct_stream() {
         if let Some(request) = requests.lock().unwrap().last().cloned() {
             assert_eq!(request.id, 0);
             assert_eq!(request.source_id, Some(1));
-            assert_eq!(request.requested_width, 1920);
-            assert_eq!(request.requested_height, 1080);
+            assert_eq!(request.requested_width, 1280);
+            assert_eq!(request.requested_height, 720);
+            assert_eq!(request.requested_fps, 30);
+            assert_eq!(request.max_bitrate, 6_000);
             preview.shutdown_all();
             return;
         }

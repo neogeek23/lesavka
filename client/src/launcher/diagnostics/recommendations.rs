@@ -269,6 +269,7 @@ fn decoder_label_is_hardware(label: &str) -> bool {
     let lower = label.to_ascii_lowercase();
     lower.contains("nvh264dec")
         || lower.contains("nvdec")
+        || lower.contains("vulkanh264dec")
         || lower.contains("vah264dec")
         || lower.contains("vaapih264dec")
         || lower.contains("v4l2slh264dec")

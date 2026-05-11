@@ -1,5 +1,5 @@
 #[cfg(not(coverage))]
-use crate::video_support::pick_h264_decoder;
+use crate::video_support::{h264_decoder_launch_fragment, pick_h264_decoder};
 #[cfg(not(coverage))]
 use anyhow::{Context, Result};
 #[cfg(not(coverage))]
@@ -34,13 +34,13 @@ const PREVIEW_WIDTH: i32 = 960;
 #[cfg(not(coverage))]
 const PREVIEW_HEIGHT: i32 = 540;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_REQUEST_WIDTH: i32 = DEFAULT_EYE_SOURCE_WIDTH;
+const INLINE_PREVIEW_REQUEST_WIDTH: i32 = 1280;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_REQUEST_HEIGHT: i32 = DEFAULT_EYE_SOURCE_HEIGHT;
+const INLINE_PREVIEW_REQUEST_HEIGHT: i32 = 720;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_REQUEST_FPS: u32 = DEFAULT_EYE_SOURCE_FPS;
+const INLINE_PREVIEW_REQUEST_FPS: u32 = 30;
 #[cfg(not(coverage))]
-const INLINE_PREVIEW_MAX_KBIT: u32 = DEFAULT_EYE_SOURCE_MAX_KBIT;
+const INLINE_PREVIEW_MAX_KBIT: u32 = 6_000;
 #[cfg(not(coverage))]
 const DEFAULT_EYE_SOURCE_WIDTH: i32 = 1920;
 #[cfg(not(coverage))]

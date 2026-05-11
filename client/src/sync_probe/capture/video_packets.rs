@@ -220,17 +220,25 @@ fn build_encoded_pipeline(camera: CameraConfig) -> Result<gst::Pipeline> {
 /// Why: this probe should run on different developer hosts without hardcoding a
 /// single hardware encoder, while still preferring low-latency behavior.
 fn pick_h264_encoder(fps: u32) -> Result<String> {
+    let fps = fps.max(1);
+    if gst::ElementFactory::find("vulkanh264enc").is_some() {
+        return Ok(format!(
+            "video/x-raw,format=NV12 ! vulkanupload ! \
+             video/x-raw(memory:VulkanImage),format=NV12 ! \
+             vulkanh264enc bitrate=2500 rate-control=cbr idr-period={fps}"
+        ));
+    }
+    if gst::ElementFactory::find("v4l2h264enc").is_some() {
+        return Ok("video/x-raw,format=NV12 ! v4l2h264enc".to_string());
+    }
     if gst::ElementFactory::find("x264enc").is_some() {
         return Ok(format!(
             "x264enc tune=zerolatency speed-preset=ultrafast bitrate=2500 key-int-max={}",
-            fps.max(1)
+            fps
         ));
     }
     if gst::ElementFactory::find("openh264enc").is_some() {
         return Ok("openh264enc bitrate=2500000".to_string());
-    }
-    if gst::ElementFactory::find("v4l2h264enc").is_some() {
-        return Ok("v4l2h264enc".to_string());
     }
     bail!("no usable H.264 encoder found for sync probe")
 }

@@ -184,13 +184,13 @@ fn build_preview_pipeline(
         profile.requested_width.max(2) as u32,
         profile.requested_height.max(2) as u32,
     );
+    let decoder_fragment = h264_decoder_launch_fragment(decoder_name);
     let desc = format!(
         "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
          queue max-size-buffers=6 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
-         h264parse name=preview_parse disable-passthrough=true ! {} name=decoder ! videoconvert ! \
+         h264parse name=preview_parse disable-passthrough=true ! {decoder_fragment} ! videoconvert ! \
          video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! \
          appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true",
-        decoder_name,
     );
     let pipeline = gst::parse::launch(&desc)?
         .downcast::<gst::Pipeline>()
@@ -234,6 +234,7 @@ fn preview_decoder_candidates() -> Vec<String> {
     for name in [
         "avdec_h264",
         "openh264dec",
+        "vulkanh264dec",
         "vah264dec",
         "vaapih264dec",
         "v4l2h264dec",

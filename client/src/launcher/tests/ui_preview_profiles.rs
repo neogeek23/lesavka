@@ -32,19 +32,19 @@ fn fresh_preview_bootstrap_is_overridden_by_launcher_state_profiles() {
 
     let bootstrap = preview.profile_for_test(1, PreviewSurface::Inline).unwrap();
     assert_eq!(bootstrap.0, 0);
-    assert_eq!(bootstrap.3, 1920);
-    assert_eq!(bootstrap.4, 1080);
-    assert_eq!(bootstrap.5, 60);
-    assert_eq!(bootstrap.6, 18_000);
+    assert_eq!(bootstrap.3, 1280);
+    assert_eq!(bootstrap.4, 720);
+    assert_eq!(bootstrap.5, 30);
+    assert_eq!(bootstrap.6, 6_000);
 
     apply_preview_profiles(&preview, &state);
 
     let inline = preview.profile_for_test(1, PreviewSurface::Inline).unwrap();
     assert_eq!(inline.0, 1);
-    assert_eq!(inline.3, 1920);
-    assert_eq!(inline.4, 1080);
-    assert_eq!(inline.5, 60);
-    assert_eq!(inline.6, 18_000);
+    assert_eq!(inline.3, 1280);
+    assert_eq!(inline.4, 720);
+    assert_eq!(inline.5, 30);
+    assert_eq!(inline.6, 6_000);
 
     let window = preview.profile_for_test(1, PreviewSurface::Window).unwrap();
     assert_eq!(window.0, 1);
@@ -57,7 +57,7 @@ fn fresh_preview_bootstrap_is_overridden_by_launcher_state_profiles() {
 }
 
 #[test]
-fn source_preview_profile_stays_honest_after_apply() {
+fn source_preview_profile_caps_inline_after_apply() {
     let preview = LauncherPreview::new("http://127.0.0.1:1".to_string()).unwrap();
     let mut state = LauncherState::default();
     state.set_capture_size_preset(1, CaptureSizePreset::P1080);
@@ -66,10 +66,10 @@ fn source_preview_profile_stays_honest_after_apply() {
 
     let inline = preview.profile_for_test(1, PreviewSurface::Inline).unwrap();
     assert_eq!(inline.0, 1);
-    assert_eq!(inline.3, 1920);
-    assert_eq!(inline.4, 1080);
-    assert_eq!(inline.5, 60);
-    assert_eq!(inline.6, 18_000);
+    assert_eq!(inline.3, 1280);
+    assert_eq!(inline.4, 720);
+    assert_eq!(inline.5, 30);
+    assert_eq!(inline.6, 6_000);
 
     preview.shutdown_all();
 }
@@ -105,8 +105,8 @@ fn mirrored_preview_profile_inherits_the_source_eye_mode() {
     assert_eq!(window.0, 1);
     assert_eq!(inline.3, 1280);
     assert_eq!(inline.4, 720);
-    assert_eq!(inline.5, 60);
-    assert_eq!(inline.6, 12_000);
+    assert_eq!(inline.5, 30);
+    assert_eq!(inline.6, 6_000);
     assert_eq!(window.3, 1280);
     assert_eq!(window.4, 720);
     assert_eq!(window.5, 60);

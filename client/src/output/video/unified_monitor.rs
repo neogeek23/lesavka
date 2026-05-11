@@ -73,16 +73,18 @@ impl UnifiedMonitorWindow {
             "glimagesink name=sink sync=false"
         };
 
+        let decoder_fragment0 = h264_decoder_launch_fragment_named(&decoder_name, "decoder0");
+        let decoder_fragment1 = h264_decoder_launch_fragment_named(&decoder_name, "decoder1");
         let desc = format!(
             "compositor name=mix background=black ! videoconvert ! {sink} \
              appsrc name=src0 is-live=true format=time do-timestamp=true block=false ! \
              queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
-             h264parse disable-passthrough=true ! {decoder_name} name=decoder0 ! videoconvert ! videoscale ! mix. \
+             h264parse disable-passthrough=true ! {decoder_fragment0} ! videoconvert ! videoscale ! mix. \
              appsrc name=src1 is-live=true format=time do-timestamp=true block=false ! \
              queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
-             h264parse disable-passthrough=true ! {decoder_name} name=decoder1 ! videoconvert ! videoscale ! mix."
+             h264parse disable-passthrough=true ! {decoder_fragment1} ! videoconvert ! videoscale ! mix."
         );
 
         let pipeline: gst::Pipeline = gst::parse::launch(&desc)?
