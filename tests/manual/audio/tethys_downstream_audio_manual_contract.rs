@@ -36,7 +36,11 @@ fn tethys_audio_probe_keeps_repair_explicit_and_non_sudo_by_default() {
         "LESAVKA_TETHYS_AUDIO_REPAIR:-0",
         "LESAVKA_TETHYS_AUDIO_RESTART:-0",
         "restart Tethys user audio or replug/rebind",
-        "Tethys root-level soft rebind, if the user audio graph is wedged",
+        "Tethys root-level audio-interface rebind, if the UAC graph is wedged",
+        "bInterfaceSubClass",
+        "/proc/asound/cards",
+        "print_rebind_hint",
+        "Tethys full composite re-enumeration, if audio interfaces bind but ALSA creates no PCM",
     ] {
         assert!(
             SCRIPT.contains(expected),
