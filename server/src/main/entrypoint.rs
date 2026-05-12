@@ -1,7 +1,22 @@
 /*──────────────── main ───────────────────────*/
+fn print_version_and_exit_requested() -> bool {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("{} {}", PKG_NAME, lesavka_server::VERSION);
+        return true;
+    }
+    false
+}
+
 #[cfg(not(coverage))]
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
+    if print_version_and_exit_requested() {
+        return Ok(());
+    }
+
     let _guard = init_tracing()?;
     info!("🚀 {} v{} starting up", PKG_NAME, lesavka_server::VERSION);
 
@@ -43,6 +58,10 @@ async fn main() -> anyhow::Result<()> {
 #[cfg(coverage)]
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
+    if print_version_and_exit_requested() {
+        return Ok(());
+    }
+
     let gadget = UsbGadget::new("lesavka");
     let _handler = Handler::new(gadget).await?;
     Err(anyhow::anyhow!("coverage mode skips live gRPC serve loop"))

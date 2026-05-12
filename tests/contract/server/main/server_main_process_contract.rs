@@ -112,6 +112,30 @@ fn wait_for_log(path: &PathBuf, needle: &str, deadline: Instant) -> String {
 
 #[test]
 #[serial]
+fn server_binary_reports_version_without_starting_relay() {
+    let Some(bin) = find_binary("lesavka-server") else {
+        return;
+    };
+    let output = Command::new(bin)
+        .arg("--version")
+        .output()
+        .expect("run lesavka-server --version");
+    assert!(
+        output.status.success(),
+        "version probe should exit successfully; stderr was:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if let Some(version) = server_package_version() {
+        assert!(
+            stdout.contains(&format!("lesavka_server {version}")),
+            "version probe should print the package version; stdout was:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+#[serial]
 fn server_binary_stays_up_with_missing_hid_nodes_and_current_version() {
     let Some(bin) = find_binary("lesavka-server") else {
         return;

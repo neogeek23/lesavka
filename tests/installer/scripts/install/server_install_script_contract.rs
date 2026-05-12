@@ -256,13 +256,33 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "server installs should stop any stale recovery timer before a long build/install cycle"
     );
     assert!(
-        SERVER_INSTALL
-            .contains("Leaving /etc/lesavka/server.env and /etc/lesavka/uvc.env unchanged"),
-        "deferred attached-gadget installs should preserve the last known live runtime env"
+        SERVER_INSTALL.contains("lesavka_server_has_active_clients")
+            && SERVER_INSTALL.contains("list_server_established_client_lines")
+            && SERVER_INSTALL.contains("LESAVKA_INSTALL_RESTART_WITH_CLIENTS"),
+        "attached-gadget installs should distinguish idle safe updates from active client sessions"
     );
     assert!(
-        SERVER_INSTALL.contains("binaries were installed but running services were left untouched"),
-        "deferred attached-gadget installs must not restart live services"
+        SERVER_INSTALL
+            .contains("Active gRPC clients are connected; leaving the running server untouched"),
+        "active clients should keep the old server process alive instead of forcing a disruptive update"
+    );
+    assert!(
+        SERVER_INSTALL
+            .contains("Leaving /etc/lesavka/server.env and /etc/lesavka/uvc.env unchanged"),
+        "active-client deferral should preserve the last known live runtime env"
+    );
+    assert!(
+        SERVER_INSTALL
+            .contains("No active gRPC clients detected; applying runtime env and restarting lesavka-server only")
+            && SERVER_INSTALL
+                .contains("Preserving lesavka-core and lesavka-uvc so the attached USB gadget is not cycled")
+            && SERVER_INSTALL.contains("restart_lesavka_server_only"),
+        "idle attached-gadget installs should leave the newest server running without cycling USB gadget services"
+    );
+    assert!(
+        SERVER_INSTALL.contains("server-only restart completed")
+            && SERVER_INSTALL.contains("Live UVC descriptors may still differ"),
+        "idle attached-gadget installs should be explicit about server readiness and deferred descriptor rebuilds"
     );
     assert!(
         SERVER_INSTALL
