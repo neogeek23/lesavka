@@ -332,6 +332,33 @@ install_verified_executable() {
   sudo chmod 0755 "$dest"
 }
 
+warn_running_stale_client_processes() {
+  local installed=/usr/local/bin/lesavka-client
+  local installed_inode=""
+  installed_inode=$(stat -Lc '%i' "$installed" 2>/dev/null || true)
+  local stale=()
+  local pid exe exe_inode cmd
+
+  while read -r pid; do
+    [[ -n "$pid" ]] || continue
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+    [[ -n "$exe" ]] || continue
+    exe_inode=$(stat -Lc '%i' "/proc/$pid/exe" 2>/dev/null || true)
+    if [[ "$exe" == *" (deleted)"* || ( -n "$installed_inode" && "$exe_inode" != "$installed_inode" ) ]]; then
+      cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+      stale+=("pid=$pid exe=$exe cmd=${cmd:-unknown}")
+    fi
+  done < <(pgrep -u "$ORIG_USER" -f '(^|/)(lesavka|lesavka-client)( |$|--)' 2>/dev/null || true)
+
+  if ((${#stale[@]} == 0)); then
+    return
+  fi
+
+  echo "⚠️  Lesavka is still running from an older/deleted binary."
+  echo "    Close and relaunch Lesavka before judging video/audio performance from this install."
+  printf '    %s\n' "${stale[@]}"
+}
+
 pacman_install() {
   local log_file
   log_file=$(mktemp --tmpdir="$TMPDIR" lesavka-pacman.XXXXXX.log)
@@ -567,6 +594,7 @@ echo "   Desktop entry: /usr/share/applications/lesavka.desktop"
 echo "   Build source: $SRC/target/release/lesavka-client"
 echo "   TLS identity: $CLIENT_PKI_DIR"
 echo "   Captures: $CLIENT_CAPTURE_DIR"
+warn_running_stale_client_processes
 echo "✅  Installed version: lesavka-client ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
 echo
 echo "Quick start:"

@@ -84,7 +84,10 @@ fn client_install_reports_nvidia_and_open_source_media_routes() {
     for expected in [
         "report_client_media_acceleration",
         "refresh_gstreamer_registry_cache",
+        "warn_running_stale_client_processes",
         "Refreshing GStreamer plugin registry",
+        "Lesavka is still running from an older/deleted binary.",
+        "Close and relaunch Lesavka before judging video/audio performance",
         "run_as_user rm -f \"$USER_HOME/.cache/gstreamer-1.0\"/registry.*",
         "gst-inspect-1.0 nvcodec",
         "gst-inspect-1.0 va",
