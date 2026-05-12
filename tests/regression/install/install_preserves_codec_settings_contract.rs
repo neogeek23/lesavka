@@ -19,7 +19,9 @@ const CLIENT_CAMERA: &str = include_str!(concat!(
 fn server_install_defaults_to_hevc_ingress_and_mjpeg_uvc_output() {
     for marker in [
         "PERSISTED_UVC_CODEC=$(persisted_uvc_value LESAVKA_UVC_CODEC || true)",
-        "INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}",
+        "normalize_uvc_codec()",
+        "REQUESTED_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}",
+        "INSTALL_UVC_CODEC=$(normalize_uvc_codec \"$REQUESTED_UVC_CODEC\")",
         "INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}",
         "printf 'LESAVKA_CAM_CODEC=%s\\n' \"${INSTALL_CAM_CODEC}\"",
         "printf 'LESAVKA_UVC_CODEC=%s\\n' \"${INSTALL_UVC_CODEC}\"",
@@ -42,6 +44,11 @@ fn server_install_does_not_let_ambient_uvc_codec_override_persisted_default() {
     assert!(
         SERVER_INSTALL.contains("LESAVKA_INSTALL_UVC_CODEC"),
         "operator install override should remain available"
+    );
+    assert!(
+        SERVER_INSTALL
+            .contains("UVC gadget output codec '${REQUESTED_UVC_CODEC}' is not supported"),
+        "unsupported host-facing UVC codecs should be downgraded loudly instead of creating a stale YUYV descriptor"
     );
 }
 

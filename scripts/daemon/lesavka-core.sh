@@ -174,7 +174,16 @@ UVC_HEIGHT=${LESAVKA_UVC_HEIGHT:-720}
 UVC_FPS=${LESAVKA_UVC_FPS:-30}
 UVC_DISABLE_IRQ=${LESAVKA_UVC_DISABLE_IRQ:-}
 UVC_BULK=${LESAVKA_UVC_BULK:-}
-UVC_CODEC=${LESAVKA_UVC_CODEC:-yuyv}
+UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}
+case "${UVC_CODEC,,}" in
+    mjpeg|mjpg|jpeg)
+        UVC_CODEC=mjpeg
+        ;;
+    *)
+        log "UVC codec '$UVC_CODEC' is not supported by the MJPEG UVC helper; using mjpeg"
+        UVC_CODEC=mjpeg
+        ;;
+esac
 
 uvc_fifo_min() {
     local path="$1"

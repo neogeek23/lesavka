@@ -64,10 +64,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
             .contains("${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}")
     );
     assert!(
-        SERVER_INSTALL.contains(
-            "INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}"
-        ),
-        "plain upgrade installs should preserve the already-installed UVC codec"
+        SERVER_INSTALL
+            .contains("PERSISTED_UVC_CODEC=$(persisted_uvc_value LESAVKA_UVC_CODEC || true)")
+            && SERVER_INSTALL.contains(
+                "REQUESTED_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}"
+            )
+            && SERVER_INSTALL
+                .contains("INSTALL_UVC_CODEC=$(normalize_uvc_codec \"$REQUESTED_UVC_CODEC\")"),
+        "plain upgrade installs should normalize persisted UVC output to the supported MJPEG helper path"
     );
     assert!(
         SERVER_INSTALL.contains("${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}")
@@ -166,6 +170,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         !SERVER_INSTALL.contains("LESAVKA_UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}"),
         "install script should not let ambient LESAVKA_UVC_CODEC leak into persisted defaults"
+    );
+    assert!(
+        SERVER_INSTALL
+            .contains("UVC gadget output codec '${REQUESTED_UVC_CODEC}' is not supported"),
+        "install script should not keep creating YUYV descriptors under the misleading HEVC UVC label"
     );
     assert!(
         SERVER_INSTALL.contains("ensure_hevc_decode_support"),

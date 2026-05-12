@@ -89,3 +89,18 @@ fn core_script_treats_uvc_env_as_defaults_not_overrides() {
         );
     }
 }
+
+#[test]
+fn core_script_keeps_uvc_output_on_supported_mjpeg_descriptor() {
+    for expected in [
+        "UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}",
+        "UVC codec '$UVC_CODEC' is not supported by the MJPEG UVC helper; using mjpeg",
+        "UVC_CODEC=mjpeg",
+        "streaming/mjpeg/m/720p",
+    ] {
+        assert!(
+            CORE_SCRIPT.contains(expected),
+            "lesavka-core should keep UVC output on the supported MJPEG helper path: {expected}"
+        );
+    }
+}

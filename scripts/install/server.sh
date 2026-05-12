@@ -27,6 +27,18 @@ persisted_uvc_value() {
   persisted_env_value /etc/lesavka/uvc.env "$1"
 }
 
+normalize_uvc_codec() {
+  local raw=${1:-mjpeg}
+  case "${raw,,}" in
+    mjpeg|mjpg|jpeg|"")
+      echo "mjpeg"
+      ;;
+    *)
+      echo "mjpeg"
+      ;;
+  esac
+}
+
 uvc_env_value() {
   local key=$1
   local default=$2
@@ -43,7 +55,12 @@ REPO_URL=${LESAVKA_REPO_URL:-}
 INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 PERSISTED_UVC_CODEC=$(persisted_uvc_value LESAVKA_UVC_CODEC || true)
-INSTALL_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}
+REQUESTED_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}
+INSTALL_UVC_CODEC=$(normalize_uvc_codec "$REQUESTED_UVC_CODEC")
+if [[ "${REQUESTED_UVC_CODEC,,}" != "${INSTALL_UVC_CODEC}" ]]; then
+  echo "⚠️  UVC gadget output codec '${REQUESTED_UVC_CODEC}' is not supported by the MJPEG UVC helper; using '${INSTALL_UVC_CODEC}' for the host-facing gadget."
+  echo "   Use LESAVKA_INSTALL_CAM_CODEC=hevc to choose HEVC for the client-to-server upstream transport."
+fi
 INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}
 INSTALL_UPLINK_AUDIO_CODEC=${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}
 INSTALL_UVC_FRAME_META=${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}
@@ -507,7 +524,7 @@ live_uvc_descriptor_codec() {
     return 0
   fi
   if [[ -e "$function_root/streaming/header/h/yuyv" ]]; then
-    echo "hevc"
+    echo "yuyv"
     return 0
   fi
   if [[ -d "$function_root/streaming/mjpeg/m" ]]; then
@@ -515,7 +532,7 @@ live_uvc_descriptor_codec() {
     return 0
   fi
   if [[ -d "$function_root/streaming/uncompressed/yuyv" ]]; then
-    echo "hevc"
+    echo "yuyv"
     return 0
   fi
   echo "unknown"
@@ -529,8 +546,8 @@ live_uvc_descriptor_matches_request() {
       [[ "$INSTALL_UVC_CODEC" == "mjpeg" ]] || return 1
       frame_root="$function_root/streaming/mjpeg/m/720p"
       ;;
-    hevc)
-      [[ "$INSTALL_UVC_CODEC" != "mjpeg" ]] || return 1
+    yuyv)
+      [[ "$INSTALL_UVC_CODEC" == "yuyv" ]] || return 1
       frame_root="$function_root/streaming/uncompressed/yuyv/480p"
       ;;
     *)
