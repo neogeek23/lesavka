@@ -296,6 +296,22 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "installer should catch partial previous runs where env already changed but live descriptors did not"
     );
     assert!(
+        SERVER_INSTALL.contains("live_uac_descriptor_matches_request")
+            && SERVER_INSTALL.contains("LIVE_UAC_DESCRIPTOR_MISMATCH")
+            && SERVER_INSTALL.contains("p_volume_present")
+            && SERVER_INSTALL.contains("c_volume_present")
+            && SERVER_INSTALL.contains("LESAVKA_UAC_HOST_MIXER_CONTROLS:-0"),
+        "installer should catch live UAC descriptor drift, including stale host mixer controls"
+    );
+    assert!(
+        SERVER_INSTALL.contains(
+            "UVC/UAC runtime settings or live descriptors differ while the host is attached"
+        ) && SERVER_INSTALL.contains(
+            "live UAC descriptor does not match requested host mixer/default audio settings"
+        ),
+        "installer should explain when UAC descriptor drift requires a maintenance-window gadget rebuild"
+    );
+    assert!(
         SERVER_INSTALL.contains("LIVE_UVC_FUNCTION_MISSING"),
         "installer should not rebuild a missing attached UVC function without explicit maintenance-window force"
     );
