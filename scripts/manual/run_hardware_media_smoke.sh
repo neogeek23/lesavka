@@ -177,12 +177,16 @@ require_prereqs() {
 
 select_gst_h264_decoder() {
   local decoder
-  for decoder in nvh264sldec nvh264dec vulkanh264dec vaapih264dec vaapi264dec v4l2h264dec; do
+  for decoder in nvh264dec nvh264sldec vah264dec vaapih264dec vaapi264dec v4l2h264dec v4l2slh264dec; do
     if gst_has "${decoder}"; then
       printf '%s\n' "${decoder}"
       return 0
     fi
   done
+  if [[ ${LESAVKA_ALLOW_VULKAN_H264_DECODER:-0} == 1 ]] && gst_has vulkanh264dec; then
+    printf '%s\n' vulkanh264dec
+    return 0
+  fi
   return 1
 }
 
@@ -191,7 +195,7 @@ gst_h264_decode_chain() {
     vulkanh264dec)
       printf '%s\n' 'vulkanh264dec discard-corrupted-frames=true automatic-request-sync-points=true ! vulkandownload'
       ;;
-    nvh264sldec|nvh264dec|vaapih264dec|vaapi264dec|v4l2h264dec)
+    nvh264sldec|nvh264dec|vah264dec|vaapih264dec|vaapi264dec|v4l2h264dec|v4l2slh264dec)
       printf '%s\n' "$1"
       ;;
     *)

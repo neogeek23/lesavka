@@ -37,8 +37,11 @@ fn hardware_media_smoke_uses_accelerated_video_paths() {
         "h264_nvenc",
         "hevc_cuvid",
         "h264_cuvid",
+        "vah264dec",
         "vulkanh264dec",
+        "v4l2slh264dec",
         "v4l2slh265dec",
+        "LESAVKA_ALLOW_VULKAN_H264_DECODER",
         "no sudo, no systemctl, no UVC gadget reset",
     ] {
         assert!(

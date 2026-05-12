@@ -124,7 +124,7 @@ require_linkable() {
 
 require_gst_element() {
   local element=$1
-  if gst-inspect-1.0 "$element" >/dev/null 2>&1; then
+  if run_as_user gst-inspect-1.0 "$element" >/dev/null 2>&1; then
     return 0
   fi
   echo "❌ required GStreamer element '$element' is unavailable after install." >&2
@@ -132,7 +132,7 @@ require_gst_element() {
 }
 
 gst_element_available() {
-  gst-inspect-1.0 "$1" >/dev/null 2>&1
+  run_as_user gst-inspect-1.0 "$1" >/dev/null 2>&1
 }
 
 first_available_gst_element() {
@@ -147,7 +147,7 @@ first_available_gst_element() {
 }
 
 report_client_media_acceleration() {
-  log "1e. Inspecting client media acceleration routes"
+  log "1f. Inspecting client media acceleration routes"
 
   local hevc_encoder=""
   local ffmpeg_hevc_encoder=""
@@ -161,6 +161,7 @@ report_client_media_acceleration() {
 
   hevc_encoder=$(first_available_gst_element \
     nvh265enc \
+    nvautogpuh265enc \
     vah265enc \
     vaapih265enc \
     v4l2h265enc || true)
@@ -170,13 +171,13 @@ report_client_media_acceleration() {
   fi
   h264_encoder=$(first_available_gst_element \
     nvh264enc \
-    vulkanh264enc \
+    nvautogpuh264enc \
+    vah264enc \
     vaapih264enc \
     v4l2h264enc || true)
   h264_decoder=$(first_available_gst_element \
     nvh264dec \
     nvh264sldec \
-    vulkanh264dec \
     vah264dec \
     vaapih264dec \
     v4l2h264dec \
@@ -185,7 +186,7 @@ report_client_media_acceleration() {
   opus_decoder=$(first_available_gst_element opusdec || true)
   webrtc_dsp=$(first_available_gst_element webrtcdsp || true)
 
-  for element in nvh265enc nvh264dec nvh264sldec; do
+  for element in nvh265enc nvautogpuh265enc nvh265dec nvh264enc nvautogpuh264enc nvh264dec nvh264sldec; do
     if gst_element_available "$element"; then
       proprietary_bits+=("$element")
     fi
@@ -284,6 +285,18 @@ require_kernel_module() {
 
 run_as_user() {
   sudo -u "$ORIG_USER" env HOME="$USER_HOME" SSH_AUTH_SOCK="${SSH_AUTH_SOCK:-}" "$@"
+}
+
+refresh_gstreamer_registry_cache() {
+  log "1e. Refreshing GStreamer plugin registry"
+  run_as_user mkdir -p "$USER_HOME/.cache/gstreamer-1.0"
+  run_as_user rm -f "$USER_HOME/.cache/gstreamer-1.0"/registry.* 2>/dev/null || true
+  sudo rm -f /root/.cache/gstreamer-1.0/registry.* 2>/dev/null || true
+
+  # Touch the GPU codec plugins after cache removal so stale pre-driver caches
+  # cannot hide NVIDIA/VAAPI decoder factories from the live desktop app.
+  run_as_user gst-inspect-1.0 nvcodec >/dev/null 2>&1 || true
+  run_as_user gst-inspect-1.0 va >/dev/null 2>&1 || true
 }
 
 install_verified_executable() {
@@ -486,6 +499,7 @@ if [[ -e /usr/lib/libclang.so ]]; then
   require_linkable /usr/lib/libclang.so "libclang"
 fi
 require_kernel_module snd_usb_audio "USB microphones and USB headsets"
+refresh_gstreamer_registry_cache
 require_gst_element pulsesrc
 require_gst_element pulsesink
 require_gst_element pipewiresrc
