@@ -104,7 +104,7 @@ fn uvc_appsrc_leaky_type() -> String {
 }
 
 fn uvc_hevc_freshness_queue_buffers() -> u32 {
-    positive_u64_env("LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS", 1)
+    positive_u64_env("LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS", 2)
         .min(4)
         .max(1) as u32
 }
@@ -134,12 +134,13 @@ fn configure_uvc_appsrc(appsrc: &gst_app::AppSrc) {
     }
 }
 
-/// Build a single-frame leaky queue for the decoded HEVC handoff branch.
+/// Build a tiny leaky queue for the decoded HEVC handoff branch.
 ///
 /// Inputs: a stable queue name. Output: configured GStreamer queue element.
 /// Why: hidden raw/JPEG backlogs are memory leaks in a live webcam path; after
 /// HEVC is decoded it is safe to drop stale raw frames and keep only the newest
-/// candidate for MJPEG publication.
+/// candidate for MJPEG publication while absorbing normal decoder scheduling
+/// jitter.
 #[cfg(not(coverage))]
 fn build_hevc_freshness_queue(name: &str) -> anyhow::Result<gst::Element> {
     let queue = gst::ElementFactory::make("queue")
@@ -150,6 +151,22 @@ fn build_hevc_freshness_queue(name: &str) -> anyhow::Result<gst::Element> {
         .build()?;
     queue.set_property_from_str("leaky", "downstream");
     Ok(queue)
+}
+
+/// Configure conservative recovery knobs on hardware HEVC decoders.
+///
+/// Inputs: a decoder element selected by `require_hevc_decoder`. Output:
+/// side-effect-only property updates when the element supports them. Why: the
+/// Pi stateless decoder can otherwise hold onto corrupt or dependency-missing
+/// pictures after live HEVC packet drops, starving the MJPEG UVC handoff.
+#[cfg(not(coverage))]
+fn configure_hevc_decoder(decoder: &gst::Element) {
+    if decoder.has_property("discard-corrupted-frames", None) {
+        decoder.set_property("discard-corrupted-frames", true);
+    }
+    if decoder.has_property("automatic-request-sync-points", None) {
+        decoder.set_property("automatic-request-sync-points", true);
+    }
 }
 
 #[cfg(not(coverage))]
@@ -372,6 +389,7 @@ impl WebcamSink {
             let decoder = gst::ElementFactory::make(decoder_name)
                 .build()
                 .with_context(|| format!("building HEVC decoder element {decoder_name}"))?;
+            configure_hevc_decoder(&decoder);
             let decoded_queue = build_hevc_freshness_queue("hevc_mjpeg_decoded_queue")?;
             let convert = gst::ElementFactory::make("videoconvert").build()?;
             let encoder = gst::ElementFactory::make("jpegenc")
@@ -751,10 +769,10 @@ mod tests {
     }
 
     #[test]
-    fn hevc_spool_freshness_bounds_default_to_single_frame_recovery() {
+    fn hevc_spool_freshness_bounds_default_to_tiny_live_handoff() {
         temp_env::with_var_unset("LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS", || {
             temp_env::with_var_unset("LESAVKA_UVC_HEVC_DECODE_MISS_LIMIT", || {
-                assert_eq!(super::uvc_hevc_freshness_queue_buffers(), 1);
+                assert_eq!(super::uvc_hevc_freshness_queue_buffers(), 2);
                 assert_eq!(super::uvc_hevc_decode_miss_limit(), 15);
             });
         });
@@ -775,7 +793,7 @@ mod tests {
 
         temp_env::with_var("LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS", Some("0"), || {
             temp_env::with_var("LESAVKA_UVC_HEVC_DECODE_MISS_LIMIT", Some("0"), || {
-                assert_eq!(super::uvc_hevc_freshness_queue_buffers(), 1);
+                assert_eq!(super::uvc_hevc_freshness_queue_buffers(), 2);
                 assert_eq!(super::uvc_hevc_decode_miss_limit(), 15);
             });
         });

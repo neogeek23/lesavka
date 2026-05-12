@@ -32,6 +32,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UPSTREAM_PAIR_SLACK_US=%s",
         "LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS=%s",
         "LESAVKA_UPSTREAM_STALE_DROP_MS=%s",
+        "LESAVKA_UVC_HEVC_SPOOL_PULL_TIMEOUT_MS=%s",
         "LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS=%s",
         "LESAVKA_UVC_HEVC_DECODE_MISS_LIMIT=%s",
         "LESAVKA_SERVER_BIND_ADDR=%s",
@@ -149,7 +150,8 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_PAIR_SLACK_US:-80000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_AUDIO_MASTER_WAIT_GRACE_MS:-350}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_STALE_DROP_MS:-80}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS:-1}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEVC_SPOOL_PULL_TIMEOUT_MS:-20}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS:-2}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_HEVC_DECODE_MISS_LIMIT:-15}"));
     assert!(
         SERVER_INSTALL.contains("lesavka_server::video=info"),

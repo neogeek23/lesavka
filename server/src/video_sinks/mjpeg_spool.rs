@@ -126,7 +126,7 @@ pub(super) fn decoded_mjpeg_pull_timeout() -> gst::ClockTime {
     let timeout_ms = std::env::var("LESAVKA_UVC_HEVC_SPOOL_PULL_TIMEOUT_MS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .unwrap_or(5)
+        .unwrap_or(20)
         .min(50);
     gst::ClockTime::from_mseconds(timeout_ms)
 }
@@ -248,15 +248,15 @@ pub(super) fn spool_mjpeg_frame_with_timing(
 mod tests {
     /// Verifies HEVC decoded-frame polling defaults to a freshness-first wait.
     ///
-    /// Input: unset timeout env var. Output: 5ms appsink poll timeout. Why:
-    /// server-side decode should keep enough patience for normal scheduling
-    /// jitter without letting an HEVC backlog accumulate behind UVC playback.
+    /// Input: unset timeout env var. Output: 20ms appsink poll timeout. Why:
+    /// server-side hardware decode/JPEG encode often lands inside one 30fps
+    /// frame interval, and a 5ms poll was starving Meet-visible UVC output.
     #[test]
     fn decoded_mjpeg_pull_timeout_defaults_to_short_bounded_wait() {
         temp_env::with_var_unset("LESAVKA_UVC_HEVC_SPOOL_PULL_TIMEOUT_MS", || {
             assert_eq!(
                 super::decoded_mjpeg_pull_timeout(),
-                gstreamer::ClockTime::from_mseconds(5)
+                gstreamer::ClockTime::from_mseconds(20)
             );
         });
     }
