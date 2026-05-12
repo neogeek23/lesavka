@@ -99,29 +99,53 @@ mod video_include_contract {
     #[serial]
     fn h264_decoder_selection_honors_env_and_fallbacks() {
         gst::init().expect("initialize gstreamer");
-        with_var("LESAVKA_H264_DECODER", Some("decodebin"), || {
-            assert_eq!(pick_h264_decoder(), "decodebin");
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", Some("1"), || {
+            with_var("LESAVKA_H264_DECODER", Some("decodebin"), || {
+                assert_eq!(pick_h264_decoder().unwrap(), "decodebin");
+            });
+            with_var("LESAVKA_H264_DECODER", Some("fakesink"), || {
+                assert_eq!(pick_h264_decoder().unwrap(), "fakesink");
+            });
         });
-        with_var("LESAVKA_H264_DECODER", Some("fakesink"), || {
-            assert_eq!(pick_h264_decoder(), "fakesink");
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+            with_var("LESAVKA_H264_DECODER", Some("decodebin"), || {
+                assert!(pick_h264_decoder().is_err());
+            });
+            with_var("LESAVKA_H264_DECODER", Some("fakesink"), || {
+                assert!(pick_h264_decoder().is_err());
+            });
         });
         with_var(
             "LESAVKA_H264_DECODER",
             Some("definitely-not-a-decoder"),
             || {
-                assert_ne!(pick_h264_decoder(), "definitely-not-a-decoder");
+                assert!(pick_h264_decoder().is_err());
             },
         );
         with_var("LESAVKA_H264_DECODER", Some("   "), || {
-            assert!(!pick_h264_decoder().trim().is_empty());
+            let result = pick_h264_decoder();
+            assert!(
+                result.is_ok()
+                    || result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("hardware H.264 decoder")
+            );
         });
         with_var("LESAVKA_H264_DECODER", None::<&str>, || {
-            assert!(!pick_h264_decoder().trim().is_empty());
+            let result = pick_h264_decoder();
+            assert!(
+                result.is_ok()
+                    || result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("hardware H.264 decoder")
+            );
         });
         #[cfg(coverage)]
         with_var("LESAVKA_TEST_DISABLE_H264_DECODERS", Some("1"), || {
             with_var("LESAVKA_H264_DECODER", None::<&str>, || {
-                assert_eq!(pick_h264_decoder(), "decodebin");
+                assert!(pick_h264_decoder().is_err());
             });
         });
         assert!(buildable_decoder("fakesink"));
@@ -130,7 +154,7 @@ mod video_include_contract {
 
     #[test]
     #[serial]
-    fn h264_decoder_selection_prefers_hardware_but_keeps_software_route() {
+    fn h264_decoder_selection_requires_hardware_unless_lab_fallback_is_explicit() {
         with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
             let order = h264_decoder_preference_order();
             assert_eq!(order.first(), Some(&"nvh264dec"));
@@ -141,24 +165,23 @@ mod video_include_contract {
             assert!(order.contains(&"v4l2h264dec"));
             assert!(order.contains(&"v4l2slh264dec"));
             assert!(
-                order
-                    .iter()
-                    .position(|name| *name == "v4l2h264dec")
-                    .unwrap()
-                    < order.iter().position(|name| *name == "avdec_h264").unwrap()
+                !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
+                "software decoders should be absent from production order"
             );
         });
 
-        with_var("LESAVKA_H264_DECODER_PREFERENCE", Some("cpu"), || {
-            let order = h264_decoder_preference_order();
-            assert_eq!(order.first(), Some(&"avdec_h264"));
-            assert!(
-                order
-                    .iter()
-                    .position(|name| *name == "openh264dec")
-                    .unwrap()
-                    < order.iter().position(|name| *name == "nvh264dec").unwrap()
-            );
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", Some("1"), || {
+            with_var("LESAVKA_H264_DECODER_PREFERENCE", Some("cpu"), || {
+                let order = h264_decoder_preference_order();
+                assert_eq!(order.first(), Some(&"avdec_h264"));
+                assert!(
+                    order
+                        .iter()
+                        .position(|name| *name == "openh264dec")
+                        .unwrap()
+                        < order.iter().position(|name| *name == "nvh264dec").unwrap()
+                );
+            });
         });
     }
 

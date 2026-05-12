@@ -68,19 +68,34 @@ impl CameraCapture {
             env_u32("LESAVKA_CAM_KEYFRAME_INTERVAL", fps.min(5)).clamp(1, fps)
         };
         let source_profile = camera_source_profile(allow_mjpg_source);
+        #[cfg(not(coverage))]
+        if output_hevc && Self::should_use_ffmpeg_hevc_nvenc() {
+            return Self::new_ffmpeg_hevc_nvenc(
+                &dev_label,
+                source_profile,
+                capture_width,
+                capture_height,
+                capture_fps,
+                width,
+                height,
+                fps,
+                keyframe_interval,
+                camera_preview_tap_path().is_some(),
+            );
+        }
         let use_mjpg_source = source_profile == CameraSourceProfile::Mjpeg;
         let passthrough_mjpg_source =
             use_mjpg_source && capture_profile == (width, height, fps);
         let (enc, kf_prop) = if use_mjpg_source && !output_mjpeg {
             if output_hevc {
-                Self::choose_hevc_encoder()
+                Self::choose_hevc_encoder()?
             } else {
-                Self::choose_encoder()
+                Self::choose_encoder()?
             }
         } else if output_hevc {
-            Self::choose_hevc_encoder()
+            Self::choose_hevc_encoder()?
         } else {
-            Self::choose_encoder()
+            Self::choose_encoder()?
         };
         match source_profile {
             CameraSourceProfile::Mjpeg if !output_mjpeg => {
@@ -275,7 +290,159 @@ impl CameraCapture {
         Ok(Self {
             pipeline,
             sink,
+            ffmpeg_child: None,
             preview_tap_running,
+            pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
+            frame_duration_us: (1_000_000u64 / u64::from(fps.max(1))).max(1),
+        })
+    }
+
+    #[cfg(not(coverage))]
+    fn new_ffmpeg_hevc_nvenc(
+        dev_label: &str,
+        source_profile: CameraSourceProfile,
+        capture_width: u32,
+        capture_height: u32,
+        capture_fps: u32,
+        width: u32,
+        height: u32,
+        fps: u32,
+        keyframe_interval: u32,
+        preview_tap_enabled: bool,
+    ) -> anyhow::Result<Self> {
+        if preview_tap_enabled {
+            tracing::warn!(
+                "📸 HEVC NVENC route is active; launcher preview tap is temporarily disabled for this hardware encode path"
+            );
+        }
+
+        let bitrate_kbit = env_u32("LESAVKA_CAM_HEVC_KBIT", 3000).max(250);
+        let fps = fps.max(1);
+        let capture_fps = capture_fps.max(1);
+        let keyframe_interval = keyframe_interval.max(1);
+        let mut command = Command::new("ffmpeg");
+        command
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg(std::env::var("LESAVKA_FFMPEG_LOGLEVEL").unwrap_or_else(|_| "warning".into()))
+            .arg("-nostdin")
+            .arg("-fflags")
+            .arg("nobuffer")
+            .arg("-flags")
+            .arg("low_delay")
+            .arg("-use_wallclock_as_timestamps")
+            .arg("1");
+
+        if dev_label.starts_with("/dev/") {
+            command
+                .arg("-f")
+                .arg("v4l2")
+                .arg("-framerate")
+                .arg(capture_fps.to_string())
+                .arg("-video_size")
+                .arg(format!("{capture_width}x{capture_height}"));
+            if source_profile == CameraSourceProfile::Mjpeg {
+                command.arg("-input_format").arg("mjpeg");
+            }
+            command.arg("-i").arg(dev_label);
+        } else if dev_label.starts_with("videotestsrc:") {
+            command
+                .arg("-f")
+                .arg("lavfi")
+                .arg("-i")
+                .arg(format!(
+                    "testsrc2=size={capture_width}x{capture_height}:rate={capture_fps}"
+                ));
+        } else {
+            anyhow::bail!("FFmpeg HEVC NVENC route does not understand camera source '{dev_label}'");
+        }
+
+        let video_filter =
+            format!("scale={width}:{height}:flags=fast_bilinear,fps={fps},format=nv12");
+        let bitrate = format!("{bitrate_kbit}k");
+        command
+            .arg("-an")
+            .arg("-sn")
+            .arg("-dn")
+            .arg("-vf")
+            .arg(video_filter)
+            .arg("-c:v")
+            .arg("hevc_nvenc")
+            .arg("-preset")
+            .arg("p1")
+            .arg("-tune")
+            .arg("ll")
+            .arg("-rc")
+            .arg("cbr")
+            .arg("-b:v")
+            .arg(&bitrate)
+            .arg("-maxrate")
+            .arg(&bitrate)
+            .arg("-bufsize")
+            .arg(&bitrate)
+            .arg("-g")
+            .arg(keyframe_interval.to_string())
+            .arg("-bf")
+            .arg("0")
+            .arg("-forced-idr")
+            .arg("1")
+            .arg("-f")
+            .arg("hevc")
+            .arg("pipe:1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        tracing::info!(
+            device = dev_label,
+            capture_width,
+            capture_height,
+            capture_fps,
+            output_width = width,
+            output_height = height,
+            output_fps = fps,
+            bitrate_kbit,
+            keyframe_interval,
+            "📸 using FFmpeg hevc_nvenc hardware encoder"
+        );
+
+        let mut child = command.spawn().context("starting FFmpeg hevc_nvenc camera encoder")?;
+        let stdout = child
+            .stdout
+            .take()
+            .context("FFmpeg hevc_nvenc stdout was not piped")?;
+        let fd = stdout.into_raw_fd();
+        let desc = format!(
+            "fdsrc fd={fd} blocksize=1048576 ! \
+             h265parse config-interval=-1 ! \
+             video/x-h265,stream-format=byte-stream,alignment=au ! \
+             queue max-size-buffers=30 leaky=downstream ! \
+             appsink name=asink emit-signals=true max-buffers=60 drop=true"
+        );
+        let pipeline: gst::Pipeline = match gst::parse::launch(&desc) {
+            Ok(element) => element.downcast::<gst::Pipeline>().expect("not a pipeline"),
+            Err(err) => {
+                let _ = child.kill();
+                return Err(err).context("gst parse_launch(ffmpeg hevc nvenc)");
+            }
+        };
+        let sink: gst_app::AppSink = pipeline
+            .by_name("asink")
+            .context("appsink element not found for FFmpeg HEVC route")?
+            .downcast::<gst_app::AppSink>()
+            .expect("appsink down-cast");
+
+        spawn_camera_bus_logger(&pipeline, format!("{dev_label} via ffmpeg hevc_nvenc"));
+        if let Err(err) = pipeline.set_state(gst::State::Playing) {
+            let _ = pipeline.set_state(gst::State::Null);
+            let _ = child.kill();
+            return Err(err).context("starting FFmpeg HEVC GStreamer handoff pipeline");
+        }
+
+        Ok(Self {
+            pipeline,
+            sink,
+            ffmpeg_child: Some(child),
+            preview_tap_running: None,
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
             frame_duration_us: (1_000_000u64 / u64::from(fps.max(1))).max(1),
         })

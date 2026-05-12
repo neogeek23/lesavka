@@ -98,20 +98,31 @@ mod camera_include_contract {
         assert!(
             matches!(
                 enc,
-                "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
+                "nvh264enc"
+                    | "vulkanh264enc"
+                    | "vaapih264enc"
+                    | "v4l2h264enc"
+                    | "missing-hardware-h264enc"
             ),
             "unexpected encoder: {enc}"
         );
-        let (enc, key_prop) = CameraCapture::choose_encoder();
-        assert!(
-            matches!(
-                enc,
-                "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
+        match CameraCapture::choose_encoder() {
+            Ok((enc, key_prop)) => {
+                assert!(
+                    matches!(
+                        enc,
+                        "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc"
+                    ),
+                    "unexpected encoder: {enc}"
+                );
+                if let Some(key_prop) = key_prop {
+                    assert!(!key_prop.is_empty());
+                }
+            }
+            Err(err) => assert!(
+                err.to_string().contains("hardware H.264 encoder required"),
+                "unexpected encoder error: {err}"
             ),
-            "unexpected encoder: {enc}"
-        );
-        if let Some(key_prop) = key_prop {
-            assert!(!key_prop.is_empty());
         }
     }
 

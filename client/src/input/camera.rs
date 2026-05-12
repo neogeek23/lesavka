@@ -6,7 +6,9 @@ use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
 use std::{
     io::Write,
+    os::fd::IntoRawFd,
     path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -50,6 +52,7 @@ pub struct CameraCapture {
     #[allow(dead_code)] // kept alive to hold PLAYING state
     pipeline: gst::Pipeline,
     sink: gst_app::AppSink,
+    ffmpeg_child: Option<Child>,
     preview_tap_running: Option<Arc<AtomicBool>>,
     pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser,
     frame_duration_us: u64,
@@ -182,8 +185,8 @@ mod tests {
 
     #[test]
     #[serial]
-    /// HEVC software fallback options must stay shaped for live transport.
-    fn hevc_encoder_options_keep_low_latency_and_keyframes() {
+    /// HEVC lab fallback options must stay shaped for live transport.
+    fn hevc_lab_fallback_options_keep_low_latency_and_keyframes() {
         temp_env::with_var("LESAVKA_CAM_HEVC_KBIT", Some("2400"), || {
             let options = CameraCapture::encoder_options("x265enc", Some("key-int-max"), 30);
 
@@ -239,7 +242,7 @@ mod tests {
     /// Coverage builds use a deterministic HEVC encoder choice.
     fn coverage_hevc_encoder_choice_is_stable() {
         assert_eq!(
-            CameraCapture::choose_hevc_encoder(),
+            CameraCapture::choose_hevc_encoder().unwrap(),
             ("x265enc", Some("key-int-max"))
         );
     }

@@ -65,5 +65,9 @@ impl Drop for CameraCapture {
             running.store(false, Ordering::Release);
         }
         let _ = self.pipeline.set_state(gst::State::Null);
+        if let Some(child) = &mut self.ffmpeg_child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }

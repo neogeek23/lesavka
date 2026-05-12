@@ -165,11 +165,24 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("rpi_hevc_dec"),
-        "install script should try the Raspberry Pi HEVC decoder before relying on CPU fallback"
+        "install script should try the Raspberry Pi HEVC decoder before requiring another hardware decoder"
     );
     assert!(
-        SERVER_INSTALL.contains("avdec_h265"),
-        "install script should keep a software HEVC fallback available when hardware probing fails"
+        SERVER_INSTALL.contains("will not fall back to avdec_h265 in production"),
+        "install script should fail loud instead of silently using software HEVC decode"
+    );
+    assert!(
+        SERVER_INSTALL.contains("hardware HEVC decoder passed a real 1280x720 decode smoke")
+            && SERVER_INSTALL.contains("videotestsrc num-buffers=30")
+            && SERVER_INSTALL.contains("x265enc speed-preset=ultrafast tune=zerolatency")
+            && SERVER_INSTALL.contains("h265parse disable-passthrough=true config-interval=-1")
+            && SERVER_INSTALL
+                .contains("decoder_chain=\"$hevc_decoder discard-corrupted-frames=true automatic-request-sync-points=true\""),
+        "install script should prove HEVC hardware decode with a real frame smoke, not only gst-inspect"
+    );
+    assert!(
+        SERVER_INSTALL.contains("Refusing HEVC install because production video decode must be hardware-accelerated and proven"),
+        "install script should refuse HEVC installs when the hardware decoder is exposed but unusable"
     );
     assert!(
         !SERVER_INSTALL

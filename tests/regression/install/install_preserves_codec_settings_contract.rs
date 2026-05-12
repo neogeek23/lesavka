@@ -71,7 +71,7 @@ fn hevc_prerequisites_are_rechecked_idempotently() {
         "modprobe rpi_hevc_dec",
         "/etc/modules-load.d/lesavka-hevc.conf",
         "gst-inspect-1.0 v4l2slh265dec",
-        "gst-inspect-1.0 avdec_h265",
+        "will not fall back to avdec_h265 in production",
     ] {
         assert!(
             SERVER_INSTALL.contains(marker),

@@ -168,7 +168,7 @@ ensure_hevc_decode_support() {
     echo "   ↪ rpi_hevc_dec kernel module loaded"
     echo 'rpi_hevc_dec' | sudo tee /etc/modules-load.d/lesavka-hevc.conf >/dev/null
   else
-    echo "   ↪ rpi_hevc_dec kernel module unavailable; HEVC decode will use CPU fallback when needed"
+    echo "   ↪ rpi_hevc_dec kernel module unavailable; HEVC decode will require another hardware decoder"
   fi
 
   if getent group video >/dev/null 2>&1 && [ -n "${ORIG_USER:-}" ] && [ "${ORIG_USER}" != "root" ]; then
@@ -179,16 +179,44 @@ ensure_hevc_decode_support() {
   rm -f "${USER_HOME}/.cache/gstreamer-1.0"/registry.* 2>/dev/null || true
   sudo rm -f /root/.cache/gstreamer-1.0/registry.* 2>/dev/null || true
 
+  local hevc_decoder=""
   if gst-inspect-1.0 v4l2slh265dec >/dev/null 2>&1; then
+    hevc_decoder=v4l2slh265dec
     echo "✅  hardware HEVC decoder exposed: v4l2slh265dec"
-    echo "    Lesavka will still smoke-test the decoder before using it; CPU fallback remains available."
   elif gst-inspect-1.0 v4l2h265dec >/dev/null 2>&1; then
+    hevc_decoder=v4l2h265dec
     echo "✅  hardware HEVC decoder exposed: v4l2h265dec"
-    echo "    Lesavka will still smoke-test the decoder before using it; CPU fallback remains available."
-  elif gst-inspect-1.0 avdec_h265 >/dev/null 2>&1; then
-    echo "⚠️  hardware HEVC decoder not exposed; Lesavka can fall back to avdec_h265"
   else
-    echo "⚠️  no HEVC decoder exposed to GStreamer; install gst-libav or a v4l2 HEVC decoder before enabling HEVC transport"
+    echo "❌ no hardware HEVC decoder exposed to GStreamer; Lesavka will not fall back to avdec_h265 in production." >&2
+    if [[ "$INSTALL_UVC_CODEC" == "hevc" || "$INSTALL_CAM_CODEC" == "hevc" ]]; then
+      echo "   Install/repair v4l2slh265dec or set a non-HEVC UVC codec before running the server installer." >&2
+      exit 1
+    fi
+  fi
+
+  if [[ -n "$hevc_decoder" ]]; then
+    local hevc_smoke_log
+    hevc_smoke_log=$(mktemp "${TMPDIR}/lesavka-hevc-decode-smoke.XXXXXX.log")
+    local decoder_chain="$hevc_decoder"
+    if [[ "$hevc_decoder" == "v4l2slh265dec" ]]; then
+      decoder_chain="$hevc_decoder discard-corrupted-frames=true automatic-request-sync-points=true"
+    fi
+
+    if gst-inspect-1.0 x265enc >/dev/null 2>&1 && timeout 20 bash -o pipefail -c \
+      "gst-launch-1.0 -q videotestsrc num-buffers=30 ! video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! x265enc speed-preset=ultrafast tune=zerolatency key-int-max=30 ! h265parse disable-passthrough=true config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! ${decoder_chain} ! videoconvert ! fakesink sync=false" \
+      >"$hevc_smoke_log" 2>&1; then
+      echo "✅  hardware HEVC decoder passed a real 1280x720 decode smoke: $hevc_decoder"
+    else
+      echo "❌ hardware HEVC decoder is exposed but failed a real 1280x720 decode smoke: $hevc_decoder" >&2
+      echo "   smoke log: $hevc_smoke_log" >&2
+      sed -n '1,120p' "$hevc_smoke_log" >&2 || true
+      if [[ "$INSTALL_UVC_CODEC" == "hevc" || "$INSTALL_CAM_CODEC" == "hevc" ]]; then
+        echo "   Refusing HEVC install because production video decode must be hardware-accelerated and proven." >&2
+        echo "   Use LESAVKA_INSTALL_CAM_CODEC=mjpeg and LESAVKA_INSTALL_UVC_CODEC=mjpeg for a non-HEVC install while the decoder stack is repaired." >&2
+        exit 1
+      fi
+      echo "⚠️  continuing because this install is not selecting HEVC camera/UVC mode." >&2
+    fi
   fi
 
   if gst-inspect-1.0 opusdec >/dev/null 2>&1; then

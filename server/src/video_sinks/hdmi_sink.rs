@@ -133,7 +133,7 @@ impl HdmiSink {
                     .build();
                 src.set_caps(Some(&caps_h264));
                 let h264parse = gst::ElementFactory::make("h264parse").build()?;
-                let decoder_name = pick_h264_decoder();
+                let decoder_name = require_h264_decoder()?;
                 let decoder = gst::ElementFactory::make(decoder_name)
                     .build()
                     .with_context(|| format!("building decoder element {decoder_name}"))?;
@@ -171,7 +171,7 @@ impl HdmiSink {
                     .property("disable-passthrough", true)
                     .property("config-interval", -1i32)
                     .build()?;
-                let decoder_name = pick_hevc_decoder();
+                let decoder_name = require_hevc_decoder()?;
                 let decoder = gst::ElementFactory::make(decoder_name)
                     .build()
                     .with_context(|| format!("building HEVC decoder element {decoder_name}"))?;

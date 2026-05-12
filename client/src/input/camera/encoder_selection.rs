@@ -7,15 +7,16 @@ impl CameraCapture {
             ("vulkanh264enc", "video/x-raw(memory:VulkanImage),format=NV12"),
             ("vaapih264enc", "video/x-raw,format=NV12"),
             ("v4l2h264enc", "video/x-raw"), // RPi, Jetson, etc.
-            ("x264enc", "video/x-raw"),     // software
         ];
         for (name, caps) in encoders {
             if gst::ElementFactory::find(name).is_some() {
                 return (name, caps);
             }
         }
-        // last resort – software
-        ("x264enc", "video/x-raw")
+        if Self::software_video_fallback_allowed() {
+            return ("x264enc", "video/x-raw");
+        }
+        ("missing-hardware-h264enc", "video/x-raw")
     }
 
     #[cfg(coverage)]
@@ -24,40 +25,45 @@ impl CameraCapture {
     }
 
     #[cfg(not(coverage))]
-    fn choose_encoder() -> (&'static str, Option<&'static str>) {
+    fn choose_encoder() -> anyhow::Result<(&'static str, Option<&'static str>)> {
         if buildable_encoder("nvh264enc") {
-            return (
+            return Ok((
                 "nvh264enc",
                 supported_encoder_property(
                     "nvh264enc",
                     &["iframeinterval", "idrinterval", "gop-size"],
                 ),
-            );
+            ));
         }
         if buildable_encoder("vulkanh264enc") {
-            return (
+            return Ok((
                 "vulkanh264enc",
                 supported_encoder_property("vulkanh264enc", &["idr-period"]),
-            );
+            ));
         }
         if buildable_encoder("vaapih264enc") {
-            return (
+            return Ok((
                 "vaapih264enc",
                 supported_encoder_property("vaapih264enc", &["keyframe-period"]),
-            );
+            ));
         }
         if buildable_encoder("v4l2h264enc") {
-            return (
+            return Ok((
                 "v4l2h264enc",
                 supported_encoder_property("v4l2h264enc", &["idrcount"]),
-            );
+            ));
         }
-        ("x264enc", Some("key-int-max"))
+        if Self::software_video_fallback_allowed() {
+            return Ok(("x264enc", Some("key-int-max")));
+        }
+        anyhow::bail!(
+            "hardware H.264 encoder required, but no buildable NVIDIA/Vulkan/VAAPI/V4L2 encoder was found"
+        )
     }
 
     #[cfg(coverage)]
-    fn choose_encoder() -> (&'static str, Option<&'static str>) {
-        match std::env::var("LESAVKA_CAM_TEST_ENCODER")
+    fn choose_encoder() -> anyhow::Result<(&'static str, Option<&'static str>)> {
+        Ok(match std::env::var("LESAVKA_CAM_TEST_ENCODER")
             .ok()
             .as_deref()
             .map(str::trim)
@@ -67,7 +73,7 @@ impl CameraCapture {
             Some("vaapih264enc") => ("vaapih264enc", Some("keyframe-period")),
             Some("v4l2h264enc") => ("v4l2h264enc", Some("idrcount")),
             _ => ("x264enc", Some("key-int-max")),
-        }
+        })
     }
 
     #[cfg(not(coverage))]
@@ -78,7 +84,7 @@ impl CameraCapture {
     /// property used to keep keyframes frequent. Why: transport freshness
     /// improves only if HEVC is encoded in a live-call shape instead of a
     /// throughput-oriented offline encode shape.
-    fn choose_hevc_encoder() -> (&'static str, Option<&'static str>) {
+    fn choose_hevc_encoder() -> anyhow::Result<(&'static str, Option<&'static str>)> {
         for (name, keyframe_props) in [
             ("nvh265enc", &["iframeinterval", "idrinterval", "gop-size"][..]),
             ("vah265enc", &["keyframe-period"][..]),
@@ -86,10 +92,15 @@ impl CameraCapture {
             ("v4l2h265enc", &["idrcount"][..]),
         ] {
             if buildable_encoder(name) {
-                return (name, supported_encoder_property(name, keyframe_props));
+                return Ok((name, supported_encoder_property(name, keyframe_props)));
             }
         }
-        ("x265enc", Some("key-int-max"))
+        if Self::software_video_fallback_allowed() {
+            return Ok(("x265enc", Some("key-int-max")));
+        }
+        anyhow::bail!(
+            "hardware HEVC encoder required, but no GStreamer HEVC hardware encoder was found and FFmpeg hevc_nvenc was not selected"
+        )
     }
 
     #[cfg(coverage)]
@@ -98,8 +109,62 @@ impl CameraCapture {
     /// Inputs: none. Output: the software encoder contract used by tests. Why:
     /// coverage builds should exercise deterministic string construction
     /// without depending on workstation-specific hardware encoders.
-    fn choose_hevc_encoder() -> (&'static str, Option<&'static str>) {
-        ("x265enc", Some("key-int-max"))
+    fn choose_hevc_encoder() -> anyhow::Result<(&'static str, Option<&'static str>)> {
+        Ok(("x265enc", Some("key-int-max")))
+    }
+
+    #[cfg(not(coverage))]
+    fn software_video_fallback_allowed() -> bool {
+        std::env::var("LESAVKA_ALLOW_SOFTWARE_VIDEO")
+            .ok()
+            .is_some_and(|value| {
+                let trimmed = value.trim();
+                !(trimmed.is_empty()
+                    || trimmed.eq_ignore_ascii_case("0")
+                    || trimmed.eq_ignore_ascii_case("false")
+                    || trimmed.eq_ignore_ascii_case("no")
+                    || trimmed.eq_ignore_ascii_case("off"))
+            })
+    }
+
+    #[cfg(coverage)]
+    fn software_video_fallback_allowed() -> bool {
+        true
+    }
+
+    #[cfg(not(coverage))]
+    fn gstreamer_hevc_hardware_encoder_available() -> bool {
+        ["nvh265enc", "vah265enc", "vaapih265enc", "v4l2h265enc"]
+            .iter()
+            .any(|name| buildable_encoder(name))
+    }
+
+    #[cfg(not(coverage))]
+    fn ffmpeg_hevc_nvenc_available() -> bool {
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-h", "encoder=hevc_nvenc"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[cfg(not(coverage))]
+    fn should_use_ffmpeg_hevc_nvenc() -> bool {
+        let requested = std::env::var("LESAVKA_CAM_HEVC_ENCODER")
+            .or_else(|_| std::env::var("LESAVKA_LOCAL_HEVC_ENCODER"))
+            .ok()
+            .map(|value| value.trim().to_ascii_lowercase());
+        match requested.as_deref() {
+            Some("ffmpeg_hevc_nvenc" | "hevc_nvenc" | "nvenc") => {
+                Self::ffmpeg_hevc_nvenc_available()
+            }
+            Some("gstreamer" | "gst") => false,
+            _ => {
+                !Self::gstreamer_hevc_hardware_encoder_available()
+                    && Self::ffmpeg_hevc_nvenc_available()
+            }
+        }
     }
 
     fn encoder_options(

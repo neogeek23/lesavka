@@ -63,7 +63,7 @@ impl UnifiedMonitorWindow {
     pub fn new() -> anyhow::Result<Self> {
         gst::init().context("initialising GStreamer")?;
 
-        let decoder_name = pick_h264_decoder();
+        let decoder_name = pick_h264_decoder()?;
         let sink = if std::env::var("GDK_BACKEND")
             .map(|v| v.contains("x11"))
             .unwrap_or_else(|_| std::env::var_os("DISPLAY").is_some())

@@ -96,6 +96,10 @@ fn final_rct_route_has_sync_freshness_smoothness_and_artifact_evidence() {
                 path: "tests/manual/artifacts/probe_artifact_contract.rs",
             },
             EvidencePath {
+                category: "manual",
+                path: "tests/manual/hardware_media/hardware_media_smoke_contract.rs",
+            },
+            EvidencePath {
                 category: "performance",
                 path: "tests/performance/diagnostics/stage_timing_contract.rs",
             },

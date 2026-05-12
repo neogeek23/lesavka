@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+use anyhow::{Result, bail};
 use gstreamer as gst;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static DEV_MODE: OnceLock<bool> = OnceLock::new();
+pub const SOFTWARE_VIDEO_FALLBACK_ENV: &str = "LESAVKA_ALLOW_SOFTWARE_VIDEO";
 
 /// Read an unsigned integer environment variable with a default.
 ///
@@ -45,23 +47,98 @@ pub fn dev_mode_enabled() -> bool {
     *DEV_MODE.get_or_init(|| std::env::var("LESAVKA_DEV_MODE").is_ok())
 }
 
+/// Return whether software video decode/encode fallback is explicitly allowed.
+///
+/// Inputs: `LESAVKA_ALLOW_SOFTWARE_VIDEO`.
+/// Outputs: `true` only for intentional opt-in values.
+/// Why: production Lesavka should fail loudly when hardware video acceleration
+/// is missing instead of silently wedging a host with CPU decode.
+#[must_use]
+pub fn software_video_fallback_allowed() -> bool {
+    std::env::var(SOFTWARE_VIDEO_FALLBACK_ENV)
+        .ok()
+        .is_some_and(|value| {
+            let trimmed = value.trim();
+            !(trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+}
+
+#[must_use]
+pub fn is_hardware_h264_decoder(name: &str) -> bool {
+    matches!(
+        name,
+        "v4l2h264dec" | "v4l2slh264dec" | "omxh264dec" | "vulkanh264dec"
+    )
+}
+
+#[must_use]
+pub fn is_hardware_hevc_decoder(name: &str) -> bool {
+    matches!(
+        name,
+        "v4l2slh265dec" | "v4l2h265dec" | "vulkanh265dec" | "nvh265dec" | "nvh265sldec"
+    )
+}
+
+fn buildable_decoder(name: &str) -> bool {
+    gst::ElementFactory::find(name).is_some() && gst::ElementFactory::make(name).build().is_ok()
+}
+
+fn env_override_decoder(env_name: &str) -> Option<String> {
+    std::env::var(env_name)
+        .ok()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
 /// Pick the first available H.264 decoder in our preference order.
 ///
 /// Inputs: none.
 /// Outputs: the GStreamer element name that should be instantiated.
 /// Why: different targets expose different hardware decoders, so we probe in a
-/// stable order before falling back to software decoding.
+/// stable order. Software decode is allowed only by explicit lab opt-in.
 #[must_use]
 pub fn pick_h264_decoder() -> &'static str {
-    if gst::ElementFactory::find("v4l2h264dec").is_some() {
-        "v4l2h264dec"
-    } else if gst::ElementFactory::find("v4l2slh264dec").is_some() {
-        "v4l2slh264dec"
-    } else if gst::ElementFactory::find("omxh264dec").is_some() {
-        "omxh264dec"
-    } else {
-        "avdec_h264"
+    require_h264_decoder().unwrap_or("missing-hardware-h264dec")
+}
+
+pub fn require_h264_decoder() -> Result<&'static str> {
+    if let Some(name) = env_override_decoder("LESAVKA_H264_DECODER") {
+        if !buildable_decoder(&name) {
+            bail!("requested H.264 decoder '{name}' is not buildable");
+        }
+        let leaked = Box::leak(name.into_boxed_str());
+        if is_hardware_h264_decoder(leaked) || software_video_fallback_allowed() {
+            return Ok(leaked);
+        }
+        bail!(
+            "requested H.264 decoder '{leaked}' is not a hardware decoder; set {SOFTWARE_VIDEO_FALLBACK_ENV}=1 only for lab fallback"
+        );
     }
+
+    for name in [
+        "v4l2h264dec",
+        "v4l2slh264dec",
+        "omxh264dec",
+        "vulkanh264dec",
+    ] {
+        if buildable_decoder(name) {
+            return Ok(name);
+        }
+    }
+
+    if software_video_fallback_allowed() {
+        for name in ["avdec_h264", "openh264dec"] {
+            if buildable_decoder(name) {
+                return Ok(name);
+            }
+        }
+    }
+
+    bail!("hardware H.264 decoder required, but no buildable V4L2/OMX/Vulkan decoder was found")
 }
 
 /// Pick the HEVC decoder that should be used for client-origin H.265 media.
@@ -69,37 +146,42 @@ pub fn pick_h264_decoder() -> &'static str {
 /// Inputs: optional `LESAVKA_HEVC_DECODER` / `LESAVKA_HEVC_ALLOW_HARDWARE`
 /// environment overrides plus the local GStreamer registry.
 /// Outputs: a decoder element name.
-/// Why: Raspberry Pi 5 can expose a stateless HEVC decoder before its tiled
-/// output is usable by our MJPEG egress chain, so production defaults to the
-/// measured-safe software decoder unless hardware is explicitly allowed.
+/// Why: production media must stay on hardware acceleration; software HEVC
+/// fallback is intentionally opt-in for lab/debug runs only.
 #[must_use]
 pub fn pick_hevc_decoder() -> &'static str {
-    if let Ok(name) = std::env::var("LESAVKA_HEVC_DECODER") {
-        let trimmed = name.trim();
-        if !trimmed.is_empty() && gst::ElementFactory::find(trimmed).is_some() {
-            return Box::leak(trimmed.to_string().into_boxed_str());
+    require_hevc_decoder().unwrap_or("missing-hardware-hevcdec")
+}
+
+pub fn require_hevc_decoder() -> Result<&'static str> {
+    if let Some(name) = env_override_decoder("LESAVKA_HEVC_DECODER") {
+        if !buildable_decoder(&name) {
+            bail!("requested HEVC decoder '{name}' is not buildable");
+        }
+        let leaked = Box::leak(name.into_boxed_str());
+        if is_hardware_hevc_decoder(leaked) || software_video_fallback_allowed() {
+            return Ok(leaked);
+        }
+        bail!(
+            "requested HEVC decoder '{leaked}' is not a hardware decoder; set {SOFTWARE_VIDEO_FALLBACK_ENV}=1 only for lab fallback"
+        );
+    }
+
+    for name in ["v4l2slh265dec", "v4l2h265dec", "vulkanh265dec"] {
+        if buildable_decoder(name) {
+            return Ok(name);
         }
     }
 
-    let allow_hardware = std::env::var("LESAVKA_HEVC_ALLOW_HARDWARE")
-        .ok()
-        .map(|value| {
-            let trimmed = value.trim();
-            !(trimmed.eq_ignore_ascii_case("0")
-                || trimmed.eq_ignore_ascii_case("false")
-                || trimmed.eq_ignore_ascii_case("no")
-                || trimmed.eq_ignore_ascii_case("off"))
-        })
-        .unwrap_or(false);
-    if allow_hardware {
-        for name in ["v4l2slh265dec", "v4l2h265dec"] {
-            if gst::ElementFactory::find(name).is_some() {
-                return name;
+    if software_video_fallback_allowed() {
+        for name in ["avdec_h265", "libde265dec"] {
+            if buildable_decoder(name) {
+                return Ok(name);
             }
         }
     }
 
-    "avdec_h265"
+    bail!("hardware HEVC decoder required, but no buildable V4L2/Vulkan decoder was found")
 }
 
 /// Choose the default eye-stream FPS for the requested bitrate tier.

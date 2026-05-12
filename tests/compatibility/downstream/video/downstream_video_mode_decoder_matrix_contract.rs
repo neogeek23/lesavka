@@ -1,6 +1,6 @@
 // Downstream capture/decoder compatibility contracts.
 //
-// Scope: lock down the supported RCT capture modes and H.264 decoder fallback
+// Scope: lock down the supported RCT capture modes and H.264 decoder hardware
 // matrix used for server-to-client downstream video.
 // Targets: `common/src/eye_source.rs`, `client/src/output/video/monitor_window.rs`,
 // and `server/src/video/eye_capture.rs`.
@@ -36,10 +36,8 @@ fn downstream_native_modes_remain_1080p60_and_720p60() {
 }
 
 #[test]
-fn client_decoder_matrix_prefers_known_h264_decoders_with_decodebin_fallback() {
+fn client_decoder_matrix_requires_hardware_with_lab_fallback_explicit() {
     for decoder in [
-        "avdec_h264",
-        "openh264dec",
         "nvh264dec",
         "nvh264sldec",
         "vulkanh264dec",
@@ -47,7 +45,8 @@ fn client_decoder_matrix_prefers_known_h264_decoders_with_decodebin_fallback() {
         "vaapih264dec",
         "v4l2h264dec",
         "v4l2slh264dec",
-        "\"decodebin\".to_string()",
+        "LESAVKA_ALLOW_SOFTWARE_VIDEO",
+        "hardware H.264 decoder required",
     ] {
         assert!(
             CLIENT_MONITOR.contains(decoder),

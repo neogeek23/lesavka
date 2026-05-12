@@ -13,8 +13,8 @@ use temp_env::with_var;
 
 use lesavka_server::video_support::{
     adjust_effective_fps, contains_hevc_irap, contains_idr, default_eye_fps, dev_mode_enabled,
-    env_u32, env_usize, next_local_pts, pick_h264_decoder, pick_hevc_decoder, reserve_local_pts,
-    should_send_frame,
+    env_u32, env_usize, next_local_pts, pick_h264_decoder, pick_hevc_decoder, require_hevc_decoder,
+    reserve_local_pts, should_send_frame,
 };
 
 #[test]
@@ -92,43 +92,54 @@ fn pick_h264_decoder_returns_a_known_decoder_name() {
     gst::init().expect("initialize gstreamer");
     assert!(matches!(
         pick_h264_decoder(),
-        "v4l2h264dec" | "v4l2slh264dec" | "omxh264dec" | "avdec_h264"
+        "v4l2h264dec"
+            | "v4l2slh264dec"
+            | "omxh264dec"
+            | "vulkanh264dec"
+            | "missing-hardware-h264dec"
     ));
 }
 
 #[test]
 #[serial]
-fn pick_hevc_decoder_defaults_to_measured_safe_software_decode() {
+fn pick_hevc_decoder_defaults_to_hardware_or_loud_missing_decoder() {
     gst::init().expect("initialize gstreamer");
     with_var("LESAVKA_HEVC_DECODER", None::<&str>, || {
-        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", None::<&str>, || {
-            assert_eq!(pick_hevc_decoder(), "avdec_h265");
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+            assert!(matches!(
+                pick_hevc_decoder(),
+                "v4l2slh265dec" | "v4l2h265dec" | "vulkanh265dec" | "missing-hardware-hevcdec"
+            ));
         });
     });
 }
 
 #[test]
 #[serial]
-fn pick_hevc_decoder_honors_safe_overrides_and_hardware_gate() {
+fn pick_hevc_decoder_rejects_software_override_unless_lab_fallback_is_explicit() {
     gst::init().expect("initialize gstreamer");
 
     with_var("LESAVKA_HEVC_DECODER", Some(" avdec_h265 "), || {
-        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", Some("0"), || {
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+            assert_eq!(pick_hevc_decoder(), "missing-hardware-hevcdec");
+            assert!(require_hevc_decoder().is_err());
+        });
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", Some("1"), || {
             assert_eq!(pick_hevc_decoder(), "avdec_h265");
         });
     });
 
     with_var("LESAVKA_HEVC_DECODER", Some(" definitely_missing "), || {
-        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", Some("false"), || {
-            assert_eq!(pick_hevc_decoder(), "avdec_h265");
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", Some("1"), || {
+            assert_eq!(pick_hevc_decoder(), "missing-hardware-hevcdec");
         });
     });
 
     with_var("LESAVKA_HEVC_DECODER", Some(" "), || {
-        with_var("LESAVKA_HEVC_ALLOW_HARDWARE", Some("1"), || {
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
             assert!(matches!(
                 pick_hevc_decoder(),
-                "v4l2slh265dec" | "v4l2h265dec" | "avdec_h265"
+                "v4l2slh265dec" | "v4l2h265dec" | "vulkanh265dec" | "missing-hardware-hevcdec"
             ));
         });
     });

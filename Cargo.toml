@@ -481,6 +481,10 @@ name = "probe_artifact_contract"
 path = "tests/manual/artifacts/probe_artifact_contract.rs"
 
 [[test]]
+name = "hardware_media_smoke_contract"
+path = "tests/manual/hardware_media/hardware_media_smoke_contract.rs"
+
+[[test]]
 name = "client_uplink_performance_contract"
 path = "tests/performance/client/uplink/client_uplink_performance_contract.rs"
 

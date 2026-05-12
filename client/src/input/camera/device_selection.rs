@@ -93,6 +93,7 @@ impl CameraCapture {
         Self {
             pipeline,
             sink,
+            ffmpeg_child: None,
             preview_tap_running: None,
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
             frame_duration_us: 1,

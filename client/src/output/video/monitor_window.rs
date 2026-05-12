@@ -10,38 +10,81 @@ use lesavka_common::lesavka::VideoPacket;
 use std::process::Command;
 use tracing::{debug, error, info, warn};
 
+const SOFTWARE_VIDEO_FALLBACK_ENV: &str = "LESAVKA_ALLOW_SOFTWARE_VIDEO";
+
+fn software_video_fallback_allowed() -> bool {
+    std::env::var(SOFTWARE_VIDEO_FALLBACK_ENV)
+        .ok()
+        .is_some_and(|value| {
+            let trimmed = value.trim();
+            !(trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+}
+
+fn is_hardware_h264_decoder(name: &str) -> bool {
+    matches!(
+        name,
+        "nvh264dec"
+            | "nvh264sldec"
+            | "vulkanh264dec"
+            | "vah264dec"
+            | "vaapih264dec"
+            | "v4l2h264dec"
+            | "v4l2slh264dec"
+    )
+}
+
 /// Pick the first H.264 decoder that can be built on this client.
 ///
 /// Inputs: optional `LESAVKA_H264_DECODER` override and
 /// `LESAVKA_H264_DECODER_PREFERENCE=hardware|software`. Output: a decoder
 /// element name. Why: breakout windows should benefit from NVIDIA proprietary
-/// decode when it is present, while keeping Vulkan/VAAPI/V4L2 and CPU routes usable
-/// for open-source-driver machines and debugging.
-fn pick_h264_decoder() -> String {
+/// decode when it is present, and should fail instead of silently using CPU
+/// decode when the hardware path is broken.
+fn pick_h264_decoder() -> anyhow::Result<String> {
     if let Ok(raw) = std::env::var("LESAVKA_H264_DECODER") {
         let name = raw.trim();
-        if name.eq_ignore_ascii_case("decodebin") {
-            return "decodebin".to_string();
-        }
-        if !name.is_empty() && buildable_decoder(name) {
-            return name.to_string();
+        if !name.is_empty() {
+            if name.eq_ignore_ascii_case("decodebin") {
+                if software_video_fallback_allowed() {
+                    return Ok("decodebin".to_string());
+                }
+                anyhow::bail!(
+                    "requested H.264 decoder '{name}' is not hardware-specific; set {SOFTWARE_VIDEO_FALLBACK_ENV}=1 only for lab fallback"
+                );
+            }
+            if !buildable_decoder(name) {
+                anyhow::bail!("requested H.264 decoder '{name}' is not buildable");
+            }
+            if is_hardware_h264_decoder(name) || software_video_fallback_allowed() {
+                return Ok(name.to_string());
+            }
+            anyhow::bail!(
+                "requested H.264 decoder '{name}' is not a hardware decoder; set {SOFTWARE_VIDEO_FALLBACK_ENV}=1 only for lab fallback"
+            );
         }
     }
 
     for name in h264_decoder_preference_order() {
         if buildable_decoder(name) {
-            return name.to_string();
+            return Ok(name.to_string());
         }
     }
 
-    "decodebin".to_string()
+    anyhow::bail!(
+        "hardware H.264 decoder required, but no buildable NVIDIA/Vulkan/VAAPI/V4L2 decoder was found"
+    )
 }
 
 /// Return automatic decoder candidates in the same order breakout windows use.
 ///
 /// Inputs: `LESAVKA_H264_DECODER_PREFERENCE`, if set. Output: ordered decoder
 /// element names. Why: include-based tests need to protect the same hardware
-/// and software route order as the launcher preview path.
+/// route order as the launcher preview path.
 fn h264_decoder_preference_order() -> Vec<&'static str> {
     const HARDWARE: &[&str] = &[
         "nvh264dec",
@@ -54,7 +97,8 @@ fn h264_decoder_preference_order() -> Vec<&'static str> {
     ];
     const SOFTWARE: &[&str] = &["avdec_h264", "openh264dec"];
 
-    let prefer_software = std::env::var("LESAVKA_H264_DECODER_PREFERENCE")
+    let prefer_software = software_video_fallback_allowed()
+        && std::env::var("LESAVKA_H264_DECODER_PREFERENCE")
         .ok()
         .map(|value| {
             matches!(
@@ -70,7 +114,9 @@ fn h264_decoder_preference_order() -> Vec<&'static str> {
         candidates.extend_from_slice(HARDWARE);
     } else {
         candidates.extend_from_slice(HARDWARE);
-        candidates.extend_from_slice(SOFTWARE);
+        if software_video_fallback_allowed() {
+            candidates.extend_from_slice(SOFTWARE);
+        }
     }
     candidates
 }
@@ -229,7 +275,7 @@ impl MonitorWindow {
         gst::init().context("initialising GStreamer")?;
 
         // --- Build pipeline ---------------------------------------------------
-        let decoder_name = pick_h264_decoder();
+        let decoder_name = pick_h264_decoder()?;
         let sink = if std::env::var("GDK_BACKEND")
             .map(|v| v.contains("x11"))
             .unwrap_or_else(|_| std::env::var_os("DISPLAY").is_some())

@@ -227,34 +227,25 @@ fn build_preview_pipeline(
 #[cfg(not(coverage))]
 fn preview_decoder_candidates() -> Vec<String> {
     let mut candidates = Vec::new();
-    let preferred = pick_h264_decoder();
-    if !preferred.trim().is_empty() {
-        candidates.push(preferred);
+    let preferred = require_h264_decoder().ok();
+    if let Some(name) = preferred.as_ref() {
+        candidates.push(name.clone());
     }
-    for name in [
-        "avdec_h264",
-        "openh264dec",
-        "vulkanh264dec",
-        "vah264dec",
-        "vaapih264dec",
-        "v4l2h264dec",
-        "v4l2slh264dec",
-        "nvh264dec",
-        "nvh264sldec",
-        "decodebin",
-    ] {
-        if name == "decodebin" || gst::ElementFactory::find(name).is_some() {
+    for name in h264_decoder_preference_order() {
+        if gst::ElementFactory::find(name).is_some() {
             candidates.push(name.to_string());
         }
     }
+    if software_video_fallback_allowed() {
+        candidates.push("decodebin".to_string());
+    }
     candidates.sort();
     candidates.dedup();
-    if let Some(pos) = candidates
-        .iter()
-        .position(|name| name == &pick_h264_decoder())
-    {
-        let preferred = candidates.remove(pos);
-        candidates.insert(0, preferred);
+    if let Some(preferred) = preferred {
+        if let Some(pos) = candidates.iter().position(|name| name == &preferred) {
+            let decoder = candidates.remove(pos);
+            candidates.insert(0, decoder);
+        }
     }
     candidates
 }

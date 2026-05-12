@@ -1,5 +1,8 @@
 #[cfg(not(coverage))]
-use crate::video_support::{h264_decoder_launch_fragment, pick_h264_decoder};
+use crate::video_support::{
+    h264_decoder_launch_fragment, h264_decoder_preference_order, require_h264_decoder,
+    software_video_fallback_allowed,
+};
 #[cfg(not(coverage))]
 use anyhow::{Context, Result};
 #[cfg(not(coverage))]

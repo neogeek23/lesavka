@@ -103,6 +103,9 @@ fn spawn_pipeline_bus_logger(bus: gst::Bus, label: &'static str, playing_message
                                 .map(gst::prelude::GstObjectExt::path_string)
                                 .unwrap_or_else(|| "<unknown>".into());
                             info!("🔊 {label} audio level src={source} {}", structure);
+                            if label == "audio" && level_message_looks_like_digital_silence(structure) {
+                                log_remote_speaker_silence_hint();
+                            }
                         } else {
                             debug!("🔎 audio element message: {}", structure);
                         }
@@ -112,6 +115,24 @@ fn spawn_pipeline_bus_logger(bus: gst::Bus, label: &'static str, playing_message
             }
         }
     });
+}
+
+#[cfg(not(coverage))]
+fn level_message_looks_like_digital_silence(structure: &gst::StructureRef) -> bool {
+    let text = structure.to_string();
+    text.contains("-699.") && text.contains("-349.")
+}
+
+#[cfg(not(coverage))]
+fn log_remote_speaker_silence_hint() {
+    static SILENCE_MESSAGES: AtomicU64 = AtomicU64::new(0);
+    let count = SILENCE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
+    if count <= 3 || count % 30 == 0 {
+        warn!(
+            count,
+            "🔇 downstream UAC speaker capture is digital silence; Lesavka audio path is open, but the RCT/host is not currently feeding audible audio into the USB speaker endpoint"
+        );
+    }
 }
 
 /*───────────────────────────────────────────────────────────────────────────*/

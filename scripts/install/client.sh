@@ -150,6 +150,7 @@ report_client_media_acceleration() {
   log "1e. Inspecting client media acceleration routes"
 
   local hevc_encoder=""
+  local ffmpeg_hevc_encoder=""
   local h264_encoder=""
   local h264_decoder=""
   local opus_encoder=""
@@ -162,14 +163,16 @@ report_client_media_acceleration() {
     nvh265enc \
     vah265enc \
     vaapih265enc \
-    v4l2h265enc \
-    x265enc || true)
+    v4l2h265enc || true)
+  if command -v ffmpeg >/dev/null 2>&1 \
+    && ffmpeg -hide_banner -loglevel error -h encoder=hevc_nvenc >/dev/null 2>&1; then
+    ffmpeg_hevc_encoder="hevc_nvenc"
+  fi
   h264_encoder=$(first_available_gst_element \
     nvh264enc \
     vulkanh264enc \
     vaapih264enc \
-    v4l2h264enc \
-    x264enc || true)
+    v4l2h264enc || true)
   h264_decoder=$(first_available_gst_element \
     nvh264dec \
     nvh264sldec \
@@ -177,9 +180,7 @@ report_client_media_acceleration() {
     vah264dec \
     vaapih264dec \
     v4l2h264dec \
-    v4l2slh264dec \
-    avdec_h264 \
-    openh264dec || true)
+    v4l2slh264dec || true)
   opus_encoder=$(first_available_gst_element opusenc || true)
   opus_decoder=$(first_available_gst_element opusdec || true)
   webrtc_dsp=$(first_available_gst_element webrtcdsp || true)
@@ -202,10 +203,14 @@ report_client_media_acceleration() {
 
   if command -v nvidia-smi >/dev/null 2>&1; then
     echo "   ↪ nvidia-smi is available; proprietary NVIDIA driver tooling is present"
-    if [[ -z $hevc_encoder ]] || [[ $hevc_encoder == x265enc ]]; then
+    if [[ -z $hevc_encoder ]]; then
       if gst-inspect-1.0 nvcodec 2>&1 | grep -q 'Unable to initialize CUDA library'; then
         echo "⚠️  NVIDIA nvcodec is installed but CUDA initialization failed; NVENC HEVC is unavailable to GStreamer."
-        echo "    Vulkan H.264 hardware encode/decode can still be used when the relay profile is H.264."
+        if [[ -n $ffmpeg_hevc_encoder ]]; then
+          echo "    FFmpeg hevc_nvenc is available and will be used for HEVC upstream hardware encode."
+        else
+          echo "    Install a working NVENC/VAAPI/V4L2 HEVC route before enabling HEVC upstream."
+        fi
       fi
     fi
   else
@@ -223,20 +228,20 @@ report_client_media_acceleration() {
     echo "   ↪ Vulkan/VAAPI/V4L2 GStreamer route: not exposed"
   fi
 
-  if [[ -n $hevc_encoder ]]; then
-    echo "   ↪ upstream HEVC encoder candidate: $hevc_encoder"
+  if [[ -n $hevc_encoder || -n $ffmpeg_hevc_encoder ]]; then
+    echo "   ↪ upstream HEVC hardware encoder candidate: ${hevc_encoder:-ffmpeg:$ffmpeg_hevc_encoder}"
   else
-    echo "⚠️  no HEVC encoder was detected; upstream HEVC will need NVIDIA/VAAPI/V4L2 or x265enc"
+    echo "⚠️  no hardware HEVC encoder was detected; upstream HEVC will fail instead of using x265enc"
   fi
   if [[ -n $h264_encoder ]]; then
-    echo "   ↪ upstream H.264 encoder candidate: $h264_encoder"
+    echo "   ↪ upstream H.264 hardware encoder candidate: $h264_encoder"
   else
-    echo "⚠️  no H.264 encoder was detected; hardware H.264 uplink will need NVIDIA/Vulkan/VAAPI/V4L2 or x264enc"
+    echo "⚠️  no hardware H.264 encoder was detected; H.264 uplink will fail instead of using x264enc"
   fi
   if [[ -n $h264_decoder ]]; then
-    echo "   ↪ downstream H.264 decoder candidate: $h264_decoder"
+    echo "   ↪ downstream H.264 hardware decoder candidate: $h264_decoder"
   else
-    echo "⚠️  no H.264 decoder was detected; downstream eye preview may fall back to decodebin"
+    echo "⚠️  no hardware H.264 decoder was detected; downstream eye video will fail instead of using decodebin"
   fi
   if [[ -n $opus_encoder && -n $opus_decoder ]]; then
     echo "✅  Opus upstream audio transport route: encoder=$opus_encoder decoder=$opus_decoder"
@@ -248,7 +253,7 @@ report_client_media_acceleration() {
   else
     echo "   ↪ microphone noise suppression route: unavailable; raw microphone path still works"
   fi
-  echo "   ↪ override decoder route with LESAVKA_H264_DECODER=<element> or LESAVKA_H264_DECODER_PREFERENCE=software"
+  echo "   ↪ override decoder route with LESAVKA_H264_DECODER=<hardware-element>; software routes require LESAVKA_ALLOW_SOFTWARE_VIDEO=1"
 }
 
 require_kernel_module() {
@@ -432,7 +437,7 @@ pacman_install \
   "${PIPEWIRE_PACKAGES[@]}" wireplumber \
   alsa-utils gst-plugin-pipewire \
   gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
-  wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils openssl
+  ffmpeg wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils openssl
 
 ensure_yay() {
   if command -v yay >/dev/null 2>&1; then
@@ -464,6 +469,7 @@ sudo usermod -aG input "$ORIG_USER"
 log "1d. Verifying runtime tools"
 require_command pactl "libpulse"
 require_command gst-inspect-1.0 "gstreamer"
+require_command ffmpeg "ffmpeg"
 require_command arecord "alsa-utils"
 require_command speaker-test "alsa-utils"
 require_command wmctrl "wmctrl"
