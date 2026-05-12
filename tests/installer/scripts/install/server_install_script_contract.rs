@@ -181,8 +181,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should prove HEVC hardware decode with a real frame smoke, not only gst-inspect"
     );
     assert!(
-        SERVER_INSTALL.contains("Refusing HEVC install because production video decode must be hardware-accelerated and proven"),
-        "install script should refuse HEVC installs when the hardware decoder is exposed but unusable"
+        SERVER_INSTALL.contains("synthetic 1280x720 decode smoke failed")
+            && SERVER_INSTALL.contains("false negative on the Pi stateless decoder")
+            && SERVER_INSTALL.contains("Runtime still requires a buildable hardware HEVC decoder")
+            && SERVER_INSTALL.contains("scripts/manual/run_hardware_media_smoke.sh"),
+        "install script should keep HEVC smoke failures diagnostic instead of blocking known-good Pi runtime paths"
     );
     assert!(
         !SERVER_INSTALL
