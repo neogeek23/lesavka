@@ -470,6 +470,20 @@ if [[ -z $DISABLE_UAC ]]; then
   echo 0x3     >"$U/c_chmask"
   echo 48000   >"$U/c_srate"
   echo 2       >"$U/c_ssize"
+  # Keep host-visible USB mixer controls out of the descriptor by default.
+  # PipeWire/WirePlumber can persist empty channel maps for gadget hardware
+  # volume controls, leaving the Lesavka sink routed but stuck at digital zero.
+  if [[ ${LESAVKA_UAC_HOST_MIXER_CONTROLS:-0} == 1 ]]; then
+    echo 1 >"$U/p_volume_present" 2>/dev/null || true
+    echo 1 >"$U/p_mute_present" 2>/dev/null || true
+    echo 1 >"$U/c_volume_present" 2>/dev/null || true
+    echo 1 >"$U/c_mute_present" 2>/dev/null || true
+  else
+    echo 0 >"$U/p_volume_present" 2>/dev/null || true
+    echo 0 >"$U/p_mute_present" 2>/dev/null || true
+    echo 0 >"$U/c_volume_present" 2>/dev/null || true
+    echo 0 >"$U/c_mute_present" 2>/dev/null || true
+  fi
   # The dwc2-backed gadget path behaves more reliably with adaptive capture
   # than with the default async+feedback mode for the host-facing mic stream.
   echo adaptive >"$U/c_sync"    2>/dev/null || true

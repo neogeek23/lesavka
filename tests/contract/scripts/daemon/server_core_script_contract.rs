@@ -104,3 +104,22 @@ fn core_script_keeps_uvc_output_on_supported_mjpeg_descriptor() {
         );
     }
 }
+
+#[test]
+fn core_script_hides_uac_hardware_mixer_controls_by_default() {
+    for expected in [
+        "LESAVKA_UAC_HOST_MIXER_CONTROLS:-0",
+        "echo 0 >\"$U/p_volume_present\"",
+        "echo 0 >\"$U/p_mute_present\"",
+        "echo 0 >\"$U/c_volume_present\"",
+        "echo 0 >\"$U/c_mute_present\"",
+        "echo 1 >\"$U/p_volume_present\"",
+        "echo 1 >\"$U/c_volume_present\"",
+        "PipeWire/WirePlumber can persist empty channel maps",
+    ] {
+        assert!(
+            CORE_SCRIPT.contains(expected),
+            "lesavka-core UAC mixer guard missing: {expected}"
+        );
+    }
+}
