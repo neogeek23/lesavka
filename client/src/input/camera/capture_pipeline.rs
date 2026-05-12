@@ -80,7 +80,7 @@ impl CameraCapture {
                 height,
                 fps,
                 keyframe_interval,
-                camera_preview_tap_path().is_some(),
+                camera_preview_tap_path(),
             );
         }
         let use_mjpg_source = source_profile == CameraSourceProfile::Mjpeg;
@@ -308,23 +308,22 @@ impl CameraCapture {
         height: u32,
         fps: u32,
         keyframe_interval: u32,
-        preview_tap_enabled: bool,
+        preview_tap_path: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
-        if preview_tap_enabled {
-            tracing::warn!(
-                "📸 HEVC NVENC route is active; launcher preview tap is temporarily disabled for this hardware encode path"
-            );
-        }
-
         let bitrate_kbit = env_u32("LESAVKA_CAM_HEVC_KBIT", 3000).max(250);
         let fps = fps.max(1);
         let capture_fps = capture_fps.max(1);
         let keyframe_interval = keyframe_interval.max(1);
+        let preview_tap_enabled = preview_tap_path.is_some();
         let mut command = Command::new("ffmpeg");
         command
             .arg("-hide_banner")
             .arg("-loglevel")
-            .arg(std::env::var("LESAVKA_FFMPEG_LOGLEVEL").unwrap_or_else(|_| "warning".into()))
+            .arg(if preview_tap_enabled {
+                "quiet".to_string()
+            } else {
+                std::env::var("LESAVKA_FFMPEG_LOGLEVEL").unwrap_or_else(|_| "warning".into())
+            })
             .arg("-nostdin")
             .arg("-fflags")
             .arg("nobuffer")
@@ -359,13 +358,24 @@ impl CameraCapture {
 
         let video_filter =
             format!("scale={width}:{height}:flags=fast_bilinear,fps={fps},format=nv12");
+        let preview_filter = format!(
+            "[0:v]scale={width}:{height}:flags=fast_bilinear,fps={fps},split=2[vencsrc][vprevsrc];\
+             [vencsrc]format=nv12[vencout];[vprevsrc]format=rgba[vprevout]"
+        );
         let bitrate = format!("{bitrate_kbit}k");
-        command
-            .arg("-an")
+        command.arg("-an")
             .arg("-sn")
-            .arg("-dn")
-            .arg("-vf")
-            .arg(video_filter)
+            .arg("-dn");
+        if preview_tap_enabled {
+            command
+                .arg("-filter_complex")
+                .arg(preview_filter)
+                .arg("-map")
+                .arg("[vencout]");
+        } else {
+            command.arg("-vf").arg(video_filter);
+        }
+        command
             .arg("-c:v")
             .arg("hevc_nvenc")
             .arg("-preset")
@@ -388,9 +398,23 @@ impl CameraCapture {
             .arg("1")
             .arg("-f")
             .arg("hevc")
-            .arg("pipe:1")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .arg("pipe:1");
+        if preview_tap_enabled {
+            command
+                .arg("-map")
+                .arg("[vprevout]")
+                .arg("-c:v")
+                .arg("rawvideo")
+                .arg("-pix_fmt")
+                .arg("rgba")
+                .arg("-f")
+                .arg("rawvideo")
+                .arg("pipe:2")
+                .stderr(Stdio::piped());
+        } else {
+            command.stderr(Stdio::null());
+        }
+        command.stdout(Stdio::piped());
 
         tracing::info!(
             device = dev_label,
@@ -402,10 +426,20 @@ impl CameraCapture {
             output_fps = fps,
             bitrate_kbit,
             keyframe_interval,
+            preview_tap = preview_tap_enabled,
             "📸 using FFmpeg hevc_nvenc hardware encoder"
         );
 
         let mut child = command.spawn().context("starting FFmpeg hevc_nvenc camera encoder")?;
+        let preview_tap_running = if let Some(path) = preview_tap_path {
+            let stderr = child
+                .stderr
+                .take()
+                .context("FFmpeg hevc_nvenc preview stream was not piped")?;
+            Some(spawn_ffmpeg_raw_preview_tap(stderr, path, width, height))
+        } else {
+            None
+        };
         let stdout = child
             .stdout
             .take()
@@ -442,7 +476,7 @@ impl CameraCapture {
             pipeline,
             sink,
             ffmpeg_child: Some(child),
-            preview_tap_running: None,
+            preview_tap_running,
             pts_rebaser: crate::live_capture_clock::DurationPacedSourcePtsRebaser::default(),
             frame_duration_us: (1_000_000u64 / u64::from(fps.max(1))).max(1),
         })

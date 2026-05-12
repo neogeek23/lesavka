@@ -119,7 +119,7 @@ fn server_version_label(state: &LauncherState) -> String {
 }
 
 /// Summarize whether the composite USB gadget appears reachable to the host.
-fn recovery_usb_health(state: &LauncherState) -> (StatusLightState, String) {
+fn recovery_usb_health(state: &LauncherState, relay_live: bool) -> (StatusLightState, String) {
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
     }
@@ -130,6 +130,9 @@ fn recovery_usb_health(state: &LauncherState) -> (StatusLightState, String) {
         return (StatusLightState::Warning, output.to_ascii_uppercase());
     }
     if state.server_camera.is_none() && state.server_microphone.is_none() {
+        if relay_live {
+            return (StatusLightState::Live, "Connected".to_string());
+        }
         return (StatusLightState::Caution, "Unknown".to_string());
     }
     if state.server_camera == Some(false) && state.server_microphone == Some(false) {
@@ -147,13 +150,23 @@ fn recovery_uac_health(
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
     }
+    let codec = state.upstream_audio_transport.label().to_string();
     if state.server_microphone == Some(false) {
         return (StatusLightState::Warning, "Missing".to_string());
     }
     if state.server_microphone.is_none() {
+        if relay_live {
+            if !state.channels.microphone {
+                return (StatusLightState::Idle, "Paused".to_string());
+            }
+            let (health, label) = media_stream_health(stream, MediaStreamKind::Microphone);
+            if matches!(health, StatusLightState::Live) {
+                return (health, codec);
+            }
+            return (health, label);
+        }
         return (StatusLightState::Caution, "Unknown".to_string());
     }
-    let codec = state.upstream_audio_transport.label().to_string();
     if !relay_live {
         return (StatusLightState::Live, codec);
     }
@@ -182,6 +195,16 @@ fn recovery_uvc_health(
         return (StatusLightState::Warning, "Missing".to_string());
     }
     if state.server_camera.is_none() {
+        if relay_live {
+            if !state.channels.camera {
+                return (StatusLightState::Idle, "Paused".to_string());
+            }
+            let (health, label) = media_stream_health(stream, MediaStreamKind::Camera);
+            if matches!(health, StatusLightState::Live) {
+                return (health, codec);
+            }
+            return (health, label);
+        }
         return (StatusLightState::Caution, "Unknown".to_string());
     }
     if !matches!(state.server_camera_output.as_deref(), Some("uvc")) {

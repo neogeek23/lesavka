@@ -18,12 +18,25 @@ fn emit_bundled_media(
     session_id: u64,
     bundle_seq: &mut u64,
     video: Option<VideoPacket>,
-    audio: Vec<AudioPacket>,
+    mut audio: Vec<AudioPacket>,
     queue: &crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle>,
     camera_telemetry: &crate::uplink_telemetry::UplinkTelemetryHandle,
     microphone_telemetry: &crate::uplink_telemetry::UplinkTelemetryHandle,
     drop_log: &Arc<std::sync::Mutex<UplinkDropLogLimiter>>,
 ) {
+    if let Some(video) = video.as_ref() {
+        let dropped = retain_audio_near_video(video, &mut audio);
+        if dropped > 0 {
+            microphone_telemetry.record_stale_drop(dropped as u64);
+            log_uplink_drop(
+                drop_log,
+                UplinkDropReason::Stale,
+                dropped as u64,
+                audio.len(),
+                bundled_audio_video_max_span().as_secs_f32() * 1_000.0,
+            );
+        }
+    }
     if video.is_none() && audio.is_empty() {
         return;
     }
@@ -73,6 +86,27 @@ fn emit_bundled_media(
     if has_audio {
         microphone_telemetry.record_enqueue(queue_depth, age_ms, 0.0);
     }
+}
+
+#[cfg(not(coverage))]
+/// Drop microphone packets too far away from the video capture timestamp.
+///
+/// Inputs: one video packet and the pending audio window. Output: the number of
+/// removed audio packets. Why: Opus/GStreamer can occasionally emit delayed
+/// mic buffers; bundling those with fresh webcam frames makes the server drop
+/// the whole A/V bundle, which hurts video much more than omitting stale mic
+/// audio for that frame.
+fn retain_audio_near_video(video: &VideoPacket, audio: &mut Vec<AudioPacket>) -> usize {
+    if audio.is_empty() {
+        return 0;
+    }
+    let max_span_us = bundled_audio_video_max_span()
+        .as_micros()
+        .min(u128::from(u64::MAX)) as u64;
+    let video_pts = packet_video_capture_pts_us(video);
+    let before = audio.len();
+    audio.retain(|packet| packet_audio_capture_pts_us(packet).abs_diff(video_pts) <= max_span_us);
+    before.saturating_sub(audio.len())
 }
 
 #[cfg(not(coverage))]

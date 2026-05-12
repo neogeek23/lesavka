@@ -30,6 +30,7 @@ const BUNDLED_AUDIO_MAX_PENDING: usize = 8;
 
 #[cfg(not(coverage))]
 const BUNDLED_VIDEO_AUDIO_GRACE: Duration = Duration::from_millis(30);
+const DEFAULT_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS: u64 = 90;
 
 #[cfg(not(coverage))]
 const BUNDLED_CAPTURE_EVENT_CHANNEL_CAPACITY: usize = 64;
@@ -201,4 +202,13 @@ fn bundle_captured_media(
         );
     }
     queue.close();
+}
+
+fn bundled_audio_video_max_span() -> Duration {
+    std::env::var("LESAVKA_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(DEFAULT_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS))
 }

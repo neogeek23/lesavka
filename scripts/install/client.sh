@@ -436,7 +436,7 @@ pacman_install \
   git rustup protobuf abseil-cpp gcc clang llvm-libs compiler-rt evtest base-devel libpulse \
   "${PIPEWIRE_PACKAGES[@]}" wireplumber \
   alsa-utils gst-plugin-pipewire \
-  gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
+  gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va \
   ffmpeg wmctrl qt6-tools wl-clipboard xclip xsel desktop-file-utils openssl
 
 ensure_yay() {

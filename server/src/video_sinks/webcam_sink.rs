@@ -65,6 +65,55 @@ fn uvc_mjpeg_v4l2sink_io_mode() -> String {
     }
 }
 
+fn positive_u64_env(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+fn uvc_appsrc_max_buffers() -> u64 {
+    positive_u64_env("LESAVKA_UVC_APP_MAX_BUFFERS", 4)
+}
+
+fn uvc_appsrc_max_bytes() -> u64 {
+    positive_u64_env("LESAVKA_UVC_APP_MAX_BYTES", 4 * 1024 * 1024)
+}
+
+fn uvc_appsrc_max_time_ns() -> u64 {
+    positive_u64_env("LESAVKA_UVC_APP_MAX_TIME_NS", 200_000_000)
+}
+
+fn uvc_appsrc_leaky_type() -> String {
+    std::env::var("LESAVKA_UVC_APP_LEAKY_TYPE")
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| matches!(value.as_str(), "downstream" | "upstream" | "none"))
+        .unwrap_or_else(|| "downstream".to_string())
+}
+
+/// Bound the UVC ingress queue so decode/UVC stalls cannot turn into RSS growth.
+///
+/// Inputs: the UVC `appsrc`. Output: side-effect-only GStreamer properties.
+/// Why: live webcam output should prefer dropping stale frames over buffering
+/// seconds or minutes of encoded media when the physical sink falls behind.
+fn configure_uvc_appsrc(appsrc: &gst_app::AppSrc) {
+    appsrc.set_property("block", false);
+    if appsrc.has_property("max-buffers", None) {
+        appsrc.set_property("max-buffers", uvc_appsrc_max_buffers());
+    }
+    if appsrc.has_property("max-bytes", None) {
+        appsrc.set_property("max-bytes", uvc_appsrc_max_bytes());
+    }
+    if appsrc.has_property("max-time", None) {
+        appsrc.set_property("max-time", uvc_appsrc_max_time_ns());
+    }
+    if appsrc.has_property("leaky-type", None) {
+        appsrc.set_property_from_str("leaky-type", &uvc_appsrc_leaky_type());
+    }
+}
+
 impl WebcamSink {
     /// Build a new webcam sink pipeline.
     ///
@@ -85,6 +134,7 @@ impl WebcamSink {
         src.set_is_live(true);
         src.set_format(gst::Format::Time);
         src.set_property("do-timestamp", &false);
+        configure_uvc_appsrc(&src);
 
         let sink = gst::ElementFactory::make("fakesink")
             .build()
@@ -130,11 +180,7 @@ impl WebcamSink {
         src.set_is_live(true);
         src.set_format(gst::Format::Time);
         src.set_property("do-timestamp", false);
-        let block = std::env::var("LESAVKA_UVC_APP_BLOCK")
-            .ok()
-            .map(|value| value != "0")
-            .unwrap_or(false);
-        src.set_property("block", block);
+        configure_uvc_appsrc(&src);
         if clock_align_enabled {
             crate::media_timing::prepare_pipeline_clock_sync(&pipeline);
         }
@@ -490,6 +536,51 @@ mod tests {
                 super::mjpeg_spool_path(),
                 std::path::PathBuf::from("/tmp/frame.mjpg")
             );
+        });
+    }
+
+    #[test]
+    fn uvc_appsrc_limits_default_to_freshness_first_bounds() {
+        temp_env::with_var_unset("LESAVKA_UVC_APP_MAX_BUFFERS", || {
+            temp_env::with_var_unset("LESAVKA_UVC_APP_MAX_BYTES", || {
+                temp_env::with_var_unset("LESAVKA_UVC_APP_MAX_TIME_NS", || {
+                    temp_env::with_var_unset("LESAVKA_UVC_APP_LEAKY_TYPE", || {
+                        assert_eq!(super::uvc_appsrc_max_buffers(), 4);
+                        assert_eq!(super::uvc_appsrc_max_bytes(), 4 * 1024 * 1024);
+                        assert_eq!(super::uvc_appsrc_max_time_ns(), 200_000_000);
+                        assert_eq!(super::uvc_appsrc_leaky_type(), "downstream");
+                    });
+                });
+            });
+        });
+    }
+
+    #[test]
+    fn uvc_appsrc_limits_accept_positive_safe_overrides_only() {
+        temp_env::with_var("LESAVKA_UVC_APP_MAX_BUFFERS", Some("6"), || {
+            temp_env::with_var("LESAVKA_UVC_APP_MAX_BYTES", Some("1048576"), || {
+                temp_env::with_var("LESAVKA_UVC_APP_MAX_TIME_NS", Some("100000000"), || {
+                    temp_env::with_var("LESAVKA_UVC_APP_LEAKY_TYPE", Some("upstream"), || {
+                        assert_eq!(super::uvc_appsrc_max_buffers(), 6);
+                        assert_eq!(super::uvc_appsrc_max_bytes(), 1_048_576);
+                        assert_eq!(super::uvc_appsrc_max_time_ns(), 100_000_000);
+                        assert_eq!(super::uvc_appsrc_leaky_type(), "upstream");
+                    });
+                });
+            });
+        });
+
+        temp_env::with_var("LESAVKA_UVC_APP_MAX_BUFFERS", Some("0"), || {
+            temp_env::with_var("LESAVKA_UVC_APP_MAX_BYTES", Some("nope"), || {
+                temp_env::with_var("LESAVKA_UVC_APP_MAX_TIME_NS", Some("0"), || {
+                    temp_env::with_var("LESAVKA_UVC_APP_LEAKY_TYPE", Some("sideways"), || {
+                        assert_eq!(super::uvc_appsrc_max_buffers(), 4);
+                        assert_eq!(super::uvc_appsrc_max_bytes(), 4 * 1024 * 1024);
+                        assert_eq!(super::uvc_appsrc_max_time_ns(), 200_000_000);
+                        assert_eq!(super::uvc_appsrc_leaky_type(), "downstream");
+                    });
+                });
+            });
         });
     }
 }

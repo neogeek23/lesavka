@@ -72,18 +72,55 @@ fn decoder_override_ignores_blank_or_unknown_values() {
 #[serial]
 fn decoder_auto_order_supports_proprietary_and_open_source_routes() {
     with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
-        let order = video_support::h264_decoder_preference_order();
-        assert_eq!(order.first(), Some(&"nvh264dec"));
-        assert!(order.contains(&"nvh264sldec"));
-        assert!(order.contains(&"vulkanh264dec"));
-        assert!(order.contains(&"vah264dec"));
-        assert!(order.contains(&"vaapih264dec"));
-        assert!(order.contains(&"v4l2h264dec"));
-        assert!(order.contains(&"v4l2slh264dec"));
-        assert!(
-            !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
-            "CPU decoders should not be automatic production candidates"
-        );
+        with_var("LESAVKA_ALLOW_VULKAN_H264_DECODER", None::<&str>, || {
+            with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+                let order = video_support::h264_decoder_preference_order();
+                assert_eq!(order.first(), Some(&"nvh264dec"));
+                assert!(order.contains(&"nvh264sldec"));
+                assert!(order.contains(&"vah264dec"));
+                assert!(order.contains(&"vaapih264dec"));
+                assert!(order.contains(&"v4l2h264dec"));
+                assert!(order.contains(&"v4l2slh264dec"));
+                assert!(
+                    !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
+                    "software decoders should require explicit lab fallback"
+                );
+                assert!(
+                    !order.contains(&"vulkanh264dec"),
+                    "Vulkan decode should be opt-in because it is choppy on the NVIDIA desktop path"
+                );
+            });
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn vulkan_decoder_is_opt_in_for_driver_diagnostics() {
+    with_var("LESAVKA_ALLOW_VULKAN_H264_DECODER", Some("1"), || {
+        with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
+            let order = video_support::h264_decoder_preference_order();
+            assert_eq!(order.first(), Some(&"nvh264dec"));
+            assert!(order.contains(&"vulkanh264dec"));
+            assert!(
+                !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
+                "Vulkan opt-in should still preserve the no-software production rule"
+            );
+        });
+    });
+}
+
+#[test]
+#[serial]
+fn production_auto_order_keeps_cpu_decoders_out() {
+    with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+        with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
+            let order = video_support::h264_decoder_preference_order();
+            assert!(
+                !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
+                "production auto-selection should not select CPU decoders"
+            );
+        });
     });
 }
 

@@ -156,18 +156,39 @@ mod video_include_contract {
     #[serial]
     fn h264_decoder_selection_requires_hardware_unless_lab_fallback_is_explicit() {
         with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
-            let order = h264_decoder_preference_order();
-            assert_eq!(order.first(), Some(&"nvh264dec"));
-            assert!(order.contains(&"nvh264sldec"));
-            assert!(order.contains(&"vulkanh264dec"));
-            assert!(order.contains(&"vah264dec"));
-            assert!(order.contains(&"vaapih264dec"));
-            assert!(order.contains(&"v4l2h264dec"));
-            assert!(order.contains(&"v4l2slh264dec"));
-            assert!(
-                !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
-                "software decoders should be absent from production order"
-            );
+            with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+                with_var("LESAVKA_ALLOW_VULKAN_H264_DECODER", None::<&str>, || {
+                    let order = h264_decoder_preference_order();
+                    assert_eq!(order.first(), Some(&"nvh264dec"));
+                    assert!(order.contains(&"nvh264sldec"));
+                    assert!(order.contains(&"vah264dec"));
+                    assert!(order.contains(&"vaapih264dec"));
+                    assert!(order.contains(&"v4l2h264dec"));
+                    assert!(order.contains(&"v4l2slh264dec"));
+                    assert!(!order.contains(&"avdec_h264"));
+                    assert!(!order.contains(&"openh264dec"));
+                    assert!(!order.contains(&"vulkanh264dec"));
+                });
+            });
+        });
+
+        with_var("LESAVKA_ALLOW_VULKAN_H264_DECODER", Some("1"), || {
+            with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
+                let order = h264_decoder_preference_order();
+                assert!(order.contains(&"vulkanh264dec"));
+                assert!(
+                    !order.contains(&"avdec_h264") && !order.contains(&"openh264dec"),
+                    "Vulkan diagnostics should not imply software fallback"
+                );
+            });
+        });
+
+        with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", None::<&str>, || {
+            with_var("LESAVKA_H264_DECODER_PREFERENCE", None::<&str>, || {
+                let order = h264_decoder_preference_order();
+                assert!(!order.contains(&"avdec_h264"));
+                assert!(!order.contains(&"openh264dec"));
+            });
         });
 
         with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", Some("1"), || {

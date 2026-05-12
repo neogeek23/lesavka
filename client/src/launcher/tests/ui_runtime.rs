@@ -601,6 +601,21 @@ fn server_chip_state_tracks_connection_not_just_reachability() {
 }
 
 #[test]
+fn hid_chip_uses_live_relay_when_capability_probe_is_late() {
+    let mut state = LauncherState::new();
+    state.set_server_available(true);
+
+    assert_eq!(
+        recovery_usb_health(&state, false),
+        (StatusLightState::Caution, "Unknown".to_string())
+    );
+    assert_eq!(
+        recovery_usb_health(&state, true),
+        (StatusLightState::Live, "Connected".to_string())
+    );
+}
+
+#[test]
 fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
     let mut state = LauncherState::new();
     state.set_server_available(true);
@@ -625,6 +640,16 @@ fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
         queue_depth: 1,
         ..UpstreamStreamTelemetry::default()
     };
+    assert_eq!(
+        recovery_uac_health(&state, true, Some(&healthy)),
+        (StatusLightState::Live, "Opus".to_string())
+    );
+
+    state.set_server_media_caps(None, None, None, None);
+    assert_eq!(
+        recovery_uac_health(&state, false, Some(&healthy)),
+        (StatusLightState::Caution, "Unknown".to_string())
+    );
     assert_eq!(
         recovery_uac_health(&state, true, Some(&healthy)),
         (StatusLightState::Live, "Opus".to_string())
@@ -673,6 +698,16 @@ fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
         queue_depth: 3,
         ..UpstreamStreamTelemetry::default()
     };
+    assert_eq!(
+        recovery_uvc_health(&state, true, Some(&healthy)),
+        (StatusLightState::Live, "HEVC".to_string())
+    );
+
+    state.set_server_media_caps(None, None, None, None);
+    assert_eq!(
+        recovery_uvc_health(&state, false, Some(&healthy)),
+        (StatusLightState::Caution, "Unknown".to_string())
+    );
     assert_eq!(
         recovery_uvc_health(&state, true, Some(&healthy)),
         (StatusLightState::Live, "HEVC".to_string())

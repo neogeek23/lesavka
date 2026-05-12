@@ -85,7 +85,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .shortcut_value
         .set_text(&toggle_key_label(&state.swap_key));
 
-    let (usb_state, usb_value) = recovery_usb_health(state);
+    let (usb_state, usb_value) = recovery_usb_health(state, relay_live);
     set_status_light(&widgets.summary.usb_light, usb_state);
     widgets.summary.usb_value.set_text(&usb_value);
     widgets.summary.usb_value.set_tooltip_text(Some(&usb_value));

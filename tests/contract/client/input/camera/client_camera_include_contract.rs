@@ -151,6 +151,38 @@ mod camera_include_contract {
     }
 
     #[test]
+    fn ffmpeg_nvenc_route_keeps_launcher_preview_tap_alive() {
+        let pipeline_source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/client/src/input/camera/capture_pipeline.rs"
+        ));
+        let tap_source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/client/src/input/camera/preview_tap.rs"
+        ));
+
+        for expected in [
+            "spawn_ffmpeg_raw_preview_tap",
+            "-filter_complex",
+            "[vencsrc]format=nv12[vencout];[vprevsrc]format=rgba[vprevout]",
+            ".arg(\"[vprevout]\")",
+            ".arg(\"rawvideo\")",
+            ".arg(\"pipe:2\")",
+            "preview_tap_running",
+        ] {
+            assert!(
+                pipeline_source.contains(expected) || tap_source.contains(expected),
+                "FFmpeg/NVENC camera path should preserve preview marker {expected}"
+            );
+        }
+
+        assert!(
+            !pipeline_source.contains("launcher preview tap is temporarily disabled"),
+            "NVENC route must not regress to disabling the launcher webcam preview"
+        );
+    }
+
+    #[test]
     #[cfg(coverage)]
     fn camera_bus_logger_coverage_stub_is_non_blocking() {
         init_gst();

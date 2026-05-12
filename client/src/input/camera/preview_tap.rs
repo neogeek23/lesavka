@@ -29,6 +29,77 @@ fn spawn_camera_preview_tap(sink: gst_app::AppSink, path: PathBuf) -> Arc<Atomic
     running
 }
 
+/// Publish raw RGBA frames emitted by the FFmpeg/NVENC route.
+///
+/// Inputs: FFmpeg's rawvideo stream plus the expected frame geometry. Output:
+/// a cancellation flag for the reader thread. Why: the NVENC path cannot use
+/// the GStreamer tee preview branch, but the launcher still needs to show the
+/// real upstream camera image while HEVC is active.
+#[cfg(not(coverage))]
+fn spawn_ffmpeg_raw_preview_tap<R>(
+    mut reader: R,
+    path: PathBuf,
+    width: u32,
+    height: u32,
+) -> Arc<AtomicBool>
+where
+    R: Read + Send + 'static,
+{
+    let running = Arc::new(AtomicBool::new(true));
+    let thread_running = Arc::clone(&running);
+    thread::spawn(move || {
+        let width_i32 = i32::try_from(width).unwrap_or(i32::MAX).max(1);
+        let height_i32 = i32::try_from(height).unwrap_or(i32::MAX).max(1);
+        let stride = usize::try_from(width)
+            .ok()
+            .and_then(|width| width.checked_mul(4))
+            .unwrap_or(4);
+        let frame_len = stride
+            .checked_mul(usize::try_from(height).unwrap_or(1).max(1))
+            .unwrap_or(stride);
+        let mut frame = vec![0_u8; frame_len];
+        let mut wrote_first = false;
+        while thread_running.load(Ordering::Acquire) {
+            match reader.read_exact(&mut frame) {
+                Ok(()) => match write_camera_preview_rgba(
+                    &path, width_i32, height_i32, stride, &frame,
+                ) {
+                    Ok(info) => {
+                        if !wrote_first {
+                            wrote_first = true;
+                            log_camera_preview_tap_started(&path, &info);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::debug!("📸 FFmpeg preview tap write failed: {err:#}");
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                },
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(err) => {
+                    tracing::debug!("📸 FFmpeg preview tap stopped: {err:#}");
+                    break;
+                }
+            }
+        }
+    });
+    running
+}
+
+#[cfg(coverage)]
+fn spawn_ffmpeg_raw_preview_tap<R>(
+    _reader: R,
+    _path: PathBuf,
+    _width: u32,
+    _height: u32,
+) -> Arc<AtomicBool>
+where
+    R: Read + Send + 'static,
+{
+    Arc::new(AtomicBool::new(false))
+}
+
 #[cfg(not(coverage))]
 fn log_camera_preview_tap_started(path: &Path, info: &CameraPreviewTapInfo) {
     tracing::info!(
@@ -104,11 +175,21 @@ fn write_camera_preview_tap(
         .filter(|height| *height > 0)
         .unwrap_or(1);
     let stride = map.as_slice().len() / row_count;
+    write_camera_preview_rgba(path, width, height, stride, map.as_slice())
+}
+
+fn write_camera_preview_rgba(
+    path: &Path,
+    width: i32,
+    height: i32,
+    stride: usize,
+    rgba: &[u8],
+) -> anyhow::Result<CameraPreviewTapInfo> {
     let tmp_path = path.with_extension("tmp");
     let mut file = std::fs::File::create(&tmp_path)
         .with_context(|| format!("creating {}", tmp_path.display()))?;
     writeln!(file, "LESAVKA_RGBA {width} {height} {stride}")?;
-    file.write_all(map.as_slice())?;
+    file.write_all(rgba)?;
     file.sync_all().ok();
     std::fs::rename(&tmp_path, path).with_context(|| format!("publishing {}", path.display()))?;
     Ok(CameraPreviewTapInfo {

@@ -11,9 +11,14 @@ use std::process::Command;
 use tracing::{debug, error, info, warn};
 
 const SOFTWARE_VIDEO_FALLBACK_ENV: &str = "LESAVKA_ALLOW_SOFTWARE_VIDEO";
+const ALLOW_VULKAN_H264_DECODER_ENV: &str = "LESAVKA_ALLOW_VULKAN_H264_DECODER";
 
 fn software_video_fallback_allowed() -> bool {
-    std::env::var(SOFTWARE_VIDEO_FALLBACK_ENV)
+    env_flag_enabled(SOFTWARE_VIDEO_FALLBACK_ENV)
+}
+
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name)
         .ok()
         .is_some_and(|value| {
             let trimmed = value.trim();
@@ -23,6 +28,14 @@ fn software_video_fallback_allowed() -> bool {
                 || trimmed.eq_ignore_ascii_case("no")
                 || trimmed.eq_ignore_ascii_case("off"))
         })
+}
+
+fn stability_software_decode_allowed() -> bool {
+    software_video_fallback_allowed()
+}
+
+fn vulkan_h264_decoder_allowed() -> bool {
+    env_flag_enabled(ALLOW_VULKAN_H264_DECODER_ENV)
 }
 
 fn is_hardware_h264_decoder(name: &str) -> bool {
@@ -76,7 +89,7 @@ fn pick_h264_decoder() -> anyhow::Result<String> {
     }
 
     anyhow::bail!(
-        "hardware H.264 decoder required, but no buildable NVIDIA/Vulkan/VAAPI/V4L2 decoder was found"
+        "hardware H.264 decoder required, but no buildable NVIDIA/VAAPI/V4L2 decoder was found; install gst-plugin-va for the libva-nvidia NVDEC route, or set LESAVKA_ALLOW_VULKAN_H264_DECODER=1 only for Vulkan diagnostics"
     )
 }
 
@@ -86,18 +99,19 @@ fn pick_h264_decoder() -> anyhow::Result<String> {
 /// element names. Why: include-based tests need to protect the same hardware
 /// route order as the launcher preview path.
 fn h264_decoder_preference_order() -> Vec<&'static str> {
-    const HARDWARE: &[&str] = &[
+    const PRIMARY_HARDWARE: &[&str] = &[
         "nvh264dec",
         "nvh264sldec",
-        "vulkanh264dec",
         "vah264dec",
         "vaapih264dec",
         "v4l2h264dec",
         "v4l2slh264dec",
     ];
+    const VULKAN_HARDWARE: &[&str] = &["vulkanh264dec"];
     const SOFTWARE: &[&str] = &["avdec_h264", "openh264dec"];
 
-    let prefer_software = software_video_fallback_allowed()
+    let auto_software_allowed = stability_software_decode_allowed();
+    let prefer_software = auto_software_allowed
         && std::env::var("LESAVKA_H264_DECODER_PREFERENCE")
         .ok()
         .map(|value| {
@@ -108,13 +122,20 @@ fn h264_decoder_preference_order() -> Vec<&'static str> {
         })
         .unwrap_or(false);
 
-    let mut candidates = Vec::with_capacity(HARDWARE.len() + SOFTWARE.len());
+    let mut candidates =
+        Vec::with_capacity(PRIMARY_HARDWARE.len() + SOFTWARE.len() + VULKAN_HARDWARE.len());
     if prefer_software {
         candidates.extend_from_slice(SOFTWARE);
-        candidates.extend_from_slice(HARDWARE);
+        candidates.extend_from_slice(PRIMARY_HARDWARE);
+        if vulkan_h264_decoder_allowed() {
+            candidates.extend_from_slice(VULKAN_HARDWARE);
+        }
     } else {
-        candidates.extend_from_slice(HARDWARE);
-        if software_video_fallback_allowed() {
+        candidates.extend_from_slice(PRIMARY_HARDWARE);
+        if vulkan_h264_decoder_allowed() {
+            candidates.extend_from_slice(VULKAN_HARDWARE);
+        }
+        if auto_software_allowed {
             candidates.extend_from_slice(SOFTWARE);
         }
     }

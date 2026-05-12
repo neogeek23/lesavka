@@ -5,7 +5,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use lesavka_common::lesavka::VideoPacket;
 use std::{
-    io::Write,
+    io::{Read, Write},
     os::fd::IntoRawFd,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},

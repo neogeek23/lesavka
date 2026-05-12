@@ -97,6 +97,7 @@ fn client_install_reports_nvidia_and_open_source_media_routes() {
         "vulkanh264enc",
         "vulkanh264dec",
         "vulkanh265dec",
+        "gst-plugin-va",
         "vah265enc",
         "vaapih265enc",
         "v4l2h265enc",

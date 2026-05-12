@@ -285,3 +285,73 @@ use super::*;
                 && packet.client_queue_depth == popped.queue_depth as u32
         }));
     }
+
+    /// Verifies stale mic packets cannot poison an otherwise fresh video bundle.
+    ///
+    /// Inputs: one fresh HEVC frame plus one mic packet older than the live
+    /// pairing window. Output: the queued bundle keeps video and drops the
+    /// stale audio. Why: production logs showed Opus-era mic lag creating
+    /// 250ms+ capture spans that made the server discard whole A/V bundles.
+    #[cfg(not(coverage))]
+    #[tokio::test]
+    async fn stale_audio_is_dropped_before_it_can_poison_video_bundle() {
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let telemetry_path = temp_dir.path().join("uplink.json");
+        let telemetry =
+            crate::uplink_telemetry::UplinkTelemetryPublisher::new(telemetry_path, true, true);
+        let camera_telemetry =
+            telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Camera);
+        let microphone_telemetry =
+            telemetry.handle(crate::uplink_telemetry::UpstreamStreamKind::Microphone);
+        let queue: crate::uplink_fresh_queue::FreshPacketQueue<UpstreamMediaBundle> =
+            crate::uplink_fresh_queue::FreshPacketQueue::new(BUNDLED_MEDIA_UPLINK_QUEUE);
+        let drop_log = std::sync::Arc::new(std::sync::Mutex::new(UplinkDropLogLimiter::new(
+            "test-bundled-hevc",
+            "test",
+        )));
+        let mut bundle_seq = 0_u64;
+        let video = VideoPacket {
+            pts: 1_000_000,
+            data: vec![0, 0, 0, 1, 0x26, 0x01, 0xaa],
+            seq: 10,
+            client_capture_pts_us: 1_000_000,
+            client_send_pts_us: 1_005_000,
+            ..Default::default()
+        };
+        let audio = vec![
+            AudioPacket {
+                pts: 700_000,
+                data: vec![0x11; 1_920],
+                seq: 20,
+                client_capture_pts_us: 700_000,
+                client_send_pts_us: 1_005_000,
+                ..Default::default()
+            },
+            AudioPacket {
+                pts: 1_020_000,
+                data: vec![0x22; 1_920],
+                seq: 21,
+                client_capture_pts_us: 1_020_000,
+                client_send_pts_us: 1_020_000,
+                ..Default::default()
+            },
+        ];
+
+        emit_bundled_media(
+            42,
+            &mut bundle_seq,
+            Some(video),
+            audio,
+            &queue,
+            &camera_telemetry,
+            &microphone_telemetry,
+            &drop_log,
+        );
+
+        let bundle = queue.pop_fresh().await.packet.expect("queued bundle");
+        assert!(bundle.video.is_some());
+        assert_eq!(bundle.audio.len(), 1);
+        assert_eq!(bundle.audio[0].client_capture_pts_us, 1_020_000);
+        assert_eq!(bundle.capture_start_us, 1_000_000);
+        assert_eq!(bundle.capture_end_us, 1_020_000);
+    }

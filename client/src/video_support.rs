@@ -3,6 +3,7 @@
 use gstreamer as gst;
 
 pub const SOFTWARE_VIDEO_FALLBACK_ENV: &str = "LESAVKA_ALLOW_SOFTWARE_VIDEO";
+pub const ALLOW_VULKAN_H264_DECODER_ENV: &str = "LESAVKA_ALLOW_VULKAN_H264_DECODER";
 
 /// Return whether software video fallback is explicitly allowed.
 ///
@@ -12,16 +13,26 @@ pub const SOFTWARE_VIDEO_FALLBACK_ENV: &str = "LESAVKA_ALLOW_SOFTWARE_VIDEO";
 /// instead of silently shifting downstream video onto the CPU.
 #[must_use]
 pub fn software_video_fallback_allowed() -> bool {
-    std::env::var(SOFTWARE_VIDEO_FALLBACK_ENV)
-        .ok()
-        .is_some_and(|value| {
-            let trimmed = value.trim();
-            !(trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("0")
-                || trimmed.eq_ignore_ascii_case("false")
-                || trimmed.eq_ignore_ascii_case("no")
-                || trimmed.eq_ignore_ascii_case("off"))
-        })
+    env_flag_enabled(SOFTWARE_VIDEO_FALLBACK_ENV)
+}
+
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name).ok().is_some_and(|value| {
+        let trimmed = value.trim();
+        !(trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("0")
+            || trimmed.eq_ignore_ascii_case("false")
+            || trimmed.eq_ignore_ascii_case("no")
+            || trimmed.eq_ignore_ascii_case("off"))
+    })
+}
+
+fn stability_software_decode_allowed() -> bool {
+    software_video_fallback_allowed()
+}
+
+fn vulkan_h264_decoder_allowed() -> bool {
+    env_flag_enabled(ALLOW_VULKAN_H264_DECODER_ENV)
 }
 
 #[must_use]
@@ -45,7 +56,7 @@ pub fn is_hardware_h264_decoder(name: &str) -> bool {
 /// `LESAVKA_H264_DECODER_PREFERENCE=hardware|software`.
 /// Outputs: the chosen decoder element name, or `decodebin` as a last-resort
 /// error when no hardware decoder is present.
-/// Why: Lesavka should use GPU decode on NVIDIA/Vulkan/VAAPI/V4L2-capable clients
+/// Why: Lesavka should use GPU decode on NVIDIA/VAAPI/V4L2-capable clients
 /// and should not hide hardware failures behind CPU decode.
 #[must_use]
 #[allow(dead_code)] // retained for include-based tests and diagnostics.
@@ -89,28 +100,30 @@ pub fn require_h264_decoder() -> Result<String, String> {
         }
     }
 
-    Err("hardware H.264 decoder required, but no buildable NVIDIA/Vulkan/VAAPI/V4L2 decoder was found".to_string())
+    Err("hardware H.264 decoder required, but no buildable NVIDIA/VAAPI/V4L2 decoder was found; install gst-plugin-va for the libva-nvidia NVDEC route, or set LESAVKA_ALLOW_VULKAN_H264_DECODER=1 only for Vulkan diagnostics".to_string())
 }
 
 /// Return automatic H.264 decoder candidates in selection order.
 ///
 /// Inputs: `LESAVKA_H264_DECODER_PREFERENCE`, if set. Output: ordered decoder
 /// element names. Why: tests and diagnostics need to prove proprietary
-/// NVIDIA, Vulkan, and VAAPI/V4L2 routes stay ahead of explicit lab fallback.
+/// NVIDIA and VAAPI/V4L2 routes stay ahead of explicit lab fallback; Vulkan is
+/// opt-in because it has been choppy on the NVIDIA desktop path.
 #[must_use]
 pub fn h264_decoder_preference_order() -> Vec<&'static str> {
-    const HARDWARE: &[&str] = &[
+    const PRIMARY_HARDWARE: &[&str] = &[
         "nvh264dec",
         "nvh264sldec",
-        "vulkanh264dec",
         "vah264dec",
         "vaapih264dec",
         "v4l2h264dec",
         "v4l2slh264dec",
     ];
+    const VULKAN_HARDWARE: &[&str] = &["vulkanh264dec"];
     const SOFTWARE: &[&str] = &["avdec_h264", "openh264dec"];
 
-    let prefer_software = software_video_fallback_allowed()
+    let auto_software_allowed = stability_software_decode_allowed();
+    let prefer_software = auto_software_allowed
         && std::env::var("LESAVKA_H264_DECODER_PREFERENCE")
             .ok()
             .map(|value| {
@@ -121,13 +134,20 @@ pub fn h264_decoder_preference_order() -> Vec<&'static str> {
             })
             .unwrap_or(false);
 
-    let mut candidates = Vec::with_capacity(HARDWARE.len() + SOFTWARE.len());
+    let mut candidates =
+        Vec::with_capacity(PRIMARY_HARDWARE.len() + SOFTWARE.len() + VULKAN_HARDWARE.len());
     if prefer_software {
         candidates.extend_from_slice(SOFTWARE);
-        candidates.extend_from_slice(HARDWARE);
+        candidates.extend_from_slice(PRIMARY_HARDWARE);
+        if vulkan_h264_decoder_allowed() {
+            candidates.extend_from_slice(VULKAN_HARDWARE);
+        }
     } else {
-        candidates.extend_from_slice(HARDWARE);
-        if software_video_fallback_allowed() {
+        candidates.extend_from_slice(PRIMARY_HARDWARE);
+        if vulkan_h264_decoder_allowed() {
+            candidates.extend_from_slice(VULKAN_HARDWARE);
+        }
+        if auto_software_allowed {
             candidates.extend_from_slice(SOFTWARE);
         }
     }
