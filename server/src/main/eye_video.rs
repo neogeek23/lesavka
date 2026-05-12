@@ -89,7 +89,7 @@ impl Handler {
             );
         }
         for hub in stale_hubs {
-            hub.shutdown();
+            hub.shutdown_and_wait(eye_hub_reopen_grace()).await;
         }
 
         let lease = self.capture_power.acquire().await;
@@ -147,6 +147,6 @@ async fn forward_eye_hub_packets(
         }
     }
     if subscribers.fetch_sub(1, Ordering::AcqRel) == 1 {
-        hub_for_task.shutdown();
+        hub_for_task.shutdown_and_wait(eye_hub_reopen_grace()).await;
     }
 }

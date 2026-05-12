@@ -136,6 +136,38 @@ mod server_main_eye_hub {
     }
 
     #[test]
+    fn eye_hub_shutdown_and_wait_releases_pending_stream_before_reopen() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        with_capture_power_disabled(|| {
+            rt.block_on(async {
+                let hub = EyeHub::spawn(
+                    stream::pending::<Result<VideoPacket, tonic::Status>>(),
+                    CapturePowerManager::new().acquire().await,
+                );
+                hub.shutdown_and_wait(std::time::Duration::from_millis(100))
+                    .await;
+                assert!(
+                    !hub.running.load(std::sync::atomic::Ordering::Relaxed),
+                    "conflicting eye hubs must be fully shut down before reopening the same V4L2 card"
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn eye_hub_reopen_grace_defaults_to_v4l2_release_window() {
+        with_var("LESAVKA_EYE_HUB_REOPEN_GRACE_MS", None::<&str>, || {
+            assert_eq!(
+                eye_hub_reopen_grace(),
+                std::time::Duration::from_millis(250)
+            );
+        });
+        with_var("LESAVKA_EYE_HUB_REOPEN_GRACE_MS", Some("75"), || {
+            assert_eq!(eye_hub_reopen_grace(), std::time::Duration::from_millis(75));
+        });
+    }
+
+    #[test]
     #[cfg(coverage)]
     fn eye_hub_forwarder_handles_dropped_downstream() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");

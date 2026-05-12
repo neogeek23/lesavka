@@ -35,20 +35,40 @@ impl EyeHub {
             running_for_task.store(false, Ordering::Relaxed);
         });
 
-
         Arc::new(Self {
             tx: tx.clone(),
             running: Arc::clone(&running),
             subscribers: Arc::clone(&subscribers),
-            abort: task.abort_handle(),
+            task: Arc::new(Mutex::new(Some(task))),
         })
     }
 
     fn shutdown(&self) {
         if self.running.swap(false, Ordering::AcqRel) {
-            self.abort.abort();
+            if let Ok(mut task) = self.task.try_lock()
+                && let Some(task) = task.take()
+            {
+                task.abort();
+            }
         }
     }
+
+    async fn shutdown_and_wait(&self, timeout: Duration) {
+        self.running.store(false, Ordering::Release);
+        let task = self.task.lock().await.take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = tokio::time::timeout(timeout, task).await;
+        }
+    }
+}
+
+fn eye_hub_reopen_grace() -> Duration {
+    std::env::var("LESAVKA_EYE_HUB_REOPEN_GRACE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(250))
 }
 
 fn take_conflicting_eye_hubs(

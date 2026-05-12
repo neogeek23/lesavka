@@ -97,7 +97,7 @@ struct EyeHub {
     tx: broadcast::Sender<VideoPacket>,
     running: Arc<AtomicBool>,
     subscribers: Arc<AtomicUsize>,
-    abort: tokio::task::AbortHandle,
+    task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 include!("main/handler_startup.rs");
