@@ -12,6 +12,10 @@ const MICROPHONE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/client/src/input/microphone.rs"
 ));
+const MICROPHONE_CAPTURE_RUNTIME: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/client/src/input/microphone/capture_runtime.rs"
+));
 const AUDIO_CODEC: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/client/src/input/audio_codec.rs"
@@ -39,9 +43,12 @@ fn client_microphone_path_preserves_pcm_fallback_and_opus_selection() {
         "MIC_CHANNELS",
         "MIC_PACKET_TARGET_DURATION_ENV",
         "DEFAULT_MIC_PACKET_TARGET_DURATION_US: u64 = 20_000",
+        "Ok(None) => None",
     ] {
         assert!(
-            MICROPHONE.contains(expected) || AUDIO_CODEC.contains(expected),
+            MICROPHONE.contains(expected)
+                || MICROPHONE_CAPTURE_RUNTIME.contains(expected)
+                || AUDIO_CODEC.contains(expected),
             "microphone capture should preserve audio transport marker {expected}"
         );
     }
@@ -49,6 +56,16 @@ fn client_microphone_path_preserves_pcm_fallback_and_opus_selection() {
         AUDIO_CODEC.contains("mark_packet_opus") && AUDIO_CODEC.contains("Opus by default"),
         "client Opus encoder should stamp packets while documenting the default"
     );
+    for expected in [
+        "pending_packets: VecDeque<AudioPacket>",
+        "take_pending_packet(sample_pts_us)",
+        "push_pending_packet(&mut self.pending_packets",
+    ] {
+        assert!(
+            AUDIO_CODEC.contains(expected),
+            "client Opus encoder must preserve timing metadata across codec delay: {expected}"
+        );
+    }
 }
 
 #[test]

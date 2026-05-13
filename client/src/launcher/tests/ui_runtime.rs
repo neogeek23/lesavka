@@ -427,14 +427,14 @@ fn webcam_transport_combo_tracks_selected_upstream_codec() {
     assert!(view.device_stage.webcam_transport_combo.is_sensitive());
 
     refresh_launcher_ui(&view.widgets, &state, true);
-    assert!(!view.device_stage.webcam_transport_combo.is_sensitive());
+    assert!(view.device_stage.webcam_transport_combo.is_sensitive());
     assert!(
         view.device_stage
             .webcam_transport_combo
             .tooltip_text()
             .as_deref()
             .unwrap_or_default()
-            .contains("Reconnect")
+            .contains("restarts the live camera path")
     );
 }
 
@@ -832,6 +832,7 @@ fn write_media_control_request_formats_soft_pause_state() {
     assert!(raw.contains("camera_profile=b64:"), "{raw}");
     assert!(raw.contains("microphone_source=b64:"), "{raw}");
     assert!(raw.contains("audio_sink=b64:"), "{raw}");
+    assert!(raw.contains("camera_codec=mjpeg"), "{raw}");
 }
 
 #[gtk::test]

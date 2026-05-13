@@ -39,7 +39,9 @@ pub struct WebcamSink {
     next_pts_us: AtomicU64,
     frame_step_us: u64,
     mjpeg_spool_path: Option<PathBuf>,
+    hevc_mjpeg_appsrc: Option<gst_app::AppSrc>,
     decoded_mjpeg_sink: Option<gst_app::AppSink>,
+    last_mjpeg_passthrough_bytes: AtomicU64,
     last_decoded_mjpeg_bytes: AtomicU64,
     decoded_mjpeg_miss_count: AtomicU64,
     decode_recovery_needs_irap: AtomicBool,
@@ -159,6 +161,90 @@ fn build_hevc_freshness_queue(name: &str) -> anyhow::Result<gst::Element> {
         .build()?;
     queue.set_property_from_str("leaky", "downstream");
     Ok(queue)
+}
+
+#[cfg(not(coverage))]
+fn add_hevc_mjpeg_spool_branch(
+    pipeline: &gst::Pipeline,
+    width: i32,
+    height: i32,
+    fps: i32,
+) -> anyhow::Result<(gst_app::AppSrc, gst_app::AppSink)> {
+    let src = gst::ElementFactory::make("appsrc")
+        .name("dynamic_hevc_mjpeg_src")
+        .build()?
+        .downcast::<gst_app::AppSrc>()
+        .expect("dynamic HEVC appsrc");
+    src.set_is_live(true);
+    src.set_format(gst::Format::Time);
+    src.set_property("do-timestamp", false);
+    configure_uvc_appsrc(&src);
+    let caps_hevc = gst::Caps::builder("video/x-h265")
+        .field("stream-format", "byte-stream")
+        .field("alignment", "au")
+        .build();
+    src.set_caps(Some(&caps_hevc));
+
+    let caps_mjpeg = gst::Caps::builder("image/jpeg")
+        .field("parsed", true)
+        .field("width", width)
+        .field("height", height)
+        .field("framerate", gst::Fraction::new(fps, 1))
+        .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+        .field("colorimetry", "2:4:7:1")
+        .build();
+    let h265parse = gst::ElementFactory::make("h265parse")
+        .property("disable-passthrough", true)
+        .property("config-interval", -1i32)
+        .build()?;
+    let decoder_name = require_hevc_decoder()?;
+    let decoder = gst::ElementFactory::make(decoder_name)
+        .build()
+        .with_context(|| format!("building dynamic HEVC decoder element {decoder_name}"))?;
+    configure_hevc_decoder(&decoder);
+    let decoded_queue = build_hevc_freshness_queue("dynamic_hevc_mjpeg_decoded_queue")?;
+    let convert = gst::ElementFactory::make("videoconvert").build()?;
+    let encoder = gst::ElementFactory::make("jpegenc")
+        .property("quality", hevc_mjpeg_guard::hevc_jpeg_quality() as i32)
+        .build()?;
+    let caps = gst::ElementFactory::make("capsfilter")
+        .property("caps", &caps_mjpeg)
+        .build()?;
+    let encoded_queue = build_hevc_freshness_queue("dynamic_hevc_mjpeg_encoded_queue")?;
+    let sink = gst::ElementFactory::make("appsink")
+        .name("dynamic_hevc_mjpeg_spool_sink")
+        .property("sync", false)
+        .property("enable-last-sample", false)
+        .property("emit-signals", false)
+        .property("max-buffers", 1u32)
+        .property("drop", true)
+        .build()?
+        .downcast::<gst_app::AppSink>()
+        .expect("dynamic HEVC appsink");
+
+    pipeline.add_many([
+        src.upcast_ref(),
+        &h265parse,
+        &decoder,
+        &decoded_queue,
+        &convert,
+        &encoder,
+        &caps,
+        &encoded_queue,
+        sink.upcast_ref(),
+    ])?;
+    gst::Element::link_many([
+        src.upcast_ref(),
+        &h265parse,
+        &decoder,
+        &decoded_queue,
+        &convert,
+        &encoder,
+        &caps,
+        &encoded_queue,
+        sink.upcast_ref(),
+    ])?;
+    Ok((src, sink))
 }
 
 /// Configure conservative recovery knobs on hardware HEVC decoders.
@@ -288,7 +374,9 @@ impl WebcamSink {
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             mjpeg_spool_path: None,
+            hevc_mjpeg_appsrc: None,
             decoded_mjpeg_sink: None,
+            last_mjpeg_passthrough_bytes: AtomicU64::new(0),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
@@ -321,6 +409,7 @@ impl WebcamSink {
         }
 
         let mut mjpeg_spool_file = None;
+        let mut hevc_mjpeg_appsrc = None;
         let mut decoded_mjpeg_sink = None;
 
         if use_mjpeg && mjpeg_spool_enabled() {
@@ -345,6 +434,23 @@ impl WebcamSink {
             pipeline.add_many([src.upcast_ref(), &sink])?;
             gst::Element::link_many([src.upcast_ref(), &sink])?;
             mjpeg_spool_file = Some(mjpeg_spool_path());
+            match add_hevc_mjpeg_spool_branch(&pipeline, width, height, fps) {
+                Ok((hevc_src, hevc_sink)) => {
+                    hevc_mjpeg_appsrc = Some(hevc_src);
+                    decoded_mjpeg_sink = Some(hevc_sink);
+                    tracing::info!(
+                        target: "lesavka_server::video",
+                        "📸 MJPEG UVC spool will also accept live HEVC uplink packets"
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        target: "lesavka_server::video",
+                        %err,
+                        "📸⚠️  dynamic HEVC->MJPEG branch unavailable; MJPEG UVC spool will accept MJPEG only"
+                    );
+                }
+            }
         } else if use_mjpeg {
             let caps_mjpeg = gst::Caps::builder("image/jpeg")
                 .field("parsed", true)
@@ -541,7 +647,9 @@ impl WebcamSink {
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             mjpeg_spool_path: mjpeg_spool_file,
+            hevc_mjpeg_appsrc,
             decoded_mjpeg_sink,
+            last_mjpeg_passthrough_bytes: AtomicU64::new(0),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
@@ -563,6 +671,13 @@ impl WebcamSink {
 
     #[cfg(not(coverage))]
     pub fn push(&self, pkt: VideoPacket) {
+        if let Some(path) = &self.mjpeg_spool_path
+            && looks_like_mjpeg_frame(&pkt.data)
+        {
+            self.spool_direct_mjpeg_frame(path, &pkt);
+            return;
+        }
+
         let hevc_recovery_frame =
             self.decoded_mjpeg_sink.is_some() && contains_hevc_irap(&pkt.data);
         if self.decoded_mjpeg_sink.is_some()
@@ -584,22 +699,16 @@ impl WebcamSink {
             );
         }
 
-        if let Some(path) = &self.mjpeg_spool_path
+        if self.mjpeg_spool_path.is_some()
             && self.decoded_mjpeg_sink.is_none()
+            && !looks_like_mjpeg_frame(&pkt.data)
         {
-            if !looks_like_mjpeg_frame(&pkt.data) {
-                warn!(
-                    target:"lesavka_server::video",
-                    bytes = pkt.data.len(),
-                    hevc_annex_b = looks_like_annex_b_hevc(&pkt.data),
-                    "📸⚠️  dropping non-MJPEG packet before UVC spool; client/server camera codec mismatch would black-screen the browser webcam"
-                );
-                return;
-            }
-            let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
-            if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
-                warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
-            }
+            warn!(
+                target:"lesavka_server::video",
+                bytes = pkt.data.len(),
+                hevc_annex_b = looks_like_annex_b_hevc(&pkt.data),
+                "📸⚠️  dropping non-MJPEG packet before UVC spool; no dynamic decoder is available"
+            );
             return;
         }
 
@@ -617,7 +726,8 @@ impl WebcamSink {
             meta.set_dts(Some(ts));
             meta.set_duration(Some(gst::ClockTime::from_useconds(self.frame_step_us)));
         }
-        if let Err(err) = self.appsrc.push_buffer(buf) {
+        let hevc_appsrc = self.hevc_mjpeg_appsrc.as_ref().unwrap_or(&self.appsrc);
+        if let Err(err) = hevc_appsrc.push_buffer(buf) {
             tracing::warn!(target:"lesavka_server::video", %err, "📸⚠️  appsrc push failed");
             return;
         }
@@ -669,6 +779,29 @@ impl WebcamSink {
                     "📸⚠️  HEVC decoded-MJPEG handoff produced no frames; freezing output until the next recovery keyframe"
                 );
             }
+        }
+    }
+
+    #[cfg(not(coverage))]
+    fn spool_direct_mjpeg_frame(&self, path: &Path, pkt: &VideoPacket) {
+        let previous_bytes = self
+            .last_mjpeg_passthrough_bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if hevc_mjpeg_guard::should_freeze_decoded_mjpeg_frame(previous_bytes, &pkt.data) {
+            warn!(
+                target:"lesavka_server::video",
+                previous_bytes,
+                next_bytes = pkt.data.len(),
+                "📸⚠️  freezing suspicious direct MJPEG frame before UVC spool"
+            );
+            return;
+        }
+        let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
+        if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
+            warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
+        } else {
+            self.last_mjpeg_passthrough_bytes
+                .store(pkt.data.len() as u64, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }

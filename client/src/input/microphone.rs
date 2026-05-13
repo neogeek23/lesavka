@@ -32,6 +32,7 @@ const MIC_PULSE_LATENCY_TIME_ENV: &str = "LESAVKA_MIC_PULSE_LATENCY_TIME_US";
 const MIC_PACKET_TARGET_DURATION_ENV: &str = "LESAVKA_MIC_PACKET_TARGET_US";
 const REQUIRE_EXPLICIT_MEDIA_SOURCES_ENV: &str = "LESAVKA_REQUIRE_EXPLICIT_MEDIA_SOURCES";
 const MIC_NOISE_SUPPRESSION_ENV: &str = "LESAVKA_MIC_NOISE_SUPPRESSION";
+const MIC_NOISE_SUPPRESSION_LEVEL_ENV: &str = "LESAVKA_MIC_NOISE_SUPPRESSION_LEVEL";
 const MIC_SAMPLE_RATE: u64 = 48_000;
 const MIC_CHANNELS: usize = 2;
 const MIC_SAMPLE_BYTES: usize = std::mem::size_of::<i16>();
@@ -99,12 +100,28 @@ fn microphone_pipeline_desc(
     }
 }
 
-fn microphone_noise_suppression_stage(enabled: bool) -> &'static str {
+fn microphone_noise_suppression_stage(enabled: bool) -> String {
     if enabled && gst::ElementFactory::find("webrtcdsp").is_some() {
-        "webrtcdsp echo-cancel=false noise-suppression=true noise-suppression-level=high high-pass-filter=true gain-control=false limiter=true ! "
+        format!(
+            "webrtcdsp echo-cancel=false noise-suppression=true noise-suppression-level={} high-pass-filter=true gain-control=false limiter=true ! ",
+            mic_noise_suppression_level()
+        )
     } else {
-        ""
+        String::new()
     }
+}
+
+fn mic_noise_suppression_level() -> &'static str {
+    std::env::var(MIC_NOISE_SUPPRESSION_LEVEL_ENV)
+        .ok()
+        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "low" => Some("low"),
+            "moderate" | "medium" => Some("moderate"),
+            "high" => Some("high"),
+            "very-high" | "very_high" | "veryhigh" | "aggressive" => Some("very-high"),
+            _ => None,
+        })
+        .unwrap_or("very-high")
 }
 
 fn buffer_duration_us(buf: &gst::BufferRef, bytes: usize) -> u64 {

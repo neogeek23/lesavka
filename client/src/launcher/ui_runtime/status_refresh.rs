@@ -261,11 +261,11 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     }
     widgets
         .webcam_transport_combo
-        .set_sensitive(!relay_live && state.channels.camera);
+        .set_sensitive(state.channels.camera);
     widgets
         .webcam_transport_combo
         .set_tooltip_text(Some(if relay_live {
-            "Reconnect before changing the upstream webcam transport; the server decoder is calibrated per ingress codec."
+            "Changing upstream webcam transport restarts the live camera path; the picture may pause briefly."
         } else {
             "Use the server-advertised upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default."
         }));

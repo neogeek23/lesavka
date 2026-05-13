@@ -70,7 +70,8 @@ fn webcam_transport_changes_are_staged_when_relay_is_live() {
     for marker in [
         "state.borrow_mut().select_webcam_transport(selected);",
         "child_proc.borrow().is_some()",
-        "Webcam transport changed to {} for the next reconnect; keeping the live decoder path stable.",
+        "apply_live_media_device_change(",
+        "\"Webcam transport\"",
         "Webcam transport set to {} for the next relay launch.",
     ] {
         assert!(
@@ -80,8 +81,8 @@ fn webcam_transport_changes_are_staged_when_relay_is_live() {
     }
 
     for marker in [
-        ".webcam_transport_combo\n        .set_sensitive(!relay_live && state.channels.camera);",
-        "Reconnect before changing the upstream webcam transport; the server decoder is calibrated per ingress codec.",
+        ".webcam_transport_combo\n        .set_sensitive(state.channels.camera);",
+        "Changing upstream webcam transport restarts the live camera path; the picture may pause briefly.",
         "Use the server-advertised upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default.",
     ] {
         assert!(

@@ -109,8 +109,11 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
     for marker in [
         "freshest_mjpeg_sample(sink)",
         "last_decoded_mjpeg_bytes",
+        "last_mjpeg_passthrough_bytes",
         "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
+        "spool_direct_mjpeg_frame",
         "freezing suspicious decoded HEVC->MJPEG frame",
+        "freezing suspicious direct MJPEG frame before UVC spool",
     ] {
         assert!(
             WEBCAM_SINK.contains(marker),
@@ -156,6 +159,7 @@ fn grey_and_black_slab_bursts_freeze_instead_of_reaching_uvc() {
 
             assert!(guard::should_freeze_frame(prior_good, &grey));
             assert!(guard::should_freeze_frame(prior_good, &black));
+            assert!(guard::should_freeze_frame(0, &black));
             assert!(!guard::should_freeze_frame(prior_good, &healthy));
         },
     );

@@ -155,12 +155,12 @@ pub(super) fn should_freeze_decoded_mjpeg(previous_bytes: u64, next_bytes: usize
 /// mostly black frames, or torn images that conferencing apps may otherwise
 /// display as if they were valid webcam frames.
 pub(super) fn should_freeze_decoded_mjpeg_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
-    if !freeze_on_size_drop_enabled() || previous_bytes < u64::from(min_reference_bytes()) {
+    if !freeze_on_size_drop_enabled() {
         return false;
     }
     !looks_like_complete_jpeg(decoded_mjpeg)
-        || should_freeze_decoded_mjpeg(previous_bytes, decoded_mjpeg.len())
         || suspiciously_flat_payload(decoded_mjpeg)
+        || should_freeze_decoded_mjpeg(previous_bytes, decoded_mjpeg.len())
 }
 
 #[cfg(test)]
@@ -257,6 +257,10 @@ mod tests {
                 ));
                 assert!(super::should_freeze_decoded_mjpeg_frame(
                     200_000, &truncated,
+                ));
+                assert!(super::should_freeze_decoded_mjpeg_frame(
+                    0,
+                    &jpeg_with_payload(&flat_payload),
                 ));
             },
         );

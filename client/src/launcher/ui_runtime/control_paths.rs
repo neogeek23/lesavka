@@ -145,7 +145,7 @@ pub fn write_mic_gain_request(path: &Path, gain_percent: u32) -> Result<()> {
 pub fn write_media_control_request(path: &Path, state: &LauncherState) -> Result<()> {
     crate::live_media_control::write_media_control_request(
         path,
-        crate::live_media_control::MediaControlState::with_devices_and_audio(
+        crate::live_media_control::MediaControlState::with_devices_and_codecs(
             state.channels.camera,
             state.channels.microphone,
             state.channels.audio,
@@ -153,6 +153,7 @@ pub fn write_media_control_request(path: &Path, state: &LauncherState) -> Result
             state.camera_quality.map(|mode| mode.id()),
             state.devices.microphone.clone(),
             state.devices.speaker.clone(),
+            Some(state.webcam_transport.as_id().to_string()),
             state.upstream_audio_transport.as_common_codec(),
             state.mic_noise_suppression,
         ),

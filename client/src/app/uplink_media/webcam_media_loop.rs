@@ -16,7 +16,6 @@ impl LesavkaClientApp {
     ) {
         let mut delay = Duration::from_secs(1);
         let mut startup_epoch_heal_delay = upstream_epoch_auto_heal_delay();
-        let recover_hevc_after_drops = upstream_camera_uses_hevc(camera_cfg);
         static FAIL_CNT: AtomicUsize = AtomicUsize::new(0);
 
         loop {
@@ -31,6 +30,9 @@ impl LesavkaClientApp {
             let active_camera_source = state.camera_source.resolve(initial_camera_source.as_deref());
             let active_camera_profile =
                 state.camera_profile.resolve(initial_camera_profile.as_deref());
+            let active_camera_cfg = camera_config_with_live_codec(camera_cfg, &state.camera_codec);
+            let active_camera_codec = active_camera_cfg.map(|cfg| cfg.codec);
+            let recover_hevc_after_drops = upstream_camera_uses_hevc(active_camera_cfg);
             let active_microphone_source = state
                 .microphone_source
                 .resolve(initial_microphone_source.as_deref());
@@ -64,7 +66,7 @@ impl LesavkaClientApp {
                 let camera = if camera_requested {
                     Some(CameraCapture::new_with_capture_profile(
                         setup_camera_source.as_deref(),
-                        camera_cfg,
+                        active_camera_cfg,
                         capture_profile,
                     )?)
                 } else {
@@ -210,6 +212,7 @@ impl LesavkaClientApp {
                         let initial_camera_profile = initial_camera_profile.clone();
                         let active_camera_source = active_camera_source.clone();
                         let active_camera_profile = active_camera_profile.clone();
+                        let active_camera_codec = active_camera_codec;
                         std::thread::spawn(move || {
                             let mut waiting_for_hevc_keyframe = false;
                             while !stop.load(Ordering::Relaxed) {
@@ -218,9 +221,13 @@ impl LesavkaClientApp {
                                     state.camera_source.resolve(initial_camera_source.as_deref());
                                 let desired_profile =
                                     state.camera_profile.resolve(initial_camera_profile.as_deref());
+                                let desired_camera_cfg =
+                                    camera_config_with_live_codec(camera_cfg, &state.camera_codec);
                                 if !state.camera
                                     || desired_source != active_camera_source
                                     || desired_profile != active_camera_profile
+                                    || desired_camera_cfg.map(|cfg| cfg.codec)
+                                        != active_camera_codec
                                 {
                                     stop.store(true, Ordering::Relaxed);
                                     let _ = event_tx.try_send(BundledCaptureEvent::Restart);
@@ -363,6 +370,39 @@ impl LesavkaClientApp {
             queue.close();
             tokio::time::sleep(delay).await;
         }
+    }
+}
+
+fn camera_config_with_live_codec(
+    cfg: Option<crate::input::camera::CameraConfig>,
+    choice: &crate::live_media_control::MediaCameraCodecChoice,
+) -> Option<crate::input::camera::CameraConfig> {
+    let mut cfg = cfg?;
+    let fallback = camera_codec_id(cfg.codec);
+    if let Some(codec) = choice
+        .resolve(Some(fallback))
+        .as_deref()
+        .and_then(parse_live_camera_codec)
+    {
+        cfg.codec = codec;
+    }
+    Some(cfg)
+}
+
+fn camera_codec_id(codec: crate::input::camera::CameraCodec) -> &'static str {
+    match codec {
+        crate::input::camera::CameraCodec::Mjpeg => "mjpeg",
+        crate::input::camera::CameraCodec::Hevc => "hevc",
+        crate::input::camera::CameraCodec::H264 => "h264",
+    }
+}
+
+fn parse_live_camera_codec(raw: &str) -> Option<crate::input::camera::CameraCodec> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "mjpeg" | "mjpg" | "jpeg" => Some(crate::input::camera::CameraCodec::Mjpeg),
+        "hevc" | "h265" | "h.265" => Some(crate::input::camera::CameraCodec::Hevc),
+        "h264" => Some(crate::input::camera::CameraCodec::H264),
+        _ => None,
     }
 }
 

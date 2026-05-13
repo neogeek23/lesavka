@@ -258,6 +258,7 @@ JSON
         if gst::ElementFactory::find("webrtcdsp").is_some() {
             assert!(suppressed.contains("webrtcdsp"));
             assert!(suppressed.contains("noise-suppression=true"));
+            assert!(suppressed.contains("noise-suppression-level=very-high"));
         } else {
             assert_eq!(raw, suppressed);
         }

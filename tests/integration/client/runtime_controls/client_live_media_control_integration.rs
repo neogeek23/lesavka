@@ -20,7 +20,7 @@ use temp_env::with_var;
 
 #[test]
 fn live_device_switch_writes_and_reads_all_selected_media_choices() {
-    let state = MediaControlState::with_devices_and_audio(
+    let state = MediaControlState::with_devices_and_codecs(
         true,
         true,
         true,
@@ -28,6 +28,7 @@ fn live_device_switch_writes_and_reads_all_selected_media_choices() {
         Some("1280x720@30".to_string()),
         Some("alsa_input.usb-focusrite.analog-stereo".to_string()),
         Some("alsa_output.usb-headphones.analog-stereo".to_string()),
+        Some("hevc".to_string()),
         UpstreamAudioCodec::Opus,
         true,
     );
@@ -45,6 +46,7 @@ fn live_device_switch_writes_and_reads_all_selected_media_choices() {
         "camera_profile=b64:",
         "microphone_source=b64:",
         "audio_sink=b64:",
+        "camera_codec=hevc",
         "audio_codec=opus",
         "noise_suppression=1",
         "nonce=",

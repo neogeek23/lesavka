@@ -14,11 +14,13 @@ use lesavka_common::{
     },
     lesavka::AudioPacket,
 };
+use std::collections::VecDeque;
 use std::time::Duration;
 
 const AUDIO_CODEC_ENV: &str = "LESAVKA_UPLINK_AUDIO_CODEC";
 const AUDIO_CODEC_LEGACY_ENV: &str = "LESAVKA_AUDIO_CODEC";
 const OPUS_PULL_TIMEOUT: Duration = Duration::from_millis(25);
+const MAX_PENDING_OPUS_METADATA: usize = 16;
 
 /// Resolve the requested upstream audio codec from runtime environment.
 ///
@@ -40,6 +42,7 @@ pub struct OpusPacketEncoder {
     _pipeline: gst::Pipeline,
     appsrc: gst_app::AppSrc,
     appsink: gst_app::AppSink,
+    pending_packets: VecDeque<AudioPacket>,
 }
 
 impl OpusPacketEncoder {
@@ -79,6 +82,7 @@ impl OpusPacketEncoder {
             _pipeline: pipeline,
             appsrc,
             appsink,
+            pending_packets: VecDeque::new(),
         })
     }
 
@@ -88,6 +92,7 @@ impl OpusPacketEncoder {
             return Ok(Some(packet));
         }
 
+        push_pending_packet(&mut self.pending_packets, packet_metadata(&packet));
         let mut buffer = gst::Buffer::from_slice(packet.data.clone());
         if let Some(meta) = buffer.get_mut() {
             let pts = gst::ClockTime::from_useconds(packet.pts);
@@ -106,9 +111,14 @@ impl OpusPacketEncoder {
         )) else {
             return Ok(None);
         };
-        let encoded = sample
+        let sample_buffer = sample
             .buffer()
-            .context("opus encoder sample missing buffer")?
+            .context("opus encoder sample missing buffer")?;
+        let sample_pts_us = sample_buffer.pts().map(|pts| pts.nseconds() / 1_000);
+        let sample_duration_us = sample_buffer
+            .duration()
+            .map(|duration| duration.nseconds() / 1_000);
+        let encoded = sample_buffer
             .map_readable()
             .context("map opus packet")?
             .to_vec();
@@ -116,10 +126,16 @@ impl OpusPacketEncoder {
             return Ok(None);
         }
 
-        let mut output = AudioPacket {
-            data: encoded,
-            ..packet
-        };
+        let mut output = self
+            .take_pending_packet(sample_pts_us)
+            .unwrap_or_else(|| packet_metadata(&packet));
+        output.data = encoded;
+        if let Some(pts_us) = sample_pts_us {
+            output.pts = pts_us;
+        }
+        if let Some(duration_us) = sample_duration_us {
+            output.frame_duration_us = duration_us.min(u64::from(u32::MAX)) as u32;
+        }
         audio_transport::mark_packet_opus(&mut output);
         Ok(Some(output))
     }
@@ -128,6 +144,31 @@ impl OpusPacketEncoder {
     #[must_use]
     pub const fn profile(&self) -> AudioTransportProfile {
         AudioTransportProfile::opus_voice()
+    }
+
+    fn take_pending_packet(&mut self, sample_pts_us: Option<u64>) -> Option<AudioPacket> {
+        if let Some(pts_us) = sample_pts_us
+            && let Some(index) = self
+                .pending_packets
+                .iter()
+                .position(|packet| packet.pts == pts_us)
+        {
+            return self.pending_packets.drain(..=index).last();
+        }
+        self.pending_packets.pop_front()
+    }
+}
+
+fn packet_metadata(packet: &AudioPacket) -> AudioPacket {
+    let mut metadata = packet.clone();
+    metadata.data.clear();
+    metadata
+}
+
+fn push_pending_packet(pending: &mut VecDeque<AudioPacket>, packet: AudioPacket) {
+    pending.push_back(packet);
+    while pending.len() > MAX_PENDING_OPUS_METADATA {
+        pending.pop_front();
     }
 }
 

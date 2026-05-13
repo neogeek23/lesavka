@@ -322,10 +322,7 @@ impl LauncherState {
     }
 
     pub fn effective_webcam_transport(&self) -> WebcamTransport {
-        self.server_camera_codec
-            .as_deref()
-            .and_then(WebcamTransport::from_server_codec)
-            .unwrap_or(self.webcam_transport)
+        self.webcam_transport
     }
 
     pub fn select_upstream_audio_transport(&mut self, transport: UpstreamAudioTransport) {

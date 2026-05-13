@@ -66,10 +66,12 @@
                     state.borrow_mut().select_webcam_transport(selected);
                     let relay_live = child_proc.borrow().is_some();
                     if relay_live {
-                        widgets.status_label.set_text(&format!(
-                            "Webcam transport changed to {} for the next reconnect; keeping the live decoder path stable.",
-                            selected.label()
-                        ));
+                        apply_live_media_device_change(
+                            &state.borrow(),
+                            &widgets,
+                            &child_proc,
+                            "Webcam transport",
+                        );
                     } else {
                         widgets.status_label.set_text(&format!(
                             "Webcam transport set to {} for the next relay launch.",

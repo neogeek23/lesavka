@@ -42,6 +42,30 @@ impl MediaAudioCodecChoice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MediaCameraCodecChoice {
+    Inherit,
+    Selected(String),
+}
+
+impl MediaCameraCodecChoice {
+    #[must_use]
+    pub fn selected(codec: Option<String>) -> Self {
+        codec
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| Self::Selected(value.trim().to_ascii_lowercase()))
+            .unwrap_or(Self::Inherit)
+    }
+
+    #[must_use]
+    pub fn resolve(&self, fallback: Option<&str>) -> Option<String> {
+        match self {
+            Self::Inherit => fallback.map(str::to_string),
+            Self::Selected(codec) => Some(codec.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MediaNoiseSuppressionChoice {
     Inherit,
     Enabled,
@@ -98,6 +122,7 @@ pub(crate) struct MediaControlState {
     pub camera_profile: MediaDeviceChoice,
     pub microphone_source: MediaDeviceChoice,
     pub audio_sink: MediaDeviceChoice,
+    pub camera_codec: MediaCameraCodecChoice,
     pub audio_codec: MediaAudioCodecChoice,
     pub noise_suppression: MediaNoiseSuppressionChoice,
 }
@@ -113,6 +138,7 @@ impl MediaControlState {
             camera_profile: MediaDeviceChoice::Inherit,
             microphone_source: MediaDeviceChoice::Inherit,
             audio_sink: MediaDeviceChoice::Inherit,
+            camera_codec: MediaCameraCodecChoice::Inherit,
             audio_codec: MediaAudioCodecChoice::Inherit,
             noise_suppression: MediaNoiseSuppressionChoice::Inherit,
         }
@@ -136,6 +162,7 @@ impl MediaControlState {
             camera_profile: MediaDeviceChoice::from_selection(camera_profile),
             microphone_source: MediaDeviceChoice::from_selection(microphone_source),
             audio_sink: MediaDeviceChoice::from_selection(audio_sink),
+            camera_codec: MediaCameraCodecChoice::Inherit,
             audio_codec: MediaAudioCodecChoice::Inherit,
             noise_suppression: MediaNoiseSuppressionChoice::Inherit,
         }
@@ -155,6 +182,36 @@ impl MediaControlState {
         noise_suppression: bool,
     ) -> Self {
         Self {
+            audio_codec: MediaAudioCodecChoice::selected(audio_codec),
+            noise_suppression: MediaNoiseSuppressionChoice::selected(noise_suppression),
+            ..Self::with_devices(
+                camera,
+                microphone,
+                audio,
+                camera_source,
+                camera_profile,
+                microphone_source,
+                audio_sink,
+            )
+        }
+    }
+
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_devices_and_codecs(
+        camera: bool,
+        microphone: bool,
+        audio: bool,
+        camera_source: Option<String>,
+        camera_profile: Option<String>,
+        microphone_source: Option<String>,
+        audio_sink: Option<String>,
+        camera_codec: Option<String>,
+        audio_codec: UpstreamAudioCodec,
+        noise_suppression: bool,
+    ) -> Self {
+        Self {
+            camera_codec: MediaCameraCodecChoice::selected(camera_codec),
             audio_codec: MediaAudioCodecChoice::selected(audio_codec),
             noise_suppression: MediaNoiseSuppressionChoice::selected(noise_suppression),
             ..Self::with_devices(
@@ -217,7 +274,7 @@ pub(crate) fn write_media_control_request(
     fs::write(
         path,
         format!(
-            "camera={} microphone={} audio={} camera_source={} camera_profile={} microphone_source={} audio_sink={} audio_codec={} noise_suppression={} nonce={}\n",
+            "camera={} microphone={} audio={} camera_source={} camera_profile={} microphone_source={} audio_sink={} camera_codec={} audio_codec={} noise_suppression={} nonce={}\n",
             bool_flag(state.camera),
             bool_flag(state.microphone),
             bool_flag(state.audio),
@@ -225,6 +282,7 @@ pub(crate) fn write_media_control_request(
             encode_choice(&state.camera_profile),
             encode_choice(&state.microphone_source),
             encode_choice(&state.audio_sink),
+            encode_camera_codec_choice(&state.camera_codec),
             encode_audio_codec_choice(&state.audio_codec),
             encode_noise_suppression_choice(&state.noise_suppression),
             control_request_nonce(),
@@ -241,6 +299,7 @@ fn parse_media_control_state(raw: &str) -> Option<MediaControlState> {
     let mut camera_profile = MediaDeviceChoice::Inherit;
     let mut microphone_source = MediaDeviceChoice::Inherit;
     let mut audio_sink = MediaDeviceChoice::Inherit;
+    let mut camera_codec = MediaCameraCodecChoice::Inherit;
     let mut audio_codec = MediaAudioCodecChoice::Inherit;
     let mut noise_suppression = MediaNoiseSuppressionChoice::Inherit;
     for token in raw.split_ascii_whitespace() {
@@ -257,6 +316,9 @@ fn parse_media_control_state(raw: &str) -> Option<MediaControlState> {
                 microphone_source = parse_choice(value)?;
             }
             "audio_sink" | "speaker_sink" | "audio_sink_b64" => audio_sink = parse_choice(value)?,
+            "camera_codec" | "uplink_camera_codec" | "webcam_transport" => {
+                camera_codec = parse_camera_codec_choice(value)?;
+            }
             "audio_codec" | "uplink_audio_codec" => {
                 audio_codec = parse_audio_codec_choice(value)?;
             }
@@ -274,6 +336,7 @@ fn parse_media_control_state(raw: &str) -> Option<MediaControlState> {
         camera_profile,
         microphone_source,
         audio_sink,
+        camera_codec,
         audio_codec,
         noise_suppression,
     })
@@ -305,6 +368,26 @@ fn parse_choice(value: &str) -> Option<MediaDeviceChoice> {
         return Some(MediaDeviceChoice::from_selection(Some(decoded)));
     }
     Some(MediaDeviceChoice::from_selection(Some(value.to_string())))
+}
+
+fn encode_camera_codec_choice(choice: &MediaCameraCodecChoice) -> &str {
+    match choice {
+        MediaCameraCodecChoice::Inherit => "inherit",
+        MediaCameraCodecChoice::Selected(codec) => codec.as_str(),
+    }
+}
+
+fn parse_camera_codec_choice(value: &str) -> Option<MediaCameraCodecChoice> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("inherit") || value.is_empty() {
+        return Some(MediaCameraCodecChoice::Inherit);
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "mjpeg" | "mjpg" | "jpeg" => Some(MediaCameraCodecChoice::Selected("mjpeg".to_string())),
+        "hevc" | "h265" | "h.265" => Some(MediaCameraCodecChoice::Selected("hevc".to_string())),
+        "h264" => Some(MediaCameraCodecChoice::Selected("h264".to_string())),
+        _ => None,
+    }
 }
 
 fn encode_audio_codec_choice(choice: &MediaAudioCodecChoice) -> &'static str {

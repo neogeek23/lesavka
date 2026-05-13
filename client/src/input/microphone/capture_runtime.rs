@@ -163,7 +163,7 @@ impl MicrophoneCapture {
     /// Blocking pull; call from an async wrapper
     pub fn pull(&self) -> Option<AudioPacket> {
         if let Some(packet) = self.pending_packets.lock().ok()?.pop_front() {
-            return Some(self.encode_for_transport(packet));
+            return self.encode_for_transport(packet);
         }
         match self.sink.pull_sample() {
             Ok(sample) => {
@@ -224,25 +224,25 @@ impl MicrophoneCapture {
                 {
                     pending.extend(packets);
                 }
-                first_packet.map(|packet| self.encode_for_transport(packet))
+                first_packet.and_then(|packet| self.encode_for_transport(packet))
             }
             Err(_) => None,
         }
     }
 
-    fn encode_for_transport(&self, packet: AudioPacket) -> AudioPacket {
+    fn encode_for_transport(&self, packet: AudioPacket) -> Option<AudioPacket> {
         let Some(mut guard) = self.audio_encoder.lock().ok() else {
-            return packet;
+            return Some(packet);
         };
         let Some(encoder) = guard.as_mut() else {
-            return packet;
+            return Some(packet);
         };
         match encoder.encode_packet(packet.clone()) {
-            Ok(Some(encoded)) => encoded,
-            Ok(None) => packet,
+            Ok(Some(encoded)) => Some(encoded),
+            Ok(None) => None,
             Err(err) => {
                 warn!("🎤⚠️ Opus encode failed; sending PCM fallback for this packet: {err:#}");
-                packet
+                Some(packet)
             }
         }
     }

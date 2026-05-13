@@ -40,6 +40,9 @@ fn uac_sink_remains_raw_pcm_and_guards_compressed_packets() {
         "opusdec",
         "audio/x-opus",
         "audio/x-raw",
+        "pending_packets: VecDeque<AudioPacket>",
+        "take_pending_packet(sample_pts_us)",
+        "push_pending_packet(&mut self.pending_packets",
     ] {
         assert!(
             OPUS_DECODE.contains(expected),
