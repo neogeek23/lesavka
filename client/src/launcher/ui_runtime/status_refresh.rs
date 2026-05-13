@@ -275,9 +275,11 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     if widgets.webcam_transport_combo.active_id().as_deref()
         != Some(state.effective_webcam_transport().as_id())
     {
+        widgets.webcam_transport_syncing.set(true);
         widgets
             .webcam_transport_combo
             .set_active_id(Some(state.effective_webcam_transport().as_id()));
+        widgets.webcam_transport_syncing.set(false);
     }
     widgets
         .webcam_transport_combo
@@ -295,9 +297,11 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .as_deref()
         != Some(state.upstream_audio_transport.as_id())
     {
+        widgets.upstream_audio_transport_syncing.set(true);
         widgets
             .upstream_audio_transport_combo
             .set_active_id(Some(state.upstream_audio_transport.as_id()));
+        widgets.upstream_audio_transport_syncing.set(false);
     }
     widgets
         .upstream_audio_transport_combo

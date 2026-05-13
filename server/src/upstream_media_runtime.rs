@@ -31,6 +31,12 @@ pub struct UpstreamStreamLease {
     pub generation: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UpstreamBundledLeases {
+    pub camera: UpstreamStreamLease,
+    pub microphone: UpstreamStreamLease,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PlannedUpstreamPacket {
     pub local_pts_us: u64,

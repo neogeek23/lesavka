@@ -41,6 +41,11 @@ pub fn new() -> Self {
         self.activate(UpstreamMediaKind::Microphone)
     }
 
+    #[must_use]
+    pub fn activate_bundled_session(&self) -> UpstreamBundledLeases {
+        self.activate_bundled()
+    }
+
     pub async fn reserve_microphone_sink(&self, generation: u64) -> Option<OwnedSemaphorePermit> {
         let permit = self
             .microphone_sink_gate

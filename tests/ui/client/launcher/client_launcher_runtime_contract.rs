@@ -137,6 +137,14 @@ const UI_COMPONENTS_SRC: &str = concat!(
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/client/src/launcher/ui_components/types.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/client/src/launcher/ui_components/assemble_view.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/client/src/launcher/ui_components/build_shell.rs"
     )),
 );
@@ -264,6 +272,10 @@ fn launcher_webcam_quality_selection_reaches_preview_and_relay_env() {
     assert!(UI_SRC.contains("let camera_quality_syncing = Rc::new(Cell::new(false));"));
     assert!(UI_SRC.contains("camera_quality_syncing.set(true);"));
     assert!(UI_SRC.contains("if camera_quality_syncing.get()"));
+    assert!(UI_COMPONENTS_SRC.contains("webcam_transport_syncing: Rc<Cell<bool>>"));
+    assert!(UI_COMPONENTS_SRC.contains("upstream_audio_transport_syncing: Rc<Cell<bool>>"));
+    assert!(UI_RUNTIME_SRC.contains("widgets.webcam_transport_syncing.set(true);"));
+    assert!(UI_SRC.contains("if widgets.webcam_transport_syncing.get()"));
     assert!(UI_SRC.contains("state.try_borrow_mut()"));
     assert!(UI_SRC.contains("tests.set_camera_quality"));
     assert!(DEVICE_TEST_SRC.contains("pub fn set_camera_quality"));

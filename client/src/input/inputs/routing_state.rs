@@ -64,6 +64,8 @@ impl InputAggregator {
         self.pending_release_started_at = Some(Instant::now());
         self.last_keyboard_report = [0; 8];
         self.capture_pending_keys();
+        #[cfg(not(coverage))]
+        self.publish_routing_state_if_changed();
     }
 
     fn finish_local_release(&mut self, focus_launcher: bool) {
@@ -271,7 +273,7 @@ impl InputAggregator {
 
     #[cfg(not(coverage))]
     fn publish_routing_state_if_changed(&mut self) {
-        let remote_capture = !self.released;
+        let remote_capture = self.remote_capture_active();
         if self.published_remote_capture == Some(remote_capture) {
             return;
         }

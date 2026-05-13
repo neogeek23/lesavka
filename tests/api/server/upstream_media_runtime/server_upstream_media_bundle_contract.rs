@@ -226,6 +226,14 @@ mod server_upstream_media_bundle_normal_mode {
         env!("CARGO_MANIFEST_DIR"),
         "/server/src/main/relay_stream_lifecycle.rs"
     ));
+    const UPSTREAM_RUNTIME: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/server/src/upstream_media_runtime.rs"
+    ));
+    const UPSTREAM_RUNTIME_LIFECYCLE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/server/src/upstream_media_runtime/stream_lifecycle_methods.rs"
+    ));
 
     #[test]
     fn bundled_rpc_preserves_one_media_unit_at_server_ingress() {
@@ -233,5 +241,8 @@ mod server_upstream_media_bundle_normal_mode {
         assert!(RELAY_RPC.contains("UpstreamMediaBundle"));
         assert!(RELAY_LIFECYCLE.contains("client_capture_pts_us"));
         assert!(RELAY_RPC.contains("record_client_timing"));
+        assert!(RELAY_RPC.contains("activate_bundled_session()"));
+        assert!(UPSTREAM_RUNTIME.contains("pub struct UpstreamBundledLeases"));
+        assert!(UPSTREAM_RUNTIME_LIFECYCLE.contains("pub fn activate_bundled_session"));
     }
 }

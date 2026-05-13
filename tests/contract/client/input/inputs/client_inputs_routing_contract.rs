@@ -382,6 +382,30 @@ mod inputs_contract {
     }
 
     #[test]
+    fn begin_local_release_publishes_local_before_ungrab_finishes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state_path = dir.path().join("routing-state");
+        let mut agg = new_aggregator();
+        agg.routing_state_path = Some(state_path.clone());
+
+        agg.publish_routing_state_if_changed();
+        assert_eq!(
+            std::fs::read_to_string(&state_path).expect("initial routing state"),
+            "remote\n"
+        );
+
+        agg.begin_local_release();
+
+        assert!(agg.pending_release);
+        assert!(!agg.remote_capture_active());
+        assert_eq!(
+            std::fs::read_to_string(&state_path).expect("local routing state"),
+            "local\n",
+            "launcher polling must see local as soon as remote sends are disabled, not only after final ungrab"
+        );
+    }
+
+    #[test]
     fn local_release_timeout_helpers_are_stable() {
         let mut agg = new_aggregator();
         assert!(!agg.pending_release_timed_out());

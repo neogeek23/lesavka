@@ -226,6 +226,58 @@ fn runtime_public_mapping_helpers_cover_legacy_and_bundled_paths() {
 }
 
 #[test]
+/// Keeps `bundled_session_activation_resets_stale_playout_epoch` explicit because reconnecting a v2 webcam+mic stream must not inherit stale clocks from a superseded stream.
+/// Inputs are two bundled activations with an old presented frame; output proves the new stream starts at local PTS zero and retires the old generations.
+fn bundled_session_activation_resets_stale_playout_epoch() {
+    with_clean_offset_env(|| {
+        let runtime = UpstreamMediaRuntime::new();
+        let first = runtime.activate_bundled_session();
+        assert_eq!(first.camera.session_id, first.microphone.session_id);
+
+        let first_epoch = tokio::time::Instant::now() + std::time::Duration::from_millis(10);
+        let first_decision = runtime.plan_bundled_pts(
+            UpstreamMediaKind::Camera,
+            500_000,
+            33_333,
+            100_000,
+            first_epoch,
+        );
+        let first_plan = match first_decision {
+            UpstreamPlanDecision::Play(plan) => plan,
+            other => panic!("expected first bundled play decision, got {other:?}"),
+        };
+        assert_eq!(first_plan.local_pts_us, 400_000);
+        runtime.mark_video_presented(first_plan.local_pts_us, first_plan.due_at);
+        assert_eq!(
+            runtime.snapshot().last_video_presented_pts_us,
+            Some(400_000)
+        );
+
+        let second = runtime.activate_bundled_session();
+        assert_ne!(first.camera.session_id, second.camera.session_id);
+        assert_eq!(second.camera.session_id, second.microphone.session_id);
+        assert!(!runtime.is_camera_active(first.camera.generation));
+        assert!(!runtime.is_microphone_active(first.microphone.generation));
+        assert!(runtime.is_camera_active(second.camera.generation));
+        assert!(runtime.is_microphone_active(second.microphone.generation));
+        assert_eq!(runtime.snapshot().last_video_presented_pts_us, None);
+
+        let second_epoch = tokio::time::Instant::now() + std::time::Duration::from_millis(10);
+        let second_decision = runtime.plan_bundled_pts(
+            UpstreamMediaKind::Camera,
+            1_000,
+            33_333,
+            1_000,
+            second_epoch,
+        );
+        match second_decision {
+            UpstreamPlanDecision::Play(plan) => assert_eq!(plan.local_pts_us, 0),
+            other => panic!("expected fresh bundled play decision, got {other:?}"),
+        }
+    });
+}
+
+#[test]
 /// Keeps `runtime_soft_microphone_recovery_cycles_only_the_microphone_generation` explicit because a failed UAC handoff should not disturb active camera playout.
 /// Inputs are an active camera lease and a soft microphone recovery request; output keeps camera active while cycling microphone state.
 fn runtime_soft_microphone_recovery_cycles_only_the_microphone_generation() {

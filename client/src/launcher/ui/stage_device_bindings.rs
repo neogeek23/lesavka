@@ -58,27 +58,38 @@
                 let transport_combo = widgets.webcam_transport_combo.clone();
                 let transport_combo_read = transport_combo.clone();
                 transport_combo.connect_changed(move |_| {
+                    if widgets.webcam_transport_syncing.get() {
+                        return;
+                    }
                     let selected = transport_combo_read
                         .active_id()
                         .as_deref()
                         .and_then(WebcamTransport::from_id)
                         .unwrap_or_default();
-                    state.borrow_mut().select_webcam_transport(selected);
+                    let Ok(mut state_mut) = state.try_borrow_mut() else {
+                        return;
+                    };
+                    state_mut.select_webcam_transport(selected);
+                    drop(state_mut);
                     let relay_live = child_proc.borrow().is_some();
                     if relay_live {
-                        apply_live_media_device_change(
-                            &state.borrow(),
-                            &widgets,
-                            &child_proc,
-                            "Webcam transport",
-                        );
+                        if let Ok(state_ref) = state.try_borrow() {
+                            apply_live_media_device_change(
+                                &state_ref,
+                                &widgets,
+                                &child_proc,
+                                "Webcam transport",
+                            );
+                        }
                     } else {
                         widgets.status_label.set_text(&format!(
                             "Webcam transport set to {} for the next relay launch.",
                             selected.label()
                         ));
                     }
-                    refresh_launcher_ui(&widgets, &state.borrow(), relay_live);
+                    if let Ok(state_ref) = state.try_borrow() {
+                        refresh_launcher_ui(&widgets, &state_ref, relay_live);
+                    }
                 });
             }
 
@@ -89,29 +100,38 @@
                 let audio_combo = widgets.upstream_audio_transport_combo.clone();
                 let audio_combo_read = audio_combo.clone();
                 audio_combo.connect_changed(move |_| {
+                    if widgets.upstream_audio_transport_syncing.get() {
+                        return;
+                    }
                     let selected = audio_combo_read
                         .active_id()
                         .as_deref()
                         .and_then(UpstreamAudioTransport::from_id)
                         .unwrap_or_default();
-                    state
-                        .borrow_mut()
-                        .select_upstream_audio_transport(selected);
+                    let Ok(mut state_mut) = state.try_borrow_mut() else {
+                        return;
+                    };
+                    state_mut.select_upstream_audio_transport(selected);
+                    drop(state_mut);
                     let relay_live = child_proc.borrow().is_some();
                     if relay_live {
-                        apply_live_media_device_change(
-                            &state.borrow(),
-                            &widgets,
-                            &child_proc,
-                            "Microphone transport",
-                        );
+                        if let Ok(state_ref) = state.try_borrow() {
+                            apply_live_media_device_change(
+                                &state_ref,
+                                &widgets,
+                                &child_proc,
+                                "Microphone transport",
+                            );
+                        }
                     } else {
                         widgets.status_label.set_text(&format!(
                             "Upstream microphone transport set to {} for the next relay launch.",
                             selected.label()
                         ));
                     }
-                    refresh_launcher_ui(&widgets, &state.borrow(), relay_live);
+                    if let Ok(state_ref) = state.try_borrow() {
+                        refresh_launcher_ui(&widgets, &state_ref, relay_live);
+                    }
                 });
             }
 

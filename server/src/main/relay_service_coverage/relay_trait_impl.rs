@@ -149,8 +149,9 @@ impl Relay for Handler {
         &self,
         req: Request<tonic::Streaming<UpstreamMediaBundle>>,
     ) -> Result<Response<Self::StreamWebcamMediaStream>, Status> {
-        let microphone_lease = self.upstream_media_rt.activate_microphone();
-        let camera_lease = self.upstream_media_rt.activate_camera();
+        let bundled_leases = self.upstream_media_rt.activate_bundled_session();
+        let microphone_lease = bundled_leases.microphone;
+        let camera_lease = bundled_leases.camera;
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         let upstream_media_rt = self.upstream_media_rt.clone();
 

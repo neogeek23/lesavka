@@ -6,8 +6,9 @@ impl Handler {
     ) -> Result<Response<ReceiverStream<Result<Empty, Status>>>, Status> {
         let rpc_id = runtime_support::next_stream_id();
         let camera_cfg = camera::current_camera_config();
-        let microphone_lease = self.upstream_media_rt.activate_microphone();
-        let camera_lease = self.upstream_media_rt.activate_camera();
+        let bundled_leases = self.upstream_media_rt.activate_bundled_session();
+        let microphone_lease = bundled_leases.microphone;
+        let camera_lease = bundled_leases.camera;
         info!(
             rpc_id,
             session_id = camera_lease.session_id,

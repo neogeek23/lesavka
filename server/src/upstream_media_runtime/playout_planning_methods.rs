@@ -33,6 +33,36 @@ impl UpstreamMediaRuntime {
         }
     }
 
+    /// Starts a bundled camera+microphone generation with a fresh shared playout epoch.
+    fn activate_bundled(&self) -> UpstreamBundledLeases {
+        let camera_generation = self.next_camera_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let microphone_generation =
+            self.next_microphone_generation
+                .fetch_add(1, Ordering::SeqCst)
+                + 1;
+        let mut state = self
+            .state
+            .lock()
+            .expect("upstream media state mutex poisoned");
+        state.session_id = self.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
+        reset_session_state(&mut state);
+        state.session_started_at = Some(Instant::now());
+        state.phase = UpstreamSyncPhase::Acquiring;
+        state.last_reason = "v2 bundled upstream session acquiring media".to_string();
+        state.active_camera_generation = Some(camera_generation);
+        state.active_microphone_generation = Some(microphone_generation);
+        UpstreamBundledLeases {
+            camera: UpstreamStreamLease {
+                session_id: state.session_id,
+                generation: camera_generation,
+            },
+            microphone: UpstreamStreamLease {
+                session_id: state.session_id,
+                generation: microphone_generation,
+            },
+        }
+    }
+
     /// Keeps `is_active` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.
     /// Inputs are the typed parameters; output is the return value or side effect.
     fn is_active(&self, kind: UpstreamMediaKind, generation: u64) -> bool {
