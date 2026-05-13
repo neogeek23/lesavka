@@ -5,8 +5,9 @@
 //! streaming `UpstreamMediaBundle` messages to the server.
 
 use anyhow::{Context, Result};
-use lesavka_common::lesavka::{
-    AudioPacket, UpstreamMediaBundle, VideoPacket, relay_client::RelayClient,
+use lesavka_common::{
+    audio_transport::{self, AudioTransportProfile, UpstreamAudioCodec},
+    lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket, relay_client::RelayClient},
 };
 use std::fs::File;
 use std::io::Write;
@@ -43,6 +44,7 @@ pub async fn run_bundled_probe_stream(
             .context("opening sync probe audio dump")?;
         let mut send_log = open_debug_dump("LESAVKA_SYNC_PROBE_SEND_LOG")
             .context("opening sync probe send log")?;
+        let mut audio_transport = ProbeAudioTransport::from_env();
         let outbound = async_stream::stream! {
             let mut pending_audio = Vec::<AudioPacket>::new();
             let mut audio_done = false;
@@ -79,6 +81,7 @@ pub async fn run_bundled_probe_stream(
                                 &mut pending_audio,
                                 &mut audio_done,
                                 &mut audio_seq,
+                                &mut audio_transport,
                                 audio_dump.as_mut(),
                                 probe_start,
                             ).await;
@@ -129,8 +132,10 @@ pub async fn run_bundled_probe_stream(
                                 next.queue_depth,
                                 probe_start,
                             );
-                            write_probe_audio_dump(audio_dump.as_mut(), &packet);
-                            pending_audio.push(packet);
+                            if let Some(packet) = audio_transport.encode_packet(packet) {
+                                write_probe_audio_dump(audio_dump.as_mut(), &packet);
+                                pending_audio.push(packet);
+                            }
                             retain_newest_probe_audio(&mut pending_audio);
                         } else if next.closed {
                             audio_done = true;
@@ -176,20 +181,26 @@ fn build_probe_bundle(
     capture_start_us: u64,
     capture_end_us: u64,
 ) -> UpstreamMediaBundle {
-    UpstreamMediaBundle {
+    let profile = audio
+        .first()
+        .map(audio_transport::packet_audio_profile)
+        .unwrap_or_else(AudioTransportProfile::pcm_s16le);
+    let mut bundle = UpstreamMediaBundle {
         session_id,
         seq,
         capture_start_us,
         capture_end_us,
         video,
         audio,
-        audio_sample_rate: 48_000,
-        audio_channels: 2,
-        audio_encoding: lesavka_common::lesavka::AudioEncoding::PcmS16le as i32,
+        audio_sample_rate: profile.sample_rate,
+        audio_channels: profile.channels,
+        audio_encoding: profile.encoding as i32,
         video_width: camera.width,
         video_height: camera.height,
         video_fps: camera.fps,
-    }
+    };
+    audio_transport::mark_bundle_audio_profile(&mut bundle, profile);
+    bundle
 }
 
 /// Drain one short audio grace window when a video packet arrives first.
@@ -204,6 +215,7 @@ async fn collect_probe_audio_grace(
     pending_audio: &mut Vec<AudioPacket>,
     audio_done: &mut bool,
     audio_seq: &mut u64,
+    audio_transport: &mut ProbeAudioTransport,
     audio_dump: Option<&mut File>,
     probe_start: Instant,
 ) {
@@ -216,11 +228,62 @@ async fn collect_probe_audio_grace(
     };
     if let Some(mut packet) = next.packet {
         stamp_probe_audio_packet(&mut packet, audio_seq, next.queue_depth, probe_start);
-        write_probe_audio_dump(audio_dump, &packet);
-        pending_audio.push(packet);
+        if let Some(packet) = audio_transport.encode_packet(packet) {
+            write_probe_audio_dump(audio_dump, &packet);
+            pending_audio.push(packet);
+        }
         retain_newest_probe_audio(pending_audio);
     } else if next.closed {
         *audio_done = true;
+    }
+}
+
+/// Runtime audio transport for synthetic probe packets.
+///
+/// Inputs: `LESAVKA_UPLINK_AUDIO_CODEC` and installed GStreamer plugins.
+/// Outputs: packet bytes and metadata matching the selected upstream audio
+/// route. Why: the blind client->server->RCT test must exercise the same Opus
+/// compression path as the live microphone, not silently measure PCM.
+struct ProbeAudioTransport {
+    encoder: Option<crate::input::audio_codec::OpusPacketEncoder>,
+}
+
+impl ProbeAudioTransport {
+    fn from_env() -> Self {
+        match crate::input::audio_codec::requested_upstream_audio_codec_from_env() {
+            UpstreamAudioCodec::PcmS16le => Self { encoder: None },
+            UpstreamAudioCodec::Opus => match crate::input::audio_codec::OpusPacketEncoder::new() {
+                Ok(encoder) => {
+                    tracing::info!("🧪 sync probe Opus audio transport enabled");
+                    Self {
+                        encoder: Some(encoder),
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "🧪⚠️ sync probe Opus requested but unavailable ({err:#}); falling back to PCM"
+                    );
+                    Self { encoder: None }
+                }
+            },
+        }
+    }
+
+    fn encode_packet(&mut self, mut packet: AudioPacket) -> Option<AudioPacket> {
+        audio_transport::mark_packet_pcm_s16le(&mut packet);
+        let Some(encoder) = self.encoder.as_mut() else {
+            return Some(packet);
+        };
+        match encoder.encode_packet(packet.clone()) {
+            Ok(Some(encoded)) => Some(encoded),
+            Ok(None) => None,
+            Err(err) => {
+                tracing::warn!(
+                    "🧪⚠️ sync probe Opus encode failed; sending PCM fallback for this packet: {err:#}"
+                );
+                Some(packet)
+            }
+        }
     }
 }
 

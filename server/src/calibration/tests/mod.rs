@@ -47,11 +47,27 @@ fn with_clean_offset_env(test: impl FnOnce()) {
                 None::<&str>,
             ),
             (
+                "LESAVKA_UPSTREAM_MJPEG_OPUS_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_MJPEG_OPUS_VIDEO_PLAYOUT_OFFSET_US",
+                None::<&str>,
+            ),
+            (
                 "LESAVKA_UPSTREAM_HEVC_PCM_AUDIO_PLAYOUT_MODE_OFFSETS_US",
                 None::<&str>,
             ),
             (
                 "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_OPUS_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_HEVC_OPUS_VIDEO_PLAYOUT_OFFSET_US",
                 None::<&str>,
             ),
             (
@@ -248,6 +264,29 @@ fn opus_audio_profile_gets_its_own_factory_and_env_namespace() {
                     state.factory_video_offset_us,
                     FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US
                 );
+            },
+        );
+    });
+}
+
+#[test]
+fn mjpeg_opus_profile_uses_blind_client_rct_factory_offsets() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("mjpeg")),
+                ("LESAVKA_UPLINK_AUDIO_CODEC", Some("opus")),
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+            ],
+            || {
+                let state = snapshot_from_env();
+                assert_eq!(state.profile, "mjpeg+opus");
+                assert_eq!(state.factory_audio_offset_us, -34_199);
+                assert_eq!(state.factory_video_offset_us, 513_850);
+                assert_eq!(state.default_audio_offset_us, -34_199);
+                assert_eq!(state.default_video_offset_us, 513_850);
             },
         );
     });
@@ -546,20 +585,22 @@ fn load_migrates_untouched_legacy_factory_mjpeg_baseline() {
     )
     .expect("legacy calibration seed");
     let path = file.path().to_string_lossy().to_string();
-    temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
-        let runtime = Arc::new(UpstreamMediaRuntime::new());
-        let store = CalibrationStore::load(runtime.clone());
-        let state = store.current();
-        assert_eq!(state.active_audio_offset_us, 0);
-        assert_eq!(state.default_audio_offset_us, 0);
-        assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-        assert_eq!(state.default_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-        assert_eq!(state.source, "factory");
-        assert_eq!(
-            runtime.playout_offsets(),
-            (FACTORY_MJPEG_VIDEO_OFFSET_US, 0)
-        );
-        assert!(state.detail.contains("migrated legacy MJPEG"));
+    with_clean_offset_env(|| {
+        temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime.clone());
+            let state = store.current();
+            assert_eq!(state.active_audio_offset_us, 0);
+            assert_eq!(state.default_audio_offset_us, 0);
+            assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.default_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.source, "factory");
+            assert_eq!(
+                runtime.playout_offsets(),
+                (FACTORY_MJPEG_VIDEO_OFFSET_US, 0)
+            );
+            assert!(state.detail.contains("migrated legacy MJPEG"));
+        });
     });
 }
 
@@ -583,20 +624,22 @@ fn load_migrates_untouched_previous_factory_mjpeg_baseline() {
     )
     .expect("previous calibration seed");
     let path = file.path().to_string_lossy().to_string();
-    temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
-        let runtime = Arc::new(UpstreamMediaRuntime::new());
-        let store = CalibrationStore::load(runtime.clone());
-        let state = store.current();
-        assert_eq!(state.active_audio_offset_us, 0);
-        assert_eq!(state.default_audio_offset_us, 0);
-        assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-        assert_eq!(state.default_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-        assert_eq!(state.source, "factory");
-        assert_eq!(
-            runtime.playout_offsets(),
-            (FACTORY_MJPEG_VIDEO_OFFSET_US, 0)
-        );
-        assert!(state.detail.contains("to audio +0.0ms/video +135.1ms"));
+    with_clean_offset_env(|| {
+        temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime.clone());
+            let state = store.current();
+            assert_eq!(state.active_audio_offset_us, 0);
+            assert_eq!(state.default_audio_offset_us, 0);
+            assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.default_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.source, "factory");
+            assert_eq!(
+                runtime.playout_offsets(),
+                (FACTORY_MJPEG_VIDEO_OFFSET_US, 0)
+            );
+            assert!(state.detail.contains("to audio +0.0ms/video +135.1ms"));
+        });
     });
 }
 
@@ -620,20 +663,22 @@ fn load_migrates_overshot_video_factory_mjpeg_baseline() {
     )
     .expect("overshot video calibration seed");
     let path = file.path().to_string_lossy().to_string();
-    temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
-        let runtime = Arc::new(UpstreamMediaRuntime::new());
-        let store = CalibrationStore::load(runtime.clone());
-        let state = store.current();
-        assert_eq!(state.active_audio_offset_us, 0);
-        assert_eq!(state.default_audio_offset_us, 0);
-        assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-        assert_eq!(state.default_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
-        assert_eq!(state.source, "factory");
-        assert_eq!(
-            runtime.playout_offsets(),
-            (FACTORY_MJPEG_VIDEO_OFFSET_US, 0)
-        );
-        assert!(state.detail.contains("from audio +0.0ms/video +1090.0ms"));
+    with_clean_offset_env(|| {
+        temp_env::with_var("LESAVKA_CALIBRATION_PATH", Some(path.as_str()), || {
+            let runtime = Arc::new(UpstreamMediaRuntime::new());
+            let store = CalibrationStore::load(runtime.clone());
+            let state = store.current();
+            assert_eq!(state.active_audio_offset_us, 0);
+            assert_eq!(state.default_audio_offset_us, 0);
+            assert_eq!(state.active_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.default_video_offset_us, FACTORY_MJPEG_VIDEO_OFFSET_US);
+            assert_eq!(state.source, "factory");
+            assert_eq!(
+                runtime.playout_offsets(),
+                (FACTORY_MJPEG_VIDEO_OFFSET_US, 0)
+            );
+            assert!(state.detail.contains("from audio +0.0ms/video +1090.0ms"));
+        });
     });
 }
 

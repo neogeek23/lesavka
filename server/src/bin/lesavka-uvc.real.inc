@@ -46,7 +46,8 @@ const V4L2_MEMORY_MMAP: u32 = 1;
 const V4L2_FIELD_NONE: u32 = 1;
 const V4L2_PIX_FMT_MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
-const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
+const MINIMAL_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
+const IDLE_MJPEG_FRAME: &[u8] = include_bytes!("lesavka_uvc/idle_1280x720_black.jpg");
 const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
@@ -250,7 +251,7 @@ impl UvcVideoStream {
             fd,
             buffers: Vec::new(),
             frame_path: frame_spool_path(),
-            latest_frame: EMPTY_MJPEG_FRAME.to_vec(),
+            latest_frame: IDLE_MJPEG_FRAME.to_vec(),
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
             streaming: false,
         }
@@ -445,7 +446,7 @@ impl UvcVideoStream {
         {
             self.latest_frame = frame;
         } else if !looks_like_mjpeg_frame(&self.latest_frame) {
-            self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
+            self.latest_frame = IDLE_MJPEG_FRAME.to_vec();
         }
     }
 
@@ -461,8 +462,10 @@ impl UvcVideoStream {
     fn frame_for_buffer(&self, buffer_len: usize) -> &[u8] {
         if self.latest_frame.len() <= buffer_len && looks_like_mjpeg_frame(&self.latest_frame) {
             &self.latest_frame
+        } else if IDLE_MJPEG_FRAME.len() <= buffer_len {
+            IDLE_MJPEG_FRAME
         } else {
-            EMPTY_MJPEG_FRAME
+            MINIMAL_MJPEG_FRAME
         }
     }
 }
@@ -509,7 +512,7 @@ fn frame_spool_path() -> std::path::PathBuf {
 }
 
 fn looks_like_mjpeg_frame(frame: &[u8]) -> bool {
-    frame.len() > EMPTY_MJPEG_FRAME.len()
+    frame.len() > MINIMAL_MJPEG_FRAME.len()
         && frame.starts_with(&[0xff, 0xd8])
         && frame.ends_with(&[0xff, 0xd9])
 }

@@ -13,6 +13,10 @@ use std::time::Duration;
 use crate::input::camera::{CameraCodec, CameraConfig};
 use crate::sync_probe::schedule::PulseSchedule;
 
+const AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
+const AUDIO_CHANNEL_COUNT: u32 = 2;
+const AUDIO_CHUNK_MS: u32 = 20;
+
 #[derive(Debug, Serialize)]
 pub struct ProbeTimeline {
     schema: &'static str,
@@ -72,9 +76,9 @@ impl ProbeTimeline {
             camera_height: camera.height,
             camera_fps: camera.fps,
             camera_codec: codec_label(camera.codec),
-            audio_sample_rate: 48_000,
-            audio_channels: 2,
-            audio_chunk_ms: 10,
+            audio_sample_rate: AUDIO_SAMPLE_RATE_HZ,
+            audio_channels: AUDIO_CHANNEL_COUNT,
+            audio_chunk_ms: AUDIO_CHUNK_MS,
             warmup_us: micros(schedule.warmup_boundary()),
             duration_us: micros(duration),
             pulse_period_ms: millis(schedule.pulse_period()),
@@ -188,6 +192,9 @@ mod tests {
         );
         assert_eq!(timeline.warmup_us, 4_000_000);
         assert_eq!(timeline.camera_codec, "mjpeg");
+        assert_eq!(timeline.audio_sample_rate, 48_000);
+        assert_eq!(timeline.audio_channels, 2);
+        assert_eq!(timeline.audio_chunk_ms, 20);
         assert!(timeline.event_width_codes.is_empty());
         assert_eq!(timeline.events.len(), 4);
         assert_eq!(timeline.events[0].event_id, 0);

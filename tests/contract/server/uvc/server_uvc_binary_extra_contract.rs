@@ -420,7 +420,12 @@ mod uvc_binary_extra {
 
         assert_eq!(stream.latest_frame, vec![0xff, 0xd8, 0x11, 0xff, 0xd9]);
         assert_eq!(stream.frame_payload_limit(), 8);
-        assert_eq!(stream.frame_for_buffer(4), EMPTY_MJPEG_FRAME);
+        assert_eq!(stream.frame_for_buffer(4), MINIMAL_MJPEG_FRAME);
+        assert_eq!(
+            UvcVideoStream::new(-1).frame_for_buffer(64 * 1024),
+            IDLE_MJPEG_FRAME
+        );
+        assert!(IDLE_MJPEG_FRAME.len() > 4);
     }
 
     #[test]

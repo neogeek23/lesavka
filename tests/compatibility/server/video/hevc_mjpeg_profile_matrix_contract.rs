@@ -9,8 +9,10 @@
 
 use lesavka_server::calibration::{
     FACTORY_HEVC_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US,
-    FACTORY_HEVC_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US,
-    FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
+    FACTORY_HEVC_OPUS_VIDEO_MODE_OFFSETS_US, FACTORY_HEVC_VIDEO_MODE_OFFSETS_US,
+    FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US,
+    FACTORY_MJPEG_OPUS_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US,
+    FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
 };
 
 const MATRIX_SCRIPT: &str = include_str!(concat!(
@@ -30,8 +32,20 @@ fn hevc_and_mjpeg_factory_maps_cover_all_supported_uvc_modes() {
     for mode in SUPPORTED_MODES {
         assert!(map_contains_mode(FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, mode));
         assert!(map_contains_mode(FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US, mode));
+        assert!(map_contains_mode(
+            FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US,
+            mode
+        ));
+        assert!(map_contains_mode(
+            FACTORY_MJPEG_OPUS_VIDEO_MODE_OFFSETS_US,
+            mode
+        ));
         assert!(map_contains_mode(FACTORY_HEVC_AUDIO_MODE_OFFSETS_US, mode));
         assert!(map_contains_mode(FACTORY_HEVC_VIDEO_MODE_OFFSETS_US, mode));
+        assert!(map_contains_mode(
+            FACTORY_HEVC_OPUS_VIDEO_MODE_OFFSETS_US,
+            mode
+        ));
     }
 }
 
@@ -45,9 +59,17 @@ fn hevc_profile_defaults_are_separate_from_mjpeg_profile_defaults() {
         FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US,
         FACTORY_HEVC_AUDIO_MODE_OFFSETS_US
     );
+    assert_ne!(
+        FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US,
+        "MJPEG+Opus should preserve the blind client-to-RCT audio calibration"
+    );
+    assert_ne!(
+        FACTORY_MJPEG_OPUS_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
+        "MJPEG+Opus should not silently borrow the PCM video timing map"
+    );
     assert_eq!(
         FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_AUDIO_MODE_OFFSETS_US,
-        "Opus has a separate audio map that currently inherits PCM until lab calibration lands"
+        "HEVC+Opus keeps the PCM audio baseline until a dedicated lab pass lands"
     );
 }
 

@@ -68,7 +68,7 @@ const AUDIO_SAMPLE_RATE: i32 = 48_000;
 #[cfg(any(not(coverage), test))]
 const AUDIO_CHANNELS: usize = 2;
 #[cfg(any(not(coverage), test))]
-const AUDIO_CHUNK_MS: u64 = 10;
+const AUDIO_CHUNK_MS: u64 = 20;
 #[cfg(any(not(coverage), test))]
 const AUDIO_PULSE_FREQUENCY_HZ: f64 = 1_800.0;
 #[cfg(any(not(coverage), test))]

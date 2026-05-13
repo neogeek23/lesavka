@@ -16,13 +16,20 @@ use mode_env::{current_uvc_mode, lookup_mode_offset_us};
 pub use profile_offsets::{
     FACTORY_HEVC_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_AUDIO_OFFSET_US,
     FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_OPUS_AUDIO_OFFSET_US,
+    FACTORY_HEVC_OPUS_VIDEO_MODE_OFFSETS_US, FACTORY_HEVC_OPUS_VIDEO_OFFSET_US,
     FACTORY_HEVC_PCM_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_PCM_AUDIO_OFFSET_US,
+    FACTORY_HEVC_PCM_VIDEO_MODE_OFFSETS_US, FACTORY_HEVC_PCM_VIDEO_OFFSET_US,
     FACTORY_HEVC_VIDEO_MODE_OFFSETS_US, FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US,
     FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US, FACTORY_HEVC_VIDEO_OFFSET_1920X1080_20_US,
     FACTORY_HEVC_VIDEO_OFFSET_1920X1080_30_US, FACTORY_HEVC_VIDEO_OFFSET_US,
     FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_AUDIO_OFFSET_US,
     FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_OPUS_AUDIO_OFFSET_US,
+    FACTORY_MJPEG_OPUS_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1280X720_20_US,
+    FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1280X720_30_US,
+    FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1920X1080_20_US,
+    FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1920X1080_30_US, FACTORY_MJPEG_OPUS_VIDEO_OFFSET_US,
     FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US, FACTORY_MJPEG_PCM_AUDIO_OFFSET_US,
+    FACTORY_MJPEG_PCM_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_PCM_VIDEO_OFFSET_US,
     FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US, FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US,
     FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US, FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US,
     FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US, FACTORY_MJPEG_VIDEO_OFFSET_US,
@@ -30,6 +37,7 @@ pub use profile_offsets::{
 use profile_offsets::{
     configured_profile_offset_us, current_profile, factory_audio_mode_offsets_us,
     factory_audio_scalar_offset_us, factory_video_mode_offsets_us, factory_video_scalar_offset_us,
+    normalize_calibration_profile,
 };
 
 const LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = -45_000;
@@ -358,24 +366,25 @@ fn parse_snapshot(raw: &str) -> CalibrationSnapshot {
 /// Inputs are the typed parameters; output is the return value or side effect.
 fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapshot {
     let current_profile = current_profile();
+    let stored_profile = normalize_calibration_profile(&state.profile);
     let source_allows_migration = matches!(state.source.as_str(), "factory" | "env");
     let confidence_allows_migration = matches!(state.confidence.as_str(), "factory" | "configured");
     let detail_allows_profile_migration = state
         .detail
         .contains("loaded upstream A/V calibration defaults")
         || state.detail.contains("restored release-shipped");
-    if state.profile != current_profile
+    if stored_profile != current_profile
         && source_allows_migration
         && confidence_allows_migration
         && detail_allows_profile_migration
     {
         let mut replacement = factory_snapshot_from_env(format!(
             "migrated factory upstream A/V calibration profile from {} to {}",
-            state.profile, current_profile
+            stored_profile, current_profile
         ));
         replacement.detail = format!(
             "migrated factory upstream A/V calibration profile from {} to {}",
-            state.profile, replacement.profile
+            stored_profile, replacement.profile
         );
         return replacement;
     }
@@ -391,7 +400,7 @@ fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapsho
         && state.active_audio_offset_us == state.default_audio_offset_us;
     let untouched_legacy_video = is_stale_video_offset_us(state.default_video_offset_us)
         && state.active_video_offset_us == state.default_video_offset_us;
-    if state.profile == current_profile
+    if stored_profile == current_profile
         && source_allows_migration
         && confidence_allows_migration
         && untouched_legacy_audio
@@ -403,6 +412,7 @@ fn migrate_legacy_snapshot(mut state: CalibrationSnapshot) -> CalibrationSnapsho
         state.active_audio_offset_us = state.factory_audio_offset_us;
         state.default_video_offset_us = state.factory_video_offset_us;
         state.active_video_offset_us = state.factory_video_offset_us;
+        state.profile = current_profile;
         state.source = "factory".to_string();
         state.confidence = FACTORY_CONFIDENCE.to_string();
         state.detail = format!(

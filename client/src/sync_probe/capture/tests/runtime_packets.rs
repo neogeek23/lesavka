@@ -19,12 +19,17 @@ async fn runtime_audio_probe_emits_nontrivial_pcm_packets() {
     let mut packet_count = 0usize;
     let mut total_bytes = 0usize;
     let mut largest_packet = 0usize;
+    let expected_duration_us = 20_000;
 
     loop {
         let next = audio_queue.pop_fresh().await;
         let Some(packet) = next.packet else {
             break;
         };
+        assert_eq!(
+            packet.frame_duration_us, expected_duration_us,
+            "synthetic audio metadata should match its PCM payload duration"
+        );
         packet_count += 1;
         total_bytes += packet.data.len();
         largest_packet = largest_packet.max(packet.data.len());
@@ -334,7 +339,7 @@ async fn runtime_probe_hevc_video_and_audio_can_form_one_local_bundle() {
         videos.len()
     );
     assert!(
-        audios.len() >= 120,
+        audios.len() >= 90,
         "expected local PCM audio packets, got {}",
         audios.len()
     );
@@ -357,8 +362,8 @@ async fn runtime_probe_hevc_video_and_audio_can_form_one_local_bundle() {
         video.pts
     );
     assert!(
-        paired_audio.iter().any(|packet| packet.data.len() >= 1_920),
-        "expected paired audio to carry full 10ms stereo PCM packets"
+        paired_audio.iter().any(|packet| packet.data.len() >= 3_840),
+        "expected paired audio to carry full 20ms stereo PCM packets"
     );
 }
 

@@ -3,10 +3,22 @@ pub const FACTORY_MJPEG_VIDEO_OFFSET_1280X720_20_US: i64 = 162_659;
 pub const FACTORY_MJPEG_VIDEO_OFFSET_1280X720_30_US: i64 = 135_090;
 pub const FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_20_US: i64 = 160_045;
 pub const FACTORY_MJPEG_VIDEO_OFFSET_1920X1080_30_US: i64 = 127_952;
+pub const FACTORY_MJPEG_OPUS_AUDIO_OFFSET_US: i64 = -34_199;
+pub const FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1280X720_20_US: i64 = 541_419;
+pub const FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1280X720_30_US: i64 = 513_850;
+pub const FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1920X1080_20_US: i64 = 538_805;
+pub const FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1920X1080_30_US: i64 = 506_712;
 pub const FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US: &str =
     "1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0";
 pub const FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US: &str =
     "1280x720@20=162659,1280x720@30=135090,1920x1080@20=160045,1920x1080@30=127952";
+pub const FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US: &str =
+    "1280x720@20=-34199,1280x720@30=-34199,1920x1080@20=-34199,1920x1080@30=-34199";
+// 1280x720@30 was measured through the blind client->server->RCT Opus path.
+// The sibling MJPEG modes carry the same Opus-vs-PCM video delta until the next
+// full mode matrix replaces them with direct hardware measurements.
+pub const FACTORY_MJPEG_OPUS_VIDEO_MODE_OFFSETS_US: &str =
+    "1280x720@20=541419,1280x720@30=513850,1920x1080@20=538805,1920x1080@30=506712";
 pub const FACTORY_HEVC_AUDIO_OFFSET_US: i64 = 0;
 pub const FACTORY_HEVC_VIDEO_OFFSET_1280X720_20_US: i64 = 173_852;
 pub const FACTORY_HEVC_VIDEO_OFFSET_1280X720_30_US: i64 = 110_000;
@@ -18,12 +30,17 @@ pub const FACTORY_HEVC_VIDEO_MODE_OFFSETS_US: &str =
     "1280x720@20=173852,1280x720@30=110000,1920x1080@20=160045,1920x1080@30=127952";
 pub const FACTORY_MJPEG_PCM_AUDIO_MODE_OFFSETS_US: &str = FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US;
 pub const FACTORY_HEVC_PCM_AUDIO_MODE_OFFSETS_US: &str = FACTORY_HEVC_AUDIO_MODE_OFFSETS_US;
-pub const FACTORY_MJPEG_OPUS_AUDIO_MODE_OFFSETS_US: &str = FACTORY_MJPEG_AUDIO_MODE_OFFSETS_US;
 pub const FACTORY_HEVC_OPUS_AUDIO_MODE_OFFSETS_US: &str = FACTORY_HEVC_AUDIO_MODE_OFFSETS_US;
+pub const FACTORY_MJPEG_PCM_VIDEO_MODE_OFFSETS_US: &str = FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US;
+pub const FACTORY_HEVC_PCM_VIDEO_MODE_OFFSETS_US: &str = FACTORY_HEVC_VIDEO_MODE_OFFSETS_US;
+pub const FACTORY_HEVC_OPUS_VIDEO_MODE_OFFSETS_US: &str = FACTORY_HEVC_VIDEO_MODE_OFFSETS_US;
 pub const FACTORY_MJPEG_PCM_AUDIO_OFFSET_US: i64 = FACTORY_MJPEG_AUDIO_OFFSET_US;
 pub const FACTORY_HEVC_PCM_AUDIO_OFFSET_US: i64 = FACTORY_HEVC_AUDIO_OFFSET_US;
-pub const FACTORY_MJPEG_OPUS_AUDIO_OFFSET_US: i64 = FACTORY_MJPEG_AUDIO_OFFSET_US;
 pub const FACTORY_HEVC_OPUS_AUDIO_OFFSET_US: i64 = FACTORY_HEVC_AUDIO_OFFSET_US;
+pub const FACTORY_MJPEG_PCM_VIDEO_OFFSET_US: i64 = FACTORY_MJPEG_VIDEO_OFFSET_US;
+pub const FACTORY_HEVC_PCM_VIDEO_OFFSET_US: i64 = FACTORY_HEVC_VIDEO_OFFSET_US;
+pub const FACTORY_MJPEG_OPUS_VIDEO_OFFSET_US: i64 = FACTORY_MJPEG_OPUS_VIDEO_OFFSET_1280X720_30_US;
+pub const FACTORY_HEVC_OPUS_VIDEO_OFFSET_US: i64 = FACTORY_HEVC_VIDEO_OFFSET_US;
 // Direct UVC/UAC output-delay probes against the lab RC target showed a
 // per-mode sync center for MJPEG/UVC video. This is output-path compensation,
 // not a freshness buffer. The scalar fallback follows the default UVC mode.
@@ -100,6 +117,15 @@ pub(super) fn configured_profile_offset_us(
 pub(super) fn current_profile() -> String {
     let camera_profile = current_camera_profile();
     let audio_profile = current_audio_profile();
+    format!("{camera_profile}+{audio_profile}")
+}
+
+/// Normalize a persisted calibration profile into the current `camera+audio`
+/// shape. Why: pre-Opus snapshots stored only `mjpeg` or `hevc`, and those
+/// should compare as the PCM profiles they always represented.
+pub(super) fn normalize_calibration_profile(value: &str) -> String {
+    let camera_profile = camera_profile_from_calibration_profile(value);
+    let audio_profile = audio_profile_from_calibration_profile(value);
     format!("{camera_profile}+{audio_profile}")
 }
 
@@ -227,9 +253,13 @@ pub(super) fn factory_audio_mode_offsets_us(profile: &str) -> &'static str {
 /// where HEVC decode and MJPEG re-emission can shift sync, so each ingress
 /// profile needs its own baked server-to-RCT center points.
 pub(super) fn factory_video_mode_offsets_us(profile: &str) -> &'static str {
-    match camera_profile_from_calibration_profile(profile).as_str() {
-        HEVC_PROFILE => FACTORY_HEVC_VIDEO_MODE_OFFSETS_US,
-        _ => FACTORY_MJPEG_VIDEO_MODE_OFFSETS_US,
+    let camera = camera_profile_from_calibration_profile(profile);
+    let audio = audio_profile_from_calibration_profile(profile);
+    match (camera.as_str(), audio.as_str()) {
+        (HEVC_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_HEVC_OPUS_VIDEO_MODE_OFFSETS_US,
+        (HEVC_PROFILE, _) => FACTORY_HEVC_PCM_VIDEO_MODE_OFFSETS_US,
+        (MJPEG_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_MJPEG_OPUS_VIDEO_MODE_OFFSETS_US,
+        _ => FACTORY_MJPEG_PCM_VIDEO_MODE_OFFSETS_US,
     }
 }
 
@@ -256,8 +286,12 @@ pub(super) fn factory_audio_scalar_offset_us(profile: &str) -> i64 {
 /// most common calibrated profile instead of silently borrowing stale MJPEG
 /// values for HEVC.
 pub(super) fn factory_video_scalar_offset_us(profile: &str) -> i64 {
-    match camera_profile_from_calibration_profile(profile).as_str() {
-        HEVC_PROFILE => FACTORY_HEVC_VIDEO_OFFSET_US,
-        _ => FACTORY_MJPEG_VIDEO_OFFSET_US,
+    let camera = camera_profile_from_calibration_profile(profile);
+    let audio = audio_profile_from_calibration_profile(profile);
+    match (camera.as_str(), audio.as_str()) {
+        (HEVC_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_HEVC_OPUS_VIDEO_OFFSET_US,
+        (HEVC_PROFILE, _) => FACTORY_HEVC_PCM_VIDEO_OFFSET_US,
+        (MJPEG_PROFILE, OPUS_AUDIO_PROFILE) => FACTORY_MJPEG_OPUS_VIDEO_OFFSET_US,
+        _ => FACTORY_MJPEG_PCM_VIDEO_OFFSET_US,
     }
 }

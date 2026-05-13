@@ -271,6 +271,7 @@ fn spawn_audio_thread(
             let packet = AudioPacket {
                 id: 0,
                 pts: source_pts_us,
+                frame_duration_us: AUDIO_CHUNK_MS.saturating_mul(1_000) as u32,
                 data: chunk,
                 ..Default::default()
             };

@@ -58,7 +58,9 @@ const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 #[cfg(coverage)]
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(coverage)]
-const EMPTY_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
+const MINIMAL_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
+#[cfg(coverage)]
+const IDLE_MJPEG_FRAME: &[u8] = include_bytes!("idle_1280x720_black.jpg");
 
 #[cfg(coverage)]
 #[repr(C)]
@@ -162,7 +164,7 @@ impl UvcVideoStream {
         Self {
             buffers: Vec::new(),
             frame_path: frame_spool_path(),
-            latest_frame: EMPTY_MJPEG_FRAME.to_vec(),
+            latest_frame: IDLE_MJPEG_FRAME.to_vec(),
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
         }
     }
@@ -179,7 +181,7 @@ impl UvcVideoStream {
         {
             self.latest_frame = frame;
         } else if !looks_like_mjpeg_frame(&self.latest_frame) {
-            self.latest_frame = EMPTY_MJPEG_FRAME.to_vec();
+            self.latest_frame = IDLE_MJPEG_FRAME.to_vec();
         }
     }
 
@@ -195,8 +197,10 @@ impl UvcVideoStream {
     fn frame_for_buffer(&self, buffer_len: usize) -> &[u8] {
         if self.latest_frame.len() <= buffer_len && looks_like_mjpeg_frame(&self.latest_frame) {
             &self.latest_frame
+        } else if IDLE_MJPEG_FRAME.len() <= buffer_len {
+            IDLE_MJPEG_FRAME
         } else {
-            EMPTY_MJPEG_FRAME
+            MINIMAL_MJPEG_FRAME
         }
     }
 }
@@ -210,7 +214,7 @@ fn frame_spool_path() -> std::path::PathBuf {
 
 #[cfg(coverage)]
 fn looks_like_mjpeg_frame(frame: &[u8]) -> bool {
-    frame.len() > EMPTY_MJPEG_FRAME.len()
+    frame.len() > MINIMAL_MJPEG_FRAME.len()
         && frame.starts_with(&[0xff, 0xd8])
         && frame.ends_with(&[0xff, 0xd9])
 }

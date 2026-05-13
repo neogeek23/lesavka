@@ -28,6 +28,18 @@ fn with_clean_offset_env(test: impl FnOnce()) {
                 "LESAVKA_UPSTREAM_HEVC_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
                 None::<&str>,
             ),
+            (
+                "LESAVKA_UPSTREAM_MJPEG_OPUS_AUDIO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_MJPEG_OPUS_VIDEO_PLAYOUT_MODE_OFFSETS_US",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UPSTREAM_MJPEG_OPUS_VIDEO_PLAYOUT_OFFSET_US",
+                None::<&str>,
+            ),
         ],
         test,
     );
@@ -105,6 +117,25 @@ fn runtime_can_start_with_opus_specific_audio_calibration_profile() {
             || {
                 let runtime = UpstreamMediaRuntime::new();
                 assert_eq!(runtime.playout_offsets(), (110_000, 24_000));
+            },
+        );
+    });
+}
+
+#[test]
+fn runtime_starts_mjpeg_opus_with_blind_client_rct_offsets() {
+    with_clean_offset_env(|| {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                ("LESAVKA_UPLINK_CAMERA_CODEC", Some("mjpeg")),
+                ("LESAVKA_UPLINK_AUDIO_CODEC", Some("opus")),
+            ],
+            || {
+                let runtime = UpstreamMediaRuntime::new();
+                assert_eq!(runtime.playout_offsets(), (513_850, -34_199));
             },
         );
     });

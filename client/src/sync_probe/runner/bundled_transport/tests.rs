@@ -89,6 +89,59 @@ fn hevc_probe_bundle_preserves_paired_media_and_server_metadata() {
 }
 
 #[test]
+/// Verifies the blind sync probe can describe compressed Opus audio bundles.
+///
+/// Inputs: one synthetic video packet plus a pre-compressed Opus-like audio
+/// packet. Outputs: assertions over bundle metadata. Why: the client-to-RCT
+/// hardware probe must not silently report PCM evidence when the operator asked
+/// to validate the Opus upstream route.
+fn probe_bundle_uses_opus_metadata_when_audio_packets_are_opus() {
+    let camera = CameraConfig {
+        codec: CameraCodec::Hevc,
+        width: 1280,
+        height: 720,
+        fps: 30,
+    };
+    let probe_start = Instant::now();
+    let mut video = VideoPacket {
+        pts: 1_000_000,
+        data: vec![0, 0, 0, 1, 0x26, 0xaa, 0xbb],
+        ..Default::default()
+    };
+    let mut video_seq = 0;
+    stamp_probe_video_packet(&mut video, &mut video_seq, 1, camera.fps, probe_start);
+
+    let mut audio = AudioPacket {
+        pts: 1_000_000,
+        data: vec![0x7f; 160],
+        frame_duration_us: 20_000,
+        ..Default::default()
+    };
+    lesavka_common::audio_transport::mark_packet_opus(&mut audio);
+    let mut audio_seq = 0;
+    stamp_probe_audio_packet(&mut audio, &mut audio_seq, 1, probe_start);
+
+    let bundle = build_probe_bundle(
+        PROBE_BUNDLE_SESSION_ID,
+        42,
+        &camera,
+        Some(video),
+        vec![audio],
+        1_000_000,
+        1_000_000,
+    );
+
+    assert_eq!(
+        bundle.audio_encoding,
+        lesavka_common::lesavka::AudioEncoding::Opus as i32
+    );
+    assert_eq!(bundle.audio_sample_rate, 48_000);
+    assert_eq!(bundle.audio_channels, 2);
+    assert_eq!(bundle.audio[0].frame_duration_us, 20_000);
+    assert_eq!(bundle.audio[0].data.len(), 160);
+}
+
+#[test]
 /// Verifies a synthetic HEVC event train leaves as paired A/V bundles.
 ///
 /// Inputs: sixteen fake HEVC access units and nearby PCM packets on the same
