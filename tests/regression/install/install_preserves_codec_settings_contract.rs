@@ -1,10 +1,11 @@
 // Regression contract for preserving codec settings across upgrades.
 //
-// Scope: keep HEVC ingress and MJPEG UVC output defaults explicit, while still
+// Scope: keep safe MJPEG ingress and MJPEG UVC output defaults explicit, while still
 // allowing operator-provided install overrides.
 // Targets: server/client install scripts and client camera capture defaults.
 // Why: Lesavka now supports both MJPEG and HEVC upstream media, and installer
-// reruns must not silently revert the working profile.
+// reruns must not silently select a HEVC profile that produces black frames
+// when hardware decode is not proven.
 
 const SERVER_INSTALL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -16,13 +17,14 @@ const CLIENT_CAMERA: &str = include_str!(concat!(
 ));
 
 #[test]
-fn server_install_defaults_to_hevc_ingress_and_mjpeg_uvc_output() {
+fn server_install_defaults_to_mjpeg_ingress_and_mjpeg_uvc_output() {
     for marker in [
         "PERSISTED_UVC_CODEC=$(persisted_uvc_value LESAVKA_UVC_CODEC || true)",
         "normalize_uvc_codec()",
+        "normalize_cam_codec()",
         "REQUESTED_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}",
         "INSTALL_UVC_CODEC=$(normalize_uvc_codec \"$REQUESTED_UVC_CODEC\")",
-        "INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}",
+        "INSTALL_CAM_CODEC=$(normalize_cam_codec \"${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-mjpeg}}\")",
         "printf 'LESAVKA_CAM_CODEC=%s\\n' \"${INSTALL_CAM_CODEC}\"",
         "printf 'LESAVKA_UVC_CODEC=%s\\n' \"${INSTALL_UVC_CODEC}\"",
         "\"LESAVKA_UVC_CODEC=${INSTALL_UVC_CODEC}\"",
@@ -79,6 +81,7 @@ fn hevc_prerequisites_are_rechecked_idempotently() {
         "/etc/modules-load.d/lesavka-hevc.conf",
         "gst-inspect-1.0 v4l2slh265dec",
         "will not fall back to avdec_h265 in production",
+        "Refusing HEVC upstream install because production video decode must be hardware-accelerated and proven",
     ] {
         assert!(
             SERVER_INSTALL.contains(marker),

@@ -60,7 +60,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_CAM_FPS:-30}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_CAM_OUTPUT:-uvc}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}"));
+    assert!(SERVER_INSTALL.contains("normalize_cam_codec()"));
+    assert!(SERVER_INSTALL.contains(
+        "INSTALL_CAM_CODEC=$(normalize_cam_codec \"${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-mjpeg}}\")"
+    ));
     assert!(
         SERVER_INSTALL
             .contains("${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}")
@@ -194,7 +197,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("ensure_hevc_decode_support"),
-        "install script should prepare HEVC decode dependencies for the default uplink codec"
+        "install script should prepare HEVC decode dependencies when HEVC is selected"
     );
     assert!(
         SERVER_INSTALL.contains("rpi_hevc_dec"),
@@ -215,10 +218,17 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("synthetic 1280x720 decode smoke failed")
-            && SERVER_INSTALL.contains("false negative on the Pi stateless decoder")
-            && SERVER_INSTALL.contains("Runtime still requires a buildable hardware HEVC decoder")
+            && SERVER_INSTALL
+                .contains("Continuing because this install is not selecting HEVC upstream")
+            && SERVER_INSTALL
+                .contains("Explicit HEVC installs require a passing hardware decode smoke")
             && SERVER_INSTALL.contains("scripts/manual/run_hardware_media_smoke.sh"),
-        "install script should keep HEVC smoke failures diagnostic instead of blocking known-good Pi runtime paths"
+        "install script should keep non-HEVC installs safe while warning about a broken HEVC stack"
+    );
+    assert!(
+        SERVER_INSTALL.contains("Refusing HEVC upstream install because production video decode must be hardware-accelerated and proven")
+            && SERVER_INSTALL.contains("Use LESAVKA_INSTALL_CAM_CODEC=mjpeg while the HEVC decoder stack is repaired"),
+        "explicit HEVC installs should fail loud instead of producing a black UVC webcam feed"
     );
     assert!(
         !SERVER_INSTALL
@@ -349,8 +359,11 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("1920x1080) frame_root=\"$function_root/streaming/mjpeg/m/1080p\"")
-            && SERVER_INSTALL.contains("1280x720) frame_root=\"$function_root/streaming/mjpeg/m/720p\"")
-            && SERVER_INSTALL.contains("grep -qx \"${LESAVKA_UVC_INTERVAL:-333333}\" \"$frame_root/dwFrameInterval\""),
+            && SERVER_INSTALL
+                .contains("1280x720) frame_root=\"$function_root/streaming/mjpeg/m/720p\"")
+            && SERVER_INSTALL.contains(
+                "grep -qx \"${LESAVKA_UVC_INTERVAL:-333333}\" \"$frame_root/dwFrameInterval\""
+            ),
         "live descriptor matching should recognize all supported MJPEG UVC profiles instead of collapsing to one 720p frame"
     );
     assert!(

@@ -39,6 +39,22 @@ normalize_uvc_codec() {
   esac
 }
 
+normalize_cam_codec() {
+  local raw=${1:-mjpeg}
+  case "${raw,,}" in
+    mjpeg|mjpg|jpeg|"")
+      echo "mjpeg"
+      ;;
+    hevc|h265|h.265)
+      echo "hevc"
+      ;;
+    *)
+      echo "❌ unsupported upstream camera codec '${raw}'. Use mjpeg or hevc." >&2
+      exit 1
+      ;;
+  esac
+}
+
 uvc_env_value() {
   local key=$1
   local default=$2
@@ -61,7 +77,7 @@ if [[ "${REQUESTED_UVC_CODEC,,}" != "${INSTALL_UVC_CODEC}" ]]; then
   echo "⚠️  UVC gadget output codec '${REQUESTED_UVC_CODEC}' is not supported by the MJPEG UVC helper; using '${INSTALL_UVC_CODEC}' for the host-facing gadget."
   echo "   Use LESAVKA_INSTALL_CAM_CODEC=hevc to choose HEVC for the client-to-server upstream transport."
 fi
-INSTALL_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}
+INSTALL_CAM_CODEC=$(normalize_cam_codec "${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-mjpeg}}")
 INSTALL_UPLINK_AUDIO_CODEC=${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}
 INSTALL_UVC_FRAME_META=${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}
 INSTALL_UVC_FRAME_META_LOG_PATH=${LESAVKA_INSTALL_UVC_FRAME_META_LOG_PATH:-${LESAVKA_UVC_FRAME_META_LOG_PATH:-/tmp/lesavka-uvc-frame-meta.jsonl}}
@@ -214,7 +230,7 @@ ensure_hevc_decode_support() {
   else
     echo "❌ no hardware HEVC decoder exposed to GStreamer; Lesavka will not fall back to avdec_h265 in production." >&2
     if [[ "$INSTALL_UVC_CODEC" == "hevc" || "$INSTALL_CAM_CODEC" == "hevc" ]]; then
-      echo "   Install/repair v4l2slh265dec or set a non-HEVC UVC codec before running the server installer." >&2
+      echo "   Install/repair v4l2slh265dec or set LESAVKA_INSTALL_CAM_CODEC=mjpeg before running the server installer." >&2
       exit 1
     fi
   fi
@@ -232,11 +248,19 @@ ensure_hevc_decode_support() {
       >"$hevc_smoke_log" 2>&1; then
       echo "✅  hardware HEVC decoder passed a real 1280x720 decode smoke: $hevc_decoder"
     else
+      if [[ "$INSTALL_CAM_CODEC" == "hevc" ]]; then
+        echo "❌ hardware HEVC decoder is exposed but failed a real 1280x720 decode smoke: $hevc_decoder" >&2
+        echo "   smoke log: $hevc_smoke_log" >&2
+        sed -n '1,120p' "$hevc_smoke_log" >&2 || true
+        echo "   Refusing HEVC upstream install because production video decode must be hardware-accelerated and proven." >&2
+        echo "   Use LESAVKA_INSTALL_CAM_CODEC=mjpeg while the HEVC decoder stack is repaired." >&2
+        exit 1
+      fi
       echo "⚠️  hardware HEVC decoder is exposed but the synthetic 1280x720 decode smoke failed: $hevc_decoder" >&2
       echo "   smoke log: $hevc_smoke_log" >&2
       sed -n '1,120p' "$hevc_smoke_log" >&2 || true
-      echo "   Continuing because gst-launch synthetic streams can be a false negative on the Pi stateless decoder." >&2
-      echo "   Runtime still requires a buildable hardware HEVC decoder and will not use software fallback in production." >&2
+      echo "   Continuing because this install is not selecting HEVC upstream." >&2
+      echo "   Explicit HEVC installs require a passing hardware decode smoke and will not use software fallback in production." >&2
       echo "   Use scripts/manual/run_hardware_media_smoke.sh for artifact-backed follow-up evidence." >&2
     fi
   fi
