@@ -294,7 +294,7 @@ fn human_audio_node_label(value: &str) -> String {
     }
 }
 
-const DEVICE_COMBO_BUTTON_LABEL_LIMIT: usize = 24;
+const DEVICE_COMBO_BUTTON_LABEL_LIMIT: usize = 18;
 
 fn shorten_label_with_limit(value: &str, max: usize) -> String {
     let compact = value.replace('_', " ");

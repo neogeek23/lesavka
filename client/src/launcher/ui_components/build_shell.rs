@@ -49,14 +49,20 @@
     let (relay_chip, relay_light, relay_value) = build_status_chip_with_light("Server", "");
     let (routing_chip, routing_light, routing_value) =
         build_status_chip_with_light("Inputs", "Local");
-    let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Unknown");
+    let (gpio_chip, gpio_light, gpio_value) = build_status_chip_with_light("GPIO", "Off");
+    let (left_eye_chip, left_eye_light, left_eye_value) =
+        build_status_chip_with_light("Left", "Off");
+    let (right_eye_chip, right_eye_light, right_eye_value) =
+        build_status_chip_with_light("Right", "Off");
     let (usb_chip, usb_light, usb_value) = build_status_chip_with_light("HID", "Unknown");
     let (uac_chip, uac_light, uac_value) = build_status_chip_with_light("UAC", "Unknown");
     let (uvc_chip, uvc_light, uvc_value) = build_status_chip_with_light("UVC", "Unknown");
-    let (shortcut_chip, shortcut_value) = build_status_chip("Swap Key", "Pause");
+    let (shortcut_chip, shortcut_value) = build_status_chip("Key", "Pause");
     chips.append(&relay_chip);
     chips.append(&routing_chip);
     chips.append(&gpio_chip);
+    chips.append(&left_eye_chip);
+    chips.append(&right_eye_chip);
     chips.append(&usb_chip);
     chips.append(&uac_chip);
     chips.append(&uvc_chip);
@@ -70,6 +76,7 @@
     chips_shell.set_has_frame(false);
     chips_shell.set_propagate_natural_width(false);
     chips_shell.set_min_content_width(0);
+    chips_shell.set_size_request(0, -1);
     hero.append(&chips_shell);
     root.append(&hero);
 
@@ -121,6 +128,10 @@
         routing_value,
         gpio_light,
         gpio_value,
+        left_eye_light,
+        left_eye_value,
+        right_eye_light,
+        right_eye_value,
         usb_light,
         usb_value,
         uac_light,

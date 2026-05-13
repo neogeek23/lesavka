@@ -158,7 +158,7 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
     assert!(UI_LAYOUT_SRC.contains("combo.set_popup_fixed_width(false);"));
     assert!(UI_LAYOUT_SRC.contains("fn combo_active_full_label("));
     assert!(UI_LAYOUT_SRC.contains("Selected: {full}. Open the dropdown for compact choices"));
-    assert!(UI_LAYOUT_SRC.contains("const DEVICE_COMBO_BUTTON_LABEL_LIMIT: usize = 24;"));
+    assert!(UI_LAYOUT_SRC.contains("const DEVICE_COMBO_BUTTON_LABEL_LIMIT: usize = 18;"));
     assert!(UI_LAYOUT_SRC.contains("append_input_choice(combo, value);"));
     assert!(
         UI_LAYOUT_SRC.contains("shorten_label_with_limit(&label, DEVICE_COMBO_BUTTON_LABEL_LIMIT)")
@@ -189,7 +189,7 @@ fn eye_and_device_combos_use_compact_labels_so_the_rail_stays_visible() {
 fn device_staging_and_testing_stay_independent_so_preview_does_not_fill_dead_height() {
     assert!(UI_LAYOUT_SRC.contains("staging_row.set_homogeneous(false);"));
     assert!(UI_LAYOUT_SRC.contains("staging_row.set_vexpand(false);"));
-    assert_eq!(const_i32("DEVICE_STAGING_PANEL_WIDTH"), 560);
+    assert_eq!(const_i32("DEVICE_STAGING_PANEL_WIDTH"), 512);
     assert!(UI_LAYOUT_SRC.contains("devices_panel.set_hexpand(false);"));
     assert!(
         UI_LAYOUT_SRC.contains("devices_panel.set_size_request(DEVICE_STAGING_PANEL_WIDTH, -1);")
@@ -324,13 +324,15 @@ fn status_chip_text_is_centered_inside_each_pill() {
         UI_LAYOUT_SRC
             .matches("set_halign(gtk::Align::Center);")
             .count()
-            >= 5,
+            >= 7,
         "chip labels and values should be horizontally centered"
     );
     assert!(
-        UI_LAYOUT_SRC.matches("set_xalign(0.5);").count() >= 4,
+        UI_LAYOUT_SRC.matches("set_xalign(0.5);").count() >= 6,
         "chip text lines should center their own text, not only their widgets"
     );
+    assert!(UI_LAYOUT_SRC.contains("build_status_chip_with_light(\"Left\", \"Off\")"));
+    assert!(UI_LAYOUT_SRC.contains("build_status_chip_with_light(\"Right\", \"Off\")"));
 }
 
 #[test]

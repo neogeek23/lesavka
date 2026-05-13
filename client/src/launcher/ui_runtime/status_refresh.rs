@@ -68,7 +68,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     let gpio_label = if state.server_available {
         gpio_power_label(&state.capture_power)
     } else {
-        "Offline".to_string()
+        "Off".to_string()
     };
     set_status_light(
         &widgets.summary.gpio_light,
@@ -79,11 +79,31 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         },
     );
     widgets.summary.gpio_value.set_text(&gpio_label);
-    widgets.summary.gpio_value.set_tooltip_text(Some(&gpio_label));
+    widgets
+        .summary
+        .gpio_value
+        .set_tooltip_text(Some(&capture_power_detail(&state.capture_power)));
     widgets
         .summary
         .shortcut_value
         .set_text(&toggle_key_label(&state.swap_key));
+
+    let (left_eye_state, left_eye_value, left_eye_tooltip) =
+        eye_stream_health(latest_sample.as_ref(), EyeChipSide::Left, relay_live);
+    set_status_light(&widgets.summary.left_eye_light, left_eye_state);
+    widgets.summary.left_eye_value.set_text(&left_eye_value);
+    widgets
+        .summary
+        .left_eye_value
+        .set_tooltip_text(Some(&left_eye_tooltip));
+    let (right_eye_state, right_eye_value, right_eye_tooltip) =
+        eye_stream_health(latest_sample.as_ref(), EyeChipSide::Right, relay_live);
+    set_status_light(&widgets.summary.right_eye_light, right_eye_state);
+    widgets.summary.right_eye_value.set_text(&right_eye_value);
+    widgets
+        .summary
+        .right_eye_value
+        .set_tooltip_text(Some(&right_eye_tooltip));
 
     let (usb_state, usb_value) = recovery_usb_health(state, relay_live);
     set_status_light(&widgets.summary.usb_light, usb_state);
@@ -285,9 +305,9 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets
         .upstream_audio_transport_combo
         .set_tooltip_text(Some(if relay_live {
-            "Changing upstream audio transport restarts the microphone path; Opus compresses, PCM is the fallback."
+            "Changing upstream audio transport restarts the microphone path; PCM is stable, Opus is compressed and experimental."
         } else {
-            "Choose Opus for compressed upstream audio or PCM as the known-good fallback."
+            "Choose PCM for the known-good route or Opus for compressed upstream audio experiments."
         }));
     widgets.input_toggle_button.set_label(match state.routing {
         InputRouting::Remote => "Route Local",

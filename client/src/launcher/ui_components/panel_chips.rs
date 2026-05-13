@@ -47,12 +47,15 @@ fn build_subgroup_with_action(title: &str, action: Option<&gtk::Widget>) -> gtk:
     group
 }
 
+const STATUS_CHIP_WIDTH: i32 = 84;
+const STATUS_CHIP_VALUE_CHARS: i32 = 8;
+
 /// Build a fixed-width status chip so changing labels do not move the header row.
 fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
     let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
     chip.add_css_class("status-chip");
     chip.set_hexpand(false);
-    chip.set_size_request(96, -1);
+    chip.set_size_request(STATUS_CHIP_WIDTH, -1);
 
     let label_widget = gtk::Label::new(Some(label));
     label_widget.add_css_class("status-chip-label");
@@ -64,7 +67,7 @@ fn build_status_chip(label: &str, value: &str) -> (gtk::Box, gtk::Label) {
     value_widget.set_xalign(0.5);
     value_widget.set_ellipsize(pango::EllipsizeMode::End);
     value_widget.set_single_line_mode(true);
-    value_widget.set_width_chars(9);
+    value_widget.set_width_chars(STATUS_CHIP_VALUE_CHARS);
     chip.append(&label_widget);
     chip.append(&value_widget);
     (chip, value_widget)
@@ -75,7 +78,7 @@ fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box
     let chip = gtk::Box::new(gtk::Orientation::Vertical, 4);
     chip.add_css_class("status-chip");
     chip.set_hexpand(false);
-    chip.set_size_request(96, -1);
+    chip.set_size_request(STATUS_CHIP_WIDTH, -1);
 
     let meta = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     meta.add_css_class("status-chip-meta");
@@ -95,7 +98,7 @@ fn build_status_chip_with_light(label: &str, value: &str) -> (gtk::Box, gtk::Box
     value_widget.set_xalign(0.5);
     value_widget.set_ellipsize(pango::EllipsizeMode::End);
     value_widget.set_single_line_mode(true);
-    value_widget.set_width_chars(9);
+    value_widget.set_width_chars(STATUS_CHIP_VALUE_CHARS);
     chip.append(&meta);
     chip.append(&value_widget);
     (chip, light, value_widget)

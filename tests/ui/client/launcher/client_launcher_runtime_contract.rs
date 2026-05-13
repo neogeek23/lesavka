@@ -288,11 +288,9 @@ fn launcher_audio_transport_selection_reaches_relay_env_and_chips() {
     assert!(
         UI_RUNTIME_SRC.contains("Changing upstream audio transport restarts the microphone path")
     );
-    assert!(
-        UI_RUNTIME_SRC.contains(
-            "Choose Opus for compressed upstream audio or PCM as the known-good fallback."
-        )
-    );
+    assert!(UI_RUNTIME_SRC.contains(
+        "Choose PCM for the known-good route or Opus for compressed upstream audio experiments."
+    ));
     assert!(UI_SRC.contains("audio_combo.connect_changed"));
     assert!(UI_SRC.contains("toggle.connect_toggled"));
 }

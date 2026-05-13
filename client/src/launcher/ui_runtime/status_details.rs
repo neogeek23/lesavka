@@ -1,14 +1,8 @@
 pub fn gpio_power_label(power: &CapturePowerStatus) -> String {
-    if !power.available {
-        return "Unavailable".to_string();
-    }
-    if !power.enabled {
-        return "Power Off".to_string();
-    }
-    match power.detected_devices {
-        0 => "No Eyes".to_string(),
-        1 => "1 Eye".to_string(),
-        count => format!("{count} Eyes"),
+    if power.available && power.enabled {
+        "On".to_string()
+    } else {
+        "Off".to_string()
     }
 }
 
@@ -286,14 +280,7 @@ fn media_stream_health(
 }
 
 fn gpio_light_state(power: &CapturePowerStatus) -> StatusLightState {
-    if !power.available || !power.enabled {
-        return StatusLightState::Idle;
-    }
-    match power.detected_devices {
-        0 => StatusLightState::Warning,
-        1 => StatusLightState::Caution,
-        _ => StatusLightState::Live,
-    }
+    StatusLightState::from_active(power.available && power.enabled)
 }
 
 fn gpio_detection_detail(detected_devices: u32) -> String {
@@ -302,6 +289,79 @@ fn gpio_detection_detail(detected_devices: u32) -> String {
         1 => "1 eye detected".to_string(),
         count => format!("{count} eyes detected"),
     }
+}
+
+#[derive(Clone, Copy)]
+enum EyeChipSide {
+    Left,
+    Right,
+}
+
+fn eye_stream_health(
+    sample: Option<&crate::launcher::diagnostics::PerformanceSample>,
+    side: EyeChipSide,
+    relay_live: bool,
+) -> (StatusLightState, String, String) {
+    if !relay_live {
+        return (
+            StatusLightState::Idle,
+            "Off".to_string(),
+            "Relay is not connected.".to_string(),
+        );
+    }
+    let Some(sample) = sample else {
+        return (
+            StatusLightState::Warning,
+            "0 fps".to_string(),
+            "No eye telemetry sample is available yet.".to_string(),
+        );
+    };
+    let (receive_fps, present_fps, server_fps, queue_depth, queue_peak, packet_gap, present_gap) =
+        match side {
+            EyeChipSide::Left => (
+                sample.left_receive_fps,
+                sample.left_present_fps,
+                sample.left_server_fps,
+                sample.left_queue_depth,
+                sample.left_queue_peak,
+                sample.left_packet_gap_peak_ms,
+                sample.left_present_gap_peak_ms,
+            ),
+            EyeChipSide::Right => (
+                sample.right_receive_fps,
+                sample.right_present_fps,
+                sample.right_server_fps,
+                sample.right_queue_depth,
+                sample.right_queue_peak,
+                sample.right_packet_gap_peak_ms,
+                sample.right_present_gap_peak_ms,
+            ),
+        };
+    let label = format!("{:.0} fps", present_fps.max(0.0));
+    let target_fps = server_fps.max(receive_fps).max(1.0);
+    let ratio = (present_fps / target_fps).clamp(0.0, 1.0);
+    let has_glitch = sample.video_loss_pct > 0.1
+        || sample.dropped_frames > 0
+        || queue_depth > 0
+        || queue_peak > 2
+        || packet_gap > 90.0
+        || present_gap > 90.0;
+    let state = if present_fps < 1.0 || receive_fps < 1.0 {
+        StatusLightState::Warning
+    } else if ratio >= 0.98 && !has_glitch {
+        StatusLightState::Connected
+    } else if ratio >= 0.90 && sample.video_loss_pct < 1.0 {
+        StatusLightState::Live
+    } else if ratio >= 0.65 {
+        StatusLightState::Caution
+    } else {
+        StatusLightState::Warning
+    };
+    let tooltip = format!(
+        "present={present_fps:.1} fps receive={receive_fps:.1} fps server={server_fps:.1} fps loss={:.1}% dropped={} queue={}/{} gaps={packet_gap:.0}/{present_gap:.0} ms",
+        sample.video_loss_pct, sample.dropped_frames, queue_depth, queue_peak
+    );
+    (state, label, tooltip)
 }
 
 /// Highlights the currently active capture mode so it reads like a segmented control.

@@ -1,6 +1,7 @@
 use super::*;
 use crate::launcher::{
     devices::{CameraMode, DeviceCatalog},
+    diagnostics::PerformanceSample,
     preview::PreviewBinding,
     state::{
         BreakoutSizePreset, LauncherState, PreviewSourceSize, UpstreamAudioTransport,
@@ -45,19 +46,101 @@ fn local_test_detail_mentions_idle_and_running_modes() {
 #[test]
 fn gpio_power_label_tracks_detected_devices() {
     let mut power = CapturePowerStatus::default();
-    assert_eq!(gpio_power_label(&power), "Unavailable");
+    assert_eq!(gpio_power_label(&power), "Off");
 
     power.available = true;
-    assert_eq!(gpio_power_label(&power), "Power Off");
+    assert_eq!(gpio_power_label(&power), "Off");
 
     power.enabled = true;
-    assert_eq!(gpio_power_label(&power), "No Eyes");
+    assert_eq!(gpio_power_label(&power), "On");
 
     power.detected_devices = 1;
-    assert_eq!(gpio_power_label(&power), "1 Eye");
+    assert_eq!(gpio_power_label(&power), "On");
 
     power.detected_devices = 2;
-    assert_eq!(gpio_power_label(&power), "2 Eyes");
+    assert_eq!(gpio_power_label(&power), "On");
+}
+
+fn eye_health_sample() -> PerformanceSample {
+    PerformanceSample {
+        rtt_ms: 20.0,
+        probe_spread_ms: 2.0,
+        input_latency_ms: 12.0,
+        probe_loss_pct: 0.0,
+        client_process_cpu_pct: 10.0,
+        server_process_cpu_pct: 8.0,
+        video_loss_pct: 0.0,
+        left_receive_fps: 30.0,
+        left_present_fps: 30.0,
+        left_server_fps: 30.0,
+        left_stream_spread_ms: 3.0,
+        left_packet_gap_peak_ms: 20.0,
+        left_present_gap_peak_ms: 20.0,
+        left_queue_depth: 0,
+        left_queue_peak: 0,
+        left_server_source_gap_peak_ms: 20.0,
+        left_server_send_gap_peak_ms: 20.0,
+        left_server_queue_peak: 0,
+        left_server_encoder_label: "source-pass-through".to_string(),
+        left_decoder_label: "nvidia-h264".to_string(),
+        left_stream_caps_label: "video/x-h264".to_string(),
+        left_decoded_caps_label: "video/x-raw".to_string(),
+        left_rendered_caps_label: "video/x-raw".to_string(),
+        right_receive_fps: 30.0,
+        right_present_fps: 30.0,
+        right_server_fps: 30.0,
+        right_stream_spread_ms: 3.0,
+        right_packet_gap_peak_ms: 20.0,
+        right_present_gap_peak_ms: 20.0,
+        right_queue_depth: 0,
+        right_queue_peak: 0,
+        right_server_source_gap_peak_ms: 20.0,
+        right_server_send_gap_peak_ms: 20.0,
+        right_server_queue_peak: 0,
+        right_server_encoder_label: "source-pass-through".to_string(),
+        right_decoder_label: "nvidia-h264".to_string(),
+        right_stream_caps_label: "video/x-h264".to_string(),
+        right_decoded_caps_label: "video/x-raw".to_string(),
+        right_rendered_caps_label: "video/x-raw".to_string(),
+        upstream_camera: UpstreamStreamTelemetry::default(),
+        upstream_microphone: UpstreamStreamTelemetry::default(),
+        upstream_mode: "bundled-webcam-media".to_string(),
+        dropped_frames: 0,
+        queue_depth: 0,
+    }
+}
+
+#[test]
+fn eye_stream_chip_reports_per_eye_fps_quality() {
+    let sample = eye_health_sample();
+    assert_eq!(
+        eye_stream_health(Some(&sample), EyeChipSide::Left, false),
+        (
+            StatusLightState::Idle,
+            "Off".to_string(),
+            "Relay is not connected.".to_string()
+        )
+    );
+
+    let (state, label, tooltip) = eye_stream_health(Some(&sample), EyeChipSide::Left, true);
+    assert_eq!(state, StatusLightState::Connected);
+    assert_eq!(label, "30 fps");
+    assert!(tooltip.contains("present=30.0 fps"));
+
+    let mut degraded = sample.clone();
+    degraded.right_present_fps = 20.0;
+    degraded.right_queue_peak = 3;
+    let (state, label, tooltip) = eye_stream_health(Some(&degraded), EyeChipSide::Right, true);
+    assert_eq!(state, StatusLightState::Caution);
+    assert_eq!(label, "20 fps");
+    assert!(tooltip.contains("queue=0/3"));
+
+    let mut broken = sample;
+    broken.left_receive_fps = 0.0;
+    broken.left_present_fps = 0.0;
+    let (state, label, _) = eye_stream_health(Some(&broken), EyeChipSide::Left, true);
+    assert_eq!(state, StatusLightState::Warning);
+    assert_eq!(label, "0 fps");
 }
 
 #[gtk::test]
@@ -624,7 +707,7 @@ fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
 
     assert_eq!(
         recovery_uac_health(&state, false, None),
-        (StatusLightState::Live, "Opus".to_string())
+        (StatusLightState::Live, "PCM".to_string())
     );
     assert_eq!(
         recovery_uac_health(&state, true, None),
@@ -642,7 +725,7 @@ fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
     };
     assert_eq!(
         recovery_uac_health(&state, true, Some(&healthy)),
-        (StatusLightState::Live, "Opus".to_string())
+        (StatusLightState::Live, "PCM".to_string())
     );
 
     state.set_server_media_caps(None, None, None, None);
@@ -652,7 +735,7 @@ fn uac_chip_uses_live_microphone_flow_not_only_server_caps() {
     );
     assert_eq!(
         recovery_uac_health(&state, true, Some(&healthy)),
-        (StatusLightState::Live, "Opus".to_string())
+        (StatusLightState::Live, "PCM".to_string())
     );
 
     state.select_upstream_audio_transport(UpstreamAudioTransport::Pcm);
