@@ -39,6 +39,18 @@
         format!("{}-{:03}", now.as_secs(), now.subsec_millis())
     }
 
+    fn capture_day_slug() -> String {
+        if let Ok(now) = glib::DateTime::now_local()
+            && let Ok(stamp) = now.format("%Y-%m-%d")
+        {
+            return stamp.to_string();
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        format!("{}", now.as_secs() / 86_400)
+    }
+
     fn expand_home_token(raw: &str) -> PathBuf {
         if raw.contains("$HOME") && let Some(home) = std::env::var_os("HOME") {
             return PathBuf::from(raw.replace("$HOME", &home.to_string_lossy()));
@@ -76,6 +88,14 @@
         std::fs::create_dir_all(&root)
             .map_err(|err| format!("could not create {}: {err}", root.display()))?;
         Ok(root)
+    }
+
+    fn ensure_eye_capture_dir(override_dir: Option<&Path>, kind: &str) -> Result<PathBuf, String> {
+        let root = ensure_eye_capture_root(override_dir)?;
+        let dir = root.join(capture_day_slug()).join(kind);
+        std::fs::create_dir_all(&dir)
+            .map_err(|err| format!("could not create {}: {err}", dir.display()))?;
+        Ok(dir)
     }
 
     fn unique_capture_path(root: &Path, stem: &str, ext: &str) -> PathBuf {
@@ -280,7 +300,7 @@
             pane.clip_button.connect_clicked(move |_| {
                 let root = {
                     let borrowed = save_state.borrow();
-                    match ensure_eye_capture_root(borrowed.save_dir_override.as_deref()) {
+                    match ensure_eye_capture_dir(borrowed.save_dir_override.as_deref(), "clips") {
                         Ok(path) => path,
                         Err(err) => {
                             widgets
@@ -321,6 +341,7 @@
             let record_button = pane.record_button.clone();
             record_button.connect_clicked(move |button| {
                 if save_state.borrow().timer.is_some() {
+                    button.remove_css_class("recording-active");
                     let finalize_rx = {
                         let mut state = save_state.borrow_mut();
                         if let Some(timer) = state.timer.take() {
@@ -352,6 +373,7 @@
                     {
                         Ok(Ok(output)) => {
                             button.set_sensitive(true);
+                            button.remove_css_class("recording-active");
                             button.set_label("Record");
                             widgets.status_label.set_text(&format!(
                                 "{} recording saved to {}.",
@@ -362,6 +384,7 @@
                         }
                         Ok(Err(err)) => {
                             button.set_sensitive(true);
+                            button.remove_css_class("recording-active");
                             button.set_label("Record");
                             widgets.status_label.set_text(&format!(
                                 "{} recording stop failed: {err}",
@@ -372,6 +395,7 @@
                         Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             button.set_sensitive(true);
+                            button.remove_css_class("recording-active");
                             button.set_label("Record");
                             widgets.status_label.set_text(&format!(
                                 "{} recording stop failed: recording worker disconnected.",
@@ -389,7 +413,7 @@
                 };
                 let root = {
                     let borrowed = save_state.borrow();
-                    match ensure_eye_capture_root(borrowed.save_dir_override.as_deref()) {
+                    match ensure_eye_capture_dir(borrowed.save_dir_override.as_deref(), "recordings") {
                         Ok(path) => path,
                         Err(err) => {
                             widgets
@@ -460,6 +484,7 @@
                 );
                 save_state.borrow_mut().timer = Some(timer);
                 button.set_sensitive(true);
+                button.add_css_class("recording-active");
                 button.set_label("Stop");
                 widgets.status_label.set_text(&format!(
                     "Recording {} at {} fps (~{} kbit)... press Stop to finish.",

@@ -38,11 +38,15 @@ fn uac_sink_remains_raw_pcm_and_guards_compressed_packets() {
     for expected in [
         "OpusPacketDecoder",
         "opusdec",
+        "plc=false",
+        "min-latency=0",
         "audio/x-opus",
         "audio/x-raw",
         "pending_packets: VecDeque<AudioPacket>",
         "take_pending_packet(sample_pts_us)",
         "push_pending_packet(&mut self.pending_packets",
+        "audio-type=restricted-lowdelay",
+        "sine_pcm_packet",
     ] {
         assert!(
             OPUS_DECODE.contains(expected),
@@ -58,7 +62,7 @@ fn opus_packets_are_detected_as_compressed_before_uac_handoff() {
         sample_rate: 48_000,
         channels: 2,
         frame_duration_us: 20_000,
-        data: vec![0x55; 160],
+        data: vec![0x55; 240],
         ..AudioPacket::default()
     };
 

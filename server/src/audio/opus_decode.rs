@@ -35,7 +35,7 @@ impl OpusPacketDecoder {
         let desc = "\
             appsrc name=src is-live=true block=false format=time \
                 caps=audio/x-opus,channel-mapping-family=0 ! \
-            opusdec plc=true use-inband-fec=false ! \
+            opusdec plc=false use-inband-fec=false min-latency=0 tolerance=0 ! \
             audioconvert ! audioresample ! \
             audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! \
             appsink name=sink emit-signals=false sync=false max-buffers=8 drop=true";
@@ -187,13 +187,19 @@ mod tests {
             decoded.data.len() >= 1_000,
             "decoded PCM should be far larger than one compressed Opus frame"
         );
+        assert!(
+            decoded.data.chunks_exact(2).any(|sample| {
+                i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs() > 250
+            }),
+            "decoded Opus payload should preserve non-silent waveform energy"
+        );
     }
 
     fn encode_silent_opus_payload() -> Option<Vec<u8>> {
         let desc = "\
             appsrc name=src is-live=true block=false format=time \
                 caps=audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! \
-            opusenc audio-type=voice bitrate=64000 bitrate-type=constrained-vbr complexity=5 frame-size=20 ! \
+            opusenc audio-type=restricted-lowdelay bitrate=96000 bitrate-type=cbr complexity=7 frame-size=20 perfect-timestamp=true hard-resync=true ! \
             appsink name=sink emit-signals=false sync=false max-buffers=8 drop=true";
         let pipeline: gst::Pipeline = gst::parse::launch(desc).ok()?.downcast().ok()?;
         let appsrc = pipeline
@@ -207,7 +213,7 @@ mod tests {
         pipeline.set_state(gst::State::Playing).ok()?;
 
         for index in 0..4u64 {
-            let mut buffer = gst::Buffer::from_slice(vec![0; 3_840]);
+            let mut buffer = gst::Buffer::from_slice(sine_pcm_packet(index, 3_840));
             if let Some(meta) = buffer.get_mut() {
                 let pts = gst::ClockTime::from_useconds(index * 20_000);
                 meta.set_pts(Some(pts));
@@ -225,5 +231,18 @@ mod tests {
         }
         let _ = pipeline.set_state(gst::State::Null);
         None
+    }
+
+    fn sine_pcm_packet(packet_index: u64, len: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        let frames = len / 4;
+        for frame in 0..frames {
+            let absolute = packet_index as usize * frames + frame;
+            let phase = (absolute as f32 * 440.0 * std::f32::consts::TAU) / 48_000.0;
+            let sample = (phase.sin() * 12_000.0) as i16;
+            out.extend_from_slice(&sample.to_le_bytes());
+            out.extend_from_slice(&sample.to_le_bytes());
+        }
+        out
     }
 }

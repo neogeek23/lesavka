@@ -5,8 +5,8 @@
 // Targets: `client/src/input/microphone.rs`,
 // `client/src/app/uplink_media/uplink_queue_metadata.rs`, and
 // `scripts/install/client.sh`.
-// Why: Opus is now the optimized microphone transport, while raw PCM remains
-// one click away as the known-good fallback.
+// Why: Opus remains an optional compressed microphone transport, while raw PCM
+// is the default known-good fallback.
 
 const MICROPHONE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -53,9 +53,20 @@ fn client_microphone_path_preserves_pcm_fallback_and_opus_selection() {
         );
     }
     assert!(
-        AUDIO_CODEC.contains("mark_packet_opus") && AUDIO_CODEC.contains("Opus by default"),
-        "client Opus encoder should stamp packets while documenting the default"
+        AUDIO_CODEC.contains("mark_packet_opus") && AUDIO_CODEC.contains("PCM by default"),
+        "client Opus encoder should stamp packets while documenting the safe default"
     );
+    for expected in [
+        "audio-type=restricted-lowdelay",
+        "bitrate=96000",
+        "plc=false",
+        "decode_opus_payload",
+    ] {
+        assert!(
+            AUDIO_CODEC.contains(expected),
+            "client Opus path should keep low-delay/non-silent evidence marker {expected}"
+        );
+    }
     for expected in [
         "pending_packets: VecDeque<AudioPacket>",
         "take_pending_packet(sample_pts_us)",

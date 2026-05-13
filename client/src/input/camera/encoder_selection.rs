@@ -133,13 +133,6 @@ impl CameraCapture {
     }
 
     #[cfg(not(coverage))]
-    fn gstreamer_hevc_hardware_encoder_available() -> bool {
-        ["nvh265enc", "vah265enc", "vaapih265enc", "v4l2h265enc"]
-            .iter()
-            .any(|name| buildable_encoder(name))
-    }
-
-    #[cfg(not(coverage))]
     fn ffmpeg_hevc_nvenc_available() -> bool {
         Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-h", "encoder=hevc_nvenc"])
@@ -160,10 +153,7 @@ impl CameraCapture {
                 Self::ffmpeg_hevc_nvenc_available()
             }
             Some("gstreamer" | "gst") => false,
-            _ => {
-                !Self::gstreamer_hevc_hardware_encoder_available()
-                    && Self::ffmpeg_hevc_nvenc_available()
-            }
+            _ => Self::ffmpeg_hevc_nvenc_available(),
         }
     }
 

@@ -52,7 +52,7 @@ fn webcam_transport_selector_exposes_real_hevc_and_mjpeg_choices() {
     }
 
     for marker in [
-        "for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg]",
+        "for transport in [WebcamTransport::Mjpeg, WebcamTransport::Hevc]",
         "webcam_transport_combo.append(Some(transport.as_id()), transport.label());",
         "webcam_transport_combo.set_active_id(Some(state.effective_webcam_transport().as_id()));",
         "webcam_transport_combo.set_sensitive(true);",

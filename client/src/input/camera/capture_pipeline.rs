@@ -340,7 +340,10 @@ impl CameraCapture {
                 .arg(capture_fps.to_string())
                 .arg("-video_size")
                 .arg(format!("{capture_width}x{capture_height}"));
-            if source_profile == CameraSourceProfile::Mjpeg {
+            if matches!(
+                source_profile,
+                CameraSourceProfile::Mjpeg | CameraSourceProfile::AutoDecode
+            ) {
                 command.arg("-input_format").arg("mjpeg");
             }
             command.arg("-i").arg(dev_label);

@@ -133,15 +133,16 @@ fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width()
             < source_index("header_row.append(&capture_label);")
     );
     assert!(
-        source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
-            < source_index("controls_grid.attach(&capture_actions, 1, 1, 1, 1);")
+        source_index("controls_grid.attach(&capture_row, 1, 0, 1, 1);")
+            < source_index("controls_grid.attach(&action_button, 2, 0, 1, 1);")
     );
     assert!(
-        source_index("controls_grid.attach(&capture_actions, 1, 1, 1, 1);")
-            < source_index("controls_grid.attach(&action_button, 2, 1, 1, 1);")
+        source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
+            < source_index("controls_grid.attach(&capture_actions, 1, 1, 2, 1);")
     );
     assert!(UI_LAYOUT_SRC.contains("let clip_button = gtk::Button::with_label(\"Clip\");"));
     assert!(UI_LAYOUT_SRC.contains("let record_button = gtk::Button::with_label(\"Record\");"));
+    assert!(UI_LAYOUT_SRC.contains("record_button.add_css_class(\"media-toggle\");"));
     assert!(UI_LAYOUT_SRC.contains("let save_button = gtk::Button::with_label(\"Save\");"));
     assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&clip_button);"));
     assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&record_button);"));
@@ -491,7 +492,7 @@ fn media_controls_own_stream_toggles_and_inline_gain_controls() {
     ));
     assert!(
         UI_LAYOUT_SRC
-            .contains("Opus is compressed and low-bandwidth; PCM is the known-good fallback.")
+            .contains("PCM is the known-good default; Opus is compressed and experimental.")
     );
     assert!(UI_LAYOUT_SRC.contains("upstream_transport_row.append(&webcam_transport_combo);"));
     assert!(

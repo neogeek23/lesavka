@@ -25,8 +25,8 @@ const MAX_PENDING_OPUS_METADATA: usize = 16;
 /// Resolve the requested upstream audio codec from runtime environment.
 ///
 /// Inputs: `LESAVKA_UPLINK_AUDIO_CODEC` or legacy `LESAVKA_AUDIO_CODEC`.
-/// Output: Opus by default, PCM when explicitly requested. Why: Opus should be
-/// the optimized path, but operators need an immediate known-good fallback.
+/// Output: PCM by default, Opus when explicitly requested. Why: Opus is still
+/// under active calibration; the launcher must boot into the known-good route.
 #[must_use]
 pub fn requested_upstream_audio_codec_from_env() -> UpstreamAudioCodec {
     std::env::var(AUDIO_CODEC_ENV)
@@ -34,7 +34,7 @@ pub fn requested_upstream_audio_codec_from_env() -> UpstreamAudioCodec {
         .or_else(|| std::env::var(AUDIO_CODEC_LEGACY_ENV).ok())
         .as_deref()
         .and_then(parse_upstream_audio_codec)
-        .unwrap_or(UpstreamAudioCodec::Opus)
+        .unwrap_or(UpstreamAudioCodec::PcmS16le)
 }
 
 /// Low-latency Opus packet encoder for already-framed 48 kHz stereo PCM.
@@ -61,7 +61,7 @@ impl OpusPacketEncoder {
             appsrc name=src is-live=true block=false format=time \
                 caps=audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! \
             queue max-size-buffers=4 max-size-time=80000000 leaky=downstream ! \
-            opusenc audio-type=voice bitrate=64000 bitrate-type=constrained-vbr complexity=5 frame-size=20 ! \
+            opusenc audio-type=restricted-lowdelay bitrate=96000 bitrate-type=cbr complexity=7 frame-size=20 perfect-timestamp=true hard-resync=true ! \
             appsink name=sink emit-signals=false sync=false max-buffers=8 drop=true";
         let pipeline: gst::Pipeline = gst::parse::launch(desc)?.downcast().expect("pipeline");
         let appsrc = pipeline
@@ -184,12 +184,12 @@ mod tests {
     use lesavka_common::lesavka::AudioEncoding;
 
     #[test]
-    fn requested_audio_codec_defaults_to_opus_and_parses_pcm_fallback() {
+    fn requested_audio_codec_defaults_to_pcm_and_parses_opus() {
         temp_env::with_var(AUDIO_CODEC_ENV, None::<&str>, || {
             temp_env::with_var(AUDIO_CODEC_LEGACY_ENV, None::<&str>, || {
                 assert_eq!(
                     requested_upstream_audio_codec_from_env(),
-                    UpstreamAudioCodec::Opus
+                    UpstreamAudioCodec::PcmS16le
                 );
             });
         });
@@ -230,5 +230,90 @@ mod tests {
                 "Opus packet should be smaller than raw PCM"
             );
         }
+    }
+
+    #[test]
+    fn opus_encoder_decodes_non_silent_voice_like_pcm_when_plugin_is_available() {
+        let _ = gst::init();
+        if gst::ElementFactory::find("opusenc").is_none()
+            || gst::ElementFactory::find("opusdec").is_none()
+        {
+            return;
+        }
+        let mut packet = AudioPacket {
+            pts: 456_000,
+            data: sine_pcm_packet(
+                440.0,
+                AudioTransportProfile::pcm_s16le().expected_payload_bytes() as usize,
+            ),
+            frame_duration_us: 20_000,
+            ..AudioPacket::default()
+        };
+        audio_transport::mark_packet_pcm_s16le(&mut packet);
+
+        let mut encoder = OpusPacketEncoder::new().expect("opus encoder");
+        let mut encoded = None;
+        for _ in 0..4 {
+            encoded = encoder.encode_packet(packet.clone()).expect("encode");
+            if encoded.is_some() {
+                break;
+            }
+        }
+        let Some(encoded) = encoded else {
+            return;
+        };
+
+        let decoded = decode_opus_payload(&encoded.data).expect("decode opus payload");
+        let peak = decoded
+            .chunks_exact(2)
+            .map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            peak > 1_000,
+            "decoded Opus should contain a real waveform, not silence/garbage"
+        );
+    }
+
+    fn sine_pcm_packet(freq_hz: f32, len: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        let frames = len / 4;
+        for frame in 0..frames {
+            let phase = (frame as f32 * freq_hz * std::f32::consts::TAU) / 48_000.0;
+            let sample = (phase.sin() * 12_000.0) as i16;
+            out.extend_from_slice(&sample.to_le_bytes());
+            out.extend_from_slice(&sample.to_le_bytes());
+        }
+        out
+    }
+
+    fn decode_opus_payload(payload: &[u8]) -> Option<Vec<u8>> {
+        let desc = "\
+            appsrc name=src is-live=true block=false format=time \
+                caps=audio/x-opus,channel-mapping-family=0 ! \
+            opusdec plc=false use-inband-fec=false min-latency=0 tolerance=0 ! \
+            audioconvert ! audioresample ! \
+            audio/x-raw,format=S16LE,layout=interleaved,channels=2,rate=48000 ! \
+            appsink name=sink emit-signals=false sync=false max-buffers=8 drop=true";
+        let pipeline: gst::Pipeline = gst::parse::launch(desc).ok()?.downcast().ok()?;
+        let appsrc = pipeline
+            .by_name("src")?
+            .downcast::<gst_app::AppSrc>()
+            .ok()?;
+        let appsink = pipeline
+            .by_name("sink")?
+            .downcast::<gst_app::AppSink>()
+            .ok()?;
+        pipeline.set_state(gst::State::Playing).ok()?;
+        let mut buffer = gst::Buffer::from_slice(payload.to_vec());
+        if let Some(meta) = buffer.get_mut() {
+            meta.set_pts(Some(gst::ClockTime::from_useconds(456_000)));
+            meta.set_duration(Some(gst::ClockTime::from_useconds(20_000)));
+        }
+        appsrc.push_buffer(buffer).ok()?;
+        let sample = appsink.try_pull_sample(gst::ClockTime::from_mseconds(100))?;
+        let decoded = sample.buffer()?.map_readable().ok()?.to_vec();
+        let _ = pipeline.set_state(gst::State::Null);
+        Some(decoded)
     }
 }

@@ -179,6 +179,11 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             border-color: rgba(96, 214, 126, 0.46);
             color: #dff7e4;
         }
+        button.media-toggle.recording-active {
+            background: rgba(96, 214, 126, 0.20);
+            border-color: rgba(96, 214, 126, 0.46);
+            color: #dff7e4;
+        }
         button.media-toggle:disabled {
             opacity: 0.7;
         }

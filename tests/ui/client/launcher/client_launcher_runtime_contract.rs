@@ -313,8 +313,21 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("pane.clip_button.connect_clicked"));
     assert!(UI_SRC.contains("clip saved to"));
     assert!(UI_SRC.contains("record_button.connect_clicked"));
+    assert!(UI_SRC.contains("button.add_css_class(\"recording-active\");"));
+    assert!(UI_SRC.contains("button.remove_css_class(\"recording-active\");"));
     assert!(UI_SRC.contains("recording saved to"));
     assert!(UI_SRC.contains("press Stop to finish."));
+    assert!(UI_SRC.contains("fn default_eye_capture_root() -> PathBuf"));
+    assert!(UI_SRC.contains(".join(\"Pictures\").join(\"lesavka\")"));
+    assert!(UI_SRC.contains("fn capture_day_slug() -> String"));
+    assert!(
+        UI_SRC.contains("ensure_eye_capture_dir(borrowed.save_dir_override.as_deref(), \"clips\")")
+    );
+    assert!(
+        UI_SRC.contains(
+            "ensure_eye_capture_dir(borrowed.save_dir_override.as_deref(), \"recordings\")"
+        )
+    );
     assert!(UI_SRC.contains("widgets.usb_recover_button.connect_clicked"));
     assert!(UI_SRC.contains("recover_usb_soft(&server_addr)"));
     assert!(UI_SRC.contains("recover_uac_soft(&server_addr)"));

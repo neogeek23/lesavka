@@ -25,7 +25,7 @@ fn opus_profile_is_low_bandwidth_without_changing_capture_clock() {
     assert_eq!(pcm.frame_duration_us, 20_000);
     assert_eq!(opus.frame_duration_us, 20_000);
     assert_eq!(pcm.expected_payload_bytes(), 3_840);
-    assert_eq!(opus.expected_payload_bytes(), 160);
+    assert_eq!(opus.expected_payload_bytes(), 240);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn packet_and_bundle_metadata_can_select_opus_without_payload_guessing() {
         sample_rate: 48_000,
         channels: 2,
         frame_duration_us: 20_000,
-        data: vec![0xaa; 160],
+        data: vec![0xaa; 240],
         ..AudioPacket::default()
     };
     let bundle = UpstreamMediaBundle {
@@ -107,7 +107,7 @@ fn upstream_audio_codec_parser_keeps_opus_and_pcm_names_stable() {
     assert_eq!(parse_upstream_audio_codec("aac"), None);
 
     let mut packet = AudioPacket {
-        data: vec![0xaa; 160],
+        data: vec![0xaa; 240],
         ..AudioPacket::default()
     };
     mark_packet_opus(&mut packet);

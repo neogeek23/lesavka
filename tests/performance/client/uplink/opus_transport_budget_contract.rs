@@ -17,12 +17,12 @@ fn opus_transport_budget_is_small_enough_to_be_worth_testing() {
     assert_eq!(pcm.sample_rate, opus.sample_rate);
     assert_eq!(pcm.channels, opus.channels);
     assert!(
-        opus.expected_payload_bytes() <= 200,
-        "64 kbps, 20 ms Opus packets should stay near 160 bytes"
+        opus.expected_payload_bytes() <= 260,
+        "96 kbps, 20 ms Opus packets should stay near 240 bytes"
     );
     assert!(
-        pcm.expected_payload_bytes() >= opus.expected_payload_bytes() * 20,
-        "Opus should remove at least 95% of raw PCM uplink byte pressure"
+        pcm.expected_payload_bytes() >= opus.expected_payload_bytes() * 12,
+        "Opus should remove over 90% of raw PCM uplink byte pressure"
     );
 }
 

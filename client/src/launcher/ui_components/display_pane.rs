@@ -161,6 +161,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     stabilize_button(&clip_button, 66);
     clip_button.set_tooltip_text(Some("Capture a still image for this eye."));
     let record_button = gtk::Button::with_label("Record");
+    record_button.add_css_class("media-toggle");
     stabilize_button(&record_button, 78);
     record_button.set_tooltip_text(Some("Record this eye feed until you stop."));
     let save_button = gtk::Button::with_label("Save");
@@ -191,10 +192,10 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     capture_row.set_hexpand(true);
     breakout_row.set_hexpand(true);
     controls_grid.attach(&feed_row, 0, 0, 1, 1);
-    controls_grid.attach(&capture_row, 1, 0, 2, 1);
+    controls_grid.attach(&capture_row, 1, 0, 1, 1);
+    controls_grid.attach(&action_button, 2, 0, 1, 1);
     controls_grid.attach(&breakout_row, 0, 1, 1, 1);
-    controls_grid.attach(&capture_actions, 1, 1, 1, 1);
-    controls_grid.attach(&action_button, 2, 1, 1, 1);
+    controls_grid.attach(&capture_actions, 1, 1, 2, 1);
     footer_shell.append(&controls_grid);
     root.append(&footer_shell);
 

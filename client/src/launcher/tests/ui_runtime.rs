@@ -439,10 +439,10 @@ fn webcam_transport_combo_tracks_selected_upstream_codec() {
 }
 
 #[test]
-fn audio_transport_model_defaults_to_compressed_with_raw_fallback() {
+fn audio_transport_model_defaults_to_pcm_with_compressed_opt_in() {
     assert_eq!(
         UpstreamAudioTransport::default(),
-        UpstreamAudioTransport::Opus
+        UpstreamAudioTransport::Pcm
     );
     assert_eq!(UpstreamAudioTransport::Opus.as_id(), "opus");
     assert_eq!(UpstreamAudioTransport::Opus.label(), "Opus");

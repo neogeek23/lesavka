@@ -94,8 +94,8 @@ impl WebcamTransport {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UpstreamAudioTransport {
-    #[default]
     Opus,
+    #[default]
     Pcm,
 }
 
@@ -112,8 +112,8 @@ impl UpstreamAudioTransport {
     /// Parse a GTK row id back into an upstream microphone transport.
     ///
     /// Inputs: compact id or familiar operator alias. Output: a supported
-    /// transport. Why: Opus is now the optimized path, but PCM must remain
-    /// one click away as the known-good audio fallback.
+    /// transport. Why: PCM is the known-good route while Opus remains
+    /// explicitly selectable for calibration and bandwidth experiments.
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "opus" | "compressed" => Some(Self::Opus),

@@ -12,7 +12,7 @@ pub const PCM_FRAME_DURATION_US: u32 = 20_000;
 pub const OPUS_SAMPLE_RATE: u32 = 48_000;
 pub const OPUS_CHANNELS: u32 = 2;
 pub const OPUS_FRAME_DURATION_US: u32 = 20_000;
-pub const OPUS_DEFAULT_BITRATE_BPS: u32 = 64_000;
+pub const OPUS_DEFAULT_BITRATE_BPS: u32 = 96_000;
 
 /// Operator-facing upstream audio transport choice.
 ///
@@ -95,9 +95,9 @@ impl AudioTransportProfile {
 
     /// Return the first Opus profile Lesavka should test for upstream audio.
     ///
-    /// Inputs: none. Outputs: a 48 kHz stereo, 20 ms, 64 kbps voice-oriented
+    /// Inputs: none. Outputs: a 48 kHz stereo, 20 ms, 96 kbps low-delay
     /// profile. Why: Opus always runs internally at 48 kHz, and 20 ms frames
-    /// keep latency bounded while still giving the codec enough lookahead.
+    /// keep latency bounded while preserving enough quality for live speech.
     #[must_use]
     pub const fn opus_voice() -> Self {
         Self {

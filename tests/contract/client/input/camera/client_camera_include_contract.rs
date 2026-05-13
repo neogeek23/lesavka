@@ -164,6 +164,9 @@ mod camera_include_contract {
         for expected in [
             "spawn_ffmpeg_raw_preview_tap",
             "-filter_complex",
+            "CameraSourceProfile::Mjpeg | CameraSourceProfile::AutoDecode",
+            "-input_format",
+            "mjpeg",
             "[vencsrc]format=nv12[vencout];[vprevsrc]format=rgba[vprevout]",
             ".arg(\"[vprevout]\")",
             ".arg(\"rawvideo\")",
@@ -179,6 +182,29 @@ mod camera_include_contract {
         assert!(
             !pipeline_source.contains("launcher preview tap is temporarily disabled"),
             "NVENC route must not regress to disabling the launcher webcam preview"
+        );
+    }
+
+    #[test]
+    fn hevc_prefers_proven_ffmpeg_nvenc_unless_gstreamer_is_explicit() {
+        let encoder_source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/client/src/input/camera/encoder_selection.rs"
+        ));
+
+        for expected in [
+            "Some(\"ffmpeg_hevc_nvenc\" | \"hevc_nvenc\" | \"nvenc\")",
+            "Some(\"gstreamer\" | \"gst\") => false",
+            "_ => Self::ffmpeg_hevc_nvenc_available()",
+        ] {
+            assert!(
+                encoder_source.contains(expected),
+                "HEVC selection should keep FFmpeg/NVENC crash-avoidance marker {expected}"
+            );
+        }
+        assert!(
+            !encoder_source.contains("!Self::gstreamer_hevc_hardware_encoder_available()"),
+            "a present GStreamer HEVC encoder must not suppress the proven FFmpeg/NVENC path"
         );
     }
 

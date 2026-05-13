@@ -224,7 +224,7 @@
 
     let webcam_transport_combo = gtk::ComboBoxText::new();
     webcam_transport_combo.add_css_class("compact-combo");
-    for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg] {
+    for transport in [WebcamTransport::Mjpeg, WebcamTransport::Hevc] {
         webcam_transport_combo.append(Some(transport.as_id()), transport.label());
     }
     webcam_transport_combo.set_active_id(Some(state.effective_webcam_transport().as_id()));
@@ -236,14 +236,14 @@
 
     let upstream_audio_transport_combo = gtk::ComboBoxText::new();
     upstream_audio_transport_combo.add_css_class("compact-combo");
-    for transport in [UpstreamAudioTransport::Opus, UpstreamAudioTransport::Pcm] {
+    for transport in [UpstreamAudioTransport::Pcm, UpstreamAudioTransport::Opus] {
         upstream_audio_transport_combo.append(Some(transport.as_id()), transport.label());
     }
     upstream_audio_transport_combo.set_active_id(Some(state.upstream_audio_transport.as_id()));
     upstream_audio_transport_combo.set_sensitive(true);
     upstream_audio_transport_combo.set_size_request(88, -1);
     upstream_audio_transport_combo.set_tooltip_text(Some(
-        "Upstream microphone transport for the live relay. Opus is compressed and low-bandwidth; PCM is the known-good fallback.",
+        "Upstream microphone transport for the live relay. PCM is the known-good default; Opus is compressed and experimental.",
     ));
 
     upstream_transport_row.append(&webcam_transport_combo);
