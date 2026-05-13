@@ -411,18 +411,18 @@ fn webcam_transport_combo_tracks_selected_upstream_codec() {
             .webcam_transport_combo
             .active_id()
             .as_deref(),
-        Some("hevc")
+        Some("mjpeg")
     );
     assert!(view.device_stage.webcam_transport_combo.is_sensitive());
 
-    state.select_webcam_transport(WebcamTransport::Mjpeg);
+    state.select_webcam_transport(WebcamTransport::Hevc);
     refresh_launcher_ui(&view.widgets, &state, false);
     assert_eq!(
         view.device_stage
             .webcam_transport_combo
             .active_id()
             .as_deref(),
-        Some("mjpeg")
+        Some("hevc")
     );
     assert!(view.device_stage.webcam_transport_combo.is_sensitive());
 
@@ -682,7 +682,7 @@ fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
 
     assert_eq!(
         recovery_uvc_health(&state, false, None),
-        (StatusLightState::Live, "HEVC".to_string())
+        (StatusLightState::Live, "MJPEG".to_string())
     );
     assert_eq!(
         recovery_uvc_health(&state, true, None),
@@ -700,7 +700,7 @@ fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
     };
     assert_eq!(
         recovery_uvc_health(&state, true, Some(&healthy)),
-        (StatusLightState::Live, "HEVC".to_string())
+        (StatusLightState::Live, "MJPEG".to_string())
     );
 
     state.set_server_media_caps(None, None, None, None);
@@ -710,7 +710,7 @@ fn uvc_chip_degrades_when_live_camera_frames_are_not_flowing() {
     );
     assert_eq!(
         recovery_uvc_health(&state, true, Some(&healthy)),
-        (StatusLightState::Live, "HEVC".to_string())
+        (StatusLightState::Live, "MJPEG".to_string())
     );
 
     state.select_webcam_transport(WebcamTransport::Mjpeg);

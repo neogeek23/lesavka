@@ -190,7 +190,7 @@ fn recovery_uvc_health(
     if !state.server_available {
         return (StatusLightState::Idle, "Offline".to_string());
     }
-    let codec = state.webcam_transport.label().to_string();
+    let codec = state.effective_webcam_transport().label().to_string();
     if state.server_camera == Some(false) {
         return (StatusLightState::Warning, "Missing".to_string());
     }

@@ -29,8 +29,8 @@ impl InputRouting {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WebcamTransport {
-    #[default]
     Hevc,
+    #[default]
     Mjpeg,
 }
 
@@ -58,6 +58,16 @@ impl WebcamTransport {
             "mjpeg" | "mjpg" | "jpeg" => Some(Self::Mjpeg),
             _ => None,
         }
+    }
+
+    /// Parse the camera codec advertised by the server caps response.
+    ///
+    /// Inputs: raw server codec string. Output: matching launcher transport.
+    /// Why: the relay child must send the codec the server is currently
+    /// configured to consume, otherwise MJPEG UVC can receive HEVC bytes and
+    /// browsers show a black webcam preview.
+    pub fn from_server_codec(raw: &str) -> Option<Self> {
+        Self::from_id(raw)
     }
 
     /// Return the environment value consumed by the relay child.

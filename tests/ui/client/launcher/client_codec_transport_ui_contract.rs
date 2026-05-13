@@ -37,13 +37,13 @@ const STAGE_DEVICE_BINDINGS_SRC: &str = include_str!(concat!(
 fn webcam_transport_selector_exposes_real_hevc_and_mjpeg_choices() {
     for marker in [
         "pub enum WebcamTransport",
-        "#[default]\n    Hevc",
+        "#[default]\n    Mjpeg",
         "Self::Hevc => \"hevc\"",
         "Self::Mjpeg => \"mjpeg\"",
         "Self::Hevc => \"HEVC\"",
         "Self::Mjpeg => \"MJPEG\"",
         "LESAVKA_CAM_CODEC",
-        "state.webcam_transport.env_value().to_string()",
+        "state.effective_webcam_transport().env_value().to_string()",
     ] {
         assert!(
             SELECTION_MODELS_SRC.contains(marker) || LAUNCHER_MOD_SRC.contains(marker),
@@ -54,9 +54,9 @@ fn webcam_transport_selector_exposes_real_hevc_and_mjpeg_choices() {
     for marker in [
         "for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg]",
         "webcam_transport_combo.append(Some(transport.as_id()), transport.label());",
-        "webcam_transport_combo.set_active_id(Some(state.webcam_transport.as_id()));",
+        "webcam_transport_combo.set_active_id(Some(state.effective_webcam_transport().as_id()));",
         "webcam_transport_combo.set_sensitive(true);",
-        "HEVC is the low-latency default; MJPEG is the calibrated fallback",
+        "MJPEG is the safe calibrated default; HEVC is used only when the server advertises it",
     ] {
         assert!(
             BUILD_DEVICE_CONTROLS_SRC.contains(marker),
@@ -82,7 +82,7 @@ fn webcam_transport_changes_are_staged_when_relay_is_live() {
     for marker in [
         ".webcam_transport_combo\n        .set_sensitive(!relay_live && state.channels.camera);",
         "Reconnect before changing the upstream webcam transport; the server decoder is calibrated per ingress codec.",
-        "Choose HEVC for low-latency upstream video or MJPEG as the calibrated fallback for the next relay launch.",
+        "Use the server-advertised upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default.",
     ] {
         assert!(
             STATUS_REFRESH_SRC.contains(marker),
@@ -94,7 +94,7 @@ fn webcam_transport_changes_are_staged_when_relay_is_live() {
 #[test]
 fn uvc_chip_reports_selected_transport_not_stale_server_codec() {
     for marker in [
-        "let codec = state.webcam_transport.label().to_string();",
+        "let codec = state.effective_webcam_transport().label().to_string();",
         "if !relay_live {\n        return (StatusLightState::Live, codec);",
         "if matches!(health, StatusLightState::Live) {\n        (health, codec)",
         "state.select_webcam_transport(WebcamTransport::Mjpeg);",

@@ -158,7 +158,7 @@ fn snapshot_report_contains_state_fields_and_samples() {
     assert!(report.left_stream_caps_label.contains("video/x-h264"));
     assert!(report.left_decoded_caps_label.contains("video/x-raw"));
     assert!(report.left_rendered_caps_label.contains("video/x-raw"));
-    assert_eq!(report.upstream_camera_transport, "HEVC");
+    assert_eq!(report.upstream_camera_transport, "MJPEG");
     assert_eq!(report.upstream_camera.queue_peak, 7);
     assert_eq!(report.upstream_microphone.reconnect_count, 1);
 }

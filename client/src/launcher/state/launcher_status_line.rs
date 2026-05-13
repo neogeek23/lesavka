@@ -27,7 +27,7 @@ impl LauncherState {
             self.camera_quality
                 .map(CameraMode::short_label)
                 .unwrap_or_else(|| "default".to_string()),
-            self.webcam_transport.label(),
+            self.effective_webcam_transport().label(),
             media_status_label(self.channels.microphone, self.devices.microphone.as_deref()),
             self.upstream_audio_transport.label(),
             self.mic_noise_suppression,

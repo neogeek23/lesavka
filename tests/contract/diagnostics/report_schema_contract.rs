@@ -70,7 +70,7 @@ fn report_builder_populates_schema_from_live_state_and_recent_samples() {
     for marker in [
         "crate::VERSION.to_string()",
         "state.server_version.clone()",
-        "state.webcam_transport.label().to_string()",
+        "state.effective_webcam_transport().label().to_string()",
         "state.upstream_sync.live_lag_ms",
         "state.upstream_sync.planner_skew_ms",
         "state.upstream_sync.stale_audio_drops",

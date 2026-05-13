@@ -227,11 +227,11 @@
     for transport in [WebcamTransport::Hevc, WebcamTransport::Mjpeg] {
         webcam_transport_combo.append(Some(transport.as_id()), transport.label());
     }
-    webcam_transport_combo.set_active_id(Some(state.webcam_transport.as_id()));
+    webcam_transport_combo.set_active_id(Some(state.effective_webcam_transport().as_id()));
     webcam_transport_combo.set_sensitive(true);
     webcam_transport_combo.set_size_request(98, -1);
     webcam_transport_combo.set_tooltip_text(Some(
-        "Upstream webcam transport for the next relay connection. HEVC is the low-latency default; MJPEG is the calibrated fallback.",
+        "Upstream webcam transport for the next relay connection. MJPEG is the safe calibrated default; HEVC is used only when the server advertises it.",
     ));
 
     let upstream_audio_transport_combo = gtk::ComboBoxText::new();

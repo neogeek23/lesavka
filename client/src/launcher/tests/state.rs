@@ -8,7 +8,7 @@ fn routing_and_view_env_values_are_stable() {
     assert_eq!(ViewMode::Breakout.as_env(), "breakout");
     assert_eq!(DisplaySurface::Preview.label(), "preview");
     assert_eq!(DisplaySurface::Window.label(), "window");
-    assert_eq!(WebcamTransport::default(), WebcamTransport::Hevc);
+    assert_eq!(WebcamTransport::default(), WebcamTransport::Mjpeg);
     assert_eq!(WebcamTransport::Hevc.as_id(), "hevc");
     assert_eq!(WebcamTransport::Mjpeg.as_id(), "mjpeg");
     assert_eq!(WebcamTransport::Hevc.env_value(), "hevc");
@@ -16,6 +16,10 @@ fn routing_and_view_env_values_are_stable() {
     assert_eq!(
         WebcamTransport::from_id("h265"),
         Some(WebcamTransport::Hevc)
+    );
+    assert_eq!(
+        WebcamTransport::from_server_codec("mjpeg"),
+        Some(WebcamTransport::Mjpeg)
     );
     assert_eq!(
         WebcamTransport::from_id("jpeg"),

@@ -161,7 +161,7 @@ pub fn runtime_env_vars(state: &LauncherState) -> BTreeMap<String, String> {
     envs.insert("LESAVKA_MIC_GAIN".to_string(), state.mic_gain_env_value());
     envs.insert(
         "LESAVKA_CAM_CODEC".to_string(),
-        state.webcam_transport.env_value().to_string(),
+        state.effective_webcam_transport().env_value().to_string(),
     );
     envs.insert(
         "LESAVKA_UPLINK_AUDIO_CODEC".to_string(),

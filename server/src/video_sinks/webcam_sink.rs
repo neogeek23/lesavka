@@ -103,6 +103,14 @@ fn uvc_appsrc_leaky_type() -> String {
         .unwrap_or_else(|| "downstream".to_string())
 }
 
+fn looks_like_mjpeg_frame(data: &[u8]) -> bool {
+    data.len() >= 4 && data.starts_with(&[0xff, 0xd8, 0xff])
+}
+
+fn looks_like_annex_b_hevc(data: &[u8]) -> bool {
+    data.starts_with(&[0, 0, 0, 1]) || data.starts_with(&[0, 0, 1])
+}
+
 fn uvc_hevc_freshness_queue_buffers() -> u32 {
     positive_u64_env("LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS", 2)
         .min(4)
@@ -579,6 +587,15 @@ impl WebcamSink {
         if let Some(path) = &self.mjpeg_spool_path
             && self.decoded_mjpeg_sink.is_none()
         {
+            if !looks_like_mjpeg_frame(&pkt.data) {
+                warn!(
+                    target:"lesavka_server::video",
+                    bytes = pkt.data.len(),
+                    hevc_annex_b = looks_like_annex_b_hevc(&pkt.data),
+                    "📸⚠️  dropping non-MJPEG packet before UVC spool; client/server camera codec mismatch would black-screen the browser webcam"
+                );
+                return;
+            }
             let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
             if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
                 warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
@@ -668,6 +685,25 @@ impl Drop for WebcamSink {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mjpeg_spool_byte_guard_accepts_jpeg_and_identifies_hevc_annex_b() {
+        assert!(super::looks_like_mjpeg_frame(&[
+            0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10
+        ]));
+        assert!(!super::looks_like_mjpeg_frame(&[
+            0x00, 0x00, 0x00, 0x01, 0x46, 0x01
+        ]));
+        assert!(super::looks_like_annex_b_hevc(&[
+            0x00, 0x00, 0x00, 0x01, 0x46, 0x01
+        ]));
+        assert!(super::looks_like_annex_b_hevc(&[
+            0x00, 0x00, 0x01, 0x26
+        ]));
+        assert!(!super::looks_like_annex_b_hevc(&[
+            0xff, 0xd8, 0xff, 0xdb
+        ]));
+    }
+
     #[test]
     fn uvc_session_clock_alignment_defaults_on_and_accepts_disable_overrides() {
         temp_env::with_var_unset("LESAVKA_UVC_SESSION_CLOCK_ALIGN", || {

@@ -228,7 +228,7 @@ impl SnapshotReport {
                 .camera_quality
                 .map(CameraMode::short_label)
                 .unwrap_or_else(|| "default".to_string()),
-            upstream_camera_transport: state.webcam_transport.label().to_string(),
+            upstream_camera_transport: state.effective_webcam_transport().label().to_string(),
             selected_microphone: state.devices.microphone.clone(),
             selected_speaker: state.devices.speaker.clone(),
             media_channels: MediaChannelState {

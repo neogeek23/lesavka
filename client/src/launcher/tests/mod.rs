@@ -162,7 +162,7 @@ fn runtime_env_vars_emit_selected_controls() {
             );
             assert_eq!(envs.get("LESAVKA_AUDIO_GAIN"), Some(&"2.000".to_string()));
             assert_eq!(envs.get("LESAVKA_MIC_GAIN"), Some(&"1.000".to_string()));
-            assert_eq!(envs.get("LESAVKA_CAM_CODEC"), Some(&"hevc".to_string()));
+            assert_eq!(envs.get("LESAVKA_CAM_CODEC"), Some(&"mjpeg".to_string()));
             assert_eq!(
                 envs.get("LESAVKA_UPLINK_AUDIO_CODEC"),
                 Some(&"opus".to_string())
@@ -267,10 +267,21 @@ fn runtime_env_vars_emit_selected_webcam_transport() {
     let mut state = LauncherState::new();
     assert_eq!(
         runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
+        Some(&"mjpeg".to_string())
+    );
+
+    state.select_webcam_transport(WebcamTransport::Hevc);
+    assert_eq!(
+        runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
         Some(&"hevc".to_string())
     );
 
-    state.select_webcam_transport(WebcamTransport::Mjpeg);
+    state.set_server_media_caps(
+        None,
+        None,
+        Some("uvc".to_string()),
+        Some("mjpeg".to_string()),
+    );
     assert_eq!(
         runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
         Some(&"mjpeg".to_string())

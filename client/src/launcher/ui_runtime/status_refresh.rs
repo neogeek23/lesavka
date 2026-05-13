@@ -118,7 +118,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
     widgets.summary.uvc_value.set_text(&uvc_value);
     widgets.summary.uvc_value.set_tooltip_text(Some(&format!(
         "Upstream webcam transport: {}. Server calibration is profile-specific.",
-        state.webcam_transport.label()
+        state.effective_webcam_transport().label()
     )));
 
     let power_detail = if state.server_available {
@@ -253,11 +253,11 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .speaker_test_button
         .set_sensitive(!relay_live && state.channels.audio);
     if widgets.webcam_transport_combo.active_id().as_deref()
-        != Some(state.webcam_transport.as_id())
+        != Some(state.effective_webcam_transport().as_id())
     {
         widgets
             .webcam_transport_combo
-            .set_active_id(Some(state.webcam_transport.as_id()));
+            .set_active_id(Some(state.effective_webcam_transport().as_id()));
     }
     widgets
         .webcam_transport_combo
@@ -267,7 +267,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .set_tooltip_text(Some(if relay_live {
             "Reconnect before changing the upstream webcam transport; the server decoder is calibrated per ingress codec."
         } else {
-            "Choose HEVC for low-latency upstream video or MJPEG as the calibrated fallback for the next relay launch."
+            "Use the server-advertised upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default."
         }));
     if widgets
         .upstream_audio_transport_combo
