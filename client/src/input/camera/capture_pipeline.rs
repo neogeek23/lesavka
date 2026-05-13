@@ -502,8 +502,7 @@ impl CameraCapture {
             crate::live_capture_clock::upstream_source_lag_cap(),
         );
         if timing.lag_clamped {
-            log_camera_stale_source_drop(timing, map.as_slice().len());
-            return None;
+            log_camera_lag_clamped_source(timing, map.as_slice().len());
         }
         let pts = timing.packet_pts_us;
         static CAMERA_PACKET_COUNT: std::sync::atomic::AtomicU64 =
@@ -610,21 +609,24 @@ fn log_camera_timing_sample(
     }
 }
 
-/// Keeps `log_camera_stale_source_drop` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
+/// Keeps `log_camera_lag_clamped_source` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
 /// Inputs are the typed parameters; output is the return value or side effect.
-fn log_camera_stale_source_drop(timing: crate::live_capture_clock::RebasedSourcePts, bytes: usize) {
-    static CAMERA_STALE_SOURCE_DROPS: std::sync::atomic::AtomicU64 =
+fn log_camera_lag_clamped_source(
+    timing: crate::live_capture_clock::RebasedSourcePts,
+    bytes: usize,
+) {
+    static CAMERA_LAG_CLAMPED_PACKETS: std::sync::atomic::AtomicU64 =
         std::sync::atomic::AtomicU64::new(0);
-    let drop_index =
-        CAMERA_STALE_SOURCE_DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if drop_index < 10 || drop_index.is_multiple_of(300) {
+    let packet_index =
+        CAMERA_LAG_CLAMPED_PACKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if packet_index < 10 || packet_index.is_multiple_of(300) {
         tracing::warn!(
-            drop_index,
+            packet_index,
             bytes,
             source_pts_us = timing.source_pts_us.unwrap_or_default(),
             capture_now_us = timing.capture_now_us,
             packet_pts_us = timing.packet_pts_us,
-            "📸 dropping stale webcam source buffer before bundled uplink"
+            "📸 clamped laggy webcam source timestamp before bundled uplink"
         );
     }
 }

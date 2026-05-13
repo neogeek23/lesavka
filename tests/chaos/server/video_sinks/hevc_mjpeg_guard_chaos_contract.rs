@@ -29,6 +29,10 @@ mod guard {
     pub fn should_freeze_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
         should_freeze_decoded_mjpeg_frame(previous_bytes, decoded_mjpeg)
     }
+
+    pub fn should_reject_direct_frame(mjpeg: &[u8]) -> bool {
+        should_reject_direct_mjpeg_frame(mjpeg)
+    }
 }
 
 const WEBCAM_SINK: &str = include_str!(concat!(
@@ -111,9 +115,10 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "last_decoded_mjpeg_bytes",
         "last_mjpeg_passthrough_bytes",
         "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
+        "should_reject_direct_mjpeg_frame(&pkt.data)",
         "spool_direct_mjpeg_frame",
         "freezing suspicious decoded HEVC->MJPEG frame",
-        "freezing suspicious direct MJPEG frame before UVC spool",
+        "dropping incomplete direct MJPEG frame before UVC spool",
     ] {
         assert!(
             WEBCAM_SINK.contains(marker),
@@ -131,6 +136,19 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
             "server missing-keyframe recovery should preserve marker {marker}"
         );
     }
+}
+
+#[test]
+fn direct_mjpeg_passthrough_does_not_use_decoded_hevc_visual_freeze_rules() {
+    let healthy_payload: Vec<u8> = (0..140_000).map(|idx| (idx % 251) as u8).collect();
+    let flat = jpeg_with_payload(&vec![0x80; 140_000]);
+    let healthy = jpeg_with_payload(&healthy_payload);
+    let mut truncated = healthy.clone();
+    truncated.pop();
+
+    assert!(!guard::should_reject_direct_frame(&flat));
+    assert!(!guard::should_reject_direct_frame(&healthy));
+    assert!(guard::should_reject_direct_frame(&truncated));
 }
 
 fn jpeg_with_payload(payload: &[u8]) -> Vec<u8> {

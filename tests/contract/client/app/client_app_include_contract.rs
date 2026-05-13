@@ -51,7 +51,7 @@ mod app_support {
     use std::time::Duration;
 
     #[allow(dead_code)]
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum CameraCodec {
         H264,
         Hevc,

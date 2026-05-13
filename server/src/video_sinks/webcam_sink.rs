@@ -784,15 +784,11 @@ impl WebcamSink {
 
     #[cfg(not(coverage))]
     fn spool_direct_mjpeg_frame(&self, path: &Path, pkt: &VideoPacket) {
-        let previous_bytes = self
-            .last_mjpeg_passthrough_bytes
-            .load(std::sync::atomic::Ordering::Relaxed);
-        if hevc_mjpeg_guard::should_freeze_decoded_mjpeg_frame(previous_bytes, &pkt.data) {
+        if hevc_mjpeg_guard::should_reject_direct_mjpeg_frame(&pkt.data) {
             warn!(
                 target:"lesavka_server::video",
-                previous_bytes,
                 next_bytes = pkt.data.len(),
-                "📸⚠️  freezing suspicious direct MJPEG frame before UVC spool"
+                "📸⚠️  dropping incomplete direct MJPEG frame before UVC spool"
             );
             return;
         }

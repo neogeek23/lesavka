@@ -411,6 +411,13 @@
                     let state = state.borrow();
                     best_effort_recording_profile(&state, preview.as_deref(), monitor_id)
                 };
+                if let Err(err) = current_eye_texture(&pane.picture) {
+                    widgets.status_label.set_text(&format!(
+                        "{} recording needs a live frame first: {err}",
+                        pane.title
+                    ));
+                    return;
+                }
                 let root = {
                     let borrowed = save_state.borrow();
                     match ensure_eye_capture_dir(borrowed.save_dir_override.as_deref(), "recordings") {
@@ -462,6 +469,7 @@
                 let pane_for_tick = pane.clone();
                 let widgets_for_tick = widgets.clone();
                 let save_state_for_tick = Rc::clone(&save_state);
+                let button_for_tick = button.clone();
                 let timer = glib::timeout_add_local(
                     Duration::from_millis(recording_interval_ms(record_fps)),
                     move || {
@@ -473,6 +481,13 @@
                             if let Some(frame_writer_tx) = state.frame_writer_tx.take() {
                                 let _ = frame_writer_tx.send(RecordFrameTask::Finish);
                             }
+                            state.timer = None;
+                            state.next_frame_index = 0;
+                            state.frame_dir = None;
+                            state.finalize_rx = None;
+                            button_for_tick.remove_css_class("recording-active");
+                            button_for_tick.set_sensitive(true);
+                            button_for_tick.set_label("Record");
                             widgets_for_tick.status_label.set_text(&format!(
                                 "{} recording frame skipped: {err}",
                                 pane_for_tick.title

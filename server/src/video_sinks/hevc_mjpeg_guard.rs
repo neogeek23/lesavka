@@ -163,6 +163,17 @@ pub(super) fn should_freeze_decoded_mjpeg_frame(previous_bytes: u64, decoded_mjp
         || should_freeze_decoded_mjpeg(previous_bytes, decoded_mjpeg.len())
 }
 
+/// Decide whether a direct MJPEG camera frame is unsafe to publish.
+///
+/// Inputs: MJPEG bytes from the client webcam capture path. Output: true only
+/// for incomplete JPEG payloads. Why: the aggressive decoded-HEVC visual guard
+/// intentionally freezes flat/size-collapsed frames, but applying that same
+/// heuristic to direct MJPEG can freeze a legitimate live camera path after one
+/// good frame; direct MJPEG should pass through unless the JPEG is incomplete.
+pub(super) fn should_reject_direct_mjpeg_frame(mjpeg: &[u8]) -> bool {
+    !looks_like_complete_jpeg(mjpeg)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -264,5 +275,24 @@ mod tests {
                 ));
             },
         );
+    }
+
+    #[test]
+    fn direct_mjpeg_guard_only_rejects_incomplete_jpegs() {
+        fn jpeg_with_payload(payload: &[u8]) -> Vec<u8> {
+            let mut bytes = vec![0xff, 0xd8, 0xff, 0xda];
+            bytes.extend_from_slice(payload);
+            bytes.extend_from_slice(&[0xff, 0xd9]);
+            bytes
+        }
+
+        let flat = jpeg_with_payload(&vec![0x80; 120_000]);
+        let varied = jpeg_with_payload(&(0..120_000).map(|idx| (idx % 251) as u8).collect::<Vec<_>>());
+        let mut truncated = varied.clone();
+        truncated.pop();
+
+        assert!(!super::should_reject_direct_mjpeg_frame(&flat));
+        assert!(!super::should_reject_direct_mjpeg_frame(&varied));
+        assert!(super::should_reject_direct_mjpeg_frame(&truncated));
     }
 }

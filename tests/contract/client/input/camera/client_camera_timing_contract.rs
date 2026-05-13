@@ -19,6 +19,10 @@ mod camera_timing_contract {
     include!(env!("LESAVKA_CLIENT_CAMERA_SRC"));
 
     use temp_env::with_var;
+    const CAMERA_CAPTURE_SRC: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/client/src/input/camera/capture_pipeline.rs"
+    ));
 
     #[test]
     fn camera_timing_helpers_cover_first_packet_and_trace_enabled_paths() {
@@ -43,7 +47,7 @@ mod camera_timing_contract {
             );
         });
 
-        log_camera_stale_source_drop(
+        log_camera_lag_clamped_source(
             crate::live_capture_clock::RebasedSourcePts {
                 packet_pts_us: 1,
                 capture_now_us: 1_000_000,
@@ -55,6 +59,20 @@ mod camera_timing_contract {
                 lead_clamped: false,
             },
             512,
+        );
+    }
+
+    #[test]
+    fn lag_clamped_camera_timestamp_still_sends_the_frame() {
+        assert!(CAMERA_CAPTURE_SRC.contains("log_camera_lag_clamped_source("));
+        assert!(CAMERA_CAPTURE_SRC.contains("let pts = timing.packet_pts_us;"));
+        assert!(
+            !CAMERA_CAPTURE_SRC.contains(
+                "log_camera_lag_clamped_source(timing, map.as_slice().len());\n            return None;"
+            ) && !CAMERA_CAPTURE_SRC.contains(
+                "log_camera_lag_clamped_source(\n                timing,\n                map.as_slice().len(),\n            );\n            return None;"
+            ),
+            "lag-clamped webcam packets should use the repaired live timestamp, not freeze UVC by being dropped"
         );
     }
 }

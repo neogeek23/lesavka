@@ -8,7 +8,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 use std::fs;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -23,6 +23,7 @@ use lesavka_common::lesavka::AudioPacket;
 pub struct AudioStream {
     _pipeline: gst::Pipeline,
     inner: ReceiverStream<Result<AudioPacket, Status>>,
+    active_generation: Option<u64>,
 }
 
 impl Stream for AudioStream {
@@ -38,8 +39,73 @@ impl Stream for AudioStream {
 impl Drop for AudioStream {
     fn drop(&mut self) {
         let _ = self._pipeline.set_state(gst::State::Null);
+        clear_active_audio_capture(self.active_generation);
     }
 }
+
+#[cfg(not(coverage))]
+static NEXT_AUDIO_CAPTURE_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(not(coverage))]
+static ACTIVE_AUDIO_CAPTURE: OnceLock<Mutex<Option<(u64, gst::Pipeline)>>> = OnceLock::new();
+
+#[cfg(not(coverage))]
+fn active_audio_capture() -> &'static Mutex<Option<(u64, gst::Pipeline)>> {
+    ACTIVE_AUDIO_CAPTURE.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(not(coverage))]
+fn next_audio_capture_generation() -> u64 {
+    NEXT_AUDIO_CAPTURE_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(not(coverage))]
+fn retire_active_audio_capture(reason: &'static str) {
+    let Ok(mut active) = active_audio_capture().lock() else {
+        return;
+    };
+    if let Some((generation, pipeline)) = active.take() {
+        warn!(generation, reason, "🔊 retiring previous downstream audio capture");
+        let _ = pipeline.set_state(gst::State::Null);
+    }
+}
+
+#[cfg(not(coverage))]
+fn remember_active_audio_capture(generation: u64, pipeline: &gst::Pipeline) {
+    let Ok(mut active) = active_audio_capture().lock() else {
+        return;
+    };
+    if let Some((previous_generation, previous_pipeline)) =
+        active.replace((generation, pipeline.clone()))
+    {
+        if previous_generation != generation {
+            warn!(
+                previous_generation,
+                generation, "🔊 replacing overlapping downstream audio capture"
+            );
+            let _ = previous_pipeline.set_state(gst::State::Null);
+        }
+    }
+}
+
+#[cfg(not(coverage))]
+fn clear_active_audio_capture(generation: Option<u64>) {
+    let Some(generation) = generation else {
+        return;
+    };
+    let Ok(mut active) = active_audio_capture().lock() else {
+        return;
+    };
+    if active
+        .as_ref()
+        .is_some_and(|(active_generation, _)| *active_generation == generation)
+    {
+        active.take();
+    }
+}
+
+#[cfg(coverage)]
+fn clear_active_audio_capture(_generation: Option<u64>) {}
 
 /// Start a GStreamer pipeline and reset it to NULL if startup fails.
 #[cfg(not(coverage))]
@@ -50,9 +116,44 @@ pub(crate) fn start_pipeline_or_reset(
     match pipeline.set_state(gst::State::Playing) {
         Ok(_) => Ok(()),
         Err(error) => {
+            let details = pipeline_start_failure_details(pipeline);
             let _ = pipeline.set_state(gst::State::Null);
-            Err(error).context(context)
+            Err(anyhow!("{error}{details}")).context(context)
         }
+    }
+}
+
+#[cfg(not(coverage))]
+fn pipeline_start_failure_details(pipeline: &gst::Pipeline) -> String {
+    let Some(bus) = pipeline.bus() else {
+        return String::new();
+    };
+    let mut details = Vec::new();
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline && details.len() < 3 {
+        let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(20)) else {
+            continue;
+        };
+        match msg.view() {
+            Error(error) => details.push(format!(
+                "error from {:?}: {} ({})",
+                msg.src().map(gst::prelude::GstObjectExt::path_string),
+                error.error(),
+                error.debug().unwrap_or_default()
+            )),
+            Warning(warning) => details.push(format!(
+                "warning from {:?}: {} ({})",
+                msg.src().map(gst::prelude::GstObjectExt::path_string),
+                warning.error(),
+                warning.debug().unwrap_or_default()
+            )),
+            _ => {}
+        }
+    }
+    if details.is_empty() {
+        String::new()
+    } else {
+        format!("; {}", details.join("; "))
     }
 }
 
@@ -156,6 +257,7 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     Ok(AudioStream {
         _pipeline: pipeline,
         inner: ReceiverStream::new(rx),
+        active_generation: None,
     })
 }
 
@@ -166,6 +268,8 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     //   added later (for multi‑channel) without changing the client.
     gst::init().context("gst init")?;
     ensure_remote_usb_audio_ready(alsa_dev)?;
+    let active_generation = next_audio_capture_generation();
+    retire_active_audio_capture("new downstream audio stream requested");
 
     /*──────────── pipeline description ────────────
      *
@@ -249,6 +353,7 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     );
 
     start_pipeline_or_reset(&pipeline, "starting audio pipeline")?;
+    remember_active_audio_capture(active_generation, &pipeline);
     spawn_pipeline_bus_logger(bus, "audio", "🎶 audio pipeline PLAYING");
 
     spawn_audio_source_watchdog(
@@ -261,6 +366,7 @@ pub async fn ear(alsa_dev: &str, id: u32) -> anyhow::Result<AudioStream> {
     Ok(AudioStream {
         _pipeline: pipeline,
         inner: ReceiverStream::new(rx),
+        active_generation: Some(active_generation),
     })
 }
 

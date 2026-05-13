@@ -31,6 +31,11 @@ mod microphone_include_contract {
     use temp_env::with_var;
     use tempfile::tempdir;
 
+    const MICROPHONE_CAPTURE_SRC: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/client/src/input/microphone/capture_runtime.rs"
+    ));
+
     fn write_executable(dir: &Path, name: &str, body: &str) {
         let path = dir.join(name);
         fs::write(&path, body).expect("write script");
@@ -138,7 +143,7 @@ exit 0
         );
         assert!(duration_matches_pcm_payload(1, 0));
         assert!(!bool_env_enabled("LESAVKA_TEST_BOOL_ENV_NEVER_SET"));
-        log_microphone_stale_source_drop(
+        log_microphone_lag_clamped_source(
             crate::live_capture_clock::RebasedSourcePts {
                 packet_pts_us: 1,
                 capture_now_us: 10_000,
@@ -150,6 +155,21 @@ exit 0
                 lead_clamped: false,
             },
             4,
+        );
+    }
+
+    #[test]
+    fn lag_clamped_microphone_timestamp_still_sends_audio() {
+        assert!(
+            MICROPHONE_CAPTURE_SRC
+                .contains("log_microphone_lag_clamped_source(timing, map.len());")
+        );
+        assert!(MICROPHONE_CAPTURE_SRC.contains("let pts = timing.packet_pts_us;"));
+        assert!(
+            !MICROPHONE_CAPTURE_SRC.contains(
+                "log_microphone_lag_clamped_source(timing, map.len());\n                    return None;"
+            ),
+            "lag-clamped mic packets should use the repaired live timestamp instead of starving UAC"
         );
     }
 

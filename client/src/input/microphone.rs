@@ -140,28 +140,28 @@ fn pcm_payload_duration_us(bytes: usize) -> u64 {
 }
 
 #[cfg(not(coverage))]
-/// Keeps `log_microphone_stale_source_drop` explicit because it sits on microphone capture setup, where host audio stacks expose different source names and latency controls.
+/// Keeps `log_microphone_lag_clamped_source` explicit because it sits on microphone capture setup, where host audio stacks expose different source names and latency controls.
 /// Inputs are the typed parameters; output is the return value or side effect.
-fn log_microphone_stale_source_drop(
+fn log_microphone_lag_clamped_source(
     timing: crate::live_capture_clock::RebasedSourcePts,
     bytes: usize,
 ) {
-    static MIC_STALE_SOURCE_DROPS: AtomicU64 = AtomicU64::new(0);
-    let drop_index = MIC_STALE_SOURCE_DROPS.fetch_add(1, Ordering::Relaxed);
-    if drop_index < 10 || drop_index.is_multiple_of(300) {
+    static MIC_LAG_CLAMPED_PACKETS: AtomicU64 = AtomicU64::new(0);
+    let packet_index = MIC_LAG_CLAMPED_PACKETS.fetch_add(1, Ordering::Relaxed);
+    if packet_index < 10 || packet_index.is_multiple_of(300) {
         warn!(
-            drop_index,
+            packet_index,
             bytes,
             source_pts_us = timing.source_pts_us.unwrap_or_default(),
             capture_now_us = timing.capture_now_us,
             packet_pts_us = timing.packet_pts_us,
-            "🎤 dropping stale microphone source buffer before bundled uplink"
+            "🎤 clamped laggy microphone source timestamp before bundled uplink"
         );
     }
 }
 
 #[cfg(coverage)]
-fn log_microphone_stale_source_drop(
+fn log_microphone_lag_clamped_source(
     _timing: crate::live_capture_clock::RebasedSourcePts,
     _bytes: usize,
 ) {

@@ -177,8 +177,7 @@ impl MicrophoneCapture {
                     crate::live_capture_clock::upstream_source_lag_cap(),
                 );
                 if timing.lag_clamped {
-                    log_microphone_stale_source_drop(timing, map.len());
-                    return None;
+                    log_microphone_lag_clamped_source(timing, map.len());
                 }
                 let pts = timing.packet_pts_us;
                 let target_bytes = mic_packet_target_bytes();
