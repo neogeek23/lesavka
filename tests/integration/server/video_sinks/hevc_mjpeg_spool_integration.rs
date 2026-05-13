@@ -101,3 +101,17 @@ fn mjpeg_passthrough_spool_keeps_decode_timing_null() {
     assert!(sidecar_text.contains("\"source_pts_us\":55000"));
     assert!(sidecar_text.contains("\"decoded_pts_us\":null"));
 }
+
+#[test]
+fn mjpeg_spool_uses_unique_temporary_paths_per_publish() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/server/src/video_sinks/mjpeg_spool.rs"
+    ));
+
+    assert!(source.contains("static SPOOL_TEMP_SEQUENCE"));
+    assert!(
+        source.contains("SPOOL_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)"),
+        "shared MJPEG spool writers must not reuse a single process-wide temp path"
+    );
+}

@@ -8,6 +8,7 @@ use gstreamer as gst;
 use gstreamer_app as gst_app;
 
 static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+static SPOOL_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy)]
 pub(super) struct MjpegSpoolTiming {
@@ -226,7 +227,11 @@ pub(super) fn spool_mjpeg_frame_with_timing(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("mjpg.{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!(
+        "mjpg.{}.{}.tmp",
+        std::process::id(),
+        SPOOL_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::write(&tmp, data)?;
     fs::rename(&tmp, path)?;
 
