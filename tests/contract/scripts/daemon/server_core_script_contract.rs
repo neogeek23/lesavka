@@ -96,7 +96,10 @@ fn core_script_keeps_uvc_output_on_supported_mjpeg_descriptor() {
         "UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}",
         "UVC codec '$UVC_CODEC' is not supported by the MJPEG UVC helper; using mjpeg",
         "UVC_CODEC=mjpeg",
-        "streaming/mjpeg/m/720p",
+        "write_mjpeg_frame_descriptor 1080p 1920 1080",
+        "write_mjpeg_frame_descriptor 720p 1280 720",
+        "UVC_INTERVAL_30=${LESAVKA_UVC_INTERVAL_30:-333333}",
+        "UVC_INTERVAL_20=${LESAVKA_UVC_INTERVAL_20:-500000}",
     ] {
         assert!(
             CORE_SCRIPT.contains(expected),

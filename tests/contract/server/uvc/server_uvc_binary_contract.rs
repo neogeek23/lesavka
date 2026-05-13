@@ -119,7 +119,7 @@ mod uvc_binary {
         maybe_update_ctrl_len(&mut state, STREAM_CTRL_SIZE_11 as u16, false);
         assert_eq!(state.ctrl_len, STREAM_CTRL_SIZE_11);
         assert_eq!(state.probe[2], 1);
-        assert_eq!(state.commit[3], 1);
+        assert_eq!(state.commit[3], 2);
     }
 
     #[test]
@@ -134,6 +134,7 @@ mod uvc_binary {
         assert_eq!(out[2], 1);
         assert_eq!(out[3], 1);
         assert_eq!(read_le32(&out, 4), 333_333);
+        assert_eq!(read_le32(&out, 18), 1920 * 1080 * 2);
         assert_eq!(read_le32(&out, 22), state.cfg.max_packet);
     }
 

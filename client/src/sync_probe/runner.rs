@@ -43,8 +43,20 @@ async fn run_sync_probe(config: ProbeConfig) -> Result<()> {
     if !caps.bundled_webcam_media {
         bail!("server does not advertise bundled webcam media; refusing to measure split upstream");
     }
-    let camera = app_support::camera_config_from_caps(&caps)
+    let mut camera = app_support::camera_config_from_caps(&caps)
         .context("server handshake did not include a complete camera profile")?;
+    if let Some(codec) = config.camera_codec {
+        camera.codec = codec;
+    }
+    if let Some(width) = config.camera_width {
+        camera.width = width;
+    }
+    if let Some(height) = config.camera_height {
+        camera.height = height;
+    }
+    if let Some(fps) = config.camera_fps {
+        camera.fps = fps;
+    }
 
     let schedule = if config.event_width_codes.is_empty() {
         PulseSchedule::new(

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::app_support::DEFAULT_SERVER_ADDR;
+use crate::input::camera::CameraCodec;
 use crate::sync_probe::signature::first_unsupported_event_code;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -17,6 +18,10 @@ pub struct ProbeConfig {
     pub marker_tick_period: u32,
     pub event_width_codes: Vec<u32>,
     pub timeline_json: Option<PathBuf>,
+    pub camera_codec: Option<CameraCodec>,
+    pub camera_width: Option<u32>,
+    pub camera_height: Option<u32>,
+    pub camera_fps: Option<u32>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -26,7 +31,7 @@ pub enum ParseOutcome {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: lesavka-sync-probe [--server http://HOST:50051] [--duration-seconds 10] [--warmup-seconds 4] [--pulse-period-ms 1000] [--pulse-width-ms 120] [--marker-tick-period 5] [--event-width-codes 1,2,3] [--timeline-json PATH]"
+    "Usage: lesavka-sync-probe [--server http://HOST:50051] [--duration-seconds 10] [--warmup-seconds 4] [--pulse-period-ms 1000] [--pulse-width-ms 120] [--marker-tick-period 5] [--event-width-codes 1,2,3] [--timeline-json PATH] [--camera-codec hevc|mjpeg] [--camera-mode WIDTHxHEIGHT@FPS]"
 }
 
 pub fn parse_args_outcome_from<I, S>(args: I) -> Result<ParseOutcome>
@@ -43,6 +48,10 @@ where
     let mut marker_tick_period = 5u32;
     let mut event_width_codes = Vec::<u32>::new();
     let mut timeline_json = None::<PathBuf>;
+    let mut camera_codec = None::<CameraCodec>;
+    let mut camera_width = None::<u32>;
+    let mut camera_height = None::<u32>;
+    let mut camera_fps = None::<u32>;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -114,6 +123,48 @@ where
                 }
                 timeline_json = Some(PathBuf::from(path));
             }
+            "--camera-codec" => {
+                let raw = args.next().context("missing value after --camera-codec")?;
+                camera_codec = crate::app_support::parse_camera_codec(&raw)
+                    .with_context(|| format!("unsupported camera codec `{raw}`\n{}", usage()))
+                    .map(Some)?;
+            }
+            "--camera-mode" => {
+                let (width, height, fps) = parse_camera_mode(args.next())?;
+                camera_width = Some(width);
+                camera_height = Some(height);
+                camera_fps = Some(fps);
+            }
+            "--camera-width" => {
+                camera_width = Some(parse_u32_arg(
+                    args.next(),
+                    "--camera-width",
+                    "camera width must be positive",
+                )?);
+                if camera_width == Some(0) {
+                    bail!("camera width must be positive\n{}", usage());
+                }
+            }
+            "--camera-height" => {
+                camera_height = Some(parse_u32_arg(
+                    args.next(),
+                    "--camera-height",
+                    "camera height must be positive",
+                )?);
+                if camera_height == Some(0) {
+                    bail!("camera height must be positive\n{}", usage());
+                }
+            }
+            "--camera-fps" => {
+                camera_fps = Some(parse_u32_arg(
+                    args.next(),
+                    "--camera-fps",
+                    "camera fps must be positive",
+                )?);
+                if camera_fps == Some(0) {
+                    bail!("camera fps must be positive\n{}", usage());
+                }
+            }
             "--help" | "-h" => return Ok(ParseOutcome::Help),
             _ => bail!("unexpected argument `{arg}`\n{}", usage()),
         }
@@ -134,6 +185,10 @@ where
         marker_tick_period,
         event_width_codes,
         timeline_json,
+        camera_codec,
+        camera_width,
+        camera_height,
+        camera_fps,
     }))
 }
 
@@ -151,6 +206,35 @@ fn parse_u32_arg(value: Option<String>, flag: &str, context: &str) -> Result<u32
         .trim()
         .parse::<u32>()
         .with_context(|| format!("{context}\n{}", usage()))
+}
+
+fn parse_camera_mode(value: Option<String>) -> Result<(u32, u32, u32)> {
+    let raw = value
+        .context("missing value after --camera-mode")?
+        .trim()
+        .to_string();
+    let Some((width, rest)) = raw.split_once('x') else {
+        bail!("camera mode must look like WIDTHxHEIGHT@FPS\n{}", usage());
+    };
+    let Some((height, fps)) = rest.split_once('@') else {
+        bail!("camera mode must look like WIDTHxHEIGHT@FPS\n{}", usage());
+    };
+    let width = width
+        .parse::<u32>()
+        .with_context(|| format!("camera mode width must be numeric\n{}", usage()))?;
+    let height = height
+        .parse::<u32>()
+        .with_context(|| format!("camera mode height must be numeric\n{}", usage()))?;
+    let fps = fps
+        .parse::<u32>()
+        .with_context(|| format!("camera mode fps must be numeric\n{}", usage()))?;
+    if width == 0 || height == 0 || fps == 0 {
+        bail!(
+            "camera mode dimensions and fps must be positive\n{}",
+            usage()
+        );
+    }
+    Ok((width, height, fps))
 }
 
 /// Parse the event identity sequence for coded synthetic probes.
@@ -212,6 +296,10 @@ mod tests {
         assert_eq!(config.marker_tick_period, 5);
         assert!(config.event_width_codes.is_empty());
         assert_eq!(config.timeline_json, None);
+        assert_eq!(config.camera_codec, None);
+        assert_eq!(config.camera_width, None);
+        assert_eq!(config.camera_height, None);
+        assert_eq!(config.camera_fps, None);
     }
 
     #[test]
@@ -233,6 +321,10 @@ mod tests {
             "1,2,3",
             "--timeline-json",
             "/tmp/client-timeline.json",
+            "--camera-codec",
+            "hevc",
+            "--camera-mode",
+            "1920x1080@30",
         ])
         .expect("configured run");
         let ParseOutcome::Run(config) = outcome else {
@@ -250,6 +342,13 @@ mod tests {
             config.timeline_json,
             Some("/tmp/client-timeline.json".into())
         );
+        assert_eq!(
+            config.camera_codec,
+            Some(crate::input::camera::CameraCodec::Hevc)
+        );
+        assert_eq!(config.camera_width, Some(1920));
+        assert_eq!(config.camera_height, Some(1080));
+        assert_eq!(config.camera_fps, Some(30));
     }
 
     #[test]
@@ -260,6 +359,9 @@ mod tests {
         assert!(parse_args_outcome_from(["--marker-tick-period", "0"]).is_err());
         assert!(parse_args_outcome_from(["--event-width-codes", "0"]).is_err());
         assert!(parse_args_outcome_from(["--event-width-codes", "17"]).is_err());
+        assert!(parse_args_outcome_from(["--camera-mode", "1920x1080"]).is_err());
+        assert!(parse_args_outcome_from(["--camera-mode", "0x1080@30"]).is_err());
+        assert!(parse_args_outcome_from(["--camera-codec", "vp9"]).is_err());
     }
 
     #[test]
@@ -274,6 +376,8 @@ mod tests {
         assert!(parse_args_outcome_from(["--duration-seconds"]).is_err());
         assert!(parse_args_outcome_from(["--marker-tick-period"]).is_err());
         assert!(parse_args_outcome_from(["--timeline-json"]).is_err());
+        assert!(parse_args_outcome_from(["--camera-codec"]).is_err());
+        assert!(parse_args_outcome_from(["--camera-mode"]).is_err());
         assert!(parse_args_outcome_from(["--wat"]).is_err());
     }
 

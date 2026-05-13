@@ -552,7 +552,11 @@ live_uvc_descriptor_matches_request() {
   case "$(live_uvc_descriptor_codec)" in
     mjpeg)
       [[ "$INSTALL_UVC_CODEC" == "mjpeg" ]] || return 1
-      frame_root="$function_root/streaming/mjpeg/m/720p"
+      case "${LESAVKA_UVC_WIDTH:-1280}x${LESAVKA_UVC_HEIGHT:-720}" in
+        1920x1080) frame_root="$function_root/streaming/mjpeg/m/1080p" ;;
+        1280x720) frame_root="$function_root/streaming/mjpeg/m/720p" ;;
+        *) return 1 ;;
+      esac
       ;;
     yuyv)
       [[ "$INSTALL_UVC_CODEC" == "yuyv" ]] || return 1
@@ -565,7 +569,8 @@ live_uvc_descriptor_matches_request() {
   [[ -r "$frame_root/wWidth" && -r "$frame_root/wHeight" && -r "$frame_root/dwDefaultFrameInterval" ]] || return 1
   [[ "$(cat "$frame_root/wWidth" 2>/dev/null || true)" == "${LESAVKA_UVC_WIDTH:-1280}" ]] || return 1
   [[ "$(cat "$frame_root/wHeight" 2>/dev/null || true)" == "${LESAVKA_UVC_HEIGHT:-720}" ]] || return 1
-  [[ "$(cat "$frame_root/dwDefaultFrameInterval" 2>/dev/null || true)" == "${LESAVKA_UVC_INTERVAL:-333333}" ]]
+  grep -qx "${LESAVKA_UVC_INTERVAL:-333333}" "$frame_root/dwFrameInterval" 2>/dev/null \
+    || [[ "$(cat "$frame_root/dwDefaultFrameInterval" 2>/dev/null || true)" == "${LESAVKA_UVC_INTERVAL:-333333}" ]]
 }
 
 live_uac_descriptor_matches_request() {

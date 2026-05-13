@@ -304,6 +304,49 @@ if [[ -z $UVC_INTERVAL ]]; then
     UVC_INTERVAL=$((10000000 / UVC_FPS))
 fi
 UVC_FRAME_SIZE=${LESAVKA_UVC_FRAME_SIZE:-$((UVC_WIDTH * UVC_HEIGHT * 2))}
+UVC_INTERVAL_30=${LESAVKA_UVC_INTERVAL_30:-333333}
+UVC_INTERVAL_20=${LESAVKA_UVC_INTERVAL_20:-500000}
+
+uvc_selected_frame_index() {
+    case "${UVC_WIDTH}x${UVC_HEIGHT}" in
+        1920x1080) echo 1 ;;
+        1280x720) echo 2 ;;
+        *) echo 2 ;;
+    esac
+}
+
+uvc_frame_size_for() {
+    local width=$1 height=$2
+    if [[ $width == "$UVC_WIDTH" && $height == "$UVC_HEIGHT" && -n ${LESAVKA_UVC_FRAME_SIZE:-} ]]; then
+        echo "$LESAVKA_UVC_FRAME_SIZE"
+    else
+        echo $((width * height * 2))
+    fi
+}
+
+uvc_default_interval_for() {
+    local width=$1 height=$2
+    if [[ $width == "$UVC_WIDTH" && $height == "$UVC_HEIGHT" ]]; then
+        echo "$UVC_INTERVAL"
+    else
+        echo "$UVC_INTERVAL_30"
+    fi
+}
+
+write_mjpeg_frame_descriptor() {
+    local name=$1 width=$2 height=$3
+    local frame="$F/streaming/mjpeg/m/$name"
+    mkdir -p "$frame"
+    echo 0 >"$frame/bmCapabilities"
+    echo "$width" >"$frame/wWidth"
+    echo "$height" >"$frame/wHeight"
+    echo "$(uvc_frame_size_for "$width" "$height")" >"$frame/dwMaxVideoFrameBufferSize"
+    echo "$(uvc_default_interval_for "$width" "$height")" >"$frame/dwDefaultFrameInterval"
+    cat <<EOF >"$frame/dwFrameInterval"
+${UVC_INTERVAL_30}
+${UVC_INTERVAL_20}
+EOF
+}
 
 wait_for_enum() {
     local tries=${1:-50}   # 50 x 100ms = 5s
@@ -516,19 +559,11 @@ if [[ -z $DISABLE_UVC ]]; then
 # ── 1.  FORMAT DESCRIPTOR ──────────────────────────────────────────
   if [[ "$UVC_CODEC" == "mjpeg" ]]; then
     mkdir -p "$F/streaming/mjpeg/m"
-    echo 1 >"$F/streaming/mjpeg/m/bDefaultFrameIndex" 2>/dev/null || true
+    echo "$(uvc_selected_frame_index)" >"$F/streaming/mjpeg/m/bDefaultFrameIndex" 2>/dev/null || true
     echo 0 >"$F/streaming/mjpeg/m/bmaControls" 2>/dev/null || true
 
-    mkdir -p "$F/streaming/mjpeg/m/720p"
-    echo 0 >"$F/streaming/mjpeg/m/720p/bmCapabilities"
-    echo "$UVC_WIDTH"  >"$F/streaming/mjpeg/m/720p/wWidth"
-    echo "$UVC_HEIGHT" >"$F/streaming/mjpeg/m/720p/wHeight"
-    echo "$UVC_FRAME_SIZE" >"$F/streaming/mjpeg/m/720p/dwMaxVideoFrameBufferSize"
-    echo "$UVC_INTERVAL" >"$F/streaming/mjpeg/m/720p/dwDefaultFrameInterval"
-    cat <<EOF >"$F/streaming/mjpeg/m/720p/dwFrameInterval"
-${UVC_INTERVAL}
-$((UVC_INTERVAL * 2))
-EOF
+    write_mjpeg_frame_descriptor 1080p 1920 1080
+    write_mjpeg_frame_descriptor 720p 1280 720
   else
     # uncompressed YUY2, 16 bpp
     mkdir -p "$F/streaming/uncompressed/yuyv"

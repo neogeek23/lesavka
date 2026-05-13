@@ -54,7 +54,7 @@ pub fn next_delay(current: Duration) -> Duration {
 /// Inputs: operator/env codec text. Output: the supported transport codec when
 /// recognized. Why: the client must not silently fall back to a differently
 /// calibrated upstream path when the UI asks for HEVC or MJPEG.
-fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
+pub(crate) fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "mjpeg" | "mjpg" | "jpeg" => Some(CameraCodec::Mjpeg),
         "h264" => Some(CameraCodec::H264),

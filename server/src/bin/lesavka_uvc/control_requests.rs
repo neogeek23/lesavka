@@ -146,9 +146,12 @@ fn sanitize_streaming_control(data: &[u8], state: &UvcState) -> [u8; STREAM_CTRL
         if data[2] == 1 {
             out[2] = 1;
         }
-        if data[3] == 1 {
-            out[3] = 1;
-        }
+        let frame_index = uvc_frame_index_for_request(data[3], &state.cfg);
+        out[3] = frame_index;
+        write_le32(
+            &mut out[18..22],
+            uvc_frame_size_for_index(frame_index, state.cfg.frame_size),
+        );
         let interval = read_le32(data, 4);
         if interval != 0 {
             write_le32(&mut out[4..8], interval);

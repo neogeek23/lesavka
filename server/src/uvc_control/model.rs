@@ -249,15 +249,14 @@ pub(crate) fn read_u32_first(path: &str) -> Option<u32> {
 }
 
 pub(crate) fn read_configfs_snapshot() -> Option<ConfigfsSnapshot> {
-    let width = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/wWidth"))?;
-    let height = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/wHeight"))?;
+    let frame = configfs_frame_name_from_env();
+    let frame_root = format!("{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/{frame}");
+    let width = read_u32_file(&format!("{frame_root}/wWidth"))?;
+    let height = read_u32_file(&format!("{frame_root}/wHeight"))?;
     let default_interval = read_u32_file(&format!(
-        "{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/dwDefaultFrameInterval"
+        "{frame_root}/dwDefaultFrameInterval"
     ))?;
-    let frame_interval = read_u32_first(&format!(
-        "{CONFIGFS_UVC_BASE}/streaming/mjpeg/m/720p/dwFrameInterval"
-    ))
-    .unwrap_or(0);
+    let frame_interval = read_u32_first(&format!("{frame_root}/dwFrameInterval")).unwrap_or(0);
     let maxpacket = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming_maxpacket"))?;
     let maxburst = read_u32_file(&format!("{CONFIGFS_UVC_BASE}/streaming_maxburst")).unwrap_or(0);
     Some(ConfigfsSnapshot {
@@ -268,6 +267,16 @@ pub(crate) fn read_configfs_snapshot() -> Option<ConfigfsSnapshot> {
         maxpacket,
         maxburst,
     })
+}
+
+fn configfs_frame_name_from_env() -> &'static str {
+    match (
+        env_u32("LESAVKA_UVC_WIDTH", 1280),
+        env_u32("LESAVKA_UVC_HEIGHT", 720),
+    ) {
+        (1920, 1080) => "1080p",
+        _ => "720p",
+    }
 }
 
 pub(crate) fn log_configfs_snapshot(state: &mut UvcState, label: &str) {
@@ -331,7 +340,7 @@ pub(crate) fn build_streaming_control(
 
     write_le16(&mut buf[0..2], 1);
     buf[2] = 1;
-    buf[3] = 1;
+    buf[3] = uvc_frame_index_for_mode(cfg.width, cfg.height);
     write_le32(&mut buf[4..8], cfg.interval);
     write_le16(&mut buf[8..10], 0);
     write_le16(&mut buf[10..12], 0);
@@ -349,6 +358,29 @@ pub(crate) fn build_streaming_control(
     }
 
     buf
+}
+
+pub(crate) fn uvc_frame_index_for_mode(width: u32, height: u32) -> u8 {
+    match (width, height) {
+        (1920, 1080) => 1,
+        (1280, 720) => 2,
+        _ => 2,
+    }
+}
+
+pub(crate) fn uvc_frame_index_for_request(requested: u8, cfg: &UvcConfig) -> u8 {
+    match requested {
+        1 | 2 => requested,
+        _ => uvc_frame_index_for_mode(cfg.width, cfg.height),
+    }
+}
+
+pub(crate) fn uvc_frame_size_for_index(frame_index: u8, fallback: u32) -> u32 {
+    match frame_index {
+        1 => 1920 * 1080 * 2,
+        2 => 1280 * 720 * 2,
+        _ => fallback,
+    }
 }
 
 pub(crate) fn compute_payload_cap(bulk: bool) -> Option<PayloadCap> {

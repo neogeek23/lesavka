@@ -348,6 +348,12 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "live descriptor matching should include frame interval, not only codec labels"
     );
     assert!(
+        SERVER_INSTALL.contains("1920x1080) frame_root=\"$function_root/streaming/mjpeg/m/1080p\"")
+            && SERVER_INSTALL.contains("1280x720) frame_root=\"$function_root/streaming/mjpeg/m/720p\"")
+            && SERVER_INSTALL.contains("grep -qx \"${LESAVKA_UVC_INTERVAL:-333333}\" \"$frame_root/dwFrameInterval\""),
+        "live descriptor matching should recognize all supported MJPEG UVC profiles instead of collapsing to one 720p frame"
+    );
+    assert!(
         SERVER_INSTALL.contains("streaming/header/h/mjpeg")
             && SERVER_INSTALL.contains("streaming/header/h/yuyv"),
         "live descriptor codec detection should prefer the active UVC header links"

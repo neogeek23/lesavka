@@ -6,6 +6,7 @@ use crate::uvc_control::model::{
     UVC_GET_RES, UVC_SET_CUR, UVC_VC_REQUEST_ERROR_CODE_CONTROL, UVC_VS_COMMIT_CONTROL,
     UVC_VS_PROBE_CONTROL, USB_DIR_IN, UvcInterfaces, UvcRequestData, UvcState,
     adjust_length, build_streaming_control, log_configfs_snapshot, read_le32, write_le32,
+    uvc_frame_index_for_request, uvc_frame_size_for_index,
 };
 
 pub(crate) fn handle_setup(
@@ -278,9 +279,12 @@ pub(crate) fn sanitize_streaming_control(
         if format_index == 1 {
             out[2] = 1;
         }
-        if frame_index == 1 {
-            out[3] = 1;
-        }
+        let frame_index = uvc_frame_index_for_request(frame_index, &state.cfg);
+        out[3] = frame_index;
+        write_le32(
+            &mut out[18..22],
+            uvc_frame_size_for_index(frame_index, state.cfg.frame_size),
+        );
         if interval != 0 {
             write_le32(&mut out[4..8], interval);
         }

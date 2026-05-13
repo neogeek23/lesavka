@@ -250,17 +250,23 @@ fn pick_h264_encoder(fps: u32) -> Result<String> {
 /// Why: the client-to-server probe should exercise the same HEVC transport
 /// shape as real webcam uplink without requiring a specific GPU encoder.
 fn pick_hevc_encoder(fps: u32) -> Result<String> {
+    let keyframe_interval = low_latency_hevc_keyframe_interval(fps);
+    if gst::ElementFactory::find("nvh265enc").is_some() {
+        return Ok(format!(
+            "video/x-raw,format=NV12 ! nvh265enc preset=p1 tune=ultra-low-latency rc-mode=cbr bitrate=3000 max-bitrate=3000 vbv-buffer-size=3000 gop-size={} zerolatency=true repeat-sequence-header=true",
+            keyframe_interval
+        ));
+    }
+    for encoder in ["vah265enc", "vaapih265enc", "v4l2h265enc"] {
+        if gst::ElementFactory::find(encoder).is_some() {
+            return Ok(encoder.to_string());
+        }
+    }
     if gst::ElementFactory::find("x265enc").is_some() {
-        let keyframe_interval = low_latency_hevc_keyframe_interval(fps);
         return Ok(format!(
             "x265enc tune=zerolatency speed-preset=ultrafast bitrate=2500 key-int-max={}",
             keyframe_interval
         ));
-    }
-    for encoder in ["nvh265enc", "vah265enc", "vaapih265enc", "v4l2h265enc"] {
-        if gst::ElementFactory::find(encoder).is_some() {
-            return Ok(encoder.to_string());
-        }
     }
     bail!("no usable HEVC encoder found for sync probe")
 }

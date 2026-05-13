@@ -15,7 +15,7 @@ fn build_streaming_control(cfg: &UvcConfig, ctrl_len: usize) -> [u8; STREAM_CTRL
 
     write_le16(&mut buf[0..2], 1);
     buf[2] = 1;
-    buf[3] = 1;
+    buf[3] = uvc_frame_index_for_mode(cfg.width, cfg.height);
     write_le32(&mut buf[4..8], cfg.interval);
     write_le16(&mut buf[8..10], 0);
     write_le16(&mut buf[10..12], 0);
@@ -33,6 +33,29 @@ fn build_streaming_control(cfg: &UvcConfig, ctrl_len: usize) -> [u8; STREAM_CTRL
     }
 
     buf
+}
+
+fn uvc_frame_index_for_mode(width: u32, height: u32) -> u8 {
+    match (width, height) {
+        (1920, 1080) => 1,
+        (1280, 720) => 2,
+        _ => 2,
+    }
+}
+
+fn uvc_frame_index_for_request(requested: u8, cfg: &UvcConfig) -> u8 {
+    match requested {
+        1 | 2 => requested,
+        _ => uvc_frame_index_for_mode(cfg.width, cfg.height),
+    }
+}
+
+fn uvc_frame_size_for_index(frame_index: u8, fallback: u32) -> u32 {
+    match frame_index {
+        1 => 1920 * 1080 * 2,
+        2 => 1280 * 720 * 2,
+        _ => fallback,
+    }
 }
 
 #[cfg(coverage)]

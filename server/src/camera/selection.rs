@@ -225,8 +225,20 @@ fn select_uvc_config() -> CameraConfig {
         .unwrap_or(30);
     let codec = select_uvc_codec(Some(&uvc_env));
 
-    if let Some(live) = read_live_uvc_configfs_profile() {
-        if (width, height, fps) != (live.width, live.height, live.fps) {
+    let live_profiles = read_live_uvc_configfs_profiles();
+    if !live_profiles.is_empty() {
+        if live_profiles
+            .iter()
+            .any(|live| (width, height, fps) == (live.width, live.height, live.fps))
+        {
+            info!(
+                configured_width = width,
+                configured_height = height,
+                configured_fps = fps,
+                "📷 configured UVC profile is advertised by the live gadget descriptor"
+            );
+        } else {
+            let live = live_profiles[0];
             warn!(
                 configured_width = width,
                 configured_height = height,
@@ -237,10 +249,10 @@ fn select_uvc_config() -> CameraConfig {
                 live_interval_100ns = live.interval_100ns,
                 "📷 live UVC descriptor differs from configured profile; honoring attached gadget profile until rebuild"
             );
+            width = live.width;
+            height = live.height;
+            fps = live.fps.max(1);
         }
-        width = live.width;
-        height = live.height;
-        fps = live.fps.max(1);
     }
 
     CameraConfig {
@@ -256,45 +268,45 @@ fn select_uvc_config() -> CameraConfig {
 #[cfg(not(coverage))]
 /// Keeps `read_live_uvc_configfs_profile` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
 /// Inputs are the typed parameters; output is the return value or side effect.
-fn read_live_uvc_configfs_profile() -> Option<LiveUvcProfile> {
+fn read_live_uvc_configfs_profiles() -> Vec<LiveUvcProfile> {
     let base = std::env::var(UVC_CONFIGFS_BASE_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_UVC_CONFIGFS_BASE));
-    let frame_dir = live_uvc_frame_dir(&base)?;
-    let width = read_u32_file(frame_dir.join("wWidth"))?;
-    let height = read_u32_file(frame_dir.join("wHeight"))?;
-    let interval_100ns = read_u32_file(frame_dir.join("dwDefaultFrameInterval"))
-        .or_else(|| read_first_u32_line(frame_dir.join("dwFrameInterval")))?;
-    if width == 0 || height == 0 || interval_100ns == 0 {
-        return None;
-    }
-    Some(LiveUvcProfile {
-        width,
-        height,
-        fps: (10_000_000 / interval_100ns).max(1),
-        interval_100ns,
-    })
-}
-
-#[cfg(not(coverage))]
-/// Keeps `live_uvc_frame_dir` explicit because it sits on camera selection, where negotiated profiles must match the server output contract.
-/// Inputs are the typed parameters; output is the return value or side effect.
-fn live_uvc_frame_dir(base: &Path) -> Option<PathBuf> {
-    let preferred = base.join("streaming/mjpeg/m/720p");
-    if preferred.join("wWidth").is_file() && preferred.join("wHeight").is_file() {
-        return Some(preferred);
-    }
-
     let mjpeg_dir = base.join("streaming/mjpeg/m");
-    let mut candidates = Vec::new();
-    for entry in fs::read_dir(mjpeg_dir).ok()?.flatten() {
+    let Ok(entries) = fs::read_dir(mjpeg_dir) else {
+        return Vec::new();
+    };
+    let mut profiles = Vec::new();
+    for entry in entries.flatten() {
         let path = entry.path();
-        if path.join("wWidth").is_file() && path.join("wHeight").is_file() {
-            candidates.push(path);
+        let Some(width) = read_u32_file(path.join("wWidth")) else {
+            continue;
+        };
+        let Some(height) = read_u32_file(path.join("wHeight")) else {
+            continue;
+        };
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let intervals = read_u32_lines(path.join("dwFrameInterval"))
+            .or_else(|| read_u32_file(path.join("dwDefaultFrameInterval")).map(|v| vec![v]))
+            .unwrap_or_default();
+        for interval_100ns in intervals.into_iter().filter(|interval| *interval > 0) {
+            profiles.push(LiveUvcProfile {
+                width,
+                height,
+                fps: (10_000_000 / interval_100ns).max(1),
+                interval_100ns,
+            });
         }
     }
-    candidates.sort();
-    candidates.into_iter().next()
+    profiles.sort_by_key(|p| {
+        (
+            std::cmp::Reverse(p.width * p.height),
+            std::cmp::Reverse(p.fps),
+        )
+    });
+    profiles
 }
 
 #[cfg(not(coverage))]
@@ -305,11 +317,13 @@ fn read_u32_file(path: impl AsRef<Path>) -> Option<u32> {
 }
 
 #[cfg(not(coverage))]
-fn read_first_u32_line(path: impl AsRef<Path>) -> Option<u32> {
-    fs::read_to_string(path)
+fn read_u32_lines(path: impl AsRef<Path>) -> Option<Vec<u32>> {
+    let values = fs::read_to_string(path)
         .ok()?
         .lines()
-        .find_map(|line| line.trim().parse::<u32>().ok())
+        .filter_map(|line| line.trim().parse::<u32>().ok())
+        .collect::<Vec<_>>();
+    (!values.is_empty()).then_some(values)
 }
 
 #[cfg(coverage)]

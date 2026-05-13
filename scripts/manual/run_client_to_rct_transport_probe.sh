@@ -14,6 +14,9 @@ SERVER_TUNNEL_REMOTE_PORT=${SERVER_TUNNEL_REMOTE_PORT:-50051}
 SSH_OPTS=${SSH_OPTS:-"-o BatchMode=yes -o ConnectTimeout=5"}
 
 LESAVKA_CLIENT_RCT_MODE=${LESAVKA_CLIENT_RCT_MODE:-auto}
+LESAVKA_CLIENT_RCT_UPSTREAM_MODE=${LESAVKA_CLIENT_RCT_UPSTREAM_MODE:-${LESAVKA_CLIENT_RCT_MODE}}
+LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC=${LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC:-auto}
+LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC=${LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-opus}}
 REMOTE_CAPTURE_STACK=${REMOTE_CAPTURE_STACK:-pulse}
 REMOTE_PULSE_CAPTURE_TOOL=${REMOTE_PULSE_CAPTURE_TOOL:-gst}
 REMOTE_PULSE_VIDEO_MODE=${REMOTE_PULSE_VIDEO_MODE:-cfr}
@@ -193,169 +196,7 @@ start_tethys_capture() {
     "${REMOTE_CAPTURE_PREROLL_SETTLE_SECONDS}" \
     "${REMOTE_CAPTURE_READY_SETTLE_SECONDS}" \
     "${CAPTURE_READY_MARKER}" \
-    >"${LOCAL_CAPTURE_LOG}" 2>&1 <<'REMOTE_CAPTURE_SCRIPT' &
-set -euo pipefail
-remote_capture=$1
-capture_seconds=$2
-width=$3
-height=$4
-fps=$5
-capture_stack=$6
-pulse_tool=$7
-video_mode=$8
-anchor_silence=$9
-preroll_discard=${10}
-preroll_settle=${11}
-ready_settle=${12}
-ready_marker=${13}
-
-resolve_video_device() {
-  find /dev/v4l/by-id -maxdepth 1 -type l \
-    -name 'usb-Lesavka_Lesavka_Composite*video-index0' | sort | head -n 1
-}
-
-resolve_pulse_source() {
-  pactl list short sources 2>/dev/null \
-    | awk '
-      /alsa_input\..*Lesavka_Lesavka_Composite/ { print $2; found=1; exit }
-      /Lesavka_Lesavka_Composite/ && $2 !~ /\.monitor$/ && !fallback { fallback=$2 }
-      END {
-        if (found) exit 0
-        if (fallback != "") { print fallback; exit 0 }
-        exit 1
-      }
-    '
-}
-
-current_video_profile() {
-  v4l2-ctl -d "${video_device}" --all 2>/dev/null \
-    | awk '
-      /Width\/Height[[:space:]]*:/ {
-        split($0, a, ":")
-        gsub(/^[ \t]+/, "", a[2])
-        split(a[2], wh, "/")
-        width=wh[1]
-        height=wh[2]
-        next
-      }
-      /Frames per second[[:space:]]*:/ {
-        split($0, a, ":")
-        gsub(/^[ \t]+/, "", a[2])
-        split(a[2], fps_parts, "\\.")
-        fps=fps_parts[1]
-      }
-      END {
-        if (width && height && fps) {
-          printf "%s %s %s\n", width, height, fps
-          exit 0
-        }
-        exit 1
-      }
-    '
-}
-
-gst_audio_mixer_element() {
-  if gst-inspect-1.0 audiomixer 2>/dev/null | grep -q 'ignore-inactive-pads'; then
-    printf 'audiomixer name=amix ignore-inactive-pads=true'
-  else
-    printf 'audiomixer name=amix'
-  fi
-}
-
-run_preroll() {
-  local video_device=$1
-  local seconds=$2
-  [[ "${seconds}" =~ ^[0-9]+$ && "${seconds}" -gt 0 ]] || return 0
-  printf 'discarding %ss of post-enumeration capture before probe\n' "${seconds}" >&2
-  timeout --kill-after=5 --signal=INT "$((seconds + 5))" \
-    gst-launch-1.0 -q -e v4l2src device="${video_device}" do-timestamp=true num-buffers="$((fps * seconds))" \
-      ! "image/jpeg,width=${width},height=${height},framerate=${fps}/1" ! fakesink \
-    >/dev/null 2>&1 || true
-  if [[ "${preroll_settle}" =~ ^[0-9]+$ && "${preroll_settle}" -gt 0 ]]; then
-    printf 'settling %ss after preroll discard\n' "${preroll_settle}" >&2
-    sleep "${preroll_settle}"
-  fi
-}
-
-run_gst_pulse_capture() {
-  local video_device=$1
-  local pulse_source=$2
-  local video_caps="image/jpeg,width=${width},height=${height},framerate=${fps}/1"
-  local decode_chain="jpegdec !"
-  local audio_mixer
-  audio_mixer="$(gst_audio_mixer_element)"
-  local audio_anchor=()
-  if [[ "${anchor_silence}" != "0" ]]; then
-    printf 'anchoring Pulse capture audio timeline with generated silence\n' >&2
-    audio_anchor=(audiotestsrc wave=silence is-live=true do-timestamp=true ! "audio/x-raw,rate=48000,channels=2" ! queue ! amix.)
-  fi
-  printf 'capture_start_unix_ns=%s\n' "$(date +%s%N)" >&2
-  if [[ "${video_mode}" == "cfr" ]]; then
-    timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
-      gst-launch-1.0 -q -e \
-        matroskamux name=mux ! filesink location="${remote_capture}" \
-        v4l2src device="${video_device}" do-timestamp=true ! ${video_caps} ! \
-          ${decode_chain} videoconvert ! videorate ! video/x-raw,framerate="${fps}"/1 ! \
-          x264enc tune=zerolatency speed-preset=ultrafast key-int-max=1 bitrate=5000 ! \
-          h264parse ! queue ! mux. \
-        ${audio_mixer} ! audio/x-raw,rate=48000,channels=2 ! queue ! mux. \
-        "${audio_anchor[@]}" \
-        pulsesrc device="${pulse_source}" do-timestamp=true ! audio/x-raw,rate=48000,channels=2 ! \
-          audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! queue ! amix. &
-  else
-    timeout --kill-after=5 --signal=INT "$((capture_seconds + 3))" \
-      gst-launch-1.0 -q -e \
-        matroskamux name=mux ! filesink location="${remote_capture}" \
-        v4l2src device="${video_device}" do-timestamp=true ! ${video_caps} ! queue ! mux. \
-        ${audio_mixer} ! audio/x-raw,rate=48000,channels=2 ! queue ! mux. \
-        "${audio_anchor[@]}" \
-        pulsesrc device="${pulse_source}" do-timestamp=true ! audio/x-raw,rate=48000,channels=2 ! \
-          audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! queue ! amix. &
-  fi
-  local capture_pid=$!
-  sleep "${ready_settle}"
-  printf '%s\n' "${ready_marker}" >&2
-  wait "${capture_pid}"
-}
-
-rm -f "${remote_capture}"
-video_device="$(resolve_video_device)"
-if [[ -z "${video_device}" ]]; then
-  printf 'Lesavka UVC video device not found on RCT host; refusing unrelated capture devices.\n' >&2
-  exit 2
-fi
-if [[ "${width}" == "0" || "${height}" == "0" || "${fps}" == "0" ]]; then
-  if read -r width height fps < <(current_video_profile); then
-    :
-  else
-    printf 'unable to auto-detect current UVC mode; set LESAVKA_CLIENT_RCT_MODE=WIDTHxHEIGHT@FPS\n' >&2
-    exit 2
-  fi
-fi
-printf 'using video device: %s\n' "${video_device}" >&2
-printf 'using video mode: %sx%s @ %s fps (mjpeg)\n' "${width}" "${height}" "${fps}" >&2
-
-case "${capture_stack}" in
-  pulse)
-    if [[ "${pulse_tool}" != "gst" ]]; then
-      printf 'unsupported REMOTE_PULSE_CAPTURE_TOOL=%s for client-to-RCT probe; use gst\n' "${pulse_tool}" >&2
-      exit 2
-    fi
-    pulse_source="$(resolve_pulse_source)"
-    if [[ -z "${pulse_source}" ]]; then
-      printf 'Lesavka Pulse audio source not found; refusing timing-sensitive fallback.\n' >&2
-      exit 2
-    fi
-    printf 'using Pulse source: %s\n' "${pulse_source}" >&2
-    run_preroll "${video_device}" "${preroll_discard}"
-    run_gst_pulse_capture "${video_device}" "${pulse_source}"
-    ;;
-  *)
-    printf 'unsupported REMOTE_CAPTURE_STACK=%s for client-to-RCT probe\n' "${capture_stack}" >&2
-    exit 2
-    ;;
-esac
-REMOTE_CAPTURE_SCRIPT
+    >"${LOCAL_CAPTURE_LOG}" 2>&1  <"${SCRIPT_DIR}/client_rct_remote_capture.sh" &
   CAPTURE_PID=$!
 }
 
@@ -377,9 +218,17 @@ wait_for_capture_ready() {
 
 run_client_sync_probe() {
   echo "==> running client-origin bundled transport probe against ${RESOLVED_LESAVKA_SERVER_ADDR}"
+  local camera_args=()
+  if [[ "${LESAVKA_CLIENT_RCT_UPSTREAM_MODE}" != "auto" ]]; then
+    camera_args+=(--camera-mode "${LESAVKA_CLIENT_RCT_UPSTREAM_MODE}")
+  fi
+  if [[ "${LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC}" != "auto" ]]; then
+    camera_args+=(--camera-codec "${LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC}")
+  fi
   (
     cd "${REPO_ROOT}"
     LESAVKA_TLS_DOMAIN="${LESAVKA_TLS_DOMAIN}" \
+      LESAVKA_UPLINK_AUDIO_CODEC="${LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC}" \
       LESAVKA_SYNC_PROBE_SEND_LOG="${LOCAL_CLIENT_SEND_JSONL}" \
       timeout --signal=INT "${PROBE_TIMEOUT_SECONDS}" \
       "${REPO_ROOT}/target/debug/lesavka-sync-probe" \
@@ -390,7 +239,8 @@ run_client_sync_probe() {
         --pulse-width-ms "${PROBE_PULSE_WIDTH_MS}" \
         --marker-tick-period "${PROBE_MARKER_TICK_PERIOD}" \
         --event-width-codes "${PROBE_EVENT_WIDTH_CODES}" \
-        --timeline-json "${LOCAL_CLIENT_TIMELINE_JSON}"
+        --timeline-json "${LOCAL_CLIENT_TIMELINE_JSON}" \
+        "${camera_args[@]}"
   )
 }
 
@@ -457,6 +307,7 @@ read -r MODE_WIDTH MODE_HEIGHT MODE_FPS < <(parse_mode "${LESAVKA_CLIENT_RCT_MOD
 
 echo "==> client-to-RCT bundled transport probe"
 echo "   ↪ mode=${LESAVKA_CLIENT_RCT_MODE}"
+echo "   ↪ upstream_mode=${LESAVKA_CLIENT_RCT_UPSTREAM_MODE} upstream_camera_codec=${LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC} upstream_audio_codec=${LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC}"
 echo "   ↪ capture_stack=${REMOTE_CAPTURE_STACK} pulse_tool=${REMOTE_PULSE_CAPTURE_TOOL} video_mode=${REMOTE_PULSE_VIDEO_MODE}"
 echo "   ↪ server_addr=${LESAVKA_SERVER_ADDR}"
 echo "   ↪ max_client_to_rct_age_ms=${LESAVKA_CLIENT_RCT_MAX_AGE_MS}"

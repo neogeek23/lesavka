@@ -14,6 +14,10 @@ const CLIENT_RCT_SCRIPT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/scripts/manual/run_client_to_rct_transport_probe.sh"
 ));
+const CLIENT_RCT_REMOTE_CAPTURE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/scripts/manual/client_rct_remote_capture.sh"
+));
 const CLIENT_RCT_SUMMARY: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/scripts/manual/client_rct_transport_summary.py"
@@ -116,7 +120,8 @@ fn client_rct_probe_preserves_black_box_rct_measurement_artifacts() {
                 || CLIENT_RCT_SUMMARY.contains(expected)
                 || CLIENT_RCT_LAYERS.contains(expected)
                 || UVC_FRAME_META_FETCH.contains(expected)
-                || UVC_FRAME_META_SUMMARY.contains(expected),
+                || UVC_FRAME_META_SUMMARY.contains(expected)
+                || CLIENT_RCT_REMOTE_CAPTURE.contains(expected),
             "client-to-RCT probe should preserve artifact/summary marker {expected}"
         );
     }
@@ -126,6 +131,7 @@ fn client_rct_probe_preserves_black_box_rct_measurement_artifacts() {
 fn client_rct_probe_keeps_shell_harness_focused_under_loc_limit() {
     for (name, contents) in [
         ("run_client_to_rct_transport_probe.sh", CLIENT_RCT_SCRIPT),
+        ("client_rct_remote_capture.sh", CLIENT_RCT_REMOTE_CAPTURE),
         ("client_rct_uvc_frame_meta_fetch.sh", UVC_FRAME_META_FETCH),
         ("client_rct_transport_summary.py", CLIENT_RCT_SUMMARY),
     ] {
@@ -144,6 +150,11 @@ fn client_rct_probe_is_non_mutating_and_passwordless_by_default() {
         "no remote sudo/reconfigure will be attempted by this script",
         "LESAVKA_SERVER_ADDR=${LESAVKA_SERVER_ADDR:-auto}",
         "LESAVKA_CLIENT_RCT_MODE=${LESAVKA_CLIENT_RCT_MODE:-auto}",
+        "LESAVKA_CLIENT_RCT_UPSTREAM_MODE=${LESAVKA_CLIENT_RCT_UPSTREAM_MODE:-${LESAVKA_CLIENT_RCT_MODE}}",
+        "LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC=${LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC:-auto}",
+        "LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC=${LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-opus}}",
+        "--camera-mode",
+        "--camera-codec",
         "LESAVKA_CLIENT_RCT_START_DELAY_SECONDS=${LESAVKA_CLIENT_RCT_START_DELAY_SECONDS:-0}",
         "LESAVKA_CLIENT_RCT_START_DELAY_SECONDS must be a non-negative number",
         "start_delay=${LESAVKA_CLIENT_RCT_START_DELAY_SECONDS}s",
@@ -154,7 +165,7 @@ fn client_rct_probe_is_non_mutating_and_passwordless_by_default() {
         "127.0.0.1:${local_port}:127.0.0.1:${SERVER_TUNNEL_REMOTE_PORT}",
     ] {
         assert!(
-            CLIENT_RCT_SCRIPT.contains(expected),
+            CLIENT_RCT_SCRIPT.contains(expected) || CLIENT_RCT_REMOTE_CAPTURE.contains(expected),
             "client-to-RCT probe should keep unattended marker {expected}"
         );
     }
