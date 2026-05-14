@@ -342,6 +342,14 @@ mod uvc_binary {
     }
 
     #[test]
+    fn uvc_bulk_mode_is_tied_to_live_configfs_support() {
+        let source = include_str!("../../../../server/src/bin/lesavka-uvc.real.inc");
+
+        assert!(source.contains("base.exists() && !base.join(\"streaming_bulk\").exists()"));
+        assert!(source.contains("using isochronous payload sizing"));
+    }
+
+    #[test]
     #[serial]
     fn uvc_stats_snapshot_can_be_disabled_or_written() {
         let stats = UvcVideoStats {

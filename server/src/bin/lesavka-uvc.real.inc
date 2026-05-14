@@ -669,7 +669,17 @@ fn uvc_frame_size_guard_enabled() -> bool {
 }
 
 fn uvc_bulk_transfer_enabled() -> bool {
-    env_flag_enabled("LESAVKA_UVC_BULK", true)
+    if !env_flag_enabled("LESAVKA_UVC_BULK", true) {
+        return false;
+    }
+    let base = std::path::Path::new(CONFIGFS_UVC_BASE);
+    if base.exists() && !base.join("streaming_bulk").exists() {
+        eprintln!(
+            "[lesavka-uvc] UVC bulk requested but live configfs has no streaming_bulk; using isochronous payload sizing"
+        );
+        return false;
+    }
+    true
 }
 
 fn uvc_frame_size_for_active_mode(width: u32, height: u32, fps: u32) -> u32 {

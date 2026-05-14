@@ -181,8 +181,10 @@ flag_enabled() {
     esac
 }
 if flag_enabled "${LESAVKA_UVC_BULK:-1}"; then
+    UVC_BULK_REQUESTED=1
     UVC_BULK=1
 else
+    UVC_BULK_REQUESTED=
     UVC_BULK=
 fi
 UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}
@@ -294,18 +296,20 @@ compute_uvc_payload_cap() {
     UVC_PAYLOAD_CAP=$((bytes * pct / 100))
 }
 
-compute_uvc_payload_cap
-if [[ -n $UVC_PAYLOAD_CAP && $UVC_PAYLOAD_CAP -gt 0 ]]; then
-    log "UVC fifo periodic=${UVC_FIFO_PERIODIC:-?} np=${UVC_FIFO_NP:-?} cap=${UVC_PAYLOAD_CAP}B pct=${UVC_PAYLOAD_PCT:-?} src=${UVC_PAYLOAD_SRC:-?} udc=${UVC_UDC:-?}"
-    if ((UVC_MAXPACKET > UVC_PAYLOAD_CAP)); then
-        log "clamping UVC maxpacket $UVC_MAXPACKET -> $UVC_PAYLOAD_CAP"
-        UVC_MAXPACKET=$UVC_PAYLOAD_CAP
+apply_uvc_payload_limits() {
+    compute_uvc_payload_cap
+    if [[ -n $UVC_PAYLOAD_CAP && $UVC_PAYLOAD_CAP -gt 0 ]]; then
+        log "UVC fifo periodic=${UVC_FIFO_PERIODIC:-?} np=${UVC_FIFO_NP:-?} cap=${UVC_PAYLOAD_CAP}B pct=${UVC_PAYLOAD_PCT:-?} src=${UVC_PAYLOAD_SRC:-?} udc=${UVC_UDC:-?}"
+        if ((UVC_MAXPACKET > UVC_PAYLOAD_CAP)); then
+            log "clamping UVC maxpacket $UVC_MAXPACKET -> $UVC_PAYLOAD_CAP"
+            UVC_MAXPACKET=$UVC_PAYLOAD_CAP
+        fi
     fi
-fi
-if [[ -n $UVC_BULK && $UVC_MAXPACKET -gt 512 ]]; then
-    log "clamping UVC maxpacket $UVC_MAXPACKET -> 512 (bulk)"
-    UVC_MAXPACKET=512
-fi
+    if [[ -n $UVC_BULK && $UVC_MAXPACKET -gt 512 ]]; then
+        log "clamping UVC maxpacket $UVC_MAXPACKET -> 512 (bulk)"
+        UVC_MAXPACKET=512
+    fi
+}
 if [[ -n ${LESAVKA_UVC_MJPEG:-} ]]; then
     UVC_CODEC=mjpeg
 fi
@@ -588,6 +592,19 @@ if [[ -z $DISABLE_UVC ]]; then
   # ----------------------- UVC function (usb‑video) ------------------
   mkdir -p "$G/functions/uvc.usb0"
   F="$G/functions/uvc.usb0"
+  if [[ -n $UVC_BULK_REQUESTED ]]; then
+    if [[ -e "$F/streaming_bulk" ]]; then
+      UVC_BULK=1
+    else
+      # Some kernels do not expose the patched bulk-transfer knob. Falling
+      # back to isochronous must also avoid the 512-byte bulk packet clamp;
+      # otherwise MJPEG frames are much more likely to arrive truncated.
+      log "UVC bulk requested but this kernel lacks streaming_bulk; using isochronous descriptors"
+      UVC_BULK=
+      UVC_MAXPACKET=${LESAVKA_UVC_MAXPACKET:-1024}
+    fi
+  fi
+  apply_uvc_payload_limits
   echo "$UVC_STREAMING_INTERVAL" >"$F/streaming_interval"
   echo "$UVC_MAXPACKET" >"$F/streaming_maxpacket"
   echo "$UVC_MAXBURST" >"$F/streaming_maxburst"

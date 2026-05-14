@@ -222,7 +222,14 @@ fn uvc_frame_size_guard_enabled() -> bool {
 
 #[cfg(coverage)]
 fn uvc_bulk_transfer_enabled() -> bool {
-    env_flag_enabled("LESAVKA_UVC_BULK", true)
+    if !env_flag_enabled("LESAVKA_UVC_BULK", true) {
+        return false;
+    }
+    let base = std::path::Path::new(CONFIGFS_UVC_BASE);
+    if base.exists() && !base.join("streaming_bulk").exists() {
+        return false;
+    }
+    true
 }
 
 #[cfg(coverage)]

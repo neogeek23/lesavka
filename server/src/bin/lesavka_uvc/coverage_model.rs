@@ -19,6 +19,8 @@ const UVC_DATA_SIZE: usize = 60;
 const UVC_STRING_CONTROL_IDX: u8 = 0;
 #[cfg(coverage)]
 const UVC_STRING_STREAMING_IDX: u8 = 1;
+#[cfg(coverage)]
+const CONFIGFS_UVC_BASE: &str = "/sys/kernel/config/usb_gadget/lesavka/functions/uvc.usb0";
 
 #[cfg(coverage)]
 const USB_DIR_IN: u8 = 0x80;
