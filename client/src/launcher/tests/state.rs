@@ -491,6 +491,7 @@ fn server_identity_and_media_caps_trim_blank_values() {
     assert_eq!(state.server_microphone, Some(false));
     assert_eq!(state.server_camera_output, None);
     assert_eq!(state.server_camera_codec.as_deref(), Some("mjpeg"));
+    state.select_webcam_transport(WebcamTransport::Hevc);
 
     state.set_server_media_caps(
         None,
@@ -502,6 +503,7 @@ fn server_identity_and_media_caps_trim_blank_values() {
     assert_eq!(state.server_microphone, None);
     assert_eq!(state.server_camera_output.as_deref(), Some("uvc"));
     assert_eq!(state.server_camera_codec, None);
+    assert_eq!(state.webcam_transport, WebcamTransport::Hevc);
 }
 
 #[test]

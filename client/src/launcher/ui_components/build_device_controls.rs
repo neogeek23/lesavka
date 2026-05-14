@@ -231,7 +231,7 @@
     webcam_transport_combo.set_sensitive(true);
     webcam_transport_combo.set_size_request(98, -1);
     webcam_transport_combo.set_tooltip_text(Some(
-        "Upstream webcam transport for the next relay connection. MJPEG is the safe calibrated default; HEVC is used only when the server advertises it.",
+        "Upstream webcam transport for the next relay connection. MJPEG is the safe calibrated default; HEVC is selectable for hardware-accelerated testing.",
     ));
 
     let upstream_audio_transport_combo = gtk::ComboBoxText::new();

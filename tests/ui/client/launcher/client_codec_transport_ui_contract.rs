@@ -56,7 +56,7 @@ fn webcam_transport_selector_exposes_real_hevc_and_mjpeg_choices() {
         "webcam_transport_combo.append(Some(transport.as_id()), transport.label());",
         "webcam_transport_combo.set_active_id(Some(state.effective_webcam_transport().as_id()));",
         "webcam_transport_combo.set_sensitive(true);",
-        "MJPEG is the safe calibrated default; HEVC is used only when the server advertises it",
+        "MJPEG is the safe calibrated default; HEVC is selectable for hardware-accelerated testing",
     ] {
         assert!(
             BUILD_DEVICE_CONTROLS_SRC.contains(marker),
@@ -87,7 +87,7 @@ fn webcam_transport_changes_are_staged_when_relay_is_live() {
         "widgets.webcam_transport_syncing.set(false);",
         ".webcam_transport_combo\n        .set_sensitive(state.channels.camera);",
         "Changing upstream webcam transport restarts the live camera path; the picture may pause briefly.",
-        "Use the server-advertised upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default.",
+        "Choose upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default.",
     ] {
         assert!(
             STATUS_REFRESH_SRC.contains(marker),

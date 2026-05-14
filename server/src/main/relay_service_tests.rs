@@ -6,7 +6,7 @@ mod tests {
         media_v2_handoff_schedule, media_v2_has_hevc_recovery_keyframe,
         media_v2_should_hold_hevc_video_for_recovery, prepare_media_v2_audio,
         prepare_media_v2_video, retain_freshest_audio_packet, retain_freshest_video_packet,
-        summarize_media_v2_bundle,
+        summarize_media_v2_bundle, media_v2_uac_start_timeout,
     };
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
     use lesavka_server::camera::CameraCodec;
@@ -177,6 +177,23 @@ mod tests {
         };
 
         assert!(media_v2_handoff_schedule(facts, 0, 0).is_none());
+    }
+
+    #[test]
+    fn media_v2_uac_start_timeout_is_short_and_operator_configurable() {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_V2_UAC_START_TIMEOUT_MS", || {
+            assert_eq!(
+                media_v2_uac_start_timeout(),
+                std::time::Duration::from_millis(750)
+            );
+        });
+
+        temp_env::with_var("LESAVKA_UPSTREAM_V2_UAC_START_TIMEOUT_MS", Some("125"), || {
+            assert_eq!(
+                media_v2_uac_start_timeout(),
+                std::time::Duration::from_millis(125)
+            );
+        });
     }
 
     #[test]

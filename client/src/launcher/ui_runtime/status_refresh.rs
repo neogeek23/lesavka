@@ -289,7 +289,7 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         .set_tooltip_text(Some(if relay_live {
             "Changing upstream webcam transport restarts the live camera path; the picture may pause briefly."
         } else {
-            "Use the server-advertised upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default."
+            "Choose upstream webcam transport for the next relay launch; MJPEG is the safe calibrated default."
         }));
     if widgets
         .upstream_audio_transport_combo

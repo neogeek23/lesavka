@@ -245,4 +245,12 @@ mod server_upstream_media_bundle_normal_mode {
         assert!(UPSTREAM_RUNTIME.contains("pub struct UpstreamBundledLeases"));
         assert!(UPSTREAM_RUNTIME_LIFECYCLE.contains("pub fn activate_bundled_session"));
     }
+
+    #[test]
+    fn bundled_video_handoff_is_not_blocked_indefinitely_by_uac_startup() {
+        assert!(RELAY_RPC.contains("media_v2_uac_start_timeout()"));
+        assert!(RELAY_RPC.contains("continuing bundled upstream video without UAC audio"));
+        assert!(RELAY_RPC.contains("bundle.audio.clear();"));
+        assert!(RELAY_RPC.contains("tokio::spawn(run_media_v2_video_handoff"));
+    }
 }

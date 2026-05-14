@@ -30,45 +30,74 @@ impl Handler {
                     return Err(err);
                 }
             };
-        let Some(microphone_sink_permit) = self
-            .upstream_media_rt
-            .reserve_microphone_sink(microphone_lease.generation)
-            .await
-        else {
-            self.upstream_media_rt.close_camera(camera_lease.generation);
-            self.upstream_media_rt.close_microphone(microphone_lease.generation);
-            return Err(Status::aborted(
-                "v2 bundled media stream superseded before microphone sink became available",
-            ));
-        };
         let uac_dev = std::env::var("LESAVKA_UAC_DEV").unwrap_or_else(|_| "hw:UAC2Gadget,0".into());
-        let sink = runtime_support::open_voice_with_retry(&uac_dev)
+        let microphone_sink =
+            match tokio::time::timeout(
+                media_v2_uac_start_timeout(),
+                self.upstream_media_rt
+                    .reserve_microphone_sink(microphone_lease.generation),
+            )
             .await
-            .map_err(|e| {
-                self.upstream_media_rt.close_camera(camera_lease.generation);
-                self.upstream_media_rt.close_microphone(microphone_lease.generation);
-                Status::internal(format!("{e:#}"))
-            })?;
+            {
+                Ok(Some(permit)) => match runtime_support::open_voice_with_retry(&uac_dev).await {
+                    Ok(sink) => Some((permit, sink)),
+                    Err(err) => {
+                        warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            "📦⚠️  continuing bundled upstream video without UAC audio; microphone sink failed: {err:#}"
+                        );
+                        self.upstream_media_rt
+                            .close_microphone(microphone_lease.generation);
+                        None
+                    }
+                },
+                Ok(None) => {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        "📦⚠️  continuing bundled upstream video without UAC audio; microphone generation was superseded before sink startup"
+                    );
+                    None
+                }
+                Err(_) => {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        timeout_ms = media_v2_uac_start_timeout().as_millis(),
+                        "📦⚠️  continuing bundled upstream video without UAC audio; microphone sink startup timed out"
+                    );
+                    self.upstream_media_rt
+                        .close_microphone(microphone_lease.generation);
+                    None
+                }
+            };
+        let audio_enabled = microphone_sink.is_some();
         let camera_rt = self.camera_rt.clone();
         let upstream_media_rt = self.upstream_media_rt.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         tokio::spawn(async move {
-            let _microphone_sink_permit = microphone_sink_permit;
             let mut inbound = req.into_inner();
             let mut last_bundle_session_id = None;
             let mut last_bundle_seq = None;
             let mut waiting_for_hevc_keyframe = false;
             let mut outcome = "aborted";
-            let (audio_handoff_tx, audio_handoff_rx) =
-                tokio::sync::mpsc::channel::<MediaV2ScheduledAudio>(32);
+            let (mut audio_handoff_tx, audio_worker) =
+                if let Some((microphone_sink_permit, sink)) = microphone_sink {
+                    let (audio_handoff_tx, audio_handoff_rx) =
+                        tokio::sync::mpsc::channel::<MediaV2ScheduledAudio>(32);
+                    let audio_rt = upstream_media_rt.clone();
+                    let worker = tokio::spawn(async move {
+                        let _microphone_sink_permit = microphone_sink_permit;
+                        run_media_v2_audio_handoff(audio_handoff_rx, sink, audio_rt).await;
+                    });
+                    (Some(audio_handoff_tx), Some(worker))
+                } else {
+                    (None, None)
+                };
             let (video_handoff_tx, video_handoff_rx) =
                 tokio::sync::mpsc::channel::<MediaV2ScheduledVideo>(32);
-            let audio_worker = tokio::spawn(run_media_v2_audio_handoff(
-                audio_handoff_rx,
-                sink,
-                upstream_media_rt.clone(),
-            ));
             let video_worker = tokio::spawn(run_media_v2_video_handoff(
                 video_handoff_rx,
                 relay.clone(),
@@ -93,10 +122,15 @@ impl Handler {
                 let bundle_arrived_at = tokio::time::Instant::now();
                 if !camera_rt.is_active(camera_session_id)
                     || !upstream_media_rt.is_camera_active(camera_lease.generation)
-                    || !upstream_media_rt.is_microphone_active(microphone_lease.generation)
+                    || (audio_enabled
+                        && !upstream_media_rt.is_microphone_active(microphone_lease.generation))
                 {
                     outcome = "superseded";
                     break;
+                }
+                if !audio_enabled {
+                    // UVC video must stay live even when UAC is wedged or being recovered.
+                    bundle.audio.clear();
                 }
                 if last_bundle_session_id.is_some_and(|session_id| session_id != bundle.session_id) {
                     warn!(
@@ -187,7 +221,8 @@ impl Handler {
                 let bundle_base_remote_pts_us = facts.capture_start_us;
                 let frame_step_us = media_v2_frame_step_us(camera_cfg.fps);
 
-                if schedule.audio_due_at.is_some()
+                if audio_handoff_tx.is_some()
+                    && schedule.audio_due_at.is_some()
                     && let Some(scheduled_audio) = prepare_media_v2_audio(
                         &mut bundle.audio,
                         &upstream_media_rt,
@@ -195,10 +230,13 @@ impl Handler {
                         bundle_epoch,
                     )
                     && audio_handoff_tx
+                            .as_ref()
+                            .expect("checked audio handoff sender")
                             .send(scheduled_audio)
                             .await
                             .is_err()
                 {
+                    audio_handoff_tx = None;
                     warn!(
                         rpc_id,
                         session_id = camera_lease.session_id,
@@ -254,12 +292,14 @@ impl Handler {
             outcome = if outcome == "aborted" { "closed" } else { outcome };
             drop(audio_handoff_tx);
             drop(video_handoff_tx);
-            if let Err(err) = audio_worker.await {
-                warn!(
-                    rpc_id,
-                    session_id = camera_lease.session_id,
-                    "📦 v2 audio handoff worker join failed: {err}"
-                );
+            if let Some(audio_worker) = audio_worker {
+                if let Err(err) = audio_worker.await {
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        "📦 v2 audio handoff worker join failed: {err}"
+                    );
+                }
             }
             if let Err(err) = video_worker.await {
                 warn!(

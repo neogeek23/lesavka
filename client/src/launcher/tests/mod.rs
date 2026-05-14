@@ -284,7 +284,7 @@ fn runtime_env_vars_emit_selected_webcam_transport() {
     );
     assert_eq!(
         runtime_env_vars(&state).get("LESAVKA_CAM_CODEC"),
-        Some(&"mjpeg".to_string())
+        Some(&"hevc".to_string())
     );
 }
 

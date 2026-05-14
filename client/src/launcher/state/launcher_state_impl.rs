@@ -47,13 +47,6 @@ impl LauncherState {
                 Some(trimmed.to_string())
             }
         });
-        if let Some(transport) = self
-            .server_camera_codec
-            .as_deref()
-            .and_then(WebcamTransport::from_server_codec)
-        {
-            self.webcam_transport = transport;
-        }
     }
 
     pub fn set_view_mode(&mut self, view_mode: ViewMode) {
