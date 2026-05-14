@@ -52,8 +52,7 @@ fn uvc_frame_index_for_request(requested: u8, cfg: &UvcConfig) -> u8 {
 
 fn uvc_frame_size_for_index(frame_index: u8, fallback: u32) -> u32 {
     match frame_index {
-        1 => 1920 * 1080 * 2,
-        2 => 1280 * 720 * 2,
+        1 | 2 => fallback,
         _ => fallback,
     }
 }

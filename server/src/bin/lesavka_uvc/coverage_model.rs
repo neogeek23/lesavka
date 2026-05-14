@@ -58,6 +58,8 @@ const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 #[cfg(coverage)]
 const DEFAULT_UVC_STATS_INTERVAL_MS: u64 = 5_000;
 #[cfg(coverage)]
+const DEFAULT_UVC_STATS_PATH: &str = "/run/lesavka-uvc-video-stats.json";
+#[cfg(coverage)]
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(coverage)]
 const MINIMAL_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
@@ -158,6 +160,18 @@ struct UvcVideoStream {
     frame_path: std::path::PathBuf,
     latest_frame: Vec<u8>,
     frame_max_bytes: usize,
+}
+
+#[cfg(coverage)]
+#[derive(Default)]
+struct UvcVideoStats {
+    queued: u64,
+    reloaded: u64,
+    replayed_stale: u64,
+    rejected_oversize: u64,
+    rejected_invalid: u64,
+    fallback_idle: u64,
+    latest_bytes: usize,
 }
 
 #[cfg(coverage)]

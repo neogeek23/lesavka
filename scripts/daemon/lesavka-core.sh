@@ -173,7 +173,18 @@ UVC_WIDTH=${LESAVKA_UVC_WIDTH:-1280}
 UVC_HEIGHT=${LESAVKA_UVC_HEIGHT:-720}
 UVC_FPS=${LESAVKA_UVC_FPS:-30}
 UVC_DISABLE_IRQ=${LESAVKA_UVC_DISABLE_IRQ:-}
-UVC_BULK=${LESAVKA_UVC_BULK:-}
+flag_enabled() {
+    case "${1,,}" in
+        1|true|yes|on) return 0 ;;
+        0|false|no|off|"") return 1 ;;
+        *) return 0 ;;
+    esac
+}
+if flag_enabled "${LESAVKA_UVC_BULK:-1}"; then
+    UVC_BULK=1
+else
+    UVC_BULK=
+fi
 UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}
 case "${UVC_CODEC,,}" in
     mjpeg|mjpg|jpeg)
@@ -306,6 +317,34 @@ fi
 UVC_FRAME_SIZE=${LESAVKA_UVC_FRAME_SIZE:-$((UVC_WIDTH * UVC_HEIGHT * 2))}
 UVC_INTERVAL_30=${LESAVKA_UVC_INTERVAL_30:-333333}
 UVC_INTERVAL_20=${LESAVKA_UVC_INTERVAL_20:-500000}
+UVC_MJPEG_BUDGET_BYTES_PER_SEC=${LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC:-10000000}
+
+uvc_mjpeg_frame_size_for_fps() {
+    local fps=$1
+    if ((fps < 1)); then
+        fps=1
+    fi
+    local per_frame=$((UVC_MJPEG_BUDGET_BYTES_PER_SEC / fps))
+    if ((per_frame < 65536)); then
+        per_frame=65536
+    elif ((per_frame > 8388608)); then
+        per_frame=8388608
+    fi
+    echo "$per_frame"
+}
+
+uvc_fps_for_interval() {
+    local interval=$1
+    if ((interval <= 0)); then
+        echo "$UVC_FPS"
+    else
+        echo $((10000000 / interval))
+    fi
+}
+
+if [[ -z ${LESAVKA_UVC_FRAME_SIZE:-} ]]; then
+    UVC_FRAME_SIZE="$(uvc_mjpeg_frame_size_for_fps "$UVC_FPS")"
+fi
 
 uvc_selected_frame_index() {
     case "${UVC_WIDTH}x${UVC_HEIGHT}" in
@@ -320,7 +359,7 @@ uvc_frame_size_for() {
     if [[ $width == "$UVC_WIDTH" && $height == "$UVC_HEIGHT" && -n ${LESAVKA_UVC_FRAME_SIZE:-} ]]; then
         echo "$LESAVKA_UVC_FRAME_SIZE"
     else
-        echo $((width * height * 2))
+        uvc_mjpeg_frame_size_for_fps "$(uvc_fps_for_interval "$(uvc_default_interval_for "$width" "$height")")"
     fi
 }
 

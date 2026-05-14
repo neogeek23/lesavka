@@ -84,6 +84,7 @@ INSTALL_UVC_FRAME_META_LOG_PATH=${LESAVKA_INSTALL_UVC_FRAME_META_LOG_PATH:-${LES
 INSTALL_SERVER_BIND_ADDR=${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}
 LESAVKA_TLS_DIR=${LESAVKA_TLS_DIR:-/etc/lesavka/pki}
 LESAVKA_CLIENT_BUNDLE=${LESAVKA_CLIENT_BUNDLE:-/etc/lesavka/lesavka-client-pki.tar.gz}
+LESAVKA_PASTE_KEY_FILE=${LESAVKA_PASTE_KEY_FILE:-/etc/lesavka/paste-key}
 DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US=0
 DEFAULT_MJPEG_UPSTREAM_VIDEO_PLAYOUT_OFFSET_US=135090
 DEFAULT_MJPEG_UPSTREAM_AUDIO_PLAYOUT_MODE_OFFSETS_US=1280x720@20=0,1280x720@30=0,1920x1080@20=0,1920x1080@30=0
@@ -355,9 +356,11 @@ LESAVKA_UVC_CODEC=${INSTALL_UVC_CODEC}
 LESAVKA_UVC_BLOCKING=$(uvc_env_value LESAVKA_UVC_BLOCKING 1)
 LESAVKA_UVC_CONTROL_READ_ONLY=$(uvc_env_value LESAVKA_UVC_CONTROL_READ_ONLY 0)
 LESAVKA_UVC_MAXBURST=$(uvc_env_value LESAVKA_UVC_MAXBURST 0)
+LESAVKA_UVC_BULK=$(uvc_env_value LESAVKA_UVC_BULK 1)
 LESAVKA_UVC_FRAME_SIZE_GUARD=$(uvc_env_value LESAVKA_UVC_FRAME_SIZE_GUARD 1)
 LESAVKA_UVC_FRAME_MAX_BYTES=$(uvc_env_value LESAVKA_UVC_FRAME_MAX_BYTES 0)
 LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC=$(uvc_env_value LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC 10000000)
+LESAVKA_UVC_STATS_PATH=$(uvc_env_value LESAVKA_UVC_STATS_PATH /run/lesavka-uvc-video-stats.json)
 EOF
 }
 
@@ -479,12 +482,25 @@ ensure_server_tls_pki() {
   sudo chmod 0644 "$LESAVKA_TLS_DIR/"*.crt
   rm -f "$ext_file" "$client_ext_file"
 
+  local paste_key_dir paste_tmp
+  paste_key_dir=$(dirname "$LESAVKA_PASTE_KEY_FILE")
+  sudo install -d -m 0750 "$paste_key_dir"
+  if ! sudo test -s "$LESAVKA_PASTE_KEY_FILE"; then
+    echo "   ↪ generating encrypted paste shared key"
+    paste_tmp=$(mktemp)
+    openssl rand -hex 32 >"$paste_tmp"
+    sudo install -m 0600 -o root -g root "$paste_tmp" "$LESAVKA_PASTE_KEY_FILE"
+    rm -f "$paste_tmp"
+  fi
+  sudo chmod 0600 "$LESAVKA_PASTE_KEY_FILE"
+
   local bundle_tmp
   bundle_tmp=$(mktemp -d)
   sudo cp "$LESAVKA_TLS_DIR/ca.crt" "$bundle_tmp/ca.crt"
   sudo cp "$LESAVKA_TLS_DIR/client.crt" "$bundle_tmp/client.crt"
   sudo cp "$LESAVKA_TLS_DIR/client.key" "$bundle_tmp/client.key"
-  sudo tar -C "$bundle_tmp" -czf "$LESAVKA_CLIENT_BUNDLE" ca.crt client.crt client.key
+  sudo cp "$LESAVKA_PASTE_KEY_FILE" "$bundle_tmp/paste-key"
+  sudo tar -C "$bundle_tmp" -czf "$LESAVKA_CLIENT_BUNDLE" ca.crt client.crt client.key paste-key
   sudo chown "$ORIG_USER":"$ORIG_USER" "$LESAVKA_CLIENT_BUNDLE"
   sudo chmod 0600 "$LESAVKA_CLIENT_BUNDLE"
   sudo rm -rf "$bundle_tmp"
@@ -1596,6 +1612,7 @@ SERVER_ENV_TMP=$(mktemp)
   printf 'LESAVKA_TLS_CERT=%s\n' "${LESAVKA_TLS_CERT:-$LESAVKA_TLS_DIR/server.crt}"
   printf 'LESAVKA_TLS_KEY=%s\n' "${LESAVKA_TLS_KEY:-$LESAVKA_TLS_DIR/server.key}"
   printf 'LESAVKA_TLS_CLIENT_CA=%s\n' "${LESAVKA_TLS_CLIENT_CA:-$LESAVKA_TLS_DIR/ca.crt}"
+  printf 'LESAVKA_PASTE_KEY_FILE=%s\n' "$LESAVKA_PASTE_KEY_FILE"
 } >"$SERVER_ENV_TMP"
 
 UVC_ENV_TMP=$(mktemp)

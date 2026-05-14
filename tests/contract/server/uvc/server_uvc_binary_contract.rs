@@ -18,7 +18,7 @@ mod uvc_binary {
 
     use serial_test::serial;
     use std::fs;
-    use temp_env::with_var;
+    use temp_env::{with_var, with_vars};
     use tempfile::NamedTempFile;
 
     fn sample_cfg() -> UvcConfig {
@@ -71,7 +71,7 @@ mod uvc_binary {
         with_var("LESAVKA_UVC_INTERVAL", Some("200000"), || {
             with_var("LESAVKA_UVC_MAXPAYLOAD_LIMIT", Some("1500"), || {
                 with_var("LESAVKA_UVC_MAXPACKET", Some("1200"), || {
-                    with_var("LESAVKA_UVC_BULK", None::<&str>, || {
+                    with_var("LESAVKA_UVC_BULK", Some("0"), || {
                         let cfg = UvcConfig::from_env();
                         assert_eq!(cfg.interval, 200_000);
                         assert_eq!(cfg.max_packet, 1024);
@@ -134,7 +134,7 @@ mod uvc_binary {
         assert_eq!(out[2], 1);
         assert_eq!(out[3], 1);
         assert_eq!(read_le32(&out, 4), 333_333);
-        assert_eq!(read_le32(&out, 18), 1920 * 1080 * 2);
+        assert_eq!(read_le32(&out, 18), state.cfg.frame_size);
         assert_eq!(read_le32(&out, 22), state.cfg.max_packet);
     }
 
@@ -309,6 +309,69 @@ mod uvc_binary {
         });
         with_var("LESAVKA_TEST_U32_OPT", Some("77"), || {
             assert_eq!(env_u32_opt("LESAVKA_TEST_U32_OPT"), Some(77));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn uvc_defaults_to_reliable_bulk_and_budgeted_mjpeg_frame_size() {
+        with_vars(
+            [
+                ("LESAVKA_UVC_WIDTH", Some("1280")),
+                ("LESAVKA_UVC_HEIGHT", Some("720")),
+                ("LESAVKA_UVC_FPS", Some("30")),
+                ("LESAVKA_UVC_INTERVAL", None::<&str>),
+                ("LESAVKA_UVC_FRAME_SIZE", None::<&str>),
+                ("LESAVKA_UVC_BULK", None::<&str>),
+                ("LESAVKA_UVC_MAXPACKET", Some("1024")),
+                ("LESAVKA_UVC_MAXPAYLOAD_LIMIT", None::<&str>),
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("9000000")),
+            ],
+            || {
+                let cfg = UvcConfig::from_env();
+                assert_eq!(cfg.interval, 10_000_000 / 30);
+                assert_eq!(cfg.frame_size, 300_000);
+                assert_eq!(cfg.max_packet, 512);
+                assert!(uvc_bulk_transfer_enabled());
+            },
+        );
+
+        with_var("LESAVKA_UVC_BULK", Some("0"), || {
+            assert!(!uvc_bulk_transfer_enabled());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn uvc_stats_snapshot_can_be_disabled_or_written() {
+        let stats = UvcVideoStats {
+            queued: 7,
+            reloaded: 6,
+            replayed_stale: 2,
+            rejected_oversize: 1,
+            rejected_invalid: 3,
+            fallback_idle: 4,
+            latest_bytes: 77_036,
+            last_report: None,
+        };
+        let json = uvc_stats_snapshot_json(&stats, 333_333);
+        assert!(json.contains("\"queued\":7"));
+        assert!(json.contains("\"latest_bytes\":77036"));
+        assert!(json.contains("\"frame_cap\":333333"));
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("uvc").join("stats.json");
+        write_atomic_text(&path, &json).expect("write stats");
+        assert_eq!(fs::read_to_string(&path).expect("read stats"), json);
+
+        with_var("LESAVKA_UVC_STATS_PATH", Some("0"), || {
+            assert!(uvc_stats_path().is_none());
+        });
+        with_var("LESAVKA_UVC_STATS_PATH", None::<&str>, || {
+            assert_eq!(
+                uvc_stats_path().expect("default stats path"),
+                std::path::PathBuf::from(DEFAULT_UVC_STATS_PATH)
+            );
         });
     }
 

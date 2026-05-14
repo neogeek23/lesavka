@@ -18,14 +18,18 @@ fn client_install_accepts_server_generated_tls_bundle() {
         "ca.crt",
         "client.crt",
         "client.key",
+        "paste-key",
         "install_client_pki_bundle",
         "fetch_client_pki_bundle",
         "LESAVKA_CLIENT_PKI_SSH_SOURCE",
+        "CLIENT_PASTE_KEY_FILE",
         "LESAVKA_CLIENT_CAPTURE_DIR",
         "theia:/etc/lesavka/lesavka-client-pki.tar.gz",
         "Pictures/lesavka",
         "HTTPS/mTLS relay connections will not work until this bundle is installed",
+        "encrypted paste key:",
         "TLS identity:",
+        "Paste key:",
         "Captures:",
         "$USER_HOME/.local/bin/lesavka-client",
         "User PATH alias:",
@@ -38,6 +42,10 @@ fn client_install_accepts_server_generated_tls_bundle() {
     assert!(
         CLIENT_INSTALL.contains(".config/lesavka/pki"),
         "client cert bundle should land in the same path the desktop app auto-loads"
+    );
+    assert!(
+        CLIENT_INSTALL.contains(".config/lesavka/paste-key"),
+        "client installer should land the server-issued paste key where runtime paste auto-loads it"
     );
     assert!(
         CLIENT_INSTALL.contains("0600"),

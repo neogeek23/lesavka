@@ -50,6 +50,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_TLS_CERT=%s",
         "LESAVKA_TLS_KEY=%s",
         "LESAVKA_TLS_CLIENT_CA=%s",
+        "LESAVKA_PASTE_KEY_FILE=%s",
     ] {
         assert!(
             SERVER_INSTALL.contains(expected),
@@ -181,13 +182,25 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "installer should persist HEVC-specific calibration maps"
     );
     assert!(SERVER_INSTALL.contains("${LESAVKA_INSTALL_SERVER_BIND_ADDR:-0.0.0.0:50051}"));
+    assert!(
+        SERVER_INSTALL
+            .contains("LESAVKA_PASTE_KEY_FILE=${LESAVKA_PASTE_KEY_FILE:-/etc/lesavka/paste-key}")
+    );
+    assert!(SERVER_INSTALL.contains("openssl rand -hex 32"));
+    assert!(SERVER_INSTALL.contains("paste-key"));
+    assert!(SERVER_INSTALL.contains("ca.crt client.crt client.key paste-key"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_MAXPACKET 1024"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_INTERVAL 333333"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_WIDTH 1280"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_HEIGHT 720"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_CONTROL_READ_ONLY 0"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_BULK 1"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_FRAME_SIZE_GUARD 1"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_FRAME_MAX_BYTES 0"));
+    assert!(
+        SERVER_INSTALL
+            .contains("uvc_env_value LESAVKA_UVC_STATS_PATH /run/lesavka-uvc-video-stats.json")
+    );
     assert!(
         !SERVER_INSTALL.contains("LESAVKA_UVC_CODEC=${LESAVKA_UVC_CODEC:-mjpeg}"),
         "install script should not let ambient LESAVKA_UVC_CODEC leak into persisted defaults"

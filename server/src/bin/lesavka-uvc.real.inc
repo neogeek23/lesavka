@@ -53,6 +53,7 @@ const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 const DEFAULT_UVC_STATS_INTERVAL_MS: u64 = 5_000;
+const DEFAULT_UVC_STATS_PATH: &str = "/run/lesavka-uvc-video-stats.json";
 
 #[repr(C)]
 struct V4l2EventSubscription {
@@ -521,6 +522,12 @@ impl UvcVideoStream {
             self.stats.latest_bytes,
             self.frame_payload_limit()
         );
+        if let Some(path) = uvc_stats_path() {
+            let _ = write_atomic_text(
+                &path,
+                &uvc_stats_snapshot_json(&self.stats, self.frame_payload_limit()),
+            );
+        }
     }
 }
 
@@ -565,6 +572,20 @@ fn frame_spool_path() -> std::path::PathBuf {
         .unwrap_or_else(|_| std::path::PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
 }
 
+fn uvc_stats_path() -> Option<std::path::PathBuf> {
+    match env::var("LESAVKA_UVC_STATS_PATH") {
+        Ok(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed == "0" {
+                None
+            } else {
+                Some(std::path::PathBuf::from(trimmed))
+            }
+        }
+        Err(_) => Some(std::path::PathBuf::from(DEFAULT_UVC_STATS_PATH)),
+    }
+}
+
 fn looks_like_mjpeg_frame(frame: &[u8]) -> bool {
     frame.len() > MINIMAL_MJPEG_FRAME.len()
         && frame.starts_with(&[0xff, 0xd8])
@@ -605,7 +626,11 @@ fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
 }
 
 fn derived_uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
-    let fps = cfg.fps.max(1);
+    derived_uvc_frame_max_bytes_for_fps(cfg.fps)
+}
+
+fn derived_uvc_frame_max_bytes_for_fps(fps: u32) -> usize {
+    let fps = fps.max(1);
     let budget_per_sec = env_u32(
         "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
         DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC,
@@ -615,17 +640,66 @@ fn derived_uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
     per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
 }
 
-fn uvc_frame_size_guard_enabled() -> bool {
-    env::var("LESAVKA_UVC_FRAME_SIZE_GUARD")
+fn env_flag_enabled(name: &str, default: bool) -> bool {
+    env::var(name)
         .ok()
         .map(|value| {
             let trimmed = value.trim();
-            !(trimmed.eq_ignore_ascii_case("0")
+            if trimmed.eq_ignore_ascii_case("0")
                 || trimmed.eq_ignore_ascii_case("false")
                 || trimmed.eq_ignore_ascii_case("no")
-                || trimmed.eq_ignore_ascii_case("off"))
+                || trimmed.eq_ignore_ascii_case("off")
+            {
+                false
+            } else if trimmed.eq_ignore_ascii_case("1")
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+                || trimmed.eq_ignore_ascii_case("on")
+            {
+                true
+            } else {
+                default
+            }
         })
-        .unwrap_or(true)
+        .unwrap_or(default)
+}
+
+fn uvc_frame_size_guard_enabled() -> bool {
+    env_flag_enabled("LESAVKA_UVC_FRAME_SIZE_GUARD", true)
+}
+
+fn uvc_bulk_transfer_enabled() -> bool {
+    env_flag_enabled("LESAVKA_UVC_BULK", true)
+}
+
+fn uvc_frame_size_for_active_mode(width: u32, height: u32, fps: u32) -> u32 {
+    env_u32_opt("LESAVKA_UVC_FRAME_SIZE")
+        .unwrap_or_else(|| derived_uvc_frame_max_bytes_for_fps(fps).min(u32::MAX as usize) as u32)
+        .max((width.saturating_mul(height) / 32).max(64 * 1024))
+}
+
+fn write_atomic_text(path: &std::path::Path, text: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
+    format!(
+        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{}}}\n",
+        stats.queued,
+        stats.reloaded,
+        stats.replayed_stale,
+        stats.rejected_oversize,
+        stats.rejected_invalid,
+        stats.fallback_idle,
+        stats.latest_bytes,
+        frame_cap
+    )
 }
 
 fn uvc_stats_interval() -> Option<Duration> {
@@ -906,8 +980,8 @@ impl UvcConfig {
             }
         }
         let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
-        let frame_size = env_u32("LESAVKA_UVC_FRAME_SIZE", width * height * 2);
-        let bulk = env::var("LESAVKA_UVC_BULK").is_ok();
+        let frame_size = uvc_frame_size_for_active_mode(width, height, fps);
+        let bulk = uvc_bulk_transfer_enabled();
         if let Some(cap) = compute_payload_cap(bulk) {
             if max_packet > cap.limit {
                 eprintln!(
@@ -952,7 +1026,7 @@ impl UvcConfig {
                 );
             }
         }
-        if env::var("LESAVKA_UVC_BULK").is_ok() {
+        if bulk {
             max_packet = max_packet.min(512);
         } else {
             max_packet = max_packet.min(1024);
@@ -1441,8 +1515,7 @@ fn uvc_frame_index_for_request(requested: u8, cfg: &UvcConfig) -> u8 {
 
 fn uvc_frame_size_for_index(frame_index: u8, fallback: u32) -> u32 {
     match frame_index {
-        1 => 1920 * 1080 * 2,
-        2 => 1280 * 720 * 2,
+        1 | 2 => fallback,
         _ => fallback,
     }
 }

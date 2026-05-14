@@ -55,6 +55,7 @@ fn send_clipboard_via_hid(server_addr: &str, text: &str) -> Result<()> {
     let delay = clipboard_hid_delay();
     let report_count = reports.len();
     let timeout = clipboard_transport_timeout();
+    let ack_timeout = clipboard_hid_ack_timeout(report_count, delay);
     let rt = RuntimeBuilder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         let channel = tokio::time::timeout(timeout, relay_transport::connect(server_addr))
@@ -73,7 +74,7 @@ fn send_clipboard_via_hid(server_addr: &str, text: &str) -> Result<()> {
             .await
             .map_err(|_| anyhow!("timed out opening keyboard fallback stream after {:?}", timeout))??;
         let mut echoed = 0usize;
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now() + ack_timeout;
         while echoed < report_count {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
@@ -132,6 +133,16 @@ fn clipboard_hid_delay() -> Duration {
     Duration::from_millis(delay_ms)
 }
 
+fn clipboard_hid_ack_timeout(report_count: usize, delay: Duration) -> Duration {
+    let base = clipboard_transport_timeout();
+    let per_report_ms = delay.as_millis().saturating_mul(report_count as u128);
+    let total_ms = base
+        .as_millis()
+        .saturating_add(per_report_ms)
+        .saturating_add(1_000);
+    Duration::from_millis(total_ms.min(u64::MAX as u128) as u64)
+}
+
 fn clipboard_transport_timeout() -> Duration {
     let timeout_ms = std::env::var("LESAVKA_CLIPBOARD_TIMEOUT_MS")
         .ok()
@@ -142,7 +153,10 @@ fn clipboard_transport_timeout() -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_hid_paste_reports, clipboard_hid_delay, clipboard_transport_timeout};
+    use super::{
+        build_hid_paste_reports, clipboard_hid_ack_timeout, clipboard_hid_delay,
+        clipboard_transport_timeout,
+    };
     use std::time::Duration;
 
     #[test]
@@ -169,5 +183,13 @@ mod tests {
     #[test]
     fn clipboard_transport_timeout_has_stable_default() {
         assert_eq!(clipboard_transport_timeout(), Duration::from_millis(6_000));
+    }
+
+    #[test]
+    fn clipboard_hid_ack_timeout_scales_with_report_count() {
+        assert_eq!(
+            clipboard_hid_ack_timeout(1_962, Duration::from_millis(18)),
+            Duration::from_millis(42_316)
+        );
     }
 }

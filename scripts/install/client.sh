@@ -13,6 +13,7 @@ INSTALL_SOURCE=${LESAVKA_INSTALL_SOURCE:-auto}
 export TMPDIR=${TMPDIR:-/var/tmp}
 USER_HOME=$(getent passwd "$ORIG_USER" | cut -d: -f6)
 CLIENT_PKI_DIR=${LESAVKA_CLIENT_PKI_DIR:-$USER_HOME/.config/lesavka/pki}
+CLIENT_PASTE_KEY_FILE=${LESAVKA_PASTE_KEY_FILE:-$USER_HOME/.config/lesavka/paste-key}
 CLIENT_PKI_AUTO_FETCH=${LESAVKA_CLIENT_PKI_AUTO_FETCH:-1}
 CLIENT_PKI_SSH_SOURCE=${LESAVKA_CLIENT_PKI_SSH_SOURCE:-theia:/etc/lesavka/lesavka-client-pki.tar.gz}
 CLIENT_CAPTURE_DIR=${LESAVKA_CLIENT_CAPTURE_DIR:-$USER_HOME/Pictures/lesavka}
@@ -424,8 +425,9 @@ install_client_pki_bundle() {
   local bundle=${LESAVKA_CLIENT_PKI_BUNDLE:-}
   local fetched_bundle=0
   if [[ -z $bundle ]]; then
-    if [[ -s "$CLIENT_PKI_DIR/ca.crt" && -s "$CLIENT_PKI_DIR/client.crt" && -s "$CLIENT_PKI_DIR/client.key" ]]; then
+    if [[ -s "$CLIENT_PKI_DIR/ca.crt" && -s "$CLIENT_PKI_DIR/client.crt" && -s "$CLIENT_PKI_DIR/client.key" && -s "$CLIENT_PASTE_KEY_FILE" ]]; then
       echo "   ↪ TLS client identity already present: $CLIENT_PKI_DIR"
+      echo "   ↪ paste shared key already present: $CLIENT_PASTE_KEY_FILE"
       return 0
     fi
 
@@ -433,6 +435,11 @@ install_client_pki_bundle() {
       fetched_bundle=1
       echo "   ↪ fetched TLS client enrollment bundle from $CLIENT_PKI_SSH_SOURCE"
     else
+      if [[ -s "$CLIENT_PKI_DIR/ca.crt" && -s "$CLIENT_PKI_DIR/client.crt" && -s "$CLIENT_PKI_DIR/client.key" ]]; then
+        echo "⚠️  TLS client identity is present but encrypted paste key is missing: $CLIENT_PASTE_KEY_FILE"
+        echo "   Rerun after the server installer refreshes $CLIENT_PKI_SSH_SOURCE, or provide LESAVKA_CLIENT_PKI_BUNDLE."
+        return 0
+      fi
       echo "⚠️  no TLS client identity installed."
       echo "   Rerun with LESAVKA_CLIENT_PKI_BUNDLE=/path/to/lesavka-client-pki.tar.gz,"
       echo "   or make $CLIENT_PKI_SSH_SOURCE readable over SSH and rerun the installer."
@@ -456,11 +463,20 @@ install_client_pki_bundle() {
   sudo install -m 0644 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/ca.crt" "$CLIENT_PKI_DIR/ca.crt"
   sudo install -m 0644 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/client.crt" "$CLIENT_PKI_DIR/client.crt"
   sudo install -m 0600 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/client.key" "$CLIENT_PKI_DIR/client.key"
+  if [[ -s "$tmp/paste-key" ]]; then
+    sudo install -d -m 0700 -o "$ORIG_USER" -g "$ORIG_USER" "$(dirname "$CLIENT_PASTE_KEY_FILE")"
+    sudo install -m 0600 -o "$ORIG_USER" -g "$ORIG_USER" "$tmp/paste-key" "$CLIENT_PASTE_KEY_FILE"
+  else
+    echo "⚠️  TLS client bundle $bundle does not include paste-key; encrypted paste RPC will use HID fallback."
+  fi
   sudo rm -rf "$tmp"
   if [[ $fetched_bundle == 1 ]]; then
     rm -f "$bundle"
   fi
   echo "   ↪ installed TLS client identity: $CLIENT_PKI_DIR"
+  if [[ -s "$CLIENT_PASTE_KEY_FILE" ]]; then
+    echo "   ↪ installed encrypted paste key: $CLIENT_PASTE_KEY_FILE"
+  fi
 }
 
 mkdir -p "$TMPDIR"
@@ -593,6 +609,7 @@ echo "   User PATH alias: $USER_HOME/.local/bin/lesavka-client"
 echo "   Desktop entry: /usr/share/applications/lesavka.desktop"
 echo "   Build source: $SRC/target/release/lesavka-client"
 echo "   TLS identity: $CLIENT_PKI_DIR"
+echo "   Paste key: $CLIENT_PASTE_KEY_FILE"
 echo "   Captures: $CLIENT_CAPTURE_DIR"
 warn_running_stale_client_processes
 echo "✅  Installed version: lesavka-client ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
