@@ -21,6 +21,8 @@ struct LauncherShellContext {
     uac_value: gtk::Label,
     uvc_light: gtk::Box,
     uvc_value: gtk::Label,
+    upstream_lag_light: gtk::Box,
+    upstream_lag_value: gtk::Label,
     shortcut_value: gtk::Label,
 }
 

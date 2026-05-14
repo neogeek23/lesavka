@@ -267,7 +267,7 @@ mod server_main_state_rpc {
         assert_eq!(live.latest_microphone_remote_pts_us, Some(1_001_500));
         assert_eq!(live.last_video_presented_pts_us, Some(10_000));
         assert_eq!(live.last_audio_presented_pts_us, Some(11_500));
-        assert!(live.live_lag_ms.is_some());
+        assert!(live.live_lag_ms.is_some_and(|lag| lag >= 20.0));
         assert_eq!(live.planner_skew_ms, Some(1.5));
         assert_eq!(live.client_capture_skew_ms, Some(1.5));
         assert_eq!(live.client_send_skew_ms, Some(2.0));

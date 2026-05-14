@@ -83,6 +83,7 @@ impl Handler {
             let mut last_bundle_seq = None;
             let mut waiting_for_hevc_keyframe = false;
             let mut outcome = "aborted";
+            let idle_timeout = media_v2_stream_idle_timeout();
             let (mut audio_handoff_tx, audio_worker) =
                 if let Some((microphone_sink_permit, sink)) = microphone_sink {
                     let (audio_handoff_tx, audio_handoff_rx) =
@@ -107,7 +108,22 @@ impl Handler {
                 camera_session_id,
             ));
 
-            while let Some(bundle_result) = inbound.next().await {
+            loop {
+                let Some(bundle_result) = (match tokio::time::timeout(idle_timeout, inbound.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        outcome = "idle-timeout";
+                        warn!(
+                            rpc_id,
+                            session_id = camera_lease.session_id,
+                            idle_timeout_ms = idle_timeout.as_millis(),
+                            "📦 stream_webcam_media v2 idle timeout; closing stale upstream leases"
+                        );
+                        break;
+                    }
+                }) else {
+                    break;
+                };
                 let mut bundle = match bundle_result {
                     Ok(bundle) => bundle,
                     Err(err) => {
@@ -264,6 +280,7 @@ impl Handler {
                         &upstream_media_rt,
                         bundle_base_remote_pts_us,
                         bundle_epoch,
+                        bundle_arrived_at,
                         frame_step_us,
                     )
                 } else {

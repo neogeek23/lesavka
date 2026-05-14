@@ -54,6 +54,8 @@ pub fn build_launcher_view(
         uac_value,
         uvc_light,
         uvc_value,
+        upstream_lag_light,
+        upstream_lag_value,
         shortcut_value,
     } = include!("ui_components/build_shell.rs");
 

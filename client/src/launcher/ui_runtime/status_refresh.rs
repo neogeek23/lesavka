@@ -140,6 +140,14 @@ pub fn refresh_launcher_ui(widgets: &LauncherWidgets, state: &LauncherState, chi
         "Upstream webcam transport: {}. Server calibration is profile-specific.",
         state.effective_webcam_transport().label()
     )));
+    let (lag_state, lag_value, lag_tooltip) =
+        upstream_lag_health(&state.upstream_sync, relay_live);
+    set_status_light(&widgets.summary.upstream_lag_light, lag_state);
+    widgets.summary.upstream_lag_value.set_text(&lag_value);
+    widgets
+        .summary
+        .upstream_lag_value
+        .set_tooltip_text(Some(&lag_tooltip));
 
     let power_detail = if state.server_available {
         capture_power_detail(&state.capture_power)

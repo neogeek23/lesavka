@@ -333,6 +333,9 @@ fn status_chip_text_is_centered_inside_each_pill() {
     );
     assert!(UI_LAYOUT_SRC.contains("build_status_chip_with_light(\"Left\", \"Off\")"));
     assert!(UI_LAYOUT_SRC.contains("build_status_chip_with_light(\"Right\", \"Off\")"));
+    assert!(UI_LAYOUT_SRC.contains("build_status_chip_with_light(\"Lag\", \"???\")"));
+    assert!(UI_LAYOUT_SRC.contains("chips.append(&upstream_lag_chip);"));
+    assert!(UI_LAYOUT_SRC.contains("upstream_lag_value"));
 }
 
 #[test]

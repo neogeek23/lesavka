@@ -30,8 +30,8 @@ mod guard {
         should_freeze_decoded_mjpeg_frame(previous_bytes, decoded_mjpeg)
     }
 
-    pub fn should_reject_direct_frame(mjpeg: &[u8]) -> bool {
-        should_reject_direct_mjpeg_frame(mjpeg)
+    pub fn should_reject_direct_frame(previous_bytes: u64, mjpeg: &[u8]) -> bool {
+        should_reject_direct_mjpeg_frame(previous_bytes, mjpeg)
     }
 }
 
@@ -115,10 +115,10 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "last_decoded_mjpeg_bytes",
         "last_mjpeg_passthrough_bytes",
         "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
-        "should_reject_direct_mjpeg_frame(&pkt.data)",
+        "should_reject_direct_mjpeg_frame(previous_bytes, &pkt.data)",
         "spool_direct_mjpeg_frame",
         "freezing suspicious decoded HEVC->MJPEG frame",
-        "dropping incomplete direct MJPEG frame before UVC spool",
+        "freezing suspicious direct MJPEG frame before UVC spool",
     ] {
         assert!(
             WEBCAM_SINK.contains(marker),
@@ -139,16 +139,31 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
 }
 
 #[test]
-fn direct_mjpeg_passthrough_does_not_use_decoded_hevc_visual_freeze_rules() {
+fn direct_mjpeg_guard_is_conservative_but_filters_obvious_black_or_truncated_frames() {
     let healthy_payload: Vec<u8> = (0..140_000).map(|idx| (idx % 251) as u8).collect();
     let flat = jpeg_with_payload(&vec![0x80; 140_000]);
     let healthy = jpeg_with_payload(&healthy_payload);
+    let tiny = jpeg_with_payload(&vec![0x42; 8_000]);
     let mut truncated = healthy.clone();
     truncated.pop();
 
-    assert!(!guard::should_reject_direct_frame(&flat));
-    assert!(!guard::should_reject_direct_frame(&healthy));
-    assert!(guard::should_reject_direct_frame(&truncated));
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD", Some("1")),
+            ("LESAVKA_UVC_DIRECT_MJPEG_SIZE_DROP_PCT", Some("18")),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_MIN_REFERENCE_BYTES",
+                Some("49152"),
+            ),
+        ],
+        || {
+            assert!(!guard::should_reject_direct_frame(0, &flat));
+            assert!(!guard::should_reject_direct_frame(220_000, &healthy));
+            assert!(guard::should_reject_direct_frame(220_000, &flat));
+            assert!(guard::should_reject_direct_frame(220_000, &tiny));
+            assert!(guard::should_reject_direct_frame(220_000, &truncated));
+        },
+    );
 }
 
 fn jpeg_with_payload(payload: &[u8]) -> Vec<u8> {

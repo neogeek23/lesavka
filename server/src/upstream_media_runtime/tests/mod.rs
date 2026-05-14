@@ -184,6 +184,10 @@ fn runtime_records_client_and_sink_timing_for_upstream_snapshots() {
         assert_eq!(snapshot.client_capture_skew_ms, Some(6.0));
         assert_eq!(snapshot.client_send_skew_ms, Some(10.0));
         assert_eq!(snapshot.camera_client_queue_age_ms, Some(20.0));
+        assert!(
+            snapshot.live_lag_ms.is_some_and(|lag| lag >= 20.0),
+            "upstream live lag should include the client queue age lower bound"
+        );
         assert_eq!(snapshot.microphone_client_queue_age_ms, Some(35.0));
         assert_eq!(snapshot.last_video_presented_pts_us, Some(10_000));
         assert_eq!(snapshot.last_audio_presented_pts_us, Some(11_500));

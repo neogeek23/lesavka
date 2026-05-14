@@ -279,6 +279,56 @@ fn media_stream_health(
     (StatusLightState::Live, healthy_label.to_string())
 }
 
+/// Summarize the server-side client-capture-to-UVC handoff lag.
+fn upstream_lag_health(
+    status: &crate::launcher::state::UpstreamSyncStatus,
+    relay_live: bool,
+) -> (StatusLightState, String, String) {
+    if !relay_live {
+        return (
+            StatusLightState::Idle,
+            "Off".to_string(),
+            "Relay is not connected.".to_string(),
+        );
+    }
+    if !status.available {
+        return (
+            StatusLightState::Caution,
+            "???".to_string(),
+            format!("Upstream lag unavailable: {}", status.detail),
+        );
+    }
+    let Some(lag_ms) = status.live_lag_ms else {
+        return (
+            StatusLightState::Caution,
+            "???".to_string(),
+            "No upstream UVC handoff timing sample is available yet.".to_string(),
+        );
+    };
+    let label = compact_lag_label(lag_ms);
+    let state = if lag_ms <= 500.0 {
+        StatusLightState::Connected
+    } else if lag_ms <= 1_000.0 {
+        StatusLightState::Live
+    } else if lag_ms <= 1_500.0 {
+        StatusLightState::Caution
+    } else {
+        StatusLightState::Warning
+    };
+    let tooltip = format!(
+        "Lesavka upstream lower-bound lag to UVC handoff: {lag_ms:.0} ms. This excludes Google Meet/browser buffering after the RCT receives the virtual webcam."
+    );
+    (state, label, tooltip)
+}
+
+fn compact_lag_label(lag_ms: f32) -> String {
+    if lag_ms >= 950.0 {
+        format!("{:.1}s", lag_ms / 1_000.0)
+    } else {
+        format!("{:.0}ms", lag_ms.max(0.0))
+    }
+}
+
 fn gpio_light_state(power: &CapturePowerStatus) -> StatusLightState {
     StatusLightState::from_active(power.available && power.enabled)
 }

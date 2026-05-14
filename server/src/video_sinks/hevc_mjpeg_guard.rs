@@ -5,6 +5,8 @@ const DEFAULT_HEVC_SIZE_DROP_PCT: u32 = 45;
 const DEFAULT_HEVC_MIN_REFERENCE_BYTES: u32 = 64 * 1024;
 const DEFAULT_HEVC_MIN_PAYLOAD_DISTINCT_BYTES: u32 = 12;
 const DEFAULT_HEVC_DOMINANT_BYTE_PCT: u32 = 92;
+const DEFAULT_DIRECT_MJPEG_SIZE_DROP_PCT: u32 = 18;
+const DEFAULT_DIRECT_MJPEG_MIN_REFERENCE_BYTES: u32 = 48 * 1024;
 
 /// Resolve the JPEG quality used after HEVC decode.
 ///
@@ -83,6 +85,52 @@ pub(super) fn dominant_byte_pct() -> u32 {
         DEFAULT_HEVC_DOMINANT_BYTE_PCT,
     )
     .clamp(50, 99)
+}
+
+/// Decide whether direct MJPEG visual filtering is enabled.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD`. Output: true
+/// unless explicitly disabled. Why: the direct MJPEG path can still receive
+/// complete but visually useless black/collapsed frames, and repeating the last
+/// good conference frame is safer than exposing those frames to Google Meet.
+pub(super) fn direct_mjpeg_visual_guard_enabled() -> bool {
+    std::env::var("LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
+/// Resolve the direct-MJPEG size-collapse threshold.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_SIZE_DROP_PCT`, clamped to
+/// 1..=60. Output: next-frame size percentage of the last good direct MJPEG.
+/// Why: direct camera MJPEG naturally varies more than decoded HEVC output, so
+/// this guard is deliberately conservative and only catches dramatic collapses.
+pub(super) fn direct_mjpeg_size_drop_pct() -> u32 {
+    env_u32(
+        "LESAVKA_UVC_DIRECT_MJPEG_SIZE_DROP_PCT",
+        DEFAULT_DIRECT_MJPEG_SIZE_DROP_PCT,
+    )
+    .clamp(1, 60)
+}
+
+/// Resolve the direct-MJPEG baseline required before visual freezing.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_MIN_REFERENCE_BYTES`. Output:
+/// byte count. Why: tiny startup frames should not become the last-good
+/// baseline that causes healthy frames to be classified as suspicious.
+pub(super) fn direct_mjpeg_min_reference_bytes() -> u32 {
+    env_u32(
+        "LESAVKA_UVC_DIRECT_MJPEG_MIN_REFERENCE_BYTES",
+        DEFAULT_DIRECT_MJPEG_MIN_REFERENCE_BYTES,
+    )
+    .max(1)
 }
 
 /// Return whether a decoded buffer looks like one complete JPEG image.
@@ -165,13 +213,24 @@ pub(super) fn should_freeze_decoded_mjpeg_frame(previous_bytes: u64, decoded_mjp
 
 /// Decide whether a direct MJPEG camera frame is unsafe to publish.
 ///
-/// Inputs: MJPEG bytes from the client webcam capture path. Output: true only
-/// for incomplete JPEG payloads. Why: the aggressive decoded-HEVC visual guard
-/// intentionally freezes flat/size-collapsed frames, but applying that same
-/// heuristic to direct MJPEG can freeze a legitimate live camera path after one
-/// good frame; direct MJPEG should pass through unless the JPEG is incomplete.
-pub(super) fn should_reject_direct_mjpeg_frame(mjpeg: &[u8]) -> bool {
-    !looks_like_complete_jpeg(mjpeg)
+/// Inputs: the byte length of the last successfully spooled direct MJPEG and
+/// the next MJPEG bytes. Output: true when the next frame is incomplete,
+/// implausibly flat, or a dramatic size collapse. Why: direct MJPEG should be
+/// less aggressive than decoded HEVC filtering, but complete black/collapsed
+/// frames are still worse than a short last-good-frame freeze.
+pub(super) fn should_reject_direct_mjpeg_frame(previous_bytes: u64, mjpeg: &[u8]) -> bool {
+    if !looks_like_complete_jpeg(mjpeg) {
+        return true;
+    }
+    if !direct_mjpeg_visual_guard_enabled()
+        || previous_bytes < u64::from(direct_mjpeg_min_reference_bytes())
+    {
+        return false;
+    }
+
+    let threshold_bytes = previous_bytes.saturating_mul(u64::from(direct_mjpeg_size_drop_pct()))
+        / 100;
+    suspiciously_flat_payload(mjpeg) || (mjpeg.len() as u64) < threshold_bytes
 }
 
 #[cfg(test)]
@@ -278,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_mjpeg_guard_only_rejects_incomplete_jpegs() {
+    fn direct_mjpeg_guard_rejects_incomplete_and_obvious_bad_frames_after_baseline() {
         fn jpeg_with_payload(payload: &[u8]) -> Vec<u8> {
             let mut bytes = vec![0xff, 0xd8, 0xff, 0xda];
             bytes.extend_from_slice(payload);
@@ -288,11 +347,37 @@ mod tests {
 
         let flat = jpeg_with_payload(&vec![0x80; 120_000]);
         let varied = jpeg_with_payload(&(0..120_000).map(|idx| (idx % 251) as u8).collect::<Vec<_>>());
+        let tiny = jpeg_with_payload(&vec![0x42; 4_000]);
         let mut truncated = varied.clone();
         truncated.pop();
 
-        assert!(!super::should_reject_direct_mjpeg_frame(&flat));
-        assert!(!super::should_reject_direct_mjpeg_frame(&varied));
-        assert!(super::should_reject_direct_mjpeg_frame(&truncated));
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD", Some("1")),
+                ("LESAVKA_UVC_DIRECT_MJPEG_SIZE_DROP_PCT", Some("18")),
+                ("LESAVKA_UVC_DIRECT_MJPEG_MIN_REFERENCE_BYTES", Some("49152")),
+            ],
+            || {
+                assert!(!super::should_reject_direct_mjpeg_frame(0, &flat));
+                assert!(!super::should_reject_direct_mjpeg_frame(180_000, &varied));
+                assert!(super::should_reject_direct_mjpeg_frame(180_000, &flat));
+                assert!(super::should_reject_direct_mjpeg_frame(180_000, &tiny));
+                assert!(super::should_reject_direct_mjpeg_frame(180_000, &truncated));
+            },
+        );
+    }
+
+    #[test]
+    fn direct_mjpeg_visual_guard_can_be_disabled_without_allowing_truncation() {
+        let mut complete = vec![0xff, 0xd8, 0xff, 0xda];
+        complete.extend_from_slice(&vec![0x80; 120_000]);
+        complete.extend_from_slice(&[0xff, 0xd9]);
+        let mut truncated = complete.clone();
+        truncated.pop();
+
+        temp_env::with_var("LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD", Some("0"), || {
+            assert!(!super::should_reject_direct_mjpeg_frame(180_000, &complete));
+            assert!(super::should_reject_direct_mjpeg_frame(180_000, &truncated));
+        });
     }
 }

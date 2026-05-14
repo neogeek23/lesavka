@@ -41,7 +41,7 @@ fn bundled_receive_loop_enqueues_instead_of_sleeping_for_handoff() {
     for expected in [
         "tokio::sync::mpsc::channel::<MediaV2ScheduledAudio>(32)",
         "tokio::sync::mpsc::channel::<MediaV2ScheduledVideo>(32)",
-        "tokio::spawn(run_media_v2_audio_handoff",
+        "run_media_v2_audio_handoff(audio_handoff_rx",
         "tokio::spawn(run_media_v2_video_handoff",
         "let bundle_epoch = bundle_arrived_at + schedule.common_delay;",
         "let bundle_base_remote_pts_us = facts.capture_start_us;",
@@ -51,6 +51,9 @@ fn bundled_receive_loop_enqueues_instead_of_sleeping_for_handoff() {
         "bundle_epoch",
         ".send(scheduled_audio)",
         ".send(scheduled_video)",
+        "media_v2_stream_idle_timeout()",
+        "stream_webcam_media v2 idle timeout",
+        "closing stale upstream leases",
     ] {
         assert!(
             WEBCAM_RPC.contains(expected),
@@ -81,7 +84,7 @@ fn handoff_workers_own_timing_and_presentation_telemetry() {
         "sink.finish();",
         "relay.feed(item.packet);",
         "mark_audio_presented(pts, item.due_at)",
-        "mark_video_presented(presented_pts, item.due_at)",
+        "mark_video_presented_with_live_lag(",
         "Why: sleeping in the receive loop created HTTP/2 backlog",
     ] {
         assert!(

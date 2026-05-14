@@ -260,6 +260,7 @@ mod tests {
             &runtime,
             base,
             epoch,
+            tokio::time::Instant::now(),
             media_v2_frame_step_us(30),
         )
         .expect("video plan");

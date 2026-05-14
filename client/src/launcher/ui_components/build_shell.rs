@@ -57,6 +57,8 @@
     let (usb_chip, usb_light, usb_value) = build_status_chip_with_light("HID", "Unknown");
     let (uac_chip, uac_light, uac_value) = build_status_chip_with_light("UAC", "Unknown");
     let (uvc_chip, uvc_light, uvc_value) = build_status_chip_with_light("UVC", "Unknown");
+    let (upstream_lag_chip, upstream_lag_light, upstream_lag_value) =
+        build_status_chip_with_light("Lag", "???");
     let (shortcut_chip, shortcut_value) = build_status_chip("Key", "Pause");
     chips.append(&relay_chip);
     chips.append(&routing_chip);
@@ -66,6 +68,7 @@
     chips.append(&usb_chip);
     chips.append(&uac_chip);
     chips.append(&uvc_chip);
+    chips.append(&upstream_lag_chip);
     chips.append(&shortcut_chip);
     let chips_shell = gtk::ScrolledWindow::builder()
         .hexpand(true)
@@ -138,6 +141,8 @@
         uac_value,
         uvc_light,
         uvc_value,
+        upstream_lag_light,
+        upstream_lag_value,
         shortcut_value,
     }
 }

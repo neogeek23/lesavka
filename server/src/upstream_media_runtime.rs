@@ -176,6 +176,7 @@ struct RuntimeState {
     latest_microphone_timing: Option<TimingSample>,
     latest_camera_presentation: Option<PresentationSample>,
     latest_microphone_presentation: Option<PresentationSample>,
+    latest_camera_live_lag_ms: Option<f64>,
     latest_paired_client_capture_skew_ms: Option<f64>,
     latest_paired_client_send_skew_ms: Option<f64>,
     latest_paired_server_receive_skew_ms: Option<f64>,
@@ -232,6 +233,7 @@ fn reset_session_state(state: &mut RuntimeState) {
     state.latest_microphone_timing = None;
     state.latest_camera_presentation = None;
     state.latest_microphone_presentation = None;
+    state.latest_camera_live_lag_ms = None;
     state.latest_paired_client_capture_skew_ms = None;
     state.latest_paired_client_send_skew_ms = None;
     state.latest_paired_server_receive_skew_ms = None;
@@ -289,13 +291,7 @@ fn record_presentation(state: &mut RuntimeState, kind: UpstreamMediaKind, due_at
 }
 
 fn live_lag_ms(state: &RuntimeState) -> Option<f64> {
-    let latest = state
-        .latest_camera_remote_pts_us
-        .into_iter()
-        .chain(state.latest_microphone_remote_pts_us)
-        .max()?;
-    let base = state.base_remote_pts_us.unwrap_or(latest);
-    Some(latest.saturating_sub(base) as f64 / 1000.0)
+    state.latest_camera_live_lag_ms
 }
 
 /// Keeps `planner_skew_ms` explicit because it sits on server upstream media scheduling, where timing choices directly affect lip sync.

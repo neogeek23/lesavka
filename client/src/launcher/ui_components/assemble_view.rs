@@ -120,6 +120,8 @@
             uac_value,
             uvc_light,
             uvc_value,
+            upstream_lag_light,
+            upstream_lag_value,
             shortcut_value,
         },
         power_detail,

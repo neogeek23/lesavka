@@ -1,6 +1,7 @@
 const MEDIA_V2_DEFAULT_PLAYOUT_DELAY_MS: u64 = 20;
 const MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS: u64 = 1_000;
 const MEDIA_V2_DEFAULT_UAC_START_TIMEOUT_MS: u64 = 750;
+const MEDIA_V2_DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 5_000;
 const MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US: u64 = 250_000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -32,6 +33,7 @@ struct MediaV2ScheduledAudio {
 struct MediaV2ScheduledVideo {
     packet: VideoPacket,
     due_at: tokio::time::Instant,
+    received_at: tokio::time::Instant,
 }
 
 /// Keeps `summarize_media_v2_bundle` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
@@ -114,6 +116,14 @@ fn media_v2_uac_start_timeout() -> Duration {
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_millis)
         .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_UAC_START_TIMEOUT_MS))
+}
+
+fn media_v2_stream_idle_timeout() -> Duration {
+    std::env::var("LESAVKA_UPSTREAM_V2_STREAM_IDLE_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_STREAM_IDLE_TIMEOUT_MS))
 }
 
 /// Keeps `media_v2_handoff_schedule` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
@@ -269,6 +279,7 @@ fn prepare_media_v2_video(
     upstream_media_rt: &UpstreamMediaRuntime,
     bundle_base_remote_pts_us: u64,
     bundle_epoch: tokio::time::Instant,
+    received_at: tokio::time::Instant,
     frame_step_us: u64,
 ) -> Option<MediaV2ScheduledVideo> {
     let mut video = video?;
@@ -285,6 +296,7 @@ fn prepare_media_v2_video(
             Some(MediaV2ScheduledVideo {
                 packet: video,
                 due_at: plan.due_at,
+                received_at,
             })
         }
         _ => None,
@@ -333,6 +345,11 @@ async fn run_media_v2_video_handoff(
     while let Some(item) = rx.recv().await {
         sleep_until_media_v2(item.due_at).await;
         let presented_pts = item.packet.pts;
+        let live_lag_ms = f64::from(item.packet.client_queue_age_ms)
+            + tokio::time::Instant::now()
+                .saturating_duration_since(item.received_at)
+                .as_secs_f64()
+                * 1_000.0;
         relay.feed(item.packet);
         if !video_presented_once {
             info!(
@@ -344,7 +361,11 @@ async fn run_media_v2_video_handoff(
             );
             video_presented_once = true;
         }
-        upstream_media_rt.mark_video_presented(presented_pts, item.due_at);
+        upstream_media_rt.mark_video_presented_with_live_lag(
+            presented_pts,
+            item.due_at,
+            live_lag_ms,
+        );
     }
 }
 

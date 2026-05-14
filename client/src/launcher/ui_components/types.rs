@@ -16,6 +16,8 @@ pub struct SummaryWidgets {
     pub uac_value: gtk::Label,
     pub uvc_light: gtk::Box,
     pub uvc_value: gtk::Label,
+    pub upstream_lag_light: gtk::Box,
+    pub upstream_lag_value: gtk::Label,
     pub shortcut_value: gtk::Label,
 }
 
