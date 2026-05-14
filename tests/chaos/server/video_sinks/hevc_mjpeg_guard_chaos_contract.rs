@@ -33,6 +33,14 @@ mod guard {
     pub fn should_reject_direct_frame(previous_bytes: u64, mjpeg: &[u8]) -> bool {
         should_reject_direct_mjpeg_frame(previous_bytes, mjpeg)
     }
+
+    pub fn should_reject_direct_frame_with_budget(
+        previous_bytes: u64,
+        max_bytes: usize,
+        mjpeg: &[u8],
+    ) -> bool {
+        direct_mjpeg_reject_reason(previous_bytes, Some(max_bytes), None, mjpeg).is_some()
+    }
 }
 
 const WEBCAM_SINK: &str = include_str!(concat!(
@@ -115,7 +123,7 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "last_decoded_mjpeg_bytes",
         "last_mjpeg_passthrough_bytes",
         "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
-        "should_reject_direct_mjpeg_frame(previous_bytes, &pkt.data)",
+        "direct_mjpeg_reject_reason(",
         "spool_direct_mjpeg_frame",
         "freezing suspicious decoded HEVC->MJPEG frame",
         "freezing suspicious direct MJPEG frame before UVC spool",
@@ -159,6 +167,11 @@ fn direct_mjpeg_guard_is_conservative_but_filters_obvious_black_or_truncated_fra
         || {
             assert!(!guard::should_reject_direct_frame(0, &flat));
             assert!(!guard::should_reject_direct_frame(220_000, &healthy));
+            assert!(guard::should_reject_direct_frame_with_budget(
+                220_000,
+                healthy.len() - 1,
+                &healthy
+            ));
             assert!(guard::should_reject_direct_frame(220_000, &flat));
             assert!(guard::should_reject_direct_frame(220_000, &tiny));
             assert!(guard::should_reject_direct_frame(220_000, &truncated));

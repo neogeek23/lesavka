@@ -9,6 +9,8 @@ use gstreamer_app as gst_app;
 
 static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static SPOOL_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
+const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 
 #[derive(Clone, Copy)]
 pub(super) struct MjpegSpoolTiming {
@@ -73,6 +75,61 @@ pub(super) fn mjpeg_spool_path() -> PathBuf {
     std::env::var("LESAVKA_UVC_FRAME_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/run/lesavka-uvc-frame.mjpg"))
+}
+
+fn env_u32_opt(name: &str) -> Option<u32> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+}
+
+fn env_flag_enabled(name: &str, default: bool) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            if trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off")
+            {
+                false
+            } else if trimmed.eq_ignore_ascii_case("1")
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+                || trimmed.eq_ignore_ascii_case("on")
+            {
+                true
+            } else {
+                default
+            }
+        })
+        .unwrap_or(default)
+}
+
+/// Resolve the MJPEG byte budget used before publishing to the helper.
+///
+/// Inputs: active FPS plus `LESAVKA_UVC_FRAME_MAX_BYTES`,
+/// `LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC`, and
+/// `LESAVKA_UVC_FRAME_SIZE_GUARD`. Output: maximum accepted frame bytes.
+/// Why: oversized MJPEG frames are a common source of host-visible UVC tearing;
+/// a short freeze is better than letting the USB gadget emit partial pictures.
+pub(super) fn mjpeg_spool_frame_max_bytes(fps: u32) -> usize {
+    if !env_flag_enabled("LESAVKA_UVC_FRAME_SIZE_GUARD", true) {
+        return MAX_MJPEG_FRAME_BYTES;
+    }
+    if let Some(limit) = env_u32_opt("LESAVKA_UVC_FRAME_MAX_BYTES")
+        && limit > 0
+    {
+        return (limit as usize).min(MAX_MJPEG_FRAME_BYTES);
+    }
+
+    let fps = fps.max(1);
+    let budget_per_sec = env_u32_opt("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC")
+        .unwrap_or(DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC)
+        .max(1);
+    let per_frame = (budget_per_sec / fps).max(64 * 1024);
+    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
 }
 
 /// Decide whether frame spool metadata should be published.
@@ -286,6 +343,59 @@ mod tests {
                 gstreamer::ClockTime::from_mseconds(50)
             );
         });
+    }
+
+    #[test]
+    fn mjpeg_spool_frame_budget_uses_live_budget_when_zero_or_unset() {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_FRAME_SIZE_GUARD", None::<&str>),
+                ("LESAVKA_UVC_FRAME_MAX_BYTES", None::<&str>),
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", None::<&str>),
+            ],
+            || {
+                assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 333_333);
+            },
+        );
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_FRAME_SIZE_GUARD", Some("1")),
+                ("LESAVKA_UVC_FRAME_MAX_BYTES", Some("0")),
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("9")),
+            ],
+            || {
+                assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 65_536);
+            },
+        );
+    }
+
+    #[test]
+    fn mjpeg_spool_frame_budget_allows_explicit_limit_or_diagnostic_disable() {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_FRAME_SIZE_GUARD", Some("1")),
+                ("LESAVKA_UVC_FRAME_MAX_BYTES", Some("123456")),
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("1")),
+            ],
+            || {
+                assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 123_456);
+            },
+        );
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_FRAME_SIZE_GUARD", Some("0")),
+                ("LESAVKA_UVC_FRAME_MAX_BYTES", Some("123456")),
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("1")),
+            ],
+            || {
+                assert_eq!(
+                    super::mjpeg_spool_frame_max_bytes(30),
+                    super::MAX_MJPEG_FRAME_BYTES
+                );
+            },
+        );
     }
 
     /// Verifies spool metadata remains opt-in and path-configurable.

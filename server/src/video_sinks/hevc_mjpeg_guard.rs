@@ -7,6 +7,39 @@ const DEFAULT_HEVC_MIN_PAYLOAD_DISTINCT_BYTES: u32 = 12;
 const DEFAULT_HEVC_DOMINANT_BYTE_PCT: u32 = 92;
 const DEFAULT_DIRECT_MJPEG_SIZE_DROP_PCT: u32 = 18;
 const DEFAULT_DIRECT_MJPEG_MIN_REFERENCE_BYTES: u32 = 48 * 1024;
+const DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT: bool = false;
+
+/// Summarizes one compressed MJPEG frame without fully decoding pixels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct MjpegFrameInspection {
+    pub bytes: usize,
+    pub complete: bool,
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+    pub entropy_bytes: usize,
+    pub entropy_distinct_bytes: u16,
+    pub entropy_dominant_pct: u8,
+    pub entropy_max_run: usize,
+}
+
+/// Explains why a direct MJPEG frame was frozen before UVC handoff.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DirectMjpegRejectReason {
+    Incomplete,
+    Oversized {
+        max_bytes: usize,
+    },
+    ProfileMismatch {
+        expected_width: u16,
+        expected_height: u16,
+        actual_width: u16,
+        actual_height: u16,
+    },
+    FlatPayload,
+    SizeCollapse {
+        threshold_bytes: u64,
+    },
+}
 
 /// Resolve the JPEG quality used after HEVC decode.
 ///
@@ -133,6 +166,25 @@ pub(super) fn direct_mjpeg_min_reference_bytes() -> u32 {
     .max(1)
 }
 
+/// Decide whether direct MJPEG frames must match the active UVC dimensions.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_REJECT_PROFILE_MISMATCH`.
+/// Output: false unless explicitly enabled. Why: current field debugging needs
+/// profile-mismatch telemetry first; rejecting mismatches by default could
+/// accidentally freeze every frame on an attached gadget with stale descriptors.
+pub(super) fn direct_mjpeg_reject_profile_mismatch_enabled() -> bool {
+    std::env::var("LESAVKA_UVC_DIRECT_MJPEG_REJECT_PROFILE_MISMATCH")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            trimmed.eq_ignore_ascii_case("1")
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+                || trimmed.eq_ignore_ascii_case("on")
+        })
+        .unwrap_or(DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT)
+}
+
 /// Return whether a decoded buffer looks like one complete JPEG image.
 ///
 /// Inputs: decoded MJPEG bytes. Output: true when SOI, SOS, and EOI markers
@@ -145,6 +197,149 @@ fn looks_like_complete_jpeg(bytes: &[u8]) -> bool {
         && bytes.windows(2).any(|pair| pair == [0xff, 0xda])
 }
 
+fn marker_has_length(marker: u8) -> bool {
+    !matches!(marker, 0x01 | 0xd0..=0xd9)
+}
+
+fn is_start_of_frame_marker(marker: u8) -> bool {
+    matches!(
+        marker,
+        0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc5 | 0xc6 | 0xc7 | 0xc9 | 0xca | 0xcb | 0xcd | 0xce
+            | 0xcf
+    )
+}
+
+fn read_be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    bytes
+        .get(offset..offset + 2)
+        .map(|value| u16::from_be_bytes([value[0], value[1]]))
+}
+
+fn jpeg_entropy_range(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+    let mut idx = 2;
+    while idx + 4 <= bytes.len() {
+        if bytes[idx] != 0xff {
+            idx += 1;
+            continue;
+        }
+        while idx < bytes.len() && bytes[idx] == 0xff {
+            idx += 1;
+        }
+        let marker = *bytes.get(idx)?;
+        idx += 1;
+        if marker == 0xd9 {
+            return None;
+        }
+        if !marker_has_length(marker) {
+            continue;
+        }
+        let segment_len = usize::from(read_be_u16(bytes, idx)?);
+        if marker == 0xda && (segment_len < 2 || idx + segment_len > bytes.len()) {
+            let start = idx.min(bytes.len());
+            let end = bytes.len().saturating_sub(2);
+            return (end > start).then_some(start..end);
+        }
+        if segment_len < 2 || idx + segment_len > bytes.len() {
+            return None;
+        }
+        if marker == 0xda {
+            let start = idx + segment_len;
+            let end = bytes.len().saturating_sub(2);
+            return (end > start).then_some(start..end);
+        }
+        idx += segment_len;
+    }
+    None
+}
+
+/// Inspect one MJPEG payload without full pixel decode.
+///
+/// Inputs: compressed JPEG bytes. Output: dimensions and entropy-shape metrics.
+/// Why: these metrics make the guard explainable and cheap enough to run on
+/// every UVC-bound frame, while still catching black slabs, truncation, and
+/// profile mismatches that byte-size checks alone cannot distinguish.
+pub(super) fn inspect_mjpeg_frame(bytes: &[u8]) -> MjpegFrameInspection {
+    let complete = looks_like_complete_jpeg(bytes);
+    let mut width = None;
+    let mut height = None;
+    let mut idx = 2;
+    while idx + 4 <= bytes.len() {
+        if bytes[idx] != 0xff {
+            idx += 1;
+            continue;
+        }
+        while idx < bytes.len() && bytes[idx] == 0xff {
+            idx += 1;
+        }
+        let Some(marker) = bytes.get(idx).copied() else {
+            break;
+        };
+        idx += 1;
+        if marker == 0xda || marker == 0xd9 {
+            break;
+        }
+        if !marker_has_length(marker) {
+            continue;
+        }
+        let Some(segment_len) = read_be_u16(bytes, idx).map(usize::from) else {
+            break;
+        };
+        if segment_len < 2 || idx + segment_len > bytes.len() {
+            break;
+        }
+        if is_start_of_frame_marker(marker)
+            && segment_len >= 7
+            && let (Some(frame_height), Some(frame_width)) =
+                (read_be_u16(bytes, idx + 3), read_be_u16(bytes, idx + 5))
+        {
+            height = Some(frame_height);
+            width = Some(frame_width);
+            break;
+        }
+        idx += segment_len;
+    }
+
+    let mut inspection = MjpegFrameInspection {
+        bytes: bytes.len(),
+        complete,
+        width,
+        height,
+        ..MjpegFrameInspection::default()
+    };
+    let Some(range) = jpeg_entropy_range(bytes) else {
+        return inspection;
+    };
+    let payload = &bytes[range];
+    if payload.is_empty() {
+        return inspection;
+    }
+
+    let mut counts = [0u32; 256];
+    let mut max_run = 1usize;
+    let mut current_run = 0usize;
+    let mut previous = None;
+    for byte in payload {
+        counts[*byte as usize] += 1;
+        if previous == Some(*byte) {
+            current_run += 1;
+        } else {
+            current_run = 1;
+            previous = Some(*byte);
+        }
+        max_run = max_run.max(current_run);
+    }
+
+    let distinct = counts.iter().filter(|count| **count > 0).count() as u16;
+    let dominant = counts.iter().copied().max().unwrap_or(0) as u64;
+    let total = payload.len() as u64;
+    inspection.entropy_bytes = payload.len();
+    inspection.entropy_distinct_bytes = distinct;
+    inspection.entropy_dominant_pct =
+        ((dominant.saturating_mul(100) + total.saturating_sub(1)) / total) as u8;
+    inspection.entropy_max_run = max_run;
+    inspection
+}
+
 /// Return whether one complete JPEG has an implausibly flat payload.
 ///
 /// Inputs: decoded MJPEG bytes. Output: true for dominant-byte or very low
@@ -154,29 +349,13 @@ fn suspiciously_flat_payload(bytes: &[u8]) -> bool {
     if bytes.len() < min_reference_bytes() as usize / 4 {
         return false;
     }
-
-    let start = bytes
-        .windows(2)
-        .position(|pair| pair == [0xff, 0xda])
-        .map(|idx| (idx + 2).min(bytes.len()))
-        .unwrap_or_else(|| bytes.len().min(256));
-    let end = bytes.len().saturating_sub(2);
-    if end <= start || end - start < 512 {
+    let inspection = inspect_mjpeg_frame(bytes);
+    if inspection.entropy_bytes < 512 {
         return false;
     }
 
-    let payload = &bytes[start..end];
-    let mut counts = [0u32; 256];
-    for byte in payload {
-        counts[*byte as usize] += 1;
-    }
-
-    let distinct = counts.iter().filter(|count| **count > 0).count() as u32;
-    let dominant = counts.iter().copied().max().unwrap_or(0) as u64;
-    let total = payload.len() as u64;
-
-    distinct < min_payload_distinct_bytes()
-        || dominant.saturating_mul(100) >= total.saturating_mul(u64::from(dominant_byte_pct()))
+    u32::from(inspection.entropy_distinct_bytes) < min_payload_distinct_bytes()
+        || u32::from(inspection.entropy_dominant_pct) >= dominant_byte_pct()
 }
 
 /// Decide whether a decoded HEVC-to-MJPEG frame should be frozen out.
@@ -218,19 +397,59 @@ pub(super) fn should_freeze_decoded_mjpeg_frame(previous_bytes: u64, decoded_mjp
 /// implausibly flat, or a dramatic size collapse. Why: direct MJPEG should be
 /// less aggressive than decoded HEVC filtering, but complete black/collapsed
 /// frames are still worse than a short last-good-frame freeze.
+#[allow(dead_code)]
 pub(super) fn should_reject_direct_mjpeg_frame(previous_bytes: u64, mjpeg: &[u8]) -> bool {
+    direct_mjpeg_reject_reason(previous_bytes, None, None, mjpeg).is_some()
+}
+
+/// Return the concrete direct-MJPEG freeze reason, if any.
+///
+/// Inputs: last accepted frame size, optional UVC byte budget/profile, and the
+/// next MJPEG payload. Output: a rejection reason or `None`. Why: the UVC path
+/// needs operator-visible evidence for freezes; this avoids another round of
+/// opaque threshold guessing when the RCT preview jumps or tears.
+pub(super) fn direct_mjpeg_reject_reason(
+    previous_bytes: u64,
+    max_bytes: Option<usize>,
+    expected_profile: Option<(u16, u16)>,
+    mjpeg: &[u8],
+) -> Option<DirectMjpegRejectReason> {
+    let inspection = inspect_mjpeg_frame(mjpeg);
     if !looks_like_complete_jpeg(mjpeg) {
-        return true;
+        return Some(DirectMjpegRejectReason::Incomplete);
+    }
+    if let Some(max_bytes) = max_bytes
+        && mjpeg.len() > max_bytes
+    {
+        return Some(DirectMjpegRejectReason::Oversized { max_bytes });
+    }
+    if direct_mjpeg_reject_profile_mismatch_enabled()
+        && let (Some((expected_width, expected_height)), Some(actual_width), Some(actual_height)) =
+            (expected_profile, inspection.width, inspection.height)
+        && (actual_width, actual_height) != (expected_width, expected_height)
+    {
+        return Some(DirectMjpegRejectReason::ProfileMismatch {
+            expected_width,
+            expected_height,
+            actual_width,
+            actual_height,
+        });
     }
     if !direct_mjpeg_visual_guard_enabled()
         || previous_bytes < u64::from(direct_mjpeg_min_reference_bytes())
     {
-        return false;
+        return None;
     }
 
     let threshold_bytes = previous_bytes.saturating_mul(u64::from(direct_mjpeg_size_drop_pct()))
         / 100;
-    suspiciously_flat_payload(mjpeg) || (mjpeg.len() as u64) < threshold_bytes
+    if suspiciously_flat_payload(mjpeg) {
+        return Some(DirectMjpegRejectReason::FlatPayload);
+    }
+    if (mjpeg.len() as u64) < threshold_bytes {
+        return Some(DirectMjpegRejectReason::SizeCollapse { threshold_bytes });
+    }
+    None
 }
 
 #[cfg(test)]
@@ -364,6 +583,60 @@ mod tests {
                 assert!(super::should_reject_direct_mjpeg_frame(180_000, &tiny));
                 assert!(super::should_reject_direct_mjpeg_frame(180_000, &truncated));
             },
+        );
+    }
+
+    #[test]
+    fn direct_mjpeg_guard_reports_oversize_and_profile_mismatch_when_configured() {
+        fn jpeg_with_sof(width: u16, height: u16, payload: &[u8]) -> Vec<u8> {
+            let mut bytes = vec![
+                0xff, 0xd8, // SOI
+                0xff, 0xc0, 0x00, 0x11, 0x08, // SOF0 len + precision
+                (height >> 8) as u8,
+                height as u8,
+                (width >> 8) as u8,
+                width as u8,
+                0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
+                0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+            ];
+            bytes.extend_from_slice(payload);
+            bytes.extend_from_slice(&[0xff, 0xd9]);
+            bytes
+        }
+
+        let healthy_payload: Vec<u8> = (0..8_000).map(|idx| (idx % 251) as u8).collect();
+        let frame = jpeg_with_sof(1920, 1080, &healthy_payload);
+        let inspection = super::inspect_mjpeg_frame(&frame);
+        assert_eq!(inspection.width, Some(1920));
+        assert_eq!(inspection.height, Some(1080));
+        assert!(inspection.entropy_distinct_bytes > 64);
+
+        temp_env::with_var(
+            "LESAVKA_UVC_DIRECT_MJPEG_REJECT_PROFILE_MISMATCH",
+            Some("1"),
+            || {
+                assert_eq!(
+                    super::direct_mjpeg_reject_reason(
+                        0,
+                        Some(frame.len() + 1),
+                        Some((1280, 720)),
+                        &frame,
+                    ),
+                    Some(super::DirectMjpegRejectReason::ProfileMismatch {
+                        expected_width: 1280,
+                        expected_height: 720,
+                        actual_width: 1920,
+                        actual_height: 1080,
+                    })
+                );
+            },
+        );
+
+        assert_eq!(
+            super::direct_mjpeg_reject_reason(0, Some(frame.len() - 1), Some((1920, 1080)), &frame),
+            Some(super::DirectMjpegRejectReason::Oversized {
+                max_bytes: frame.len() - 1,
+            })
         );
     }
 

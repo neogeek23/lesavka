@@ -23,7 +23,10 @@ mod mjpeg_spool;
 #[cfg(not(coverage))]
 use gst::MessageView::{Error, StateChanged, Warning};
 #[cfg(not(coverage))]
-use mjpeg_spool::{freshest_mjpeg_sample, spool_mjpeg_frame_with_timing, MjpegSpoolTiming};
+use mjpeg_spool::{
+    MjpegSpoolTiming, freshest_mjpeg_sample, mjpeg_spool_frame_max_bytes,
+    spool_mjpeg_frame_with_timing,
+};
 use mjpeg_spool::{mjpeg_spool_enabled, mjpeg_spool_path};
 
 /// Push H.264 or MJPEG frames into the USB UVC gadget.
@@ -42,6 +45,10 @@ pub struct WebcamSink {
     hevc_mjpeg_appsrc: Option<gst_app::AppSrc>,
     decoded_mjpeg_sink: Option<gst_app::AppSink>,
     last_mjpeg_passthrough_bytes: AtomicU64,
+    direct_mjpeg_max_bytes: usize,
+    uvc_width: u16,
+    uvc_height: u16,
+    direct_mjpeg_profile_mismatch_seen: AtomicBool,
     last_decoded_mjpeg_bytes: AtomicU64,
     decoded_mjpeg_miss_count: AtomicU64,
     decode_recovery_needs_irap: AtomicBool,
@@ -377,6 +384,10 @@ impl WebcamSink {
             hevc_mjpeg_appsrc: None,
             decoded_mjpeg_sink: None,
             last_mjpeg_passthrough_bytes: AtomicU64::new(0),
+            direct_mjpeg_max_bytes: mjpeg_spool::mjpeg_spool_frame_max_bytes(cfg.fps),
+            uvc_width: cfg.width.min(u32::from(u16::MAX)) as u16,
+            uvc_height: cfg.height.min(u32::from(u16::MAX)) as u16,
+            direct_mjpeg_profile_mismatch_seen: AtomicBool::new(false),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
@@ -650,6 +661,10 @@ impl WebcamSink {
             hevc_mjpeg_appsrc,
             decoded_mjpeg_sink,
             last_mjpeg_passthrough_bytes: AtomicU64::new(0),
+            direct_mjpeg_max_bytes: mjpeg_spool_frame_max_bytes(cfg.fps),
+            uvc_width: cfg.width.min(u32::from(u16::MAX)) as u16,
+            uvc_height: cfg.height.min(u32::from(u16::MAX)) as u16,
+            direct_mjpeg_profile_mismatch_seen: AtomicBool::new(false),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
@@ -787,11 +802,40 @@ impl WebcamSink {
         let previous_bytes = self
             .last_mjpeg_passthrough_bytes
             .load(std::sync::atomic::Ordering::Relaxed);
-        if hevc_mjpeg_guard::should_reject_direct_mjpeg_frame(previous_bytes, &pkt.data) {
+        let inspection = hevc_mjpeg_guard::inspect_mjpeg_frame(&pkt.data);
+        if let (Some(width), Some(height)) = (inspection.width, inspection.height)
+            && (width, height) != (self.uvc_width, self.uvc_height)
+            && !self
+                .direct_mjpeg_profile_mismatch_seen
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
             warn!(
                 target:"lesavka_server::video",
+                frame_width = width,
+                frame_height = height,
+                uvc_width = self.uvc_width,
+                uvc_height = self.uvc_height,
+                "📸⚠️  direct MJPEG frame dimensions differ from the live UVC profile; this can make browser output unstable"
+            );
+        }
+        if let Some(reason) = hevc_mjpeg_guard::direct_mjpeg_reject_reason(
+            previous_bytes,
+            Some(self.direct_mjpeg_max_bytes),
+            Some((self.uvc_width, self.uvc_height)),
+            &pkt.data,
+        ) {
+            warn!(
+                target:"lesavka_server::video",
+                ?reason,
                 previous_bytes,
                 next_bytes = pkt.data.len(),
+                max_bytes = self.direct_mjpeg_max_bytes,
+                frame_width = ?inspection.width,
+                frame_height = ?inspection.height,
+                entropy_bytes = inspection.entropy_bytes,
+                entropy_distinct_bytes = inspection.entropy_distinct_bytes,
+                entropy_dominant_pct = inspection.entropy_dominant_pct,
+                entropy_max_run = inspection.entropy_max_run,
                 "📸⚠️  freezing suspicious direct MJPEG frame before UVC spool"
             );
             return;

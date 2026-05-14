@@ -73,6 +73,7 @@ fn io_helpers_cover_empty_and_missing_sources() {
 fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
     with_vars(
         [
+            ("LESAVKA_UVC_FRAME_SIZE_GUARD", None::<&str>),
             ("LESAVKA_UVC_FRAME_MAX_BYTES", None::<&str>),
             ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", None::<&str>),
         ],
@@ -84,6 +85,7 @@ fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
 
     with_vars(
         [
+            ("LESAVKA_UVC_FRAME_SIZE_GUARD", Some("1")),
             ("LESAVKA_UVC_FRAME_MAX_BYTES", Some("123456")),
             ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("1")),
         ],
@@ -93,7 +95,21 @@ fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
     );
 
     with_var("LESAVKA_UVC_FRAME_MAX_BYTES", Some("0"), || {
-        assert_eq!(uvc_frame_max_bytes(sample_cfg()), MAX_MJPEG_FRAME_BYTES);
+        assert_eq!(uvc_frame_max_bytes(sample_cfg()), 400_000);
+    });
+
+    with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_SIZE_GUARD", Some("0")),
+            ("LESAVKA_UVC_FRAME_MAX_BYTES", Some("123456")),
+        ],
+        || {
+            assert_eq!(uvc_frame_max_bytes(sample_cfg()), MAX_MJPEG_FRAME_BYTES);
+        },
+    );
+
+    with_var("LESAVKA_UVC_STATS_INTERVAL_MS", Some("0"), || {
+        assert_eq!(uvc_stats_interval(), None);
     });
 }
 

@@ -159,14 +159,22 @@ fn uvc_idle_pump_sleep() -> std::time::Duration {
 /// byte length. Why: coverage tests should lock the artifact-prevention budget
 /// that turns oversized UVC frames into freezes instead of grey half-frames.
 fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
+    if !uvc_frame_size_guard_enabled() {
+        return MAX_MJPEG_FRAME_BYTES;
+    }
     if let Some(limit) = env_u32_opt("LESAVKA_UVC_FRAME_MAX_BYTES") {
         return if limit == 0 {
-            MAX_MJPEG_FRAME_BYTES
+            derived_uvc_frame_max_bytes(cfg)
         } else {
-            limit as usize
+            (limit as usize).min(MAX_MJPEG_FRAME_BYTES)
         };
     }
 
+    derived_uvc_frame_max_bytes(cfg)
+}
+
+#[cfg(coverage)]
+fn derived_uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
     let fps = cfg.fps.max(1);
     let budget_per_sec = env_u32(
         "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
@@ -175,6 +183,28 @@ fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
     .max(1);
     let per_frame = (budget_per_sec / fps).max(64 * 1024);
     per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+}
+
+#[cfg(coverage)]
+fn uvc_frame_size_guard_enabled() -> bool {
+    env::var("LESAVKA_UVC_FRAME_SIZE_GUARD")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
+#[cfg(coverage)]
+fn uvc_stats_interval() -> Option<std::time::Duration> {
+    match env_u64("LESAVKA_UVC_STATS_INTERVAL_MS", DEFAULT_UVC_STATS_INTERVAL_MS) {
+        0 => None,
+        value => Some(std::time::Duration::from_millis(value)),
+    }
 }
 
 #[cfg(coverage)]

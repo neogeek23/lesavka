@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const STREAM_CTRL_SIZE_11: usize = 26;
 const STREAM_CTRL_SIZE_15: usize = 34;
@@ -52,6 +52,7 @@ const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
+const DEFAULT_UVC_STATS_INTERVAL_MS: u64 = 5_000;
 
 #[repr(C)]
 struct V4l2EventSubscription {
@@ -243,6 +244,19 @@ struct UvcVideoStream {
     latest_frame: Vec<u8>,
     frame_max_bytes: usize,
     streaming: bool,
+    stats: UvcVideoStats,
+}
+
+#[derive(Default)]
+struct UvcVideoStats {
+    queued: u64,
+    reloaded: u64,
+    replayed_stale: u64,
+    rejected_oversize: u64,
+    rejected_invalid: u64,
+    fallback_idle: u64,
+    latest_bytes: usize,
+    last_report: Option<Instant>,
 }
 
 impl UvcVideoStream {
@@ -254,6 +268,7 @@ impl UvcVideoStream {
             latest_frame: IDLE_MJPEG_FRAME.to_vec(),
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
             streaming: false,
+            stats: UvcVideoStats::default(),
         }
     }
 
@@ -431,21 +446,34 @@ impl UvcVideoStream {
         if rc < 0 {
             return Err(std::io::Error::last_os_error()).context("VIDIOC_QBUF");
         }
+        self.stats.queued += 1;
+        self.stats.latest_bytes = bytes;
+        self.report_stats_if_due();
         Ok(())
     }
 
     fn refresh_latest_frame(&mut self) {
         let stale = frame_spool_is_stale(&self.frame_path, frame_spool_max_age());
         if stale && looks_like_mjpeg_frame(&self.latest_frame) {
+            self.stats.replayed_stale += 1;
             return;
         }
         let max_frame_bytes = self.frame_payload_limit();
-        if let Ok(frame) = std::fs::read(&self.frame_path)
-            && frame.len() <= max_frame_bytes
-            && looks_like_mjpeg_frame(&frame)
-        {
-            self.latest_frame = frame;
-        } else if !looks_like_mjpeg_frame(&self.latest_frame) {
+        match std::fs::read(&self.frame_path) {
+            Ok(frame) if !looks_like_mjpeg_frame(&frame) => {
+                self.stats.rejected_invalid += 1;
+            }
+            Ok(frame) if frame.len() > max_frame_bytes => {
+                self.stats.rejected_oversize += 1;
+            }
+            Ok(frame) => {
+                self.stats.reloaded += 1;
+                self.latest_frame = frame;
+            }
+            Err(_) => {}
+        }
+        if !looks_like_mjpeg_frame(&self.latest_frame) {
+            self.stats.fallback_idle += 1;
             self.latest_frame = IDLE_MJPEG_FRAME.to_vec();
         }
     }
@@ -467,6 +495,32 @@ impl UvcVideoStream {
         } else {
             MINIMAL_MJPEG_FRAME
         }
+    }
+
+    fn report_stats_if_due(&mut self) {
+        let Some(interval) = uvc_stats_interval() else {
+            return;
+        };
+        let now = Instant::now();
+        if self
+            .stats
+            .last_report
+            .is_some_and(|last| now.duration_since(last) < interval)
+        {
+            return;
+        }
+        self.stats.last_report = Some(now);
+        eprintln!(
+            "[lesavka-uvc] video stats queued={} reloaded={} stale_replay={} rejected_oversize={} rejected_invalid={} fallback_idle={} latest_bytes={} frame_cap={}",
+            self.stats.queued,
+            self.stats.reloaded,
+            self.stats.replayed_stale,
+            self.stats.rejected_oversize,
+            self.stats.rejected_invalid,
+            self.stats.fallback_idle,
+            self.stats.latest_bytes,
+            self.frame_payload_limit()
+        );
     }
 }
 
@@ -536,14 +590,21 @@ fn uvc_idle_pump_sleep() -> Duration {
 /// half-frame grey smears, and freezing the last good frame is preferable to
 /// queueing a frame that is likely to arrive incomplete.
 fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
+    if !uvc_frame_size_guard_enabled() {
+        return MAX_MJPEG_FRAME_BYTES;
+    }
     if let Some(limit) = env_u32_opt("LESAVKA_UVC_FRAME_MAX_BYTES") {
         return if limit == 0 {
-            MAX_MJPEG_FRAME_BYTES
+            derived_uvc_frame_max_bytes(cfg)
         } else {
-            limit as usize
+            (limit as usize).min(MAX_MJPEG_FRAME_BYTES)
         };
     }
 
+    derived_uvc_frame_max_bytes(cfg)
+}
+
+fn derived_uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
     let fps = cfg.fps.max(1);
     let budget_per_sec = env_u32(
         "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
@@ -552,6 +613,26 @@ fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
     .max(1);
     let per_frame = (budget_per_sec / fps).max(64 * 1024);
     per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+}
+
+fn uvc_frame_size_guard_enabled() -> bool {
+    env::var("LESAVKA_UVC_FRAME_SIZE_GUARD")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(true)
+}
+
+fn uvc_stats_interval() -> Option<Duration> {
+    match env_u64("LESAVKA_UVC_STATS_INTERVAL_MS", DEFAULT_UVC_STATS_INTERVAL_MS) {
+        0 => None,
+        value => Some(Duration::from_millis(value)),
+    }
 }
 
 fn frame_spool_max_age() -> Option<Duration> {
