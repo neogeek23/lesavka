@@ -360,12 +360,16 @@ mod uvc_binary {
             rejected_invalid: 3,
             fallback_idle: 4,
             latest_bytes: 77_036,
+            paced_sleeps: 5,
+            paced_sleep_ms: 123,
             last_report: None,
         };
         let json = uvc_stats_snapshot_json(&stats, 333_333);
         assert!(json.contains("\"queued\":7"));
         assert!(json.contains("\"latest_bytes\":77036"));
         assert!(json.contains("\"frame_cap\":333333"));
+        assert!(json.contains("\"paced_sleeps\":5"));
+        assert!(json.contains("\"paced_sleep_ms\":123"));
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("uvc").join("stats.json");

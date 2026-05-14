@@ -162,6 +162,8 @@ struct UvcVideoStream {
     frame_path: std::path::PathBuf,
     latest_frame: Vec<u8>,
     frame_max_bytes: usize,
+    frame_period: Option<std::time::Duration>,
+    next_queue_at: Option<std::time::Instant>,
 }
 
 #[cfg(coverage)]
@@ -174,6 +176,8 @@ struct UvcVideoStats {
     rejected_invalid: u64,
     fallback_idle: u64,
     latest_bytes: usize,
+    paced_sleeps: u64,
+    paced_sleep_ms: u64,
 }
 
 #[cfg(coverage)]
@@ -184,6 +188,8 @@ impl UvcVideoStream {
             frame_path: frame_spool_path(),
             latest_frame: IDLE_MJPEG_FRAME.to_vec(),
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
+            frame_period: None,
+            next_queue_at: None,
         }
     }
 

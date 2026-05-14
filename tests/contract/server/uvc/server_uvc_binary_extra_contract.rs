@@ -250,7 +250,7 @@ mod uvc_binary_extra {
         assert_eq!(out[2], 1);
         assert_eq!(out[3], 1);
         assert_eq!(read_le32(&out, 4), 333_333);
-        assert_eq!(read_le32(&out, 18), 1920 * 1080 * 2);
+        assert_eq!(read_le32(&out, 18), state.cfg.frame_size);
         assert_eq!(read_le32(&out, 22), state.cfg.max_packet);
     }
 
@@ -361,6 +361,10 @@ mod uvc_binary_extra {
                     assert_eq!(uvc_buffer_count(), 2);
                     assert_eq!(uvc_idle_pump_sleep(), std::time::Duration::from_millis(2));
                     assert_eq!(
+                        uvc_queue_period(30),
+                        Some(std::time::Duration::from_nanos(33_333_333))
+                    );
+                    assert_eq!(
                         frame_spool_max_age(),
                         Some(std::time::Duration::from_millis(1_000))
                     );
@@ -375,9 +379,12 @@ mod uvc_binary_extra {
         with_var("LESAVKA_UVC_BUFFER_COUNT", Some("99"), || {
             with_var("LESAVKA_UVC_IDLE_PUMP_MS", Some("11"), || {
                 with_var("LESAVKA_UVC_FRAME_MAX_AGE_MS", Some("0"), || {
-                    assert_eq!(uvc_buffer_count(), 8);
-                    assert_eq!(uvc_idle_pump_sleep(), std::time::Duration::from_millis(11));
-                    assert_eq!(frame_spool_max_age(), None);
+                    with_var("LESAVKA_UVC_QUEUE_PACING", Some("0"), || {
+                        assert_eq!(uvc_buffer_count(), 8);
+                        assert_eq!(uvc_idle_pump_sleep(), std::time::Duration::from_millis(11));
+                        assert_eq!(uvc_queue_period(30), None);
+                        assert_eq!(frame_spool_max_age(), None);
+                    });
                 });
             });
         });

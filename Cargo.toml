@@ -469,6 +469,10 @@ name = "server_rct_mode_matrix_manual_contract"
 path = "tests/manual/server/rct/server_rct_mode_matrix_manual_contract.rs"
 
 [[test]]
+name = "rct_uvc_artifact_probe_manual_contract"
+path = "tests/manual/server/rct/rct_uvc_artifact_probe_manual_contract.rs"
+
+[[test]]
 name = "google_meet_observer_manual_contract"
 path = "tests/manual/google_meet/google_meet_observer_manual_contract.rs"
 

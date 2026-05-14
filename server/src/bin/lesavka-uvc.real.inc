@@ -244,6 +244,8 @@ struct UvcVideoStream {
     frame_path: std::path::PathBuf,
     latest_frame: Vec<u8>,
     frame_max_bytes: usize,
+    frame_period: Option<Duration>,
+    next_queue_at: Option<Instant>,
     streaming: bool,
     stats: UvcVideoStats,
 }
@@ -257,6 +259,8 @@ struct UvcVideoStats {
     rejected_invalid: u64,
     fallback_idle: u64,
     latest_bytes: usize,
+    paced_sleeps: u64,
+    paced_sleep_ms: u64,
     last_report: Option<Instant>,
 }
 
@@ -268,6 +272,8 @@ impl UvcVideoStream {
             frame_path: frame_spool_path(),
             latest_frame: IDLE_MJPEG_FRAME.to_vec(),
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
+            frame_period: None,
+            next_queue_at: None,
             streaming: false,
             stats: UvcVideoStats::default(),
         }
@@ -276,6 +282,8 @@ impl UvcVideoStream {
     fn start(&mut self, cfg: UvcConfig) -> Result<()> {
         self.stop();
         self.frame_max_bytes = uvc_frame_max_bytes(cfg);
+        self.frame_period = uvc_queue_period(cfg.fps);
+        self.next_queue_at = None;
         self.set_format(cfg)?;
         self.request_buffers(uvc_buffer_count())?;
         for index in 0..self.buffers.len() {
@@ -417,6 +425,9 @@ impl UvcVideoStream {
     }
 
     fn queue_buffer(&mut self, index: u32) -> Result<()> {
+        if self.streaming {
+            self.pace_queue_if_needed();
+        }
         self.refresh_latest_frame();
         let Some(buffer) = self.buffers.get(index as usize) else {
             return Ok(());
@@ -451,6 +462,23 @@ impl UvcVideoStream {
         self.stats.latest_bytes = bytes;
         self.report_stats_if_due();
         Ok(())
+    }
+
+    fn pace_queue_if_needed(&mut self) {
+        let Some(period) = self.frame_period else {
+            return;
+        };
+        let now = Instant::now();
+        if let Some(deadline) = self.next_queue_at {
+            if let Some(delay) = deadline.checked_duration_since(now) {
+                if !delay.is_zero() {
+                    thread::sleep(delay);
+                    self.stats.paced_sleeps += 1;
+                    self.stats.paced_sleep_ms += delay.as_millis().min(u128::from(u64::MAX)) as u64;
+                }
+            }
+        }
+        self.next_queue_at = Some(Instant::now() + period);
     }
 
     fn refresh_latest_frame(&mut self) {
@@ -512,7 +540,7 @@ impl UvcVideoStream {
         }
         self.stats.last_report = Some(now);
         eprintln!(
-            "[lesavka-uvc] video stats queued={} reloaded={} stale_replay={} rejected_oversize={} rejected_invalid={} fallback_idle={} latest_bytes={} frame_cap={}",
+            "[lesavka-uvc] video stats queued={} reloaded={} stale_replay={} rejected_oversize={} rejected_invalid={} fallback_idle={} latest_bytes={} frame_cap={} paced_sleeps={} paced_sleep_ms={}",
             self.stats.queued,
             self.stats.reloaded,
             self.stats.replayed_stale,
@@ -520,7 +548,9 @@ impl UvcVideoStream {
             self.stats.rejected_invalid,
             self.stats.fallback_idle,
             self.stats.latest_bytes,
-            self.frame_payload_limit()
+            self.frame_payload_limit(),
+            self.stats.paced_sleeps,
+            self.stats.paced_sleep_ms
         );
         if let Some(path) = uvc_stats_path() {
             let _ = write_atomic_text(
@@ -601,6 +631,14 @@ fn uvc_idle_pump_sleep() -> Duration {
         "LESAVKA_UVC_IDLE_PUMP_MS",
         DEFAULT_UVC_IDLE_PUMP_MS,
     ))
+}
+
+fn uvc_queue_period(fps: u32) -> Option<Duration> {
+    if !env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", true) {
+        return None;
+    }
+    let fps = fps.max(1);
+    Some(Duration::from_nanos(1_000_000_000 / u64::from(fps)))
 }
 
 /// Bound MJPEG frames before they enter the USB UVC helper.
@@ -700,7 +738,7 @@ fn write_atomic_text(path: &std::path::Path, text: &str) -> Result<()> {
 
 fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
     format!(
-        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{}}}\n",
+        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{},\"paced_sleeps\":{},\"paced_sleep_ms\":{}}}\n",
         stats.queued,
         stats.reloaded,
         stats.replayed_stale,
@@ -708,7 +746,9 @@ fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
         stats.rejected_invalid,
         stats.fallback_idle,
         stats.latest_bytes,
-        frame_cap
+        frame_cap,
+        stats.paced_sleeps,
+        stats.paced_sleep_ms
     )
 }
 

@@ -152,6 +152,20 @@ fn uvc_idle_pump_sleep() -> std::time::Duration {
 }
 
 #[cfg(coverage)]
+/// Returns the frame queue pacing period for the negotiated UVC frame rate.
+///
+/// Inputs: `LESAVKA_UVC_QUEUE_PACING` plus the active frame rate. Output:
+/// `None` when pacing is explicitly disabled. Why: the RCT-facing host must
+/// not be overfed faster than the advertised descriptor cadence.
+fn uvc_queue_period(fps: u32) -> Option<std::time::Duration> {
+    if !env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", true) {
+        return None;
+    }
+    let fps = fps.max(1);
+    Some(std::time::Duration::from_nanos(1_000_000_000 / u64::from(fps)))
+}
+
+#[cfg(coverage)]
 /// Bound MJPEG frames before they enter the USB UVC helper.
 ///
 /// Inputs: UVC mode plus optional `LESAVKA_UVC_FRAME_MAX_BYTES` or
@@ -268,7 +282,7 @@ fn write_atomic_text(path: &std::path::Path, text: &str) -> Result<()> {
 #[cfg(coverage)]
 fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
     format!(
-        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{}}}\n",
+        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{},\"paced_sleeps\":{},\"paced_sleep_ms\":{}}}\n",
         stats.queued,
         stats.reloaded,
         stats.replayed_stale,
@@ -276,7 +290,9 @@ fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
         stats.rejected_invalid,
         stats.fallback_idle,
         stats.latest_bytes,
-        frame_cap
+        frame_cap,
+        stats.paced_sleeps,
+        stats.paced_sleep_ms
     )
 }
 
