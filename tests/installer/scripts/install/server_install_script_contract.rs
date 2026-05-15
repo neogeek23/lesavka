@@ -194,6 +194,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_WIDTH 1280"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_HEIGHT 720"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_CONTROL_READ_ONLY 0"));
+    assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_QUEUE_PACING 1"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_BULK 1"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_FRAME_SIZE_GUARD 1"));
     assert!(SERVER_INSTALL.contains("uvc_env_value LESAVKA_UVC_FRAME_MAX_BYTES 0"));
@@ -314,16 +315,16 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL
-            .contains("No active gRPC clients detected; applying runtime env and restarting lesavka-server only")
+            .contains("No active gRPC clients detected; applying runtime env and restarting lesavka-server")
             && SERVER_INSTALL
-                .contains("Preserving lesavka-core and lesavka-uvc so the attached USB gadget is not cycled")
+                .contains("Preserving lesavka-core and live USB descriptors; refreshing only the user-space UVC helper")
             && SERVER_INSTALL.contains("restart_lesavka_server_only"),
-        "idle attached-gadget installs should leave the newest server running without cycling USB gadget services"
+        "idle attached-gadget installs should leave the newest server and UVC helper running without cycling USB gadget descriptors"
     );
     assert!(
-        SERVER_INSTALL.contains("server-only restart completed")
+        SERVER_INSTALL.contains("server restart plus helper-only UVC refresh completed")
             && SERVER_INSTALL.contains("Live UVC descriptors may still differ"),
-        "idle attached-gadget installs should be explicit about server readiness and deferred descriptor rebuilds"
+        "idle attached-gadget installs should be explicit about server/helper readiness and deferred descriptor rebuilds"
     );
     assert!(
         SERVER_INSTALL
@@ -362,11 +363,13 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("ATTACHED_UVC_RESTART_DEFERRED=1"),
-        "attached UVC env changes that match the live descriptor should still defer service restarts"
+        "attached UVC env changes that match the live descriptor should take the helper-only refresh path"
     );
     assert!(
-        SERVER_INSTALL.contains("Updated /etc/lesavka/server.env and /etc/lesavka/uvc.env without restarting live services"),
-        "safe env repairs should not immediately restart the attached gadget path"
+        SERVER_INSTALL.contains(
+            "It will refresh the user-space lesavka-uvc helper after unit files are updated"
+        ),
+        "safe env repairs should refresh the helper without rebuilding the attached gadget"
     );
     assert!(
         SERVER_INSTALL.contains("dwDefaultFrameInterval"),
@@ -393,16 +396,16 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
             < SERVER_INSTALL
                 .find("if [[ \"$ATTACHED_UVC_RESTART_DEFERRED\" == \"1\" ]]")
                 .unwrap(),
-        "safe env repair should install env files before exiting without service restarts"
+        "safe env repair should install env files before choosing the helper-only refresh path"
     );
     assert!(
         SERVER_INSTALL
             .find("if [[ \"$ATTACHED_UVC_RESTART_DEFERRED\" == \"1\" ]]")
             .unwrap()
             < SERVER_INSTALL
-                .find("sudo systemctl restart lesavka-uvc")
+                .rfind("restart_lesavka_uvc_helper_only")
                 .unwrap(),
-        "safe env repair must exit before live UVC helper restarts"
+        "safe env repair should reach the helper-only restart after unit files are refreshed"
     );
     assert!(
         SERVER_INSTALL
@@ -418,9 +421,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
             .find("ATTACHED_UVC_CHANGE_DEFERRED=1")
             .unwrap()
             < SERVER_INSTALL
-                .find("sudo systemctl restart lesavka-uvc")
+                .rfind("restart_lesavka_uvc_helper_only")
                 .unwrap(),
-        "attached UVC deferral must run before any live UVC helper restart"
+        "attached UVC deferral must run before any helper-only refresh"
     );
     assert!(
         SERVER_INSTALL.contains("[[ \"$EXPLICIT_GADGET_REBUILD\" != \"1\" ]] || [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]]"),
@@ -470,9 +473,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("CAN_TOUCH_UVC_SERVICE=0")
-            && SERVER_INSTALL.contains("preserving it during attached-gadget version update")
+            && SERVER_INSTALL.contains("restart_lesavka_uvc_helper_only")
             && SERVER_INSTALL.contains("not starting it during a version-only install"),
-        "ordinary attached-gadget version updates must not start or restart the UVC helper"
+        "ordinary attached-gadget version updates should refresh an active UVC helper without starting an inactive one"
     );
     assert!(
         SERVER_INSTALL.contains("sudo systemctl start lesavka-uvc"),
