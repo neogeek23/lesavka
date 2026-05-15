@@ -4,7 +4,7 @@ path                    = "src/main.rs"
 
 [package]
 name                    = "lesavka_client"
-version                 = "0.22.37"
+version                 = "0.22.38"
 edition                 = "2024"
 
 [dependencies]

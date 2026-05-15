@@ -770,6 +770,16 @@ impl WebcamSink {
                 );
                 return;
             }
+            if decoded_bytes > self.direct_mjpeg_max_bytes {
+                warn!(
+                    target:"lesavka_server::video",
+                    previous_bytes,
+                    next_bytes = decoded_bytes,
+                    max_bytes = self.direct_mjpeg_max_bytes,
+                    "📸⚠️  freezing oversized decoded HEVC->MJPEG frame before UVC spool"
+                );
+                return;
+            }
             if let Err(err) = spool_mjpeg_frame_with_timing(path, map.as_slice(), Some(timing)) {
                 warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool decoded HEVC frame for UVC helper");
             } else {
