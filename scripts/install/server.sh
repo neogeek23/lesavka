@@ -1710,15 +1710,38 @@ sudo install -m 0644 "$UVC_ENV_TMP" /etc/lesavka/uvc.env
 rm -f "$SERVER_ENV_TMP" "$UVC_ENV_TMP"
 if [[ "$ATTACHED_UVC_RESTART_DEFERRED" == "1" ]]; then
   echo "⚠️  UVC runtime env changed while the host is attached, but the requested descriptor matches the live gadget." >&2
-  echo "    Updated /etc/lesavka/server.env and /etc/lesavka/uvc.env without restarting live services." >&2
-  echo "    Rerun the installer with the same UVC settings to restart services after the env is stable, or use LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1 during a maintenance window." >&2
+  echo "    The installer will not restart lesavka-core or lesavka-uvc because that can wedge the Pi USB controller." >&2
+  if lesavka_server_has_active_clients && [[ "${LESAVKA_INSTALL_RESTART_WITH_CLIENTS:-0}" != "1" ]]; then
+    echo "⚠️  Active gRPC clients are connected; leaving the running server untouched for this install." >&2
+    echo "    $(server_active_client_detail)" >&2
+    echo "    Updated /etc/lesavka/server.env and /etc/lesavka/uvc.env, but binaries were installed without restarting live services." >&2
+    echo "    Rerun the installer after clients disconnect, or set LESAVKA_INSTALL_RESTART_WITH_CLIENTS=1 to force a server-only restart." >&2
+    INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
+    INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
+    sudo systemctl start lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
+    echo "✅  lesavka-server binaries and runtime env installed; live service restart deferred because clients are connected."
+    echo "➡️  Installed binaries: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+    echo "➡️  Recovery ladder: installed, enabled, and started in server-only mode"
+    echo "➡️  Deferred restart UVC codec: ${INSTALL_UVC_CODEC}"
+    exit 0
+  fi
+
+  echo "✅  No active gRPC clients detected; updated UVC env matches the live descriptor, restarting lesavka-server only." >&2
+  echo "    Preserving lesavka-core and lesavka-uvc so the attached USB gadget is not cycled." >&2
+  sudo install -d -m 0755 /var/log/lesavka
+  sudo truncate -s 0 /var/log/lesavka/server.log
+  install_lesavka_server_unit_file
+  sudo systemctl daemon-reload
+  sudo systemctl enable lesavka-server >/dev/null 2>&1 || true
+  restart_lesavka_server_only
+  sudo /usr/local/bin/lesavka-recovery-ladder snapshot || true
   INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
   INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
   sudo systemctl start lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
-  echo "✅  lesavka-server binaries and runtime env installed; live service restart deferred for attached-gadget safety."
-  echo "➡️  Installed binaries: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+  echo "✅  lesavka-server binaries, runtime env, and server unit installed; server-only restart completed."
+  echo "➡️  Installed and running: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
   echo "➡️  Recovery ladder: installed, enabled, and started in server-only mode"
-  echo "➡️  Deferred restart UVC codec: ${INSTALL_UVC_CODEC}"
+  echo "➡️  Live UVC descriptor already matches: ${INSTALL_UVC_CODEC}"
   exit 0
 fi
 

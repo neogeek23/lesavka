@@ -327,6 +327,14 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "idle attached-gadget installs should be explicit about server readiness and deferred descriptor rebuilds"
     );
     assert!(
+        SERVER_INSTALL.contains("ATTACHED_UVC_RESTART_DEFERRED")
+            && SERVER_INSTALL.contains(
+                "updated UVC env matches the live descriptor, restarting lesavka-server only"
+            )
+            && SERVER_INSTALL.contains("Live UVC descriptor already matches"),
+        "attached installs with env-only changes should restart lesavka-server without cycling the UVC gadget"
+    );
+    assert!(
         SERVER_INSTALL
             .contains("Recovery ladder: installed, enabled, and started in server-only mode"),
         "deferred attached-gadget installs should leave a safe recovery ladder in place"
@@ -363,11 +371,15 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     );
     assert!(
         SERVER_INSTALL.contains("ATTACHED_UVC_RESTART_DEFERRED=1"),
-        "attached UVC env changes that match the live descriptor should still defer service restarts"
+        "attached UVC env changes that match the live descriptor should still defer gadget restarts"
     );
     assert!(
-        SERVER_INSTALL.contains("Updated /etc/lesavka/server.env and /etc/lesavka/uvc.env without restarting live services"),
-        "safe env repairs should not immediately restart the attached gadget path"
+        SERVER_INSTALL.contains(
+            "updated UVC env matches the live descriptor, restarting lesavka-server only"
+        ) && SERVER_INSTALL.contains(
+            "Preserving lesavka-core and lesavka-uvc so the attached USB gadget is not cycled"
+        ),
+        "safe env repairs should restart only the server process, not the attached gadget path"
     );
     assert!(
         SERVER_INSTALL.contains("dwDefaultFrameInterval"),
