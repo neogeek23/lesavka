@@ -2,11 +2,11 @@
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_frame_step_us,
-        media_v2_handoff_schedule, media_v2_has_hevc_recovery_keyframe,
-        media_v2_should_hold_hevc_video_for_recovery, prepare_media_v2_audio,
-        prepare_media_v2_video, retain_freshest_audio_packet, retain_freshest_video_packet,
-        summarize_media_v2_bundle, media_v2_uac_start_timeout,
+        MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_audio_starvation_elapsed,
+        media_v2_audio_starvation_heal_after, media_v2_frame_step_us, media_v2_handoff_schedule,
+        media_v2_has_hevc_recovery_keyframe, media_v2_should_hold_hevc_video_for_recovery,
+        media_v2_uac_start_timeout, prepare_media_v2_audio, prepare_media_v2_video,
+        retain_freshest_audio_packet, retain_freshest_video_packet, summarize_media_v2_bundle,
     };
     use lesavka_common::lesavka::{AudioPacket, UpstreamMediaBundle, VideoPacket};
     use lesavka_server::camera::CameraCodec;
@@ -194,6 +194,74 @@ mod tests {
                 std::time::Duration::from_millis(125)
             );
         });
+    }
+
+    #[test]
+    fn media_v2_audio_starvation_watchdog_is_short_and_disableable() {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_V2_AUDIO_STARVATION_HEAL_MS", || {
+            assert_eq!(
+                media_v2_audio_starvation_heal_after(),
+                Some(std::time::Duration::from_millis(1_500))
+            );
+        });
+
+        temp_env::with_var(
+            "LESAVKA_UPSTREAM_V2_AUDIO_STARVATION_HEAL_MS",
+            Some("0"),
+            || {
+                assert_eq!(media_v2_audio_starvation_heal_after(), None);
+            },
+        );
+    }
+
+    #[test]
+    fn media_v2_audio_starvation_elapsed_requires_live_video_without_audio() {
+        let mut starved_since = None;
+        let now = tokio::time::Instant::now();
+        let video_only = MediaV2BundleFacts {
+            has_audio: false,
+            has_video: true,
+            capture_start_us: 1_000,
+            capture_end_us: 1_000,
+            capture_span_us: 0,
+            max_queue_age_ms: 0,
+        };
+        let audio_video = MediaV2BundleFacts {
+            has_audio: true,
+            has_video: true,
+            ..video_only
+        };
+
+        assert!(!media_v2_audio_starvation_elapsed(
+            true,
+            video_only,
+            now,
+            &mut starved_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(starved_since.is_some());
+        assert!(!media_v2_audio_starvation_elapsed(
+            true,
+            video_only,
+            now + std::time::Duration::from_millis(1_499),
+            &mut starved_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(media_v2_audio_starvation_elapsed(
+            true,
+            video_only,
+            now + std::time::Duration::from_millis(1_500),
+            &mut starved_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(!media_v2_audio_starvation_elapsed(
+            true,
+            audio_video,
+            now + std::time::Duration::from_millis(1_600),
+            &mut starved_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(starved_since.is_none());
     }
 
     #[test]

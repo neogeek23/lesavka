@@ -136,6 +136,20 @@ fn uvc_frame_budget_caps_isochronous_transport() {
 }
 
 #[test]
+fn uvc_queue_pacing_defaults_off_but_remains_opt_in() {
+    with_var("LESAVKA_UVC_QUEUE_PACING", None::<&str>, || {
+        assert_eq!(uvc_queue_period(30), None);
+    });
+
+    with_var("LESAVKA_UVC_QUEUE_PACING", Some("1"), || {
+        assert_eq!(
+            uvc_queue_period(30),
+            Some(std::time::Duration::from_nanos(33_333_333))
+        );
+    });
+}
+
+#[test]
 #[serial]
 fn main_coverage_mode_returns_error_for_non_uvc_node() {
     with_var("LESAVKA_UVC_DEV", Some("/dev/null"), || {

@@ -84,6 +84,8 @@ impl Handler {
             let mut waiting_for_hevc_keyframe = false;
             let mut outcome = "aborted";
             let idle_timeout = media_v2_stream_idle_timeout();
+            let audio_starvation_heal_after = media_v2_audio_starvation_heal_after();
+            let mut audio_starved_since = None;
             let (mut audio_handoff_tx, audio_worker) =
                 if let Some((microphone_sink_permit, sink)) = microphone_sink {
                     let (audio_handoff_tx, audio_handoff_rx) =
@@ -174,6 +176,29 @@ impl Handler {
                 let Some(facts) = summarize_media_v2_bundle(&bundle) else {
                     continue;
                 };
+                if media_v2_audio_starvation_elapsed(
+                    audio_enabled,
+                    facts,
+                    bundle_arrived_at,
+                    &mut audio_starved_since,
+                    audio_starvation_heal_after,
+                ) {
+                    let audio_starved_ms = audio_starved_since
+                        .map(|since| bundle_arrived_at.saturating_duration_since(since))
+                        .unwrap_or_default()
+                        .as_millis();
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        audio_starved_ms,
+                        "📦🩺 v2 bundled microphone starved while video stayed live; retiring upstream audio epoch"
+                    );
+                    upstream_media_rt.soft_recover_microphone();
+                    outcome = "audio-starved";
+                    break;
+                }
                 if facts.has_audio && facts.has_video && facts.capture_span_us > MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US {
                     if matches!(camera_cfg.codec, camera::CameraCodec::Hevc) && facts.has_video {
                         waiting_for_hevc_keyframe = true;

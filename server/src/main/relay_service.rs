@@ -2,6 +2,7 @@ const MEDIA_V2_DEFAULT_PLAYOUT_DELAY_MS: u64 = 20;
 const MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS: u64 = 1_000;
 const MEDIA_V2_DEFAULT_UAC_START_TIMEOUT_MS: u64 = 750;
 const MEDIA_V2_DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 5_000;
+const MEDIA_V2_DEFAULT_AUDIO_STARVATION_HEAL_MS: u64 = 1_500;
 const MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US: u64 = 250_000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -124,6 +125,39 @@ fn media_v2_stream_idle_timeout() -> Duration {
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_millis)
         .unwrap_or_else(|| Duration::from_millis(MEDIA_V2_DEFAULT_STREAM_IDLE_TIMEOUT_MS))
+}
+
+fn media_v2_audio_starvation_heal_after() -> Option<Duration> {
+    let millis = std::env::var("LESAVKA_UPSTREAM_V2_AUDIO_STARVATION_HEAL_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(MEDIA_V2_DEFAULT_AUDIO_STARVATION_HEAL_MS);
+    (millis > 0).then(|| Duration::from_millis(millis))
+}
+
+/// Track whether a bundled stream has lost audio while video is still live.
+///
+/// Inputs are the latest bundle facts plus the current starvation marker.
+/// Output is true once the audio-free video run exceeds the heal window. Why:
+/// a stuck mic capture path can leave the RCT hearing a stale UAC epoch while
+/// fresh video keeps flowing; retiring the mic generation forces the client to
+/// rebuild the bundled stream without touching USB descriptors.
+fn media_v2_audio_starvation_elapsed(
+    audio_enabled: bool,
+    facts: MediaV2BundleFacts,
+    now: tokio::time::Instant,
+    starved_since: &mut Option<tokio::time::Instant>,
+    heal_after: Option<Duration>,
+) -> bool {
+    if !audio_enabled || !facts.has_video || facts.has_audio {
+        *starved_since = None;
+        return false;
+    }
+    let Some(heal_after) = heal_after else {
+        return false;
+    };
+    let since = starved_since.get_or_insert(now);
+    now.saturating_duration_since(*since) >= heal_after
 }
 
 /// Keeps `media_v2_handoff_schedule` explicit because it sits on relay RPC orchestration, where hardware failures must surface without stopping the server.
