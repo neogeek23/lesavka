@@ -413,9 +413,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
             .find("if [[ \"$ATTACHED_UVC_RESTART_DEFERRED\" == \"1\" ]]")
             .unwrap()
             < SERVER_INSTALL
-                .find("sudo systemctl restart lesavka-uvc")
+                .rfind("restart_lesavka_uvc_helper_only")
                 .unwrap(),
-        "safe env repair must exit before live UVC helper restarts"
+        "safe env repair must exit before the later version-update helper refresh path"
     );
     assert!(
         SERVER_INSTALL
@@ -431,9 +431,9 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
             .find("ATTACHED_UVC_CHANGE_DEFERRED=1")
             .unwrap()
             < SERVER_INSTALL
-                .find("sudo systemctl restart lesavka-uvc")
+                .rfind("restart_lesavka_uvc_helper_only")
                 .unwrap(),
-        "attached UVC deferral must run before any live UVC helper restart"
+        "attached UVC deferral must run before the later safe helper refresh call site"
     );
     assert!(
         SERVER_INSTALL.contains("[[ \"$EXPLICIT_GADGET_REBUILD\" != \"1\" ]] || [[ -z ${LESAVKA_ALLOW_GADGET_RESET:-} ]]"),
@@ -484,12 +484,16 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("CAN_TOUCH_UVC_SERVICE=0")
             && SERVER_INSTALL.contains("preserving it during attached-gadget version update")
+            && SERVER_INSTALL.contains("LESAVKA_INSTALL_PRESERVE_UVC_HELPER")
             && SERVER_INSTALL.contains("not starting it during a version-only install"),
-        "ordinary attached-gadget version updates must not start or restart the UVC helper"
+        "ordinary attached-gadget version updates should keep an operator escape hatch for preserving the UVC helper"
     );
     assert!(
-        !SERVER_INSTALL.contains("restart_lesavka_uvc_helper_only"),
-        "the UVC helper must not be treated as safe to refresh independently while the host is attached"
+        SERVER_INSTALL.contains("restart_lesavka_uvc_helper_only")
+            && SERVER_INSTALL.contains("systemctl restart lesavka-uvc")
+            && SERVER_INSTALL
+                .contains("lesavka-uvc helper restarted in-place; lesavka-core and the attached USB gadget were preserved"),
+        "version updates must refresh the UVC helper binary without cycling lesavka-core or rebuilding the gadget"
     );
     assert!(
         SERVER_INSTALL.contains("sudo systemctl start lesavka-uvc"),
