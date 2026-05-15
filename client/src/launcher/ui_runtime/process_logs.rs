@@ -1,3 +1,6 @@
+const CLIENT_BIN_ENV: &str = "LESAVKA_CLIENT_BIN";
+const INSTALLED_CLIENT_BIN: &str = "/usr/local/bin/lesavka-client";
+
 pub fn spawn_client_process(
     server_addr: &str,
     state: &LauncherState,
@@ -6,8 +9,8 @@ pub fn spawn_client_process(
     input_state_path: &Path,
     input_toggle_control_path: &Path,
 ) -> Result<RelayChild> {
-    let exe = std::env::current_exe()?;
-    let mut command = Command::new(exe);
+    let exe = resolve_relay_child_exe()?;
+    let mut command = Command::new(&exe);
     command.arg("--no-launcher");
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
@@ -54,7 +57,62 @@ pub fn spawn_client_process(
     for (key, value) in runtime_env_vars(state) {
         command.env(key, value);
     }
-    Ok(command.spawn()?)
+    let child = command.spawn().map_err(|err| {
+        anyhow::anyhow!("starting relay child {} failed: {err}", exe.display())
+    })?;
+    Ok(child)
+}
+
+fn resolve_relay_child_exe() -> Result<PathBuf> {
+    let env_override = std::env::var_os(CLIENT_BIN_ENV).map(PathBuf::from);
+    let current_exe = std::env::current_exe().map_err(|err| {
+        anyhow::anyhow!("resolving launcher executable for relay child failed: {err}")
+    })?;
+    resolve_relay_child_exe_from(
+        env_override.as_deref(),
+        &current_exe,
+        Path::new(INSTALLED_CLIENT_BIN),
+    )
+}
+
+fn resolve_relay_child_exe_from(
+    env_override: Option<&Path>,
+    current_exe: &Path,
+    installed_client: &Path,
+) -> Result<PathBuf> {
+    if let Some(override_path) = env_override
+        && !override_path.as_os_str().is_empty()
+    {
+        if override_path.is_file() {
+            return Ok(override_path.to_path_buf());
+        }
+        return Err(anyhow::anyhow!(
+            "{CLIENT_BIN_ENV} points at {}, but that file is not runnable",
+            override_path.display()
+        ));
+    }
+
+    if relay_exe_path_is_runnable(current_exe) {
+        return Ok(current_exe.to_path_buf());
+    }
+
+    if installed_client.is_file() {
+        return Ok(installed_client.to_path_buf());
+    }
+
+    Err(anyhow::anyhow!(
+        "launcher executable {} is no longer runnable and fallback {} is missing; restart Lesavka or reinstall the client",
+        current_exe.display(),
+        installed_client.display()
+    ))
+}
+
+fn relay_exe_path_is_runnable(path: &Path) -> bool {
+    path.is_file()
+        && !path
+            .as_os_str()
+            .to_string_lossy()
+            .ends_with(" (deleted)")
 }
 
 pub fn attach_child_log_streams(child: &mut RelayChild, tx: Sender<String>) {

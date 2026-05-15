@@ -15,6 +15,9 @@ use serial_test::serial;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    process,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -33,6 +36,93 @@ fn rail_button_text(button: &gtk::Button) -> Option<String> {
         .child()
         .and_then(|child| child.downcast::<gtk::Label>().ok())
         .map(|label| label.text().to_string())
+}
+
+fn unique_test_path(label: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before unix epoch")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "lesavka-relay-child-{label}-{}-{nanos}",
+        process::id()
+    ))
+}
+
+fn unique_test_file(label: &str) -> PathBuf {
+    let path = unique_test_path(label);
+    fs::write(&path, b"test executable placeholder").expect("write relay child test file");
+    path
+}
+
+fn unique_deleted_exe_path(label: &str) -> PathBuf {
+    let path = unique_test_path(label);
+    let deleted_path = path.with_file_name(format!(
+        "{} (deleted)",
+        path.file_name()
+            .expect("test path has file name")
+            .to_string_lossy()
+    ));
+    fs::write(&deleted_path, b"test executable placeholder")
+        .expect("write deleted relay child test file");
+    deleted_path
+}
+
+#[test]
+fn relay_child_exe_uses_current_exe_when_still_runnable() {
+    let current = unique_test_file("current");
+    let installed = unique_test_file("installed");
+
+    let resolved = resolve_relay_child_exe_from(None, &current, &installed)
+        .expect("resolve relay child executable");
+
+    assert_eq!(resolved, current);
+}
+
+#[test]
+fn relay_child_exe_falls_back_when_launcher_exe_was_replaced() {
+    let current = unique_deleted_exe_path("current");
+    let installed = unique_test_file("installed");
+
+    let resolved = resolve_relay_child_exe_from(None, &current, &installed)
+        .expect("resolve relay child executable");
+
+    assert_eq!(resolved, installed);
+}
+
+#[test]
+fn relay_child_exe_falls_back_when_current_exe_path_is_missing() {
+    let current = unique_test_path("missing-current");
+    let installed = unique_test_file("installed");
+
+    let resolved = resolve_relay_child_exe_from(None, &current, &installed)
+        .expect("resolve relay child executable");
+
+    assert_eq!(resolved, installed);
+}
+
+#[test]
+fn relay_child_exe_honors_valid_env_override() {
+    let override_path = unique_test_file("override");
+    let current = unique_test_file("current");
+    let installed = unique_test_file("installed");
+
+    let resolved = resolve_relay_child_exe_from(Some(&override_path), &current, &installed)
+        .expect("resolve relay child executable");
+
+    assert_eq!(resolved, override_path);
+}
+
+#[test]
+fn relay_child_exe_rejects_invalid_env_override() {
+    let override_path = unique_test_path("missing-override");
+    let current = unique_test_file("current");
+    let installed = unique_test_file("installed");
+
+    let err = resolve_relay_child_exe_from(Some(&override_path), &current, &installed)
+        .expect_err("invalid override should fail loudly");
+
+    assert!(err.to_string().contains(CLIENT_BIN_ENV));
 }
 
 #[test]
