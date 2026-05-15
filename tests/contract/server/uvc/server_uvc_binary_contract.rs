@@ -29,6 +29,7 @@ mod uvc_binary {
             interval: 400_000,
             max_packet: 1024,
             frame_size: 1_843_200,
+            bulk: true,
         }
     }
 
@@ -332,6 +333,7 @@ mod uvc_binary {
                 assert_eq!(cfg.interval, 10_000_000 / 30);
                 assert_eq!(cfg.frame_size, 300_000);
                 assert_eq!(cfg.max_packet, 512);
+                assert!(cfg.bulk);
                 assert!(uvc_bulk_transfer_enabled());
             },
         );
@@ -339,6 +341,31 @@ mod uvc_binary {
         with_var("LESAVKA_UVC_BULK", Some("0"), || {
             assert!(!uvc_bulk_transfer_enabled());
         });
+    }
+
+    #[test]
+    #[serial]
+    fn uvc_isochronous_transport_caps_mjpeg_budget_to_wire_rate() {
+        with_vars(
+            [
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("10000000")),
+                ("LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT", None::<&str>),
+            ],
+            || {
+                assert_eq!(
+                    derived_uvc_frame_max_bytes_for_transport(30, 1024, false),
+                    232_106
+                );
+                assert_eq!(
+                    derived_uvc_frame_max_bytes_for_transport(20, 1024, false),
+                    348_160
+                );
+                assert_eq!(
+                    derived_uvc_frame_max_bytes_for_transport(30, 1024, true),
+                    333_333
+                );
+            },
+        );
     }
 
     #[test]
@@ -360,6 +387,8 @@ mod uvc_binary {
             rejected_invalid: 3,
             fallback_idle: 4,
             latest_bytes: 77_036,
+            last_rejected_oversize_bytes: 300_001,
+            last_rejected_oversize_cap: 300_000,
             paced_sleeps: 5,
             paced_sleep_ms: 123,
             last_report: None,
@@ -368,6 +397,8 @@ mod uvc_binary {
         assert!(json.contains("\"queued\":7"));
         assert!(json.contains("\"latest_bytes\":77036"));
         assert!(json.contains("\"frame_cap\":333333"));
+        assert!(json.contains("\"last_rejected_oversize_bytes\":300001"));
+        assert!(json.contains("\"last_rejected_oversize_cap\":300000"));
         assert!(json.contains("\"paced_sleeps\":5"));
         assert!(json.contains("\"paced_sleep_ms\":123"));
 

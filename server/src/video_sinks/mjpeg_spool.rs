@@ -11,6 +11,9 @@ static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static SPOOL_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
+const DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT: u32 = 85;
+const HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC: u32 = 8_000;
+const CONFIGFS_UVC_BASE: &str = "/sys/kernel/config/usb_gadget/lesavka/functions/uvc.usb0";
 
 #[derive(Clone, Copy)]
 pub(super) struct MjpegSpoolTiming {
@@ -107,6 +110,56 @@ fn env_flag_enabled(name: &str, default: bool) -> bool {
         .unwrap_or(default)
 }
 
+fn read_u32_file(path: impl AsRef<Path>) -> Option<u32> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+}
+
+fn uvc_bulk_transfer_enabled() -> bool {
+    if !env_flag_enabled("LESAVKA_UVC_BULK", true) {
+        return false;
+    }
+    let base = Path::new(CONFIGFS_UVC_BASE);
+    !(base.exists() && !base.join("streaming_bulk").exists())
+}
+
+fn uvc_streaming_maxpacket(bulk: bool) -> u32 {
+    let mut maxpacket = env_u32_opt("LESAVKA_UVC_MAXPACKET").unwrap_or(1024);
+    if let Some(live) = read_u32_file(Path::new(CONFIGFS_UVC_BASE).join("streaming_maxpacket")) {
+        maxpacket = maxpacket.min(live);
+    }
+    if bulk {
+        maxpacket.min(512)
+    } else {
+        maxpacket.min(1024)
+    }
+}
+
+fn uvc_isochronous_budget_bytes_per_sec(maxpacket: u32) -> u32 {
+    let pct = env_u32_opt("LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT")
+        .unwrap_or(DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT)
+        .clamp(1, 100);
+    let bytes = u64::from(maxpacket)
+        .saturating_mul(u64::from(HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC))
+        .saturating_mul(u64::from(pct))
+        / 100;
+    bytes.min(u64::from(u32::MAX)) as u32
+}
+
+fn effective_mjpeg_budget_bytes_per_sec() -> u32 {
+    let configured = env_u32_opt("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC")
+        .unwrap_or(DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC)
+        .max(1);
+    if uvc_bulk_transfer_enabled() {
+        configured
+    } else {
+        configured
+            .min(uvc_isochronous_budget_bytes_per_sec(uvc_streaming_maxpacket(false)))
+            .max(1)
+    }
+}
+
 /// Resolve the MJPEG byte budget used before publishing to the helper.
 ///
 /// Inputs: active FPS plus `LESAVKA_UVC_FRAME_MAX_BYTES`,
@@ -125,9 +178,7 @@ pub(super) fn mjpeg_spool_frame_max_bytes(fps: u32) -> usize {
     }
 
     let fps = fps.max(1);
-    let budget_per_sec = env_u32_opt("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC")
-        .unwrap_or(DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC)
-        .max(1);
+    let budget_per_sec = effective_mjpeg_budget_bytes_per_sec();
     let per_frame = (budget_per_sec / fps).max(64 * 1024);
     per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
 }
@@ -366,6 +417,20 @@ mod tests {
             ],
             || {
                 assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 65_536);
+            },
+        );
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_FRAME_SIZE_GUARD", Some("1")),
+                ("LESAVKA_UVC_FRAME_MAX_BYTES", None::<&str>),
+                ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("10000000")),
+                ("LESAVKA_UVC_BULK", Some("0")),
+                ("LESAVKA_UVC_MAXPACKET", Some("1024")),
+                ("LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT", None::<&str>),
+            ],
+            || {
+                assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 232_106);
             },
         );
     }

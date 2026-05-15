@@ -38,7 +38,6 @@ impl UvcConfig {
         let width = env_u32("LESAVKA_UVC_WIDTH", 1280);
         let height = env_u32("LESAVKA_UVC_HEIGHT", 720);
         let fps = env_u32("LESAVKA_UVC_FPS", 30).max(1);
-        let frame_size = uvc_frame_size_for_active_mode(width, height, fps);
         let interval = env_u32("LESAVKA_UVC_INTERVAL", 0);
         let bulk = uvc_bulk_transfer_enabled();
         let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
@@ -51,6 +50,7 @@ impl UvcConfig {
         } else {
             max_packet.min(1024)
         };
+        let frame_size = uvc_frame_size_for_active_mode(width, height, fps, max_packet, bulk);
 
         let interval = if interval == 0 {
             10_000_000 / fps
@@ -65,6 +65,7 @@ impl UvcConfig {
             interval,
             max_packet,
             frame_size,
+            bulk,
         }
     }
 }
@@ -189,19 +190,45 @@ fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
 
 #[cfg(coverage)]
 fn derived_uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
-    derived_uvc_frame_max_bytes_for_fps(cfg.fps)
+    derived_uvc_frame_max_bytes_for_transport(cfg.fps, cfg.max_packet, cfg.bulk)
 }
 
 #[cfg(coverage)]
-fn derived_uvc_frame_max_bytes_for_fps(fps: u32) -> usize {
+fn derived_uvc_frame_max_bytes_for_transport(fps: u32, max_packet: u32, bulk: bool) -> usize {
     let fps = fps.max(1);
-    let budget_per_sec = env_u32(
+    let budget_per_sec = effective_uvc_mjpeg_budget_bytes_per_sec(max_packet, bulk);
+    let per_frame = (budget_per_sec / fps).max(64 * 1024);
+    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+}
+
+#[cfg(coverage)]
+fn effective_uvc_mjpeg_budget_bytes_per_sec(max_packet: u32, bulk: bool) -> u32 {
+    let configured = env_u32(
         "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
         DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC,
     )
     .max(1);
-    let per_frame = (budget_per_sec / fps).max(64 * 1024);
-    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+    if bulk {
+        return configured;
+    }
+
+    configured
+        .min(uvc_isochronous_budget_bytes_per_sec(max_packet))
+        .max(1)
+}
+
+#[cfg(coverage)]
+fn uvc_isochronous_budget_bytes_per_sec(max_packet: u32) -> u32 {
+    let pct = env_u32(
+        "LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT",
+        DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT,
+    )
+    .clamp(1, 100);
+    let bytes = u64::from(max_packet)
+        .saturating_mul(u64::from(HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC))
+        .saturating_mul(u64::from(pct))
+        / 100;
+    bytes.min(u64::from(u32::MAX)) as u32
 }
 
 #[cfg(coverage)]
@@ -247,9 +274,18 @@ fn uvc_bulk_transfer_enabled() -> bool {
 }
 
 #[cfg(coverage)]
-fn uvc_frame_size_for_active_mode(width: u32, height: u32, fps: u32) -> u32 {
+fn uvc_frame_size_for_active_mode(
+    width: u32,
+    height: u32,
+    fps: u32,
+    max_packet: u32,
+    bulk: bool,
+) -> u32 {
     env_u32_opt("LESAVKA_UVC_FRAME_SIZE")
-        .unwrap_or_else(|| derived_uvc_frame_max_bytes_for_fps(fps).min(u32::MAX as usize) as u32)
+        .unwrap_or_else(|| {
+            derived_uvc_frame_max_bytes_for_transport(fps, max_packet, bulk)
+                .min(u32::MAX as usize) as u32
+        })
         .max((width.saturating_mul(height) / 32).max(64 * 1024))
 }
 
@@ -282,7 +318,7 @@ fn write_atomic_text(path: &std::path::Path, text: &str) -> Result<()> {
 #[cfg(coverage)]
 fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
     format!(
-        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{},\"paced_sleeps\":{},\"paced_sleep_ms\":{}}}\n",
+        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{},\"last_rejected_oversize_bytes\":{},\"last_rejected_oversize_cap\":{},\"paced_sleeps\":{},\"paced_sleep_ms\":{}}}\n",
         stats.queued,
         stats.reloaded,
         stats.replayed_stale,
@@ -291,6 +327,8 @@ fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
         stats.fallback_idle,
         stats.latest_bytes,
         frame_cap,
+        stats.last_rejected_oversize_bytes,
+        stats.last_rejected_oversize_cap,
         stats.paced_sleeps,
         stats.paced_sleep_ms
     )

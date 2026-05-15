@@ -28,6 +28,7 @@ mod uvc_binary_extra {
             interval: 400_000,
             max_packet: 1024,
             frame_size: 1_843_200,
+            bulk: true,
         }
     }
 
@@ -427,6 +428,9 @@ mod uvc_binary_extra {
         stream.refresh_latest_frame();
 
         assert_eq!(stream.latest_frame, vec![0xff, 0xd8, 0x11, 0xff, 0xd9]);
+        assert_eq!(stream.stats.rejected_oversize, 1);
+        assert_eq!(stream.stats.last_rejected_oversize_bytes, 12);
+        assert_eq!(stream.stats.last_rejected_oversize_cap, 8);
         assert_eq!(stream.frame_payload_limit(), 8);
         assert_eq!(stream.frame_for_buffer(4), MINIMAL_MJPEG_FRAME);
         assert_eq!(

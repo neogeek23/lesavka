@@ -12,6 +12,7 @@ fn sample_cfg() -> UvcConfig {
         interval: 400_000,
         max_packet: 1024,
         frame_size: 1_843_200,
+        bulk: true,
     }
 }
 
@@ -111,6 +112,27 @@ fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
     with_var("LESAVKA_UVC_STATS_INTERVAL_MS", Some("0"), || {
         assert_eq!(uvc_stats_interval(), None);
     });
+}
+
+#[test]
+#[serial]
+fn uvc_frame_budget_caps_isochronous_transport() {
+    with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", Some("10000000")),
+            ("LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT", None::<&str>),
+        ],
+        || {
+            assert_eq!(
+                derived_uvc_frame_max_bytes_for_transport(30, 1024, false),
+                232_106
+            );
+            assert_eq!(
+                derived_uvc_frame_max_bytes_for_transport(30, 1024, true),
+                333_333
+            );
+        },
+    );
 }
 
 #[test]

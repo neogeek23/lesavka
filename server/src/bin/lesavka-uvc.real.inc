@@ -52,6 +52,8 @@ const DEFAULT_UVC_BUFFER_COUNT: u32 = 2;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
+const DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT: u32 = 85;
+const HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC: u32 = 8_000;
 const DEFAULT_UVC_STATS_INTERVAL_MS: u64 = 5_000;
 const DEFAULT_UVC_STATS_PATH: &str = "/run/lesavka-uvc-video-stats.json";
 
@@ -191,6 +193,7 @@ struct UvcConfig {
     interval: u32,
     max_packet: u32,
     frame_size: u32,
+    bulk: bool,
 }
 
 struct PayloadCap {
@@ -247,6 +250,8 @@ struct UvcVideoStream {
     frame_period: Option<Duration>,
     next_queue_at: Option<Instant>,
     streaming: bool,
+    transport_bulk: bool,
+    max_packet: u32,
     stats: UvcVideoStats,
 }
 
@@ -259,6 +264,8 @@ struct UvcVideoStats {
     rejected_invalid: u64,
     fallback_idle: u64,
     latest_bytes: usize,
+    last_rejected_oversize_bytes: usize,
+    last_rejected_oversize_cap: usize,
     paced_sleeps: u64,
     paced_sleep_ms: u64,
     last_report: Option<Instant>,
@@ -275,6 +282,8 @@ impl UvcVideoStream {
             frame_period: None,
             next_queue_at: None,
             streaming: false,
+            transport_bulk: false,
+            max_packet: 0,
             stats: UvcVideoStats::default(),
         }
     }
@@ -284,6 +293,8 @@ impl UvcVideoStream {
         self.frame_max_bytes = uvc_frame_max_bytes(cfg);
         self.frame_period = uvc_queue_period(cfg.fps);
         self.next_queue_at = None;
+        self.transport_bulk = cfg.bulk;
+        self.max_packet = cfg.max_packet;
         self.set_format(cfg)?;
         self.request_buffers(uvc_buffer_count())?;
         for index in 0..self.buffers.len() {
@@ -296,9 +307,17 @@ impl UvcVideoStream {
             return Err(std::io::Error::last_os_error()).context("VIDIOC_STREAMON");
         }
         self.streaming = true;
+        let transport = if self.transport_bulk {
+            "bulk"
+        } else {
+            "isochronous"
+        };
         eprintln!(
-            "[lesavka-uvc] video stream started with {} buffers; frame_path={}",
+            "[lesavka-uvc] video stream started with {} buffers; transport={} max_packet={} frame_cap={} frame_path={}",
             self.buffers.len(),
+            transport,
+            self.max_packet,
+            self.frame_payload_limit(),
             self.frame_path.display()
         );
         Ok(())
@@ -494,6 +513,8 @@ impl UvcVideoStream {
             }
             Ok(frame) if frame.len() > max_frame_bytes => {
                 self.stats.rejected_oversize += 1;
+                self.stats.last_rejected_oversize_bytes = frame.len();
+                self.stats.last_rejected_oversize_cap = max_frame_bytes;
             }
             Ok(frame) => {
                 self.stats.reloaded += 1;
@@ -540,7 +561,7 @@ impl UvcVideoStream {
         }
         self.stats.last_report = Some(now);
         eprintln!(
-            "[lesavka-uvc] video stats queued={} reloaded={} stale_replay={} rejected_oversize={} rejected_invalid={} fallback_idle={} latest_bytes={} frame_cap={} paced_sleeps={} paced_sleep_ms={}",
+            "[lesavka-uvc] video stats queued={} reloaded={} stale_replay={} rejected_oversize={} rejected_invalid={} fallback_idle={} latest_bytes={} frame_cap={} last_rejected_oversize_bytes={} last_rejected_oversize_cap={} paced_sleeps={} paced_sleep_ms={}",
             self.stats.queued,
             self.stats.reloaded,
             self.stats.replayed_stale,
@@ -549,6 +570,8 @@ impl UvcVideoStream {
             self.stats.fallback_idle,
             self.stats.latest_bytes,
             self.frame_payload_limit(),
+            self.stats.last_rejected_oversize_bytes,
+            self.stats.last_rejected_oversize_cap,
             self.stats.paced_sleeps,
             self.stats.paced_sleep_ms
         );
@@ -664,18 +687,42 @@ fn uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
 }
 
 fn derived_uvc_frame_max_bytes(cfg: UvcConfig) -> usize {
-    derived_uvc_frame_max_bytes_for_fps(cfg.fps)
+    derived_uvc_frame_max_bytes_for_transport(cfg.fps, cfg.max_packet, cfg.bulk)
 }
 
-fn derived_uvc_frame_max_bytes_for_fps(fps: u32) -> usize {
+fn derived_uvc_frame_max_bytes_for_transport(fps: u32, max_packet: u32, bulk: bool) -> usize {
     let fps = fps.max(1);
-    let budget_per_sec = env_u32(
+    let budget_per_sec = effective_uvc_mjpeg_budget_bytes_per_sec(max_packet, bulk);
+    let per_frame = (budget_per_sec / fps).max(64 * 1024);
+    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+}
+
+fn effective_uvc_mjpeg_budget_bytes_per_sec(max_packet: u32, bulk: bool) -> u32 {
+    let configured = env_u32(
         "LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC",
         DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC,
     )
     .max(1);
-    let per_frame = (budget_per_sec / fps).max(64 * 1024);
-    per_frame.min(MAX_MJPEG_FRAME_BYTES as u32) as usize
+    if bulk {
+        return configured;
+    }
+
+    configured
+        .min(uvc_isochronous_budget_bytes_per_sec(max_packet))
+        .max(1)
+}
+
+fn uvc_isochronous_budget_bytes_per_sec(max_packet: u32) -> u32 {
+    let pct = env_u32(
+        "LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT",
+        DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT,
+    )
+    .clamp(1, 100);
+    let bytes = u64::from(max_packet)
+        .saturating_mul(u64::from(HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC))
+        .saturating_mul(u64::from(pct))
+        / 100;
+    bytes.min(u64::from(u32::MAX)) as u32
 }
 
 fn env_flag_enabled(name: &str, default: bool) -> bool {
@@ -720,9 +767,18 @@ fn uvc_bulk_transfer_enabled() -> bool {
     true
 }
 
-fn uvc_frame_size_for_active_mode(width: u32, height: u32, fps: u32) -> u32 {
+fn uvc_frame_size_for_active_mode(
+    width: u32,
+    height: u32,
+    fps: u32,
+    max_packet: u32,
+    bulk: bool,
+) -> u32 {
     env_u32_opt("LESAVKA_UVC_FRAME_SIZE")
-        .unwrap_or_else(|| derived_uvc_frame_max_bytes_for_fps(fps).min(u32::MAX as usize) as u32)
+        .unwrap_or_else(|| {
+            derived_uvc_frame_max_bytes_for_transport(fps, max_packet, bulk)
+                .min(u32::MAX as usize) as u32
+        })
         .max((width.saturating_mul(height) / 32).max(64 * 1024))
 }
 
@@ -738,7 +794,7 @@ fn write_atomic_text(path: &std::path::Path, text: &str) -> Result<()> {
 
 fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
     format!(
-        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{},\"paced_sleeps\":{},\"paced_sleep_ms\":{}}}\n",
+        "{{\"queued\":{},\"reloaded\":{},\"stale_replay\":{},\"rejected_oversize\":{},\"rejected_invalid\":{},\"fallback_idle\":{},\"latest_bytes\":{},\"frame_cap\":{},\"last_rejected_oversize_bytes\":{},\"last_rejected_oversize_cap\":{},\"paced_sleeps\":{},\"paced_sleep_ms\":{}}}\n",
         stats.queued,
         stats.reloaded,
         stats.replayed_stale,
@@ -747,6 +803,8 @@ fn uvc_stats_snapshot_json(stats: &UvcVideoStats, frame_cap: usize) -> String {
         stats.fallback_idle,
         stats.latest_bytes,
         frame_cap,
+        stats.last_rejected_oversize_bytes,
+        stats.last_rejected_oversize_cap,
         stats.paced_sleeps,
         stats.paced_sleep_ms
     )
@@ -1029,9 +1087,8 @@ impl UvcConfig {
                 interval = live_interval;
             }
         }
-        let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
-        let frame_size = uvc_frame_size_for_active_mode(width, height, fps);
         let bulk = uvc_bulk_transfer_enabled();
+        let mut max_packet = env_u32("LESAVKA_UVC_MAXPACKET", 1024);
         if let Some(cap) = compute_payload_cap(bulk) {
             if max_packet > cap.limit {
                 eprintln!(
@@ -1081,6 +1138,7 @@ impl UvcConfig {
         } else {
             max_packet = max_packet.min(1024);
         }
+        let frame_size = uvc_frame_size_for_active_mode(width, height, fps, max_packet, bulk);
 
         Self {
             width,
@@ -1089,6 +1147,7 @@ impl UvcConfig {
             interval,
             max_packet,
             frame_size,
+            bulk,
         }
     }
 }

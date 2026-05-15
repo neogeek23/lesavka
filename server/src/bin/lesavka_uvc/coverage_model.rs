@@ -58,6 +58,10 @@ const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 #[cfg(coverage)]
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 #[cfg(coverage)]
+const DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT: u32 = 85;
+#[cfg(coverage)]
+const HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC: u32 = 8_000;
+#[cfg(coverage)]
 const DEFAULT_UVC_STATS_INTERVAL_MS: u64 = 5_000;
 #[cfg(coverage)]
 const DEFAULT_UVC_STATS_PATH: &str = "/run/lesavka-uvc-video-stats.json";
@@ -103,6 +107,7 @@ struct UvcConfig {
     interval: u32,
     max_packet: u32,
     frame_size: u32,
+    bulk: bool,
 }
 
 #[cfg(coverage)]
@@ -164,6 +169,8 @@ struct UvcVideoStream {
     frame_max_bytes: usize,
     frame_period: Option<std::time::Duration>,
     next_queue_at: Option<std::time::Instant>,
+    transport_bulk: bool,
+    max_packet: u32,
 }
 
 #[cfg(coverage)]
@@ -176,6 +183,8 @@ struct UvcVideoStats {
     rejected_invalid: u64,
     fallback_idle: u64,
     latest_bytes: usize,
+    last_rejected_oversize_bytes: usize,
+    last_rejected_oversize_cap: usize,
     paced_sleeps: u64,
     paced_sleep_ms: u64,
 }
@@ -190,6 +199,8 @@ impl UvcVideoStream {
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
             frame_period: None,
             next_queue_at: None,
+            transport_bulk: false,
+            max_packet: 0,
         }
     }
 

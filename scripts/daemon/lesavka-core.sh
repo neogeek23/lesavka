@@ -322,13 +322,33 @@ UVC_FRAME_SIZE=${LESAVKA_UVC_FRAME_SIZE:-$((UVC_WIDTH * UVC_HEIGHT * 2))}
 UVC_INTERVAL_30=${LESAVKA_UVC_INTERVAL_30:-333333}
 UVC_INTERVAL_20=${LESAVKA_UVC_INTERVAL_20:-500000}
 UVC_MJPEG_BUDGET_BYTES_PER_SEC=${LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC:-10000000}
+UVC_ISOCHRONOUS_LIMIT_PCT=${LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT:-85}
+
+uvc_isochronous_budget_bytes_per_sec() {
+    local maxpacket=${UVC_MAXPACKET:-1024}
+    local pct=${UVC_ISOCHRONOUS_LIMIT_PCT:-85}
+    if ((pct < 1)); then
+        pct=1
+    elif ((pct > 100)); then
+        pct=100
+    fi
+    echo $((maxpacket * 8000 * pct / 100))
+}
 
 uvc_mjpeg_frame_size_for_fps() {
     local fps=$1
     if ((fps < 1)); then
         fps=1
     fi
-    local per_frame=$((UVC_MJPEG_BUDGET_BYTES_PER_SEC / fps))
+    local budget=$UVC_MJPEG_BUDGET_BYTES_PER_SEC
+    if [[ -z $UVC_BULK ]]; then
+        local isoch_budget
+        isoch_budget="$(uvc_isochronous_budget_bytes_per_sec)"
+        if ((isoch_budget > 0 && budget > isoch_budget)); then
+            budget=$isoch_budget
+        fi
+    fi
+    local per_frame=$((budget / fps))
     if ((per_frame < 65536)); then
         per_frame=65536
     elif ((per_frame > 8388608)); then
