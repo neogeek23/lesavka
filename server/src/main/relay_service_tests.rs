@@ -3,7 +3,8 @@
 mod tests {
     use super::{
         MediaV2BundleFacts, UpstreamStreamCleanup, media_v2_audio_starvation_elapsed,
-        media_v2_audio_starvation_heal_after, media_v2_frame_step_us, media_v2_handoff_schedule,
+        media_v2_audio_starvation_heal_after, media_v2_av_skew_elapsed,
+        media_v2_av_skew_heal_after, media_v2_frame_step_us, media_v2_handoff_schedule,
         media_v2_has_hevc_recovery_keyframe, media_v2_should_hold_hevc_video_for_recovery,
         media_v2_uac_start_timeout, prepare_media_v2_audio, prepare_media_v2_video,
         retain_freshest_audio_packet, retain_freshest_video_packet, summarize_media_v2_bundle,
@@ -215,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn media_v2_av_skew_watchdog_is_short_and_disableable() {
+        temp_env::with_var_unset("LESAVKA_UPSTREAM_V2_AV_SKEW_HEAL_MS", || {
+            assert_eq!(
+                media_v2_av_skew_heal_after(),
+                Some(std::time::Duration::from_millis(1_500))
+            );
+        });
+
+        temp_env::with_var("LESAVKA_UPSTREAM_V2_AV_SKEW_HEAL_MS", Some("0"), || {
+            assert_eq!(media_v2_av_skew_heal_after(), None);
+        });
+    }
+
+    #[test]
     fn media_v2_audio_starvation_elapsed_requires_live_video_without_audio() {
         let mut starved_since = None;
         let now = tokio::time::Instant::now();
@@ -262,6 +277,52 @@ mod tests {
             Some(std::time::Duration::from_millis(1_500))
         ));
         assert!(starved_since.is_none());
+    }
+
+    #[test]
+    fn media_v2_av_skew_elapsed_requires_sustained_impossible_capture_span() {
+        let mut skewed_since = None;
+        let now = tokio::time::Instant::now();
+        let skewed = MediaV2BundleFacts {
+            has_audio: true,
+            has_video: true,
+            capture_start_us: 1_000_000,
+            capture_end_us: 1_400_001,
+            capture_span_us: 400_001,
+            max_queue_age_ms: 0,
+        };
+        let normal = MediaV2BundleFacts {
+            capture_end_us: 1_020_000,
+            capture_span_us: 20_000,
+            ..skewed
+        };
+
+        assert!(!media_v2_av_skew_elapsed(
+            skewed,
+            now,
+            &mut skewed_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(skewed_since.is_some());
+        assert!(!media_v2_av_skew_elapsed(
+            skewed,
+            now + std::time::Duration::from_millis(1_499),
+            &mut skewed_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(media_v2_av_skew_elapsed(
+            skewed,
+            now + std::time::Duration::from_millis(1_500),
+            &mut skewed_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(!media_v2_av_skew_elapsed(
+            normal,
+            now + std::time::Duration::from_millis(1_600),
+            &mut skewed_since,
+            Some(std::time::Duration::from_millis(1_500))
+        ));
+        assert!(skewed_since.is_none());
     }
 
     #[test]

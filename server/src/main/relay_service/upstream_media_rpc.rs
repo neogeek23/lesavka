@@ -86,6 +86,8 @@ impl Handler {
             let idle_timeout = media_v2_stream_idle_timeout();
             let audio_starvation_heal_after = media_v2_audio_starvation_heal_after();
             let mut audio_starved_since = None;
+            let av_skew_heal_after = media_v2_av_skew_heal_after();
+            let mut av_skewed_since = None;
             let (mut audio_handoff_tx, audio_worker) =
                 if let Some((microphone_sink_permit, sink)) = microphone_sink {
                     let (audio_handoff_tx, audio_handoff_rx) =
@@ -197,6 +199,29 @@ impl Handler {
                     );
                     upstream_media_rt.soft_recover_microphone();
                     outcome = "audio-starved";
+                    break;
+                }
+                if media_v2_av_skew_elapsed(
+                    facts,
+                    bundle_arrived_at,
+                    &mut av_skewed_since,
+                    av_skew_heal_after,
+                ) {
+                    let av_skewed_ms = av_skewed_since
+                        .map(|since| bundle_arrived_at.saturating_duration_since(since))
+                        .unwrap_or_default()
+                        .as_millis();
+                    warn!(
+                        rpc_id,
+                        session_id = camera_lease.session_id,
+                        client_bundle_session_id = bundle.session_id,
+                        bundle_seq = bundle.seq,
+                        capture_span_ms = facts.capture_span_us / 1000,
+                        av_skewed_ms,
+                        "📦🩺 v2 bundled A/V epoch skew stayed impossible; retiring upstream audio epoch"
+                    );
+                    upstream_media_rt.soft_recover_microphone();
+                    outcome = "av-skewed";
                     break;
                 }
                 if facts.has_audio && facts.has_video && facts.capture_span_us > MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US {

@@ -3,6 +3,7 @@ const MEDIA_V2_DEFAULT_MAX_LIVE_AGE_MS: u64 = 1_000;
 const MEDIA_V2_DEFAULT_UAC_START_TIMEOUT_MS: u64 = 750;
 const MEDIA_V2_DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 5_000;
 const MEDIA_V2_DEFAULT_AUDIO_STARVATION_HEAL_MS: u64 = 1_500;
+const MEDIA_V2_DEFAULT_AV_SKEW_HEAL_MS: u64 = 1_500;
 const MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US: u64 = 250_000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -135,6 +136,14 @@ fn media_v2_audio_starvation_heal_after() -> Option<Duration> {
     (millis > 0).then(|| Duration::from_millis(millis))
 }
 
+fn media_v2_av_skew_heal_after() -> Option<Duration> {
+    let millis = std::env::var("LESAVKA_UPSTREAM_V2_AV_SKEW_HEAL_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(MEDIA_V2_DEFAULT_AV_SKEW_HEAL_MS);
+    (millis > 0).then(|| Duration::from_millis(millis))
+}
+
 /// Track whether a bundled stream has lost audio while video is still live.
 ///
 /// Inputs are the latest bundle facts plus the current starvation marker.
@@ -157,6 +166,32 @@ fn media_v2_audio_starvation_elapsed(
         return false;
     };
     let since = starved_since.get_or_insert(now);
+    now.saturating_duration_since(*since) >= heal_after
+}
+
+/// Track sustained impossible A/V capture skew inside otherwise live bundles.
+///
+/// Inputs are the latest bundle facts plus the current skew marker. Output is
+/// true once skewed bundles persist beyond the heal window. Why: the mic epoch
+/// can keep producing packets while its timestamp base has drifted far away
+/// from video; soft UAC recovery is the known-safe repair for that state.
+fn media_v2_av_skew_elapsed(
+    facts: MediaV2BundleFacts,
+    now: tokio::time::Instant,
+    skewed_since: &mut Option<tokio::time::Instant>,
+    heal_after: Option<Duration>,
+) -> bool {
+    if !facts.has_audio
+        || !facts.has_video
+        || facts.capture_span_us <= MEDIA_V2_MAX_MIXED_CAPTURE_SPAN_US
+    {
+        *skewed_since = None;
+        return false;
+    }
+    let Some(heal_after) = heal_after else {
+        return false;
+    };
+    let since = skewed_since.get_or_insert(now);
     now.saturating_duration_since(*since) >= heal_after
 }
 
