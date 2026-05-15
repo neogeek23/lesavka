@@ -484,16 +484,16 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(
         SERVER_INSTALL.contains("CAN_TOUCH_UVC_SERVICE=0")
             && SERVER_INSTALL.contains("preserving it during attached-gadget version update")
-            && SERVER_INSTALL.contains("LESAVKA_INSTALL_PRESERVE_UVC_HELPER")
+            && SERVER_INSTALL.contains("LESAVKA_INSTALL_RESTART_UVC_HELPER")
             && SERVER_INSTALL.contains("not starting it during a version-only install"),
-        "ordinary attached-gadget version updates should keep an operator escape hatch for preserving the UVC helper"
+        "ordinary attached-gadget version updates should preserve the UVC helper unless an operator explicitly opts into helper refresh"
     );
     assert!(
         SERVER_INSTALL.contains("restart_lesavka_uvc_helper_only")
             && SERVER_INSTALL.contains("systemctl restart lesavka-uvc")
             && SERVER_INSTALL
-                .contains("lesavka-uvc helper restarted in-place; lesavka-core and the attached USB gadget were preserved"),
-        "version updates must refresh the UVC helper binary without cycling lesavka-core or rebuilding the gadget"
+                .contains("lesavka-uvc helper restarted in-place by explicit request; lesavka-core and the attached USB gadget were preserved"),
+        "the optional helper refresh must be explicit and must not cycle lesavka-core or rebuild the gadget"
     );
     assert!(
         SERVER_INSTALL.contains("sudo systemctl start lesavka-uvc"),

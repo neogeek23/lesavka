@@ -1884,11 +1884,12 @@ if [[ "$HOST_GADGET_PROTECTED" == "1" ]] \
   CAN_TOUCH_UVC_SERVICE=0
 fi
 if [[ "$CAN_TOUCH_UVC_SERVICE" != "1" ]] && systemctl is-active --quiet lesavka-uvc; then
-  if [[ "${LESAVKA_INSTALL_PRESERVE_UVC_HELPER:-0}" == "1" ]]; then
-    echo "✅  lesavka-uvc already active; preserving it during attached-gadget version update."
-  else
+  if [[ "${LESAVKA_INSTALL_RESTART_UVC_HELPER:-0}" == "1" ]]; then
     restart_lesavka_uvc_helper_only
-    echo "✅  lesavka-uvc helper restarted in-place; lesavka-core and the attached USB gadget were preserved."
+    echo "✅  lesavka-uvc helper restarted in-place by explicit request; lesavka-core and the attached USB gadget were preserved."
+  else
+    echo "✅  lesavka-uvc already active; preserving it during attached-gadget version update."
+    echo "   Set LESAVKA_INSTALL_RESTART_UVC_HELPER=1 only during a local maintenance window if the helper binary must be refreshed without cycling lesavka-core."
   fi
 elif [[ "$CAN_TOUCH_UVC_SERVICE" != "1" ]]; then
   echo "⚠️  lesavka-uvc is inactive, but the host/gadget is protected; not starting it during a version-only install." >&2
