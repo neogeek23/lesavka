@@ -976,28 +976,6 @@ restart_lesavka_server_only() {
   validate_server_ready
 }
 
-restart_lesavka_uvc_helper_only() {
-  if [[ -n ${LESAVKA_DISABLE_UVC:-} ]]; then
-    echo "⚠️  UVC is disabled; skipping lesavka-uvc helper refresh." >&2
-    return 0
-  fi
-  if ! uvc_gadget_present; then
-    echo "⚠️  live UVC function is missing; skipping helper-only refresh until the next safe gadget rebuild." >&2
-    return 0
-  fi
-  if ! systemctl list-unit-files lesavka-uvc.service --no-pager --no-legend 2>/dev/null \
-    | grep -q '^lesavka-uvc\.service'; then
-    echo "⚠️  lesavka-uvc unit is not installed yet; skipping helper-only refresh." >&2
-    return 0
-  fi
-
-  sudo install -d -m 0755 /var/log/lesavka
-  sudo truncate -s 0 /var/log/lesavka/uvc.stderr
-  sudo systemctl reset-failed lesavka-uvc >/dev/null 2>&1 || true
-  sudo systemctl restart lesavka-uvc
-  echo "✅  lesavka-uvc helper restarted with updated binaries without cycling lesavka-core or the USB gadget."
-}
-
 normalize_hdmi_connector() {
   local name="$1"
   if [[ $name =~ (HDMI-A-[0-9]+)$ ]]; then
@@ -1686,7 +1664,7 @@ if [[ "$HOST_GADGET_PROTECTED" == "1" ]] \
 fi
 if [[ "$ATTACHED_UVC_CHANGE_DEFERRED" == "1" ]]; then
   echo "⚠️  UVC/UAC runtime settings or live descriptors differ while the host is attached." >&2
-  echo "    The installer will not restart lesavka-core or rewrite attached USB descriptors because that can wedge the Pi USB controller." >&2
+  echo "    The installer will not restart lesavka-core or lesavka-uvc because that can wedge the Pi USB controller." >&2
   echo "    To apply descriptor-changing UVC settings, use a maintenance window with LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1." >&2
   if lesavka_server_has_active_clients && [[ "${LESAVKA_INSTALL_RESTART_WITH_CLIENTS:-0}" != "1" ]]; then
     echo "⚠️  Active gRPC clients are connected; leaving the running server untouched for this install." >&2
@@ -1704,8 +1682,8 @@ if [[ "$ATTACHED_UVC_CHANGE_DEFERRED" == "1" ]]; then
     exit 0
   fi
 
-  echo "✅  No active gRPC clients detected; applying runtime env and restarting lesavka-server." >&2
-  echo "    Preserving lesavka-core and live USB descriptors; refreshing only the user-space UVC helper if the live UVC function exists." >&2
+  echo "✅  No active gRPC clients detected; applying runtime env and restarting lesavka-server only." >&2
+  echo "    Preserving lesavka-core and lesavka-uvc so the attached USB gadget is not cycled." >&2
   sudo install -m 0644 "$SERVER_ENV_TMP" /etc/lesavka/server.env
   sudo install -m 0644 "$UVC_ENV_TMP" /etc/lesavka/uvc.env
   rm -f "$SERVER_ENV_TMP" "$UVC_ENV_TMP"
@@ -1715,12 +1693,11 @@ if [[ "$ATTACHED_UVC_CHANGE_DEFERRED" == "1" ]]; then
   sudo systemctl daemon-reload
   sudo systemctl enable lesavka-server >/dev/null 2>&1 || true
   restart_lesavka_server_only
-  restart_lesavka_uvc_helper_only
   sudo /usr/local/bin/lesavka-recovery-ladder snapshot || true
   INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
   INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
   sudo systemctl start lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
-  echo "✅  lesavka-server binaries, runtime env, and server unit installed; server restart plus helper-only UVC refresh completed."
+  echo "✅  lesavka-server binaries, runtime env, and server unit installed; server-only restart completed."
   echo "➡️  Installed and running: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
   echo "➡️  Recovery ladder: installed, enabled, and started in server-only mode"
   echo "➡️  UVC codec request persisted for the next safe gadget rebuild: ${INSTALL_UVC_CODEC}"
@@ -1732,8 +1709,16 @@ sudo install -m 0644 "$UVC_ENV_TMP" /etc/lesavka/uvc.env
 rm -f "$SERVER_ENV_TMP" "$UVC_ENV_TMP"
 if [[ "$ATTACHED_UVC_RESTART_DEFERRED" == "1" ]]; then
   echo "⚠️  UVC runtime env changed while the host is attached, but the requested descriptor matches the live gadget." >&2
-  echo "    The installer will not rebuild lesavka-core or attached USB descriptors." >&2
-  echo "    It will refresh the user-space lesavka-uvc helper after unit files are updated so helper-only fixes become live." >&2
+  echo "    Updated /etc/lesavka/server.env and /etc/lesavka/uvc.env without restarting live services." >&2
+  echo "    Rerun the installer with the same UVC settings to restart services after the env is stable, or use LESAVKA_ALLOW_GADGET_RESET=1 LESAVKA_FORCE_GADGET_REBUILD=1 during a maintenance window." >&2
+  INSTALLED_VERSION=$(manifest_package_version "$SRC_DIR/server/Cargo.toml" 2>/dev/null || true)
+  INSTALLED_SHA=$(git -C "$SCRIPT_REPO_ROOT" rev-parse --short HEAD 2>/dev/null || true)
+  sudo systemctl start lesavka-recovery-ladder.timer >/dev/null 2>&1 || true
+  echo "✅  lesavka-server binaries and runtime env installed; live service restart deferred for attached-gadget safety."
+  echo "➡️  Installed binaries: lesavka-server ${INSTALLED_VERSION:-unknown}${INSTALLED_SHA:+ ($INSTALLED_SHA)}"
+  echo "➡️  Recovery ladder: installed, enabled, and started in server-only mode"
+  echo "➡️  Deferred restart UVC codec: ${INSTALL_UVC_CODEC}"
+  exit 0
 fi
 
 echo "==> 6a. Systemd units - lesavka-core"
@@ -1774,8 +1759,7 @@ if [[ -z ${LESAVKA_DISABLE_UVC:-} ]] && ! uvc_gadget_present; then
   GADGET_REBUILD_REASON="UVC function is missing from the live gadget"
   echo "⚠️  UVC function is missing from the live gadget; forcing a rebuild before server start."
 fi
-if [[ "$UVC_ENV_CHANGED" == "1" ]] && [[ "$HOST_GADGET_PROTECTED" == "1" ]] \
-  && { [[ "$LIVE_UVC_DESCRIPTOR_MISMATCH" == "1" ]] || [[ "$LIVE_UAC_DESCRIPTOR_MISMATCH" == "1" ]] || [[ "$LIVE_UVC_FUNCTION_MISSING" == "1" ]]; }; then
+if [[ "$UVC_ENV_CHANGED" == "1" ]] && [[ "$HOST_GADGET_PROTECTED" == "1" ]]; then
   FORCE_GADGET_REBUILD=1
   GADGET_REBUILD_REASON="UVC runtime settings changed while the host is attached"
   echo "⚠️  UVC runtime settings changed while the host is attached; forcing a gadget rebuild so the new descriptors take effect."
@@ -1870,7 +1854,7 @@ if [[ "$HOST_GADGET_PROTECTED" == "1" ]] \
   CAN_TOUCH_UVC_SERVICE=0
 fi
 if [[ "$CAN_TOUCH_UVC_SERVICE" != "1" ]] && systemctl is-active --quiet lesavka-uvc; then
-  restart_lesavka_uvc_helper_only
+  echo "✅  lesavka-uvc already active; preserving it during attached-gadget version update."
 elif [[ "$CAN_TOUCH_UVC_SERVICE" != "1" ]]; then
   echo "⚠️  lesavka-uvc is inactive, but the host/gadget is protected; not starting it during a version-only install." >&2
 elif [[ "$UVC_ENV_CHANGED" == "1" ]] && systemctl is-active --quiet lesavka-uvc; then

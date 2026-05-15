@@ -1,6 +1,6 @@
 [package]
 name                    = "lesavka_common"
-version = "0.22.34"
+version = "0.22.35"
 edition                 = "2024"
 build                   = "build.rs"
 
