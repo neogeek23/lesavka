@@ -136,6 +136,33 @@ fn server_binary_reports_version_without_starting_relay() {
 
 #[test]
 #[serial]
+fn server_binary_rejects_truncated_version_flag_without_starting_relay() {
+    let Some(bin) = find_binary("lesavka-server") else {
+        return;
+    };
+    let output = Command::new(bin)
+        .arg("--versio")
+        .output()
+        .expect("run lesavka-server --versio");
+    assert!(
+        !output.status.success(),
+        "truncated flag should fail instead of starting a second relay"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unknown option")
+            && stderr.contains("did you mean --version")
+            && stderr.contains("Usage: lesavka-server"),
+        "truncated flag should produce a helpful CLI error; stderr was:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("Address already in use") && !stderr.contains("open singleton lock"),
+        "argument validation should happen before relay, log, or UVC startup; stderr was:\n{stderr}"
+    );
+}
+
+#[test]
+#[serial]
 fn server_binary_stays_up_with_missing_hid_nodes_and_current_version() {
     let Some(bin) = find_binary("lesavka-server") else {
         return;

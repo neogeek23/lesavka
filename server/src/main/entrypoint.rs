@@ -1,19 +1,37 @@
 /*──────────────── main ───────────────────────*/
-fn print_version_and_exit_requested() -> bool {
-    if std::env::args()
-        .skip(1)
-        .any(|arg| arg == "--version" || arg == "-V")
-    {
-        println!("{} {}", PKG_NAME, lesavka_server::VERSION);
-        return true;
+fn usage_line() -> &'static str {
+    "Usage: lesavka-server [--version|-V] [--help|-h]"
+}
+
+fn handle_startup_args() -> anyhow::Result<bool> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    match args.as_slice() {
+        [] => Ok(false),
+        [arg] if arg == "--version" || arg == "-V" => {
+            println!("{} {}", PKG_NAME, lesavka_server::VERSION);
+            Ok(true)
+        }
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("{}", usage_line());
+            Ok(true)
+        }
+        [arg] if arg.starts_with('-') => {
+            let suggestion = if "--version".starts_with(arg.as_str()) {
+                "; did you mean --version?"
+            } else {
+                ""
+            };
+            anyhow::bail!("unknown option {arg:?}{suggestion}; {}", usage_line())
+        }
+        [arg] => anyhow::bail!("unexpected positional argument {arg:?}; {}", usage_line()),
+        _ => anyhow::bail!("too many arguments; {}", usage_line()),
     }
-    false
 }
 
 #[cfg(not(coverage))]
 #[tokio::main(worker_threads = 4)]
 async fn main() -> anyhow::Result<()> {
-    if print_version_and_exit_requested() {
+    if handle_startup_args()? {
         return Ok(());
     }
 
@@ -58,7 +76,7 @@ async fn main() -> anyhow::Result<()> {
 #[cfg(coverage)]
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
-    if print_version_and_exit_requested() {
+    if handle_startup_args()? {
         return Ok(());
     }
 
