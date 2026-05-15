@@ -30,6 +30,10 @@ fn rct_uvc_artifact_probe_documents_late_path_lower_half_detection() {
         "ffmpeg",
         "v4l2",
         "x11grab",
+        "--change-threshold",
+        "--reference-every",
+        "static_pct",
+        "reference_",
         "--source",
         "--crop",
         "PGM",
@@ -72,6 +76,10 @@ fn rct_uvc_artifact_probe_self_test_flags_synthetic_lower_half_slab() {
     assert!(
         summary["suspicious_frames"].as_u64().unwrap_or_default() >= 1,
         "self-test should detect the synthetic lower-half slab: {summary}"
+    );
+    assert!(
+        dir.path().join("reference_000001.pgm").exists(),
+        "probe should save a reference frame so no-artifact runs prove the crop"
     );
     let records = summary["records"].as_array().expect("records array");
     let corrupt = records
