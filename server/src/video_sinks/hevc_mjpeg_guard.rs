@@ -11,6 +11,7 @@ const DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT: bool = false;
 const DEFAULT_DIRECT_MJPEG_NORMALIZE: bool = true;
 const DEFAULT_DIRECT_MJPEG_JPEG_QUALITY: u32 = 72;
 const DEFAULT_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS: u32 = 25;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT: u32 = 30;
 
 /// Summarizes one compressed MJPEG frame without fully decoding pixels.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -232,6 +233,20 @@ pub(super) fn direct_mjpeg_normalize_pull_timeout_ms() -> u32 {
         DEFAULT_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS,
     )
     .min(50)
+}
+
+/// Bound how many consecutive normalization misses are allowed before bypass.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT`, clamped
+/// to 1..=300. Output: miss count. Why: the direct-MJPEG normalizer is an
+/// optional sanitizer, not a reason to freeze the conference camera forever if
+/// GStreamer negotiation starves on one host.
+pub(super) fn direct_mjpeg_normalize_miss_limit() -> u32 {
+    env_u32(
+        "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+        DEFAULT_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT,
+    )
+    .clamp(1, 300)
 }
 
 /// Return whether a decoded buffer looks like one complete JPEG image.
@@ -528,11 +543,16 @@ mod tests {
                     "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
                     None::<&str>,
                 ),
+                (
+                    "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+                    None::<&str>,
+                ),
             ],
             || {
                 assert!(super::direct_mjpeg_normalize_enabled());
                 assert_eq!(super::direct_mjpeg_jpeg_quality(), 72);
                 assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 25);
+                assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 30);
             },
         );
 
@@ -544,17 +564,30 @@ mod tests {
                     "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
                     Some("999"),
                 ),
+                (
+                    "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+                    Some("999"),
+                ),
             ],
             || {
                 assert!(!super::direct_mjpeg_normalize_enabled());
                 assert_eq!(super::direct_mjpeg_jpeg_quality(), 100);
                 assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 50);
+                assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 300);
             },
         );
 
         temp_env::with_var("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", Some("0"), || {
             assert_eq!(super::direct_mjpeg_jpeg_quality(), 1);
         });
+
+        temp_env::with_var(
+            "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+            Some("0"),
+            || {
+                assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 1);
+            },
+        );
     }
 
     #[test]

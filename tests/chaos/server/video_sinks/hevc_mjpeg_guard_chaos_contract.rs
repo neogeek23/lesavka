@@ -123,12 +123,15 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "last_decoded_mjpeg_bytes",
         "last_mjpeg_passthrough_bytes",
         "direct_mjpeg_normalize_src",
+        "direct_mjpeg_normalize_bypassed",
         "mjpeg_normalized",
         "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
         "direct_mjpeg_reject_reason(",
         "spool_direct_mjpeg_frame",
+        "spool_passthrough_direct_mjpeg_frame",
         "freezing suspicious decoded HEVC->MJPEG frame",
         "freezing suspicious direct MJPEG frame before UVC spool",
+        "direct MJPEG normalization starved; falling back to guarded passthrough",
     ] {
         assert!(
             WEBCAM_SINK.contains(marker),

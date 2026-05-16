@@ -52,6 +52,7 @@ pub struct WebcamSink {
     uvc_height: u16,
     direct_mjpeg_profile_mismatch_seen: AtomicBool,
     last_decoded_mjpeg_bytes: AtomicU64,
+    direct_mjpeg_normalize_bypassed: AtomicBool,
     normalized_mjpeg_miss_count: AtomicU64,
     decoded_mjpeg_miss_count: AtomicU64,
     decode_recovery_needs_irap: AtomicBool,
@@ -199,7 +200,7 @@ fn build_direct_mjpeg_normalize_branch(
     pipeline: &gst::Pipeline,
     width: i32,
     height: i32,
-    fps: i32,
+    _fps: i32,
 ) -> anyhow::Result<(gst_app::AppSrc, gst_app::AppSink)> {
     let src = gst::ElementFactory::make("appsrc")
         .name("direct_mjpeg_normalize_src")
@@ -208,22 +209,18 @@ fn build_direct_mjpeg_normalize_branch(
         .expect("direct MJPEG normalize appsrc");
     src.set_is_live(true);
     src.set_format(gst::Format::Time);
-    src.set_property("do-timestamp", false);
+    src.set_property("do-timestamp", true);
     configure_uvc_appsrc(&src);
-    let caps_in = gst::Caps::builder("image/jpeg")
-        .field("framerate", gst::Fraction::new(fps, 1))
-        .build();
+    let caps_in = gst::Caps::builder("image/jpeg").build();
     src.set_caps(Some(&caps_in));
 
     let caps_mjpeg = gst::Caps::builder("image/jpeg")
         .field("parsed", true)
         .field("width", width)
         .field("height", height)
-        .field("framerate", gst::Fraction::new(fps, 1))
         .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
         .field("colorimetry", "2:4:7:1")
         .build();
-    let jpegparse = gst::ElementFactory::make("jpegparse").build()?;
     let decoder = gst::ElementFactory::make("jpegdec").build()?;
     let decoded_queue = build_hevc_freshness_queue("direct_mjpeg_normalize_decoded_queue")?;
     let convert = gst::ElementFactory::make("videoconvert").build()?;
@@ -231,7 +228,6 @@ fn build_direct_mjpeg_normalize_branch(
     let raw_caps = gst::Caps::builder("video/x-raw")
         .field("width", width)
         .field("height", height)
-        .field("framerate", gst::Fraction::new(fps, 1))
         .build();
     let raw_capsfilter = gst::ElementFactory::make("capsfilter")
         .property("caps", &raw_caps)
@@ -259,7 +255,6 @@ fn build_direct_mjpeg_normalize_branch(
 
     pipeline.add_many([
         src.upcast_ref(),
-        &jpegparse,
         &decoder,
         &decoded_queue,
         &convert,
@@ -272,7 +267,6 @@ fn build_direct_mjpeg_normalize_branch(
     ])?;
     gst::Element::link_many([
         src.upcast_ref(),
-        &jpegparse,
         &decoder,
         &decoded_queue,
         &convert,
@@ -507,6 +501,7 @@ impl WebcamSink {
             uvc_height: cfg.height.min(u32::from(u16::MAX)) as u16,
             direct_mjpeg_profile_mismatch_seen: AtomicBool::new(false),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
+            direct_mjpeg_normalize_bypassed: AtomicBool::new(false),
             normalized_mjpeg_miss_count: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
@@ -810,6 +805,7 @@ impl WebcamSink {
             uvc_height: cfg.height.min(u32::from(u16::MAX)) as u16,
             direct_mjpeg_profile_mismatch_seen: AtomicBool::new(false),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
+            direct_mjpeg_normalize_bypassed: AtomicBool::new(false),
             normalized_mjpeg_miss_count: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
@@ -996,11 +992,21 @@ impl WebcamSink {
             return;
         }
 
-        if self.direct_mjpeg_appsrc.is_some() && self.normalized_mjpeg_sink.is_some() {
+        if self.direct_mjpeg_appsrc.is_some()
+            && self.normalized_mjpeg_sink.is_some()
+            && !self
+                .direct_mjpeg_normalize_bypassed
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
             self.spool_normalized_direct_mjpeg_frame(path, pkt);
             return;
         }
 
+        self.spool_passthrough_direct_mjpeg_frame(path, pkt);
+    }
+
+    #[cfg(not(coverage))]
+    fn spool_passthrough_direct_mjpeg_frame(&self, path: &Path, pkt: &VideoPacket) {
         let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
         if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
             warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
@@ -1013,25 +1019,24 @@ impl WebcamSink {
     #[cfg(not(coverage))]
     fn spool_normalized_direct_mjpeg_frame(&self, path: &Path, pkt: &VideoPacket) {
         let Some(src) = self.direct_mjpeg_appsrc.as_ref() else {
+            self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             return;
         };
         let Some(sink) = self.normalized_mjpeg_sink.as_ref() else {
+            self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             return;
         };
 
-        let mut buf = gst::Buffer::from_slice(pkt.data.clone());
-        if let Some(meta) = buf.get_mut() {
-            let ts = gst::ClockTime::from_useconds(pkt.pts);
-            meta.set_pts(Some(ts));
-            meta.set_dts(Some(ts));
-            meta.set_duration(Some(gst::ClockTime::from_useconds(self.frame_step_us)));
-        }
+        let buf = gst::Buffer::from_slice(pkt.data.clone());
         if let Err(err) = src.push_buffer(buf) {
             tracing::warn!(
                 target:"lesavka_server::video",
                 %err,
-                "📸⚠️  direct MJPEG normalization appsrc push failed"
+                "📸⚠️  direct MJPEG normalization appsrc push failed; falling back to guarded passthrough"
             );
+            self.direct_mjpeg_normalize_bypassed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             return;
         }
 
@@ -1040,19 +1045,46 @@ impl WebcamSink {
                 .normalized_mjpeg_miss_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 + 1;
+            let limit = u64::from(hevc_mjpeg_guard::direct_mjpeg_normalize_miss_limit());
             if misses == 1 || misses % 30 == 0 {
                 warn!(
                     target:"lesavka_server::video",
                     misses,
-                    "📸⚠️  direct MJPEG normalization produced no fresh frame; freezing last good UVC frame"
+                    limit,
+                    "📸⚠️  direct MJPEG normalization produced no fresh frame; freezing last good UVC frame until fallback threshold"
                 );
+            }
+            if misses >= limit {
+                self.direct_mjpeg_normalize_bypassed
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                warn!(
+                    target:"lesavka_server::video",
+                    misses,
+                    limit,
+                    "📸⚠️  direct MJPEG normalization starved; falling back to guarded passthrough for this webcam session"
+                );
+                self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             }
             return;
         };
         let Some(buffer) = sample.buffer() else {
+            self.direct_mjpeg_normalize_bypassed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            warn!(
+                target:"lesavka_server::video",
+                "📸⚠️  direct MJPEG normalization returned an empty sample; falling back to guarded passthrough"
+            );
+            self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             return;
         };
         let Ok(map) = buffer.map_readable() else {
+            self.direct_mjpeg_normalize_bypassed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            warn!(
+                target:"lesavka_server::video",
+                "📸⚠️  direct MJPEG normalization returned an unreadable sample; falling back to guarded passthrough"
+            );
+            self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             return;
         };
         let normalized = map.as_slice();
