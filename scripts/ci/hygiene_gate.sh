@@ -8,6 +8,8 @@ SUMMARY_TXT="${REPORT_DIR}/summary.txt"
 BASELINE_JSON="${ROOT_DIR}/scripts/ci/hygiene_gate_baseline.json"
 METADATA_JSON="${REPORT_DIR}/cargo-metadata.json"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
+PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
+PUSHGATEWAY_JOB=${LESAVKA_HYGIENE_GATE_PUSHGATEWAY_JOB:-platform-quality-ci}
 
 mkdir -p "${REPORT_DIR}"
 
@@ -25,7 +27,8 @@ if [[ -z "${commit}" ]]; then
   commit=$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)
 fi
 
-python3 - "${CLIPPY_JSON}" "${BASELINE_JSON}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${METRICS_FILE}" "${branch}" "${commit}" <<'PY'
+status=0
+python3 - "${CLIPPY_JSON}" "${BASELINE_JSON}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${METRICS_FILE}" "${branch}" "${commit}" <<'PY' || status=$?
 import json
 import os
 import pathlib
@@ -530,3 +533,18 @@ if failed:
         print(line, file=sys.stderr)
     raise SystemExit(1)
 PY
+
+publish_status=0
+if [[ -n "${PUSHGATEWAY_URL}" ]]; then
+  curl --fail --silent --show-error \
+    --data-binary @"${METRICS_FILE}" \
+    "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/hygiene" || publish_status=$?
+else
+  echo "Skipping hygiene metrics publish: QUALITY_GATE_PUSHGATEWAY_URL is not set"
+fi
+
+if [[ "${status}" -eq 0 && "${publish_status}" -ne 0 ]]; then
+  status="${publish_status}"
+fi
+
+exit "${status}"

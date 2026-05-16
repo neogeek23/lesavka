@@ -7,7 +7,7 @@ REPORT_DIR="${ROOT_DIR}/target/performance-gate"
 TEST_LOG="${REPORT_DIR}/cargo-test.log"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
 PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
-PUSHGATEWAY_JOB=${LESAVKA_PERFORMANCE_GATE_PUSHGATEWAY_JOB:-lesavka-performance-gate}
+PUSHGATEWAY_JOB=${LESAVKA_PERFORMANCE_GATE_PUSHGATEWAY_JOB:-platform-quality-ci}
 
 mkdir -p "${REPORT_DIR}"
 cd "${ROOT_DIR}"
@@ -68,7 +68,7 @@ PY
 if [[ -n "${PUSHGATEWAY_URL}" ]]; then
   curl --fail --silent --show-error \
     --data-binary @"${METRICS_FILE}" \
-    "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka" || status=$?
+    "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/performance" || status=$?
 fi
 
 exit "${status}"

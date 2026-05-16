@@ -8,6 +8,7 @@ SUMMARY_JSON="${REPORT_DIR}/summary.json"
 SUMMARY_TXT="${REPORT_DIR}/summary.txt"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
 PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
+PUSHGATEWAY_JOB=${LESAVKA_GATE_GLUE_PUSHGATEWAY_JOB:-platform-quality-ci}
 
 mkdir -p "${REPORT_DIR}"
 cd "${ROOT_DIR}"
@@ -21,7 +22,8 @@ if [[ -z "${commit}" ]]; then
   commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 fi
 
-python3 - "${SUMMARY_JSON}" "${SUMMARY_TXT}" "${METRICS_FILE}" "${branch}" "${commit}" "${ROOT_DIR}" <<'PY'
+status=0
+python3 - "${SUMMARY_JSON}" "${SUMMARY_TXT}" "${METRICS_FILE}" "${branch}" "${commit}" "${ROOT_DIR}" <<'PY' || status=$?
 import json
 import pathlib
 import sys
@@ -99,12 +101,11 @@ print(text_path.read_text(encoding='utf-8'))
 if status != 'ok':
     raise SystemExit(1)
 PY
-status=$?
 
 if [[ -n "${PUSHGATEWAY_URL}" ]]; then
   curl --fail --silent --show-error \
     --data-binary @"${METRICS_FILE}" \
-    "${PUSHGATEWAY_URL%/}/metrics/job/lesavka-gate-glue-gate/suite/lesavka" || status=$?
+    "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/gate-glue" || status=$?
 fi
 
 exit "${status}"

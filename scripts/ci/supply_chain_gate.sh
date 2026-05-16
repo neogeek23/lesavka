@@ -11,6 +11,7 @@ SBOM_JSON="${REPORT_DIR}/sbom.cargo-metadata.json"
 TREE_TXT="${REPORT_DIR}/dependency-tree.txt"
 SECRET_TXT="${REPORT_DIR}/secret-scan.txt"
 PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
+PUSHGATEWAY_JOB=${LESAVKA_SUPPLY_CHAIN_PUSHGATEWAY_JOB:-platform-quality-ci}
 ENFORCE_TOOLS=${LESAVKA_SUPPLY_CHAIN_ENFORCE_TOOLS:-0}
 
 mkdir -p "${REPORT_DIR}"
@@ -138,7 +139,7 @@ PY
 if [[ -n "${PUSHGATEWAY_URL}" ]]; then
   curl --fail --silent --show-error \
     --data-binary @"${METRICS_FILE}" \
-    "${PUSHGATEWAY_URL%/}/metrics/job/lesavka-supply-chain-gate/suite/lesavka" || status=$?
+    "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/supply-chain" || status=$?
 fi
 
 exit "${status}"

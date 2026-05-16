@@ -8,6 +8,7 @@ SUMMARY_JSON="${REPORT_DIR}/summary.json"
 SUMMARY_TXT="${REPORT_DIR}/summary.txt"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
 PUSHGATEWAY_URL=${QUALITY_GATE_PUSHGATEWAY_URL:-}
+PUSHGATEWAY_JOB=${LESAVKA_SONAR_GATE_PUSHGATEWAY_JOB:-platform-quality-ci}
 ENFORCE=${LESAVKA_SONAR_ENFORCE:-0}
 
 mkdir -p "${REPORT_DIR}"
@@ -92,7 +93,7 @@ PY
 if [[ -n "${PUSHGATEWAY_URL}" ]]; then
   curl --fail --silent --show-error \
     --data-binary @"${METRICS_FILE}" \
-    "${PUSHGATEWAY_URL%/}/metrics/job/lesavka-sonarqube-gate/suite/lesavka" || status=$?
+    "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/sonarqube" || status=$?
 fi
 
 exit "${status}"
