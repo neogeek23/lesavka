@@ -27,9 +27,15 @@ fn rct_uvc_artifact_probe_documents_late_path_lower_half_detection() {
         "lower_boundary_jump",
         "lower_flat_flash",
         "lower_slab",
+        "temporal_delta_spike",
+        "horizontal_shift",
+        "lower_blur_flash",
         "ffmpeg",
         "v4l2",
         "x11grab",
+        "--tear-threshold",
+        "--shift-threshold",
+        "--blur-delta-threshold",
         "--change-threshold",
         "--reference-every",
         "static_pct",
@@ -72,7 +78,7 @@ fn rct_uvc_artifact_probe_self_test_flags_synthetic_lower_half_slab() {
         summary["schema"],
         "lesavka.rct-uvc-artifact-probe.self-test.v1"
     );
-    assert_eq!(summary["frames"], 5);
+    assert_eq!(summary["frames"], 7);
     assert!(
         summary["suspicious_frames"].as_u64().unwrap_or_default() >= 1,
         "self-test should detect the synthetic lower-half slab: {summary}"
@@ -91,6 +97,24 @@ fn rct_uvc_artifact_probe_self_test_flags_synthetic_lower_half_slab() {
         reasons.iter().any(|reason| reason == "lower_slab")
             || reasons.iter().any(|reason| reason == "lower_flat_flash"),
         "self-test should classify the lower-half slab/flash: {corrupt}"
+    );
+    assert!(
+        records.iter().any(|record| {
+            record["reasons"]
+                .as_array()
+                .is_some_and(|reasons| reasons.iter().any(|reason| reason == "horizontal_shift"))
+        }),
+        "self-test should catch shifted frames: {summary}"
+    );
+    assert!(
+        records.iter().any(|record| {
+            record["reasons"].as_array().is_some_and(|reasons| {
+                reasons
+                    .iter()
+                    .any(|reason| reason == "temporal_delta_spike")
+            })
+        }),
+        "self-test should catch transient tear spikes: {summary}"
     );
     assert!(
         dir.path().join("selftest_suspicious_000005.pgm").exists(),
