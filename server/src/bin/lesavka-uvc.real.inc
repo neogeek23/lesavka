@@ -488,14 +488,13 @@ impl UvcVideoStream {
             return;
         };
         let now = Instant::now();
-        if let Some(deadline) = self.next_queue_at {
-            if let Some(delay) = deadline.checked_duration_since(now) {
-                if !delay.is_zero() {
-                    thread::sleep(delay);
-                    self.stats.paced_sleeps += 1;
-                    self.stats.paced_sleep_ms += delay.as_millis().min(u128::from(u64::MAX)) as u64;
-                }
-            }
+        if let Some(deadline) = self.next_queue_at
+            && let Some(delay) = deadline.checked_duration_since(now)
+            && !delay.is_zero()
+        {
+            thread::sleep(delay);
+            self.stats.paced_sleeps += 1;
+            self.stats.paced_sleep_ms += delay.as_millis().min(u128::from(u64::MAX)) as u64;
         }
         self.next_queue_at = Some(Instant::now() + period);
     }

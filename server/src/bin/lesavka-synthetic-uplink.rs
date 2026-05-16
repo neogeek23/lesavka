@@ -324,14 +324,11 @@ fn synthetic_rgb_frame(width: usize, height: usize, sequence: u64) -> Vec<u8> {
     for y in 0..height {
         for x in 0..width {
             let mut value = synthetic_luma(
-                width,
-                height,
+                (width, height),
                 x,
                 y,
                 sequence,
-                moving_period,
-                moving_width,
-                moving_offset,
+                (moving_period, moving_width, moving_offset),
             );
             if y >= height / 2 && (((x / 32) + (y / 24) + sequence as usize) & 1) == 0 {
                 value /= 3;
@@ -347,15 +344,14 @@ fn synthetic_rgb_frame(width: usize, height: usize, sequence: u64) -> Vec<u8> {
 }
 
 fn synthetic_luma(
-    width: usize,
-    height: usize,
+    frame_size: (usize, usize),
     x: usize,
     y: usize,
     sequence: u64,
-    moving_period: usize,
-    moving_width: usize,
-    moving_offset: usize,
+    moving_bar: (usize, usize, usize),
 ) -> u8 {
+    let (width, height) = frame_size;
+    let (moving_period, moving_width, moving_offset) = moving_bar;
     let mut value = ((x as u64 * 3 + y as u64 * 5 + sequence.saturating_mul(11)) & 0xff) as u8;
     let moving = (x + moving_offset) % moving_period;
     if moving < moving_width {

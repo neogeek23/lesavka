@@ -44,12 +44,11 @@ impl EyeHub {
     }
 
     fn shutdown(&self) {
-        if self.running.swap(false, Ordering::AcqRel) {
-            if let Ok(mut task) = self.task.try_lock()
-                && let Some(task) = task.take()
-            {
-                task.abort();
-            }
+        if self.running.swap(false, Ordering::AcqRel)
+            && let Ok(mut task) = self.task.try_lock()
+            && let Some(task) = task.take()
+        {
+            task.abort();
         }
     }
 

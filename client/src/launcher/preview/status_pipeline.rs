@@ -241,11 +241,11 @@ fn preview_decoder_candidates() -> Vec<String> {
     }
     candidates.sort();
     candidates.dedup();
-    if let Some(preferred) = preferred {
-        if let Some(pos) = candidates.iter().position(|name| name == &preferred) {
-            let decoder = candidates.remove(pos);
-            candidates.insert(0, decoder);
-        }
+    if let Some(preferred) = preferred
+        && let Some(pos) = candidates.iter().position(|name| name == &preferred)
+    {
+        let decoder = candidates.remove(pos);
+        candidates.insert(0, decoder);
     }
     candidates
 }

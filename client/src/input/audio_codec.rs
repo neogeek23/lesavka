@@ -153,7 +153,7 @@ impl OpusPacketEncoder {
                 .iter()
                 .position(|packet| packet.pts == pts_us)
         {
-            return self.pending_packets.drain(..=index).last();
+            return self.pending_packets.drain(..=index).next_back();
         }
         self.pending_packets.pop_front()
     }

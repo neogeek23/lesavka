@@ -73,12 +73,8 @@ impl CameraCapture {
             return Self::new_ffmpeg_hevc_nvenc(
                 &dev_label,
                 source_profile,
-                capture_width,
-                capture_height,
-                capture_fps,
-                width,
-                height,
-                fps,
+                (capture_width, capture_height, capture_fps),
+                (width, height, fps),
                 keyframe_interval,
                 camera_preview_tap_path(),
             );
@@ -301,16 +297,14 @@ impl CameraCapture {
     fn new_ffmpeg_hevc_nvenc(
         dev_label: &str,
         source_profile: CameraSourceProfile,
-        capture_width: u32,
-        capture_height: u32,
-        capture_fps: u32,
-        width: u32,
-        height: u32,
-        fps: u32,
+        capture_profile: (u32, u32, u32),
+        output_profile: (u32, u32, u32),
         keyframe_interval: u32,
         preview_tap_path: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         let bitrate_kbit = env_u32("LESAVKA_CAM_HEVC_KBIT", 3000).max(250);
+        let (capture_width, capture_height, capture_fps) = capture_profile;
+        let (width, height, fps) = output_profile;
         let fps = fps.max(1);
         let capture_fps = capture_fps.max(1);
         let keyframe_interval = keyframe_interval.max(1);

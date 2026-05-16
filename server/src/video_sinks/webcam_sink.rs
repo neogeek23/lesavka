@@ -127,8 +127,7 @@ fn looks_like_annex_b_hevc(data: &[u8]) -> bool {
 
 fn uvc_hevc_freshness_queue_buffers() -> u32 {
     positive_u64_env("LESAVKA_UVC_HEVC_FRESHNESS_QUEUE_BUFFERS", 2)
-        .min(4)
-        .max(1) as u32
+        .clamp(1, 4) as u32
 }
 
 fn uvc_hevc_decode_miss_limit() -> u64 {
@@ -1078,7 +1077,7 @@ impl WebcamSink {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 + 1;
             let limit = u64::from(hevc_mjpeg_guard::direct_mjpeg_normalize_miss_limit());
-            if misses == 1 || misses % 30 == 0 {
+            if misses == 1 || misses.is_multiple_of(30) {
                 warn!(
                     target:"lesavka_server::video",
                     misses,

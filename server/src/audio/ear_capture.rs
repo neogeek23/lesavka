@@ -77,14 +77,13 @@ fn remember_active_audio_capture(generation: u64, pipeline: &gst::Pipeline) {
     };
     if let Some((previous_generation, previous_pipeline)) =
         active.replace((generation, pipeline.clone()))
+        && previous_generation != generation
     {
-        if previous_generation != generation {
-            warn!(
-                previous_generation,
-                generation, "🔊 replacing overlapping downstream audio capture"
-            );
-            let _ = previous_pipeline.set_state(gst::State::Null);
-        }
+        warn!(
+            previous_generation,
+            generation, "🔊 replacing overlapping downstream audio capture"
+        );
+        let _ = previous_pipeline.set_state(gst::State::Null);
     }
 }
 
@@ -228,7 +227,7 @@ fn level_message_looks_like_digital_silence(structure: &gst::StructureRef) -> bo
 fn log_remote_speaker_silence_hint() {
     static SILENCE_MESSAGES: AtomicU64 = AtomicU64::new(0);
     let count = SILENCE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
-    if count <= 3 || count % 30 == 0 {
+    if count <= 3 || count.is_multiple_of(30) {
         warn!(
             count,
             "🔇 downstream UAC speaker capture is digital silence; Lesavka audio path is open, but the RCT/host is not currently feeding audible audio into the USB speaker endpoint"

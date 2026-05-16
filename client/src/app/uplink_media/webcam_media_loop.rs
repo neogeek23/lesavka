@@ -212,7 +212,6 @@ impl LesavkaClientApp {
                         let initial_camera_profile = initial_camera_profile.clone();
                         let active_camera_source = active_camera_source.clone();
                         let active_camera_profile = active_camera_profile.clone();
-                        let active_camera_codec = active_camera_codec;
                         std::thread::spawn(move || {
                             let mut waiting_for_hevc_keyframe = false;
                             while !stop.load(Ordering::Relaxed) {
@@ -273,8 +272,6 @@ impl LesavkaClientApp {
                         let media_controls = media_controls.clone();
                         let initial_microphone_source = initial_microphone_source.clone();
                         let active_microphone_source = active_microphone_source.clone();
-                        let active_audio_codec = active_audio_codec;
-                        let active_noise_suppression = active_noise_suppression;
                         let active_camera_requested = camera_requested;
                         std::thread::spawn(move || {
                             while !stop.load(Ordering::Relaxed) {

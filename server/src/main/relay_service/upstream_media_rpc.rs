@@ -359,14 +359,14 @@ impl Handler {
             outcome = if outcome == "aborted" { "closed" } else { outcome };
             drop(audio_handoff_tx);
             drop(video_handoff_tx);
-            if let Some(audio_worker) = audio_worker {
-                if let Err(err) = audio_worker.await {
-                    warn!(
-                        rpc_id,
-                        session_id = camera_lease.session_id,
-                        "📦 v2 audio handoff worker join failed: {err}"
-                    );
-                }
+            if let Some(audio_worker) = audio_worker
+                && let Err(err) = audio_worker.await
+            {
+                warn!(
+                    rpc_id,
+                    session_id = camera_lease.session_id,
+                    "📦 v2 audio handoff worker join failed: {err}"
+                );
             }
             if let Err(err) = video_worker.await {
                 warn!(

@@ -135,7 +135,7 @@ fn uvc_bulk_transfer_enabled() -> bool {
         return false;
     }
     let base = Path::new(CONFIGFS_UVC_BASE);
-    !(base.exists() && !base.join("streaming_bulk").exists())
+    !base.exists() || base.join("streaming_bulk").exists()
 }
 
 fn uvc_streaming_maxpacket(bulk: bool) -> u32 {
