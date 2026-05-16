@@ -28,12 +28,17 @@ commit=${GIT_COMMIT:-}
 if [[ -z "${commit}" ]]; then
   commit=$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)
 fi
+build_number=${BUILD_NUMBER:-unknown}
+jenkins_job=${JOB_NAME:-lesavka}
 
 cat >"${METRICS_FILE}" <<METRICS
 # HELP platform_quality_gate_runs_total Number of quality gate runs by result.
 # TYPE platform_quality_gate_runs_total counter
 platform_quality_gate_runs_total{suite="lesavka",branch="${branch}",commit="${commit}",status="ok"} 0
 platform_quality_gate_runs_total{suite="lesavka",branch="${branch}",commit="${commit}",status="failed"} 1
+# HELP platform_quality_gate_build_info Build metadata for the latest lesavka gate run.
+# TYPE platform_quality_gate_build_info gauge
+platform_quality_gate_build_info{suite="lesavka",branch="${branch}",commit="${commit}",build_number="${build_number}",jenkins_job="${jenkins_job}"} 1
 METRICS
 
 fetch_remote_counter() {
@@ -103,7 +108,7 @@ status=0
 # probe singleton runtime state. Keep coverage collection serial so per-file
 # percentages stay stable enough to serve as a baseline gate.
 if RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo llvm-cov --workspace --all-targets --lcov --output-path "${COVERAGE_LCOV}"; then
-  if python3 - "${COVERAGE_LCOV}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" "${branch}" "${commit}" <<'PY'
+  if python3 - "${COVERAGE_LCOV}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" "${branch}" "${commit}" "${build_number}" "${jenkins_job}" <<'PY'
 import json
 import pathlib
 import subprocess
@@ -118,6 +123,8 @@ root = pathlib.Path(sys.argv[5])
 contract_path = pathlib.Path(sys.argv[6])
 branch = sys.argv[7]
 commit = sys.argv[8]
+build_number = sys.argv[9]
+jenkins_job = sys.argv[10]
 
 def run_git(*args: str) -> list[str]:
     proc = subprocess.run(
@@ -259,6 +266,7 @@ def esc(value: str) -> str:
     return value.replace('\\', r'\\').replace('\n', r'\\n').replace('"', r'\"')
 
 labels = f'suite="lesavka",branch="{esc(branch)}",commit="{esc(commit)}"'
+build_labels = f'{labels},build_number="{esc(build_number)}",jenkins_job="{esc(jenkins_job)}"'
 metrics = []
 metrics.append('# HELP platform_quality_gate_runs_total Number of quality gate runs by result.')
 metrics.append('# TYPE platform_quality_gate_runs_total counter')
@@ -266,6 +274,9 @@ status_label = 'ok' if not regressions and not contract_failures and not all_fil
 ok_value = 1 if status_label == 'ok' else 0
 failed_value = 1 if status_label == 'failed' else 0
 metrics.append(f'platform_quality_gate_runs_total{{{labels},status="{status_label}"}} 1')
+metrics.append('# HELP platform_quality_gate_build_info Build metadata for the latest lesavka gate run.')
+metrics.append('# TYPE platform_quality_gate_build_info gauge')
+metrics.append(f'platform_quality_gate_build_info{{{build_labels}}} 1')
 metrics.append('# HELP platform_quality_gate_checks_total Check outcomes from the latest lesavka gate run.')
 metrics.append('# TYPE platform_quality_gate_checks_total gauge')
 metrics.append(f'platform_quality_gate_checks_total{{{labels},check="coverage",status="ok"}} {ok_value}')
