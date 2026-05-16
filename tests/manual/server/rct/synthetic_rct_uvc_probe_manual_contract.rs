@@ -1,0 +1,136 @@
+// Contract coverage for the synthetic Theia-to-RCT UVC comparison probe.
+//
+// Scope: inspect the StreamWebcamMedia synthetic injector and the manual RCT
+// capture/comparison harness. Why: the remaining UVC corruption is rare and
+// stateful, so we need repeatable source-to-received frame evidence.
+
+use std::{fs, path::PathBuf, process::Command};
+
+use serde_json::Value;
+
+const PROBE_SRC: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/scripts/manual/run_synthetic_rct_uvc_probe.py"
+));
+const INJECTOR_SRC: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/bin/lesavka-synthetic-uplink.rs"
+));
+const SERVER_CARGO: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/server/Cargo.toml"));
+const SERVER_INSTALL: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/scripts/install/server.sh"
+));
+
+fn repo_script_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/manual/run_synthetic_rct_uvc_probe.py")
+}
+
+#[test]
+fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
+    for expected in [
+        "lesavka.synthetic-rct-capture.v1",
+        "lesavka.synthetic-rct-probe.orchestrator.v1",
+        "StreamWebcamMedia",
+        "lesavka-synthetic-uplink",
+        "--inject-host",
+        "--rct-host",
+        "--capture-only",
+        "--source",
+        "--mode",
+        "1280x720@20,1280x720@30,1920x1080@20,1920x1080@30",
+        "marker_decode_failed",
+        "frame_repeat",
+        "frame_gap",
+        "frame_backwards",
+        "lower_half_tear",
+        "black_or_gray_slab",
+        "horizontal_shift",
+        "expected_",
+        "suspicious_",
+        "decoded_pct",
+        "max_lower_mae",
+        "ffmpeg",
+        "v4l2",
+        "x11grab",
+    ] {
+        assert!(
+            PROBE_SRC.contains(expected),
+            "synthetic RCT probe should preserve marker {expected}"
+        );
+    }
+}
+
+#[test]
+fn synthetic_injector_enters_the_public_bundled_media_rpc() {
+    for expected in [
+        "name                    = \"lesavka-synthetic-uplink\"",
+        "src/bin/lesavka-synthetic-uplink.rs",
+        "stream_webcam_media(Request::new(ReceiverStream::new(rx)))",
+        "UpstreamMediaBundle",
+        "AudioEncoding::PcmS16le",
+        "silence_pcm(args.frame_step_us())",
+        "synthetic_rgb_frame",
+        "draw_sequence_marker",
+        "image/jpeg",
+        "jpegenc",
+        "client_capture_pts_us: pts_us",
+        "client_send_pts_us: pts_us",
+    ] {
+        assert!(
+            SERVER_CARGO.contains(expected) || INJECTOR_SRC.contains(expected),
+            "synthetic injector should preserve marker {expected}"
+        );
+    }
+    assert!(
+        SERVER_INSTALL.contains(
+            "install_verified_executable \"$SRC_DIR/target/release/lesavka-synthetic-uplink\" /usr/local/bin/lesavka-synthetic-uplink"
+        ),
+        "server installer should install the synthetic uplink binary for Theia lab runs"
+    );
+}
+
+#[test]
+fn synthetic_probe_self_test_detects_slab_and_shift_categories() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = Command::new("python3")
+        .arg(repo_script_path())
+        .arg("--self-test")
+        .arg("--artifact-dir")
+        .arg(dir.path())
+        .output()
+        .expect("run synthetic RCT probe self-test");
+
+    assert!(
+        output.status.success(),
+        "synthetic probe self-test should succeed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let summary: Value = serde_json::from_str(
+        &fs::read_to_string(dir.path().join("summary.json")).expect("summary json"),
+    )
+    .expect("parse summary json");
+    assert_eq!(
+        summary["schema"],
+        "lesavka.synthetic-rct-probe.self-test.v1"
+    );
+    assert!(
+        summary["suspicious_frames"].as_u64().unwrap_or_default() >= 2,
+        "self-test should detect at least the slab and shifted synthetic frames: {summary}"
+    );
+    let records = summary["records"].as_array().expect("records array");
+    assert!(
+        records.iter().any(|record| record["reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons.iter().any(|reason| reason == "black_or_gray_slab"))),
+        "self-test should include a slab category: {summary}"
+    );
+    assert!(
+        records.iter().any(|record| record["reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons.iter().any(|reason| reason == "horizontal_shift"))),
+        "self-test should include a horizontal shift category: {summary}"
+    );
+}

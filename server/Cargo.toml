@@ -8,9 +8,15 @@ path                    = "src/bin/lesavka-uvc.rs"
 test                    = false
 bench                   = false
 
+[[bin]]
+name                    = "lesavka-synthetic-uplink"
+path                    = "src/bin/lesavka-synthetic-uplink.rs"
+test                    = false
+bench                   = false
+
 [package]
 name                    = "lesavka_server"
-version                 = "0.22.46"
+version                 = "0.22.47"
 edition                 = "2024"
 autobins                = false
 

@@ -473,6 +473,10 @@ name = "rct_uvc_artifact_probe_manual_contract"
 path = "tests/manual/server/rct/rct_uvc_artifact_probe_manual_contract.rs"
 
 [[test]]
+name = "synthetic_rct_uvc_probe_manual_contract"
+path = "tests/manual/server/rct/synthetic_rct_uvc_probe_manual_contract.rs"
+
+[[test]]
 name = "google_meet_observer_manual_contract"
 path = "tests/manual/google_meet/google_meet_observer_manual_contract.rs"
 
