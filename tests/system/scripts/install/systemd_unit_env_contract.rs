@@ -85,6 +85,7 @@ fn server_env_persists_runtime_profile_and_tls_settings() {
         "LESAVKA_UPSTREAM_HEVC_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s",
         "LESAVKA_UPSTREAM_MJPEG_VIDEO_PLAYOUT_MODE_OFFSETS_US=%s",
         "LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP=%s",
+        "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE=%s",
         "LESAVKA_SERVER_BIND_ADDR=%s",
         "LESAVKA_REQUIRE_TLS=%s",
         "LESAVKA_TLS_CLIENT_CA=%s",

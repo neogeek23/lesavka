@@ -8,6 +8,9 @@ const DEFAULT_HEVC_DOMINANT_BYTE_PCT: u32 = 92;
 const DEFAULT_DIRECT_MJPEG_SIZE_DROP_PCT: u32 = 18;
 const DEFAULT_DIRECT_MJPEG_MIN_REFERENCE_BYTES: u32 = 48 * 1024;
 const DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT: bool = false;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE: bool = true;
+const DEFAULT_DIRECT_MJPEG_JPEG_QUALITY: u32 = 72;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS: u32 = 25;
 
 /// Summarizes one compressed MJPEG frame without fully decoding pixels.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -183,6 +186,52 @@ pub(super) fn direct_mjpeg_reject_profile_mismatch_enabled() -> bool {
                 || trimmed.eq_ignore_ascii_case("on")
         })
         .unwrap_or(DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT)
+}
+
+/// Decide whether direct MJPEG should be normalized before UVC spool.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE`. Output: true unless
+/// explicitly disabled. Why: Google Meet/Firefox can expose lower-half grey
+/// slabs from otherwise complete camera JPEGs; a local decode/re-encode gives
+/// the RCT a simpler, freshly bounded MJPEG bitstream.
+pub(super) fn direct_mjpeg_normalize_enabled() -> bool {
+    std::env::var("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(DEFAULT_DIRECT_MJPEG_NORMALIZE)
+}
+
+/// Resolve JPEG quality for normalized direct MJPEG frames.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY`, clamped to
+/// 1..=100. Output: the `jpegenc` quality value. Why: direct MJPEG
+/// normalization should reduce browser-facing bitstream complexity without
+/// creating a new hidden bandwidth spike.
+pub(super) fn direct_mjpeg_jpeg_quality() -> u32 {
+    env_u32(
+        "LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY",
+        DEFAULT_DIRECT_MJPEG_JPEG_QUALITY,
+    )
+    .clamp(1, 100)
+}
+
+/// Bound how long direct MJPEG normalization may wait for a fresh sample.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS`,
+/// clamped to 0..=50. Output: timeout in milliseconds. Why: normalization is
+/// safer than raw passthrough, but it must not build a live webcam backlog.
+pub(super) fn direct_mjpeg_normalize_pull_timeout_ms() -> u32 {
+    env_u32(
+        "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
+        DEFAULT_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS,
+    )
+    .min(50)
 }
 
 /// Return whether a decoded buffer looks like one complete JPEG image.
@@ -466,6 +515,45 @@ mod tests {
 
         temp_env::with_var("LESAVKA_UVC_HEVC_JPEG_QUALITY", Some("0"), || {
             assert_eq!(super::hevc_jpeg_quality(), 1);
+        });
+    }
+
+    #[test]
+    fn direct_mjpeg_normalization_defaults_on_and_clamps_tuning() {
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", None::<&str>),
+                ("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", None::<&str>),
+                (
+                    "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
+                    None::<&str>,
+                ),
+            ],
+            || {
+                assert!(super::direct_mjpeg_normalize_enabled());
+                assert_eq!(super::direct_mjpeg_jpeg_quality(), 72);
+                assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 25);
+            },
+        );
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", Some("off")),
+                ("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", Some("101")),
+                (
+                    "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
+                    Some("999"),
+                ),
+            ],
+            || {
+                assert!(!super::direct_mjpeg_normalize_enabled());
+                assert_eq!(super::direct_mjpeg_jpeg_quality(), 100);
+                assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 50);
+            },
+        );
+
+        temp_env::with_var("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", Some("0"), || {
+            assert_eq!(super::direct_mjpeg_jpeg_quality(), 1);
         });
     }
 

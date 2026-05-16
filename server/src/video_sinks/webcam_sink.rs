@@ -42,6 +42,8 @@ pub struct WebcamSink {
     next_pts_us: AtomicU64,
     frame_step_us: u64,
     mjpeg_spool_path: Option<PathBuf>,
+    direct_mjpeg_appsrc: Option<gst_app::AppSrc>,
+    normalized_mjpeg_sink: Option<gst_app::AppSink>,
     hevc_mjpeg_appsrc: Option<gst_app::AppSrc>,
     decoded_mjpeg_sink: Option<gst_app::AppSink>,
     last_mjpeg_passthrough_bytes: AtomicU64,
@@ -50,6 +52,7 @@ pub struct WebcamSink {
     uvc_height: u16,
     direct_mjpeg_profile_mismatch_seen: AtomicBool,
     last_decoded_mjpeg_bytes: AtomicU64,
+    normalized_mjpeg_miss_count: AtomicU64,
     decoded_mjpeg_miss_count: AtomicU64,
     decode_recovery_needs_irap: AtomicBool,
     #[cfg(not(coverage))]
@@ -168,6 +171,119 @@ fn build_hevc_freshness_queue(name: &str) -> anyhow::Result<gst::Element> {
         .build()?;
     queue.set_property_from_str("leaky", "downstream");
     Ok(queue)
+}
+
+#[cfg(not(coverage))]
+fn direct_mjpeg_normalize_pull_timeout() -> gst::ClockTime {
+    gst::ClockTime::from_mseconds(u64::from(
+        hevc_mjpeg_guard::direct_mjpeg_normalize_pull_timeout_ms(),
+    ))
+}
+
+/// Drain normalized direct-MJPEG output down to the freshest sample.
+///
+/// Inputs: the direct-MJPEG normalization appsink. Output: newest available
+/// sample, if any. Why: decode/re-encode should sanitize browser-facing MJPEG
+/// without letting stale frames accumulate behind the live webcam feed.
+#[cfg(not(coverage))]
+fn freshest_direct_mjpeg_sample(sink: &gst_app::AppSink) -> Option<gst::Sample> {
+    let mut newest = sink.try_pull_sample(direct_mjpeg_normalize_pull_timeout());
+    while let Some(sample) = sink.try_pull_sample(gst::ClockTime::ZERO) {
+        newest = Some(sample);
+    }
+    newest
+}
+
+#[cfg(not(coverage))]
+fn build_direct_mjpeg_normalize_branch(
+    pipeline: &gst::Pipeline,
+    width: i32,
+    height: i32,
+    fps: i32,
+) -> anyhow::Result<(gst_app::AppSrc, gst_app::AppSink)> {
+    let src = gst::ElementFactory::make("appsrc")
+        .name("direct_mjpeg_normalize_src")
+        .build()?
+        .downcast::<gst_app::AppSrc>()
+        .expect("direct MJPEG normalize appsrc");
+    src.set_is_live(true);
+    src.set_format(gst::Format::Time);
+    src.set_property("do-timestamp", false);
+    configure_uvc_appsrc(&src);
+    let caps_in = gst::Caps::builder("image/jpeg")
+        .field("framerate", gst::Fraction::new(fps, 1))
+        .build();
+    src.set_caps(Some(&caps_in));
+
+    let caps_mjpeg = gst::Caps::builder("image/jpeg")
+        .field("parsed", true)
+        .field("width", width)
+        .field("height", height)
+        .field("framerate", gst::Fraction::new(fps, 1))
+        .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+        .field("colorimetry", "2:4:7:1")
+        .build();
+    let jpegparse = gst::ElementFactory::make("jpegparse").build()?;
+    let decoder = gst::ElementFactory::make("jpegdec").build()?;
+    let decoded_queue = build_hevc_freshness_queue("direct_mjpeg_normalize_decoded_queue")?;
+    let convert = gst::ElementFactory::make("videoconvert").build()?;
+    let scale = gst::ElementFactory::make("videoscale").build()?;
+    let raw_caps = gst::Caps::builder("video/x-raw")
+        .field("width", width)
+        .field("height", height)
+        .field("framerate", gst::Fraction::new(fps, 1))
+        .build();
+    let raw_capsfilter = gst::ElementFactory::make("capsfilter")
+        .property("caps", &raw_caps)
+        .build()?;
+    let encoder = gst::ElementFactory::make("jpegenc")
+        .property(
+            "quality",
+            hevc_mjpeg_guard::direct_mjpeg_jpeg_quality() as i32,
+        )
+        .build()?;
+    let encoded_caps = gst::ElementFactory::make("capsfilter")
+        .property("caps", &caps_mjpeg)
+        .build()?;
+    let encoded_queue = build_hevc_freshness_queue("direct_mjpeg_normalize_encoded_queue")?;
+    let sink = gst::ElementFactory::make("appsink")
+        .name("direct_mjpeg_normalize_sink")
+        .property("sync", false)
+        .property("enable-last-sample", false)
+        .property("emit-signals", false)
+        .property("max-buffers", 1u32)
+        .property("drop", true)
+        .build()?
+        .downcast::<gst_app::AppSink>()
+        .expect("direct MJPEG normalize appsink");
+
+    pipeline.add_many([
+        src.upcast_ref(),
+        &jpegparse,
+        &decoder,
+        &decoded_queue,
+        &convert,
+        &scale,
+        &raw_capsfilter,
+        &encoder,
+        &encoded_caps,
+        &encoded_queue,
+        sink.upcast_ref(),
+    ])?;
+    gst::Element::link_many([
+        src.upcast_ref(),
+        &jpegparse,
+        &decoder,
+        &decoded_queue,
+        &convert,
+        &scale,
+        &raw_capsfilter,
+        &encoder,
+        &encoded_caps,
+        &encoded_queue,
+        sink.upcast_ref(),
+    ])?;
+    Ok((src, sink))
 }
 
 #[cfg(not(coverage))]
@@ -381,6 +497,8 @@ impl WebcamSink {
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             mjpeg_spool_path: None,
+            direct_mjpeg_appsrc: None,
+            normalized_mjpeg_sink: None,
             hevc_mjpeg_appsrc: None,
             decoded_mjpeg_sink: None,
             last_mjpeg_passthrough_bytes: AtomicU64::new(0),
@@ -389,6 +507,7 @@ impl WebcamSink {
             uvc_height: cfg.height.min(u32::from(u16::MAX)) as u16,
             direct_mjpeg_profile_mismatch_seen: AtomicBool::new(false),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
+            normalized_mjpeg_miss_count: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
         })
@@ -420,6 +539,8 @@ impl WebcamSink {
         }
 
         let mut mjpeg_spool_file = None;
+        let mut direct_mjpeg_appsrc = None;
+        let mut normalized_mjpeg_sink = None;
         let mut hevc_mjpeg_appsrc = None;
         let mut decoded_mjpeg_sink = None;
 
@@ -445,6 +566,27 @@ impl WebcamSink {
             pipeline.add_many([src.upcast_ref(), &sink])?;
             gst::Element::link_many([src.upcast_ref(), &sink])?;
             mjpeg_spool_file = Some(mjpeg_spool_path());
+            if hevc_mjpeg_guard::direct_mjpeg_normalize_enabled() {
+                match build_direct_mjpeg_normalize_branch(&pipeline, width, height, fps) {
+                    Ok((normalize_src, normalize_sink)) => {
+                        direct_mjpeg_appsrc = Some(normalize_src);
+                        normalized_mjpeg_sink = Some(normalize_sink);
+                        tracing::info!(
+                            target: "lesavka_server::video",
+                            quality = hevc_mjpeg_guard::direct_mjpeg_jpeg_quality(),
+                            pull_timeout_ms = hevc_mjpeg_guard::direct_mjpeg_normalize_pull_timeout_ms(),
+                            "📸 direct MJPEG UVC spool will normalize frames through jpegdec/jpegenc"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "lesavka_server::video",
+                            %err,
+                            "📸⚠️  direct MJPEG normalization unavailable; falling back to guarded passthrough"
+                        );
+                    }
+                }
+            }
             match add_hevc_mjpeg_spool_branch(&pipeline, width, height, fps) {
                 Ok((hevc_src, hevc_sink)) => {
                     hevc_mjpeg_appsrc = Some(hevc_src);
@@ -658,6 +800,8 @@ impl WebcamSink {
             next_pts_us: AtomicU64::new(0),
             frame_step_us,
             mjpeg_spool_path: mjpeg_spool_file,
+            direct_mjpeg_appsrc,
+            normalized_mjpeg_sink,
             hevc_mjpeg_appsrc,
             decoded_mjpeg_sink,
             last_mjpeg_passthrough_bytes: AtomicU64::new(0),
@@ -666,6 +810,7 @@ impl WebcamSink {
             uvc_height: cfg.height.min(u32::from(u16::MAX)) as u16,
             direct_mjpeg_profile_mismatch_seen: AtomicBool::new(false),
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
+            normalized_mjpeg_miss_count: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
             _bus_watch: bus_watch,
@@ -850,12 +995,102 @@ impl WebcamSink {
             );
             return;
         }
+
+        if self.direct_mjpeg_appsrc.is_some() && self.normalized_mjpeg_sink.is_some() {
+            self.spool_normalized_direct_mjpeg_frame(path, pkt);
+            return;
+        }
+
         let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
         if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
             warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool MJPEG frame for UVC helper");
         } else {
             self.last_mjpeg_passthrough_bytes
                 .store(pkt.data.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(not(coverage))]
+    fn spool_normalized_direct_mjpeg_frame(&self, path: &Path, pkt: &VideoPacket) {
+        let Some(src) = self.direct_mjpeg_appsrc.as_ref() else {
+            return;
+        };
+        let Some(sink) = self.normalized_mjpeg_sink.as_ref() else {
+            return;
+        };
+
+        let mut buf = gst::Buffer::from_slice(pkt.data.clone());
+        if let Some(meta) = buf.get_mut() {
+            let ts = gst::ClockTime::from_useconds(pkt.pts);
+            meta.set_pts(Some(ts));
+            meta.set_dts(Some(ts));
+            meta.set_duration(Some(gst::ClockTime::from_useconds(self.frame_step_us)));
+        }
+        if let Err(err) = src.push_buffer(buf) {
+            tracing::warn!(
+                target:"lesavka_server::video",
+                %err,
+                "📸⚠️  direct MJPEG normalization appsrc push failed"
+            );
+            return;
+        }
+
+        let Some(sample) = freshest_direct_mjpeg_sample(sink) else {
+            let misses = self
+                .normalized_mjpeg_miss_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
+            if misses == 1 || misses % 30 == 0 {
+                warn!(
+                    target:"lesavka_server::video",
+                    misses,
+                    "📸⚠️  direct MJPEG normalization produced no fresh frame; freezing last good UVC frame"
+                );
+            }
+            return;
+        };
+        let Some(buffer) = sample.buffer() else {
+            return;
+        };
+        let Ok(map) = buffer.map_readable() else {
+            return;
+        };
+        let normalized = map.as_slice();
+        let previous_bytes = self
+            .last_mjpeg_passthrough_bytes
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(reason) = hevc_mjpeg_guard::direct_mjpeg_reject_reason(
+            previous_bytes,
+            Some(self.direct_mjpeg_max_bytes),
+            Some((self.uvc_width, self.uvc_height)),
+            normalized,
+        ) {
+            let inspection = hevc_mjpeg_guard::inspect_mjpeg_frame(normalized);
+            warn!(
+                target:"lesavka_server::video",
+                ?reason,
+                previous_bytes,
+                next_bytes = normalized.len(),
+                max_bytes = self.direct_mjpeg_max_bytes,
+                frame_width = ?inspection.width,
+                frame_height = ?inspection.height,
+                entropy_bytes = inspection.entropy_bytes,
+                entropy_distinct_bytes = inspection.entropy_distinct_bytes,
+                entropy_dominant_pct = inspection.entropy_dominant_pct,
+                entropy_max_run = inspection.entropy_max_run,
+                "📸⚠️  freezing suspicious normalized direct MJPEG frame before UVC spool"
+            );
+            return;
+        }
+
+        let timing = MjpegSpoolTiming::mjpeg_normalized(pkt.pts);
+        if let Err(err) = spool_mjpeg_frame_with_timing(path, normalized, Some(timing)) {
+            warn!(target:"lesavka_server::video", %err, "📸⚠️  failed to spool normalized direct MJPEG frame for UVC helper");
+        } else {
+            self.normalized_mjpeg_miss_count
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            self.last_mjpeg_passthrough_bytes
+                .store(normalized.len() as u64, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }

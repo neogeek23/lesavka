@@ -122,6 +122,8 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "freshest_mjpeg_sample(sink)",
         "last_decoded_mjpeg_bytes",
         "last_mjpeg_passthrough_bytes",
+        "direct_mjpeg_normalize_src",
+        "mjpeg_normalized",
         "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
         "direct_mjpeg_reject_reason(",
         "spool_direct_mjpeg_frame",

@@ -36,6 +36,20 @@ impl MjpegSpoolTiming {
         }
     }
 
+    /// Build metadata for direct MJPEG after local decode/re-encode.
+    ///
+    /// Inputs: the upstream packet PTS in microseconds. Output: timing metadata
+    /// labeled as normalized MJPEG. Why: browser-visible UVC corruption can
+    /// happen after a syntactically valid camera JPEG, so probes need to know
+    /// when the server has intentionally emitted a clean re-encoded frame.
+    pub(super) fn mjpeg_normalized(source_pts_us: u64) -> Self {
+        Self {
+            profile: "mjpeg-normalized",
+            source_pts_us: Some(source_pts_us),
+            decoded_pts_us: None,
+        }
+    }
+
     /// Build metadata for decoded HEVC entering the MJPEG UVC helper.
     ///
     /// Inputs: upstream packet PTS plus the decoded appsink buffer PTS.
@@ -539,6 +553,24 @@ mod tests {
 
         assert!(record.contains("\"profile\":\"mjpeg-passthrough\""));
         assert!(record.contains("\"source_pts_us\":55000"));
+        assert!(record.contains("\"decoded_pts_us\":null"));
+    }
+
+    /// Verifies normalized direct-MJPEG handoffs are distinguishable.
+    ///
+    /// Input: an upstream MJPEG packet PTS after decode/re-encode. Output:
+    /// metadata with the normalized profile marker. Why: RCT artifact probes
+    /// need to separate raw passthrough from the safer browser-facing path.
+    #[test]
+    fn mjpeg_normalized_metadata_uses_source_pts_and_profile_marker() {
+        let record = super::format_mjpeg_spool_metadata(
+            9,
+            101,
+            super::MjpegSpoolTiming::mjpeg_normalized(66_000),
+        );
+
+        assert!(record.contains("\"profile\":\"mjpeg-normalized\""));
+        assert!(record.contains("\"source_pts_us\":66000"));
         assert!(record.contains("\"decoded_pts_us\":null"));
     }
 
