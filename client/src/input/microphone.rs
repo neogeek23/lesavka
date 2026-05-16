@@ -20,9 +20,9 @@ use std::{
     thread,
     time::Duration,
 };
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 #[cfg(not(coverage))]
-use tracing::{error, info, trace};
+use tracing::{error, trace};
 
 const MIC_GAIN_ENV: &str = "LESAVKA_MIC_GAIN";
 const MIC_GAIN_CONTROL_ENV: &str = "LESAVKA_MIC_GAIN_CONTROL";

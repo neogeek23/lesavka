@@ -166,6 +166,7 @@ struct UvcVideoStream {
     buffers: Vec<MmapBuffer>,
     frame_path: std::path::PathBuf,
     latest_frame: Vec<u8>,
+    stats: UvcVideoStats,
     frame_max_bytes: usize,
     frame_period: Option<std::time::Duration>,
     next_queue_at: Option<std::time::Instant>,
@@ -196,6 +197,7 @@ impl UvcVideoStream {
             buffers: Vec::new(),
             frame_path: frame_spool_path(),
             latest_frame: IDLE_MJPEG_FRAME.to_vec(),
+            stats: UvcVideoStats::default(),
             frame_max_bytes: MAX_MJPEG_FRAME_BYTES,
             frame_period: None,
             next_queue_at: None,
@@ -210,12 +212,26 @@ impl UvcVideoStream {
             return;
         }
         let max_frame_bytes = self.frame_payload_limit();
-        if let Ok(frame) = std::fs::read(&self.frame_path)
-            && frame.len() <= max_frame_bytes
-            && looks_like_mjpeg_frame(&frame)
-        {
-            self.latest_frame = frame;
+        if let Ok(frame) = std::fs::read(&self.frame_path) {
+            if frame.len() <= max_frame_bytes && looks_like_mjpeg_frame(&frame) {
+                self.stats.reloaded += 1;
+                self.stats.latest_bytes = frame.len();
+                self.latest_frame = frame;
+            } else {
+                if frame.len() > max_frame_bytes && looks_like_mjpeg_frame(&frame) {
+                    self.stats.rejected_oversize += 1;
+                    self.stats.last_rejected_oversize_bytes = frame.len();
+                    self.stats.last_rejected_oversize_cap = max_frame_bytes;
+                } else {
+                    self.stats.rejected_invalid += 1;
+                }
+                if !looks_like_mjpeg_frame(&self.latest_frame) {
+                    self.stats.fallback_idle += 1;
+                    self.latest_frame = IDLE_MJPEG_FRAME.to_vec();
+                }
+            }
         } else if !looks_like_mjpeg_frame(&self.latest_frame) {
+            self.stats.fallback_idle += 1;
             self.latest_frame = IDLE_MJPEG_FRAME.to_vec();
         }
     }

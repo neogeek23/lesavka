@@ -100,7 +100,7 @@ publish_metrics() {
 
   curl --fail --silent --show-error \
     --data-binary @"${METRICS_FILE}" \
-    "${PUSHGATEWAY_URL%/}/metrics/job/platform-quality-ci/suite/lesavka"
+    "${PUSHGATEWAY_URL%/}/metrics/job/platform-quality-ci/suite/lesavka/gate/quality"
 }
 
 write_fallback_quality_metrics() {
