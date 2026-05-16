@@ -1,7 +1,10 @@
 use crate::camera::update_camera_config;
     use super::{voice_sink_buffer_time_us, voice_sink_latency_time_us};
     use super::{default_voice_sink_compensation_us, voice_sink_compensation_us};
-    use super::{voice_appsrc_max_buffers, voice_appsrc_max_bytes, voice_appsrc_max_time_ns};
+    use super::{
+        voice_appsrc_leaky_type, voice_appsrc_max_buffers, voice_appsrc_max_bytes,
+        voice_appsrc_max_time_ns,
+    };
 
     #[test]
     /// Keeps `voice_sink_timing_defaults_stay_live_call_friendly` explicit because it sits on this module contract, where hidden behavior would make regressions difficult to diagnose.
@@ -58,6 +61,25 @@ use crate::camera::update_camera_config;
                     assert_eq!(voice_appsrc_max_time_ns(), 200_000_000);
                 });
             });
+        });
+    }
+
+    #[test]
+    fn voice_appsrc_defaults_to_leaky_live_audio_queue() {
+        temp_env::with_var_unset("LESAVKA_UAC_APP_LEAKY_TYPE", || {
+            assert_eq!(voice_appsrc_leaky_type(), "downstream");
+        });
+
+        temp_env::with_var("LESAVKA_UAC_APP_LEAKY_TYPE", Some("upstream"), || {
+            assert_eq!(voice_appsrc_leaky_type(), "upstream");
+        });
+
+        temp_env::with_var("LESAVKA_UAC_APP_LEAKY_TYPE", Some("none"), || {
+            assert_eq!(voice_appsrc_leaky_type(), "none");
+        });
+
+        temp_env::with_var("LESAVKA_UAC_APP_LEAKY_TYPE", Some("bogus"), || {
+            assert_eq!(voice_appsrc_leaky_type(), "downstream");
         });
     }
 

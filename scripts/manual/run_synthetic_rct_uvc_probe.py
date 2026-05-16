@@ -46,6 +46,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--artifact-dir", default="")
     parser.add_argument("--remote-rct-dir", default="")
     parser.add_argument("--remote-inject-dir", default="")
+    parser.add_argument(
+        "--capture-before-inject",
+        action="store_true",
+        help="start RCT capture before synthetic uplink; default starts uplink first so superseded injectors fail fast",
+    )
+    parser.add_argument("--inject-warmup-s", type=float, default=1.25)
     parser.add_argument("--x-step", type=int, default=8)
     parser.add_argument("--y-step", type=int, default=4)
     parser.add_argument("--bands", type=int, default=24)
@@ -199,22 +205,83 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
         )
         + "\n"
     )
-    print(f"starting RCT capture on {args.rct_host}: {remote_rct_dir}", file=sys.stderr)
-    capture = subprocess.Popen(["ssh", args.rct_host, " ".join(shlex.quote(part) for part in capture_cmd)])
-    time.sleep(1.0)
-    print(f"starting synthetic uplink on {args.inject_host}: {remote_inject_dir}", file=sys.stderr)
-    inject = subprocess.Popen(["ssh", args.inject_host, " ".join(shlex.quote(part) for part in inject_cmd)])
-    inject_rc = inject.wait()
-    capture_rc = capture.wait()
+    def start_capture() -> subprocess.Popen[Any]:
+        print(f"starting RCT capture on {args.rct_host}: {remote_rct_dir}", file=sys.stderr)
+        return subprocess.Popen(["ssh", args.rct_host, " ".join(shlex.quote(part) for part in capture_cmd)])
+
+    def start_inject() -> subprocess.Popen[Any]:
+        print(f"starting synthetic uplink on {args.inject_host}: {remote_inject_dir}", file=sys.stderr)
+        return subprocess.Popen(["ssh", args.inject_host, " ".join(shlex.quote(part) for part in inject_cmd)])
+
+    def stop_capture(process: subprocess.Popen[Any]) -> int | None:
+        process.terminate()
+        try:
+            return process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return process.wait()
+
+    def wait_capture_or_inject_exit(
+        capture_process: subprocess.Popen[Any], inject_process: subprocess.Popen[Any]
+    ) -> tuple[int | None, int | None]:
+        while True:
+            capture_status = capture_process.poll()
+            if capture_status is not None:
+                return capture_status, inject_process.wait()
+            inject_status = inject_process.poll()
+            if inject_status is not None:
+                diagnosis.append(
+                    "synthetic uplink exited while RCT capture was still active; stopping capture because the run is not isolated"
+                )
+                print(
+                    f"synthetic uplink exited during capture rc={inject_status}; stopping RCT capture",
+                    file=sys.stderr,
+                )
+                return stop_capture(capture_process), inject_status
+            time.sleep(0.25)
+
+    capture: subprocess.Popen[Any] | None = None
+    diagnosis: list[str] = []
+    if args.capture_before_inject:
+        capture = start_capture()
+        time.sleep(1.0)
+        inject = start_inject()
+        capture_rc, inject_rc = wait_capture_or_inject_exit(capture, inject)
+    else:
+        inject = start_inject()
+        time.sleep(max(0.0, args.inject_warmup_s))
+        inject_rc = inject.poll()
+        if inject_rc is not None:
+            capture_rc = None
+            diagnosis.append(
+                "synthetic uplink exited before capture warmup completed; disconnect the live client or pause upstream webcam before running the isolated probe"
+            )
+            print(f"synthetic uplink exited before capture started rc={inject_rc}", file=sys.stderr)
+        else:
+            capture = start_capture()
+            capture_rc, inject_rc = wait_capture_or_inject_exit(capture, inject)
     local_capture = artifact_dir / "capture"
     local_inject = artifact_dir / "inject"
-    subprocess.run(["scp", "-r", f"{args.rct_host}:{remote_rct_dir}", str(local_capture)], check=False)
+    if capture is not None:
+        subprocess.run(["scp", "-r", f"{args.rct_host}:{remote_rct_dir}", str(local_capture)], check=False)
     subprocess.run(["scp", "-r", f"{args.inject_host}:{remote_inject_dir}", str(local_inject)], check=False)
+    capture_summary = local_capture / "summary.json"
+    if capture_summary.exists():
+        try:
+            capture_data = json.loads(capture_summary.read_text())
+            decoded_pct = float(capture_data.get("decoded_pct") or 0.0)
+            if inject_rc != 0 and decoded_pct < 80.0:
+                diagnosis.append(
+                    "captured frames did not consistently contain synthetic markers and the injector failed; the RCT capture likely measured a mixed, previous, or live webcam stream"
+                )
+        except Exception:
+            pass
     summary = {
         "schema": "lesavka.synthetic-rct-probe.orchestrator.v1",
         "mode": args.mode,
         "capture_rc": capture_rc,
         "inject_rc": inject_rc,
+        "diagnosis": diagnosis,
         "artifact_dir": str(artifact_dir),
         "capture_artifacts": str(local_capture),
         "inject_artifacts": str(local_inject),

@@ -149,6 +149,14 @@ fn voice_appsrc_max_time_ns() -> u64 {
     positive_voice_appsrc_limit_env("LESAVKA_UAC_APP_MAX_TIME_NS", 200_000_000)
 }
 
+fn voice_appsrc_leaky_type() -> String {
+    std::env::var("LESAVKA_UAC_APP_LEAKY_TYPE")
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| matches!(value.as_str(), "downstream" | "upstream" | "none"))
+        .unwrap_or_else(|| "downstream".to_string())
+}
+
 fn positive_voice_appsrc_limit_env(name: &str, default: u64) -> u64 {
     std::env::var(name)
         .ok()
@@ -174,7 +182,7 @@ fn configure_voice_appsrc(appsrc: &gst_app::AppSrc) {
         appsrc.set_property("max-time", voice_appsrc_max_time_ns());
     }
     if appsrc.has_property("leaky-type", None) {
-        appsrc.set_property_from_str("leaky-type", "none");
+        appsrc.set_property_from_str("leaky-type", &voice_appsrc_leaky_type());
     }
 }
 

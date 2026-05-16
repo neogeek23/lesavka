@@ -254,7 +254,20 @@ async fn main() -> Result<()> {
         let pts_us = sequence.saturating_mul(args.frame_step_us());
         let encoded = encoder.encode(sequence)?;
         let bundle = synthetic_bundle(&args, sequence, pts_us, encoded);
-        tx.send(bundle).await.context("sending synthetic bundle")?;
+        if tx.send(bundle).await.is_err() {
+            let response_result = response_task
+                .await
+                .context("joining StreamWebcamMedia task after early close")?;
+            match response_result {
+                Ok(()) => bail!(
+                    "StreamWebcamMedia closed before accepting synthetic frame {sequence}; disconnect or pause any live Lesavka client upstream before running the isolated RCT probe"
+                ),
+                Err(err) => {
+                    return Err(err)
+                        .context("StreamWebcamMedia closed before accepting synthetic frame");
+                }
+            }
+        }
         if args.print_every > 0 && sequence > 0 && sequence % args.print_every == 0 {
             eprintln!("sent synthetic frame {sequence}/{total_frames}");
         }

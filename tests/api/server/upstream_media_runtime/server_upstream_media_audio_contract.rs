@@ -148,12 +148,18 @@ mod server_upstream_media_audio_normal_mode {
         env!("CARGO_MANIFEST_DIR"),
         "/server/src/upstream_media_runtime.rs"
     ));
+    const CALIBRATION_OFFSETS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/server/src/calibration/profile_offsets.rs"
+    ));
 
     #[test]
     fn microphone_rpc_stays_wired_to_voice_sink_runtime() {
         assert!(RELAY_TRAIT.contains("stream_microphone"));
         assert!(MICROPHONE_RPC.contains("open_voice_with_retry"));
         assert!(AUDIO_SINK.contains("LESAVKA_UAC_BUFFER_TIME_US"));
-        assert!(RUNTIME.contains("LESAVKA_UPSTREAM_AUDIO_PLAYOUT_OFFSET_US"));
+        assert!(AUDIO_SINK.contains("LESAVKA_UAC_APP_LEAKY_TYPE"));
+        assert!(RUNTIME.contains("configured_playout_offset_us"));
+        assert!(CALIBRATION_OFFSETS.contains("LESAVKA_UPSTREAM_{media}_PLAYOUT_OFFSET_US"));
     }
 }

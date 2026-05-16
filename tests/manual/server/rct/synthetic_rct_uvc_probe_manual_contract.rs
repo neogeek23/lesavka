@@ -36,6 +36,8 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "--inject-host",
         "--rct-host",
         "--capture-only",
+        "--capture-before-inject",
+        "--inject-warmup-s",
         "--source",
         "--mode",
         "1280x720@20,1280x720@30,1920x1080@20,1920x1080@30",
@@ -49,6 +51,8 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "expected_",
         "suspicious_",
         "decoded_pct",
+        "diagnosis",
+        "synthetic uplink exited before capture warmup completed",
         "max_lower_mae",
         "ffmpeg",
         "v4l2",
@@ -76,6 +80,7 @@ fn synthetic_injector_enters_the_public_bundled_media_rpc() {
         "jpegenc",
         "client_capture_pts_us: pts_us",
         "client_send_pts_us: pts_us",
+        "StreamWebcamMedia closed before accepting synthetic frame",
     ] {
         assert!(
             SERVER_CARGO.contains(expected) || INJECTOR_SRC.contains(expected),

@@ -51,6 +51,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_UVC_FRAME_META_LOG_PATH=%s",
         "LESAVKA_UVC_CONTROL_READ_ONLY=",
         "LESAVKA_UAC_HOST_MIXER_CONTROLS=%s",
+        "LESAVKA_UAC_APP_LEAKY_TYPE=%s",
         "LESAVKA_REQUIRE_TLS=%s",
         "LESAVKA_TLS_CERT=%s",
         "LESAVKA_TLS_KEY=%s",
@@ -94,6 +95,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_HEIGHT:-1080}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_HDMI_SINK:-fbdevsink}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UAC_HOST_MIXER_CONTROLS:-0}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UAC_APP_LEAKY_TYPE:-downstream}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_PLAYOUT_DELAY_MS:-350}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_MAX_LIVE_LAG_MS:-1000}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UPSTREAM_STARTUP_TIMEOUT_MS:-60000}"));
