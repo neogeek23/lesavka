@@ -562,6 +562,10 @@ name = "server_main_usb_recovery_contract"
 path = "tests/regression/server/main/server_main_usb_recovery_contract.rs"
 
 [[test]]
+name = "server_mjpeg_normalizer_memory_regression"
+path = "tests/regression/server/video_sinks/server_mjpeg_normalizer_memory_regression.rs"
+
+[[test]]
 name = "client_log_noise_contract"
 path = "tests/reliability/client/diagnostics/client_log_noise_contract.rs"
 

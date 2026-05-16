@@ -268,6 +268,10 @@
     "new": "tests/regression/server/main/server_main_usb_recovery_contract.rs"
   },
   {
+    "category": "regression",
+    "new": "tests/regression/server/video_sinks/server_mjpeg_normalizer_memory_regression.rs"
+  },
+  {
     "category": "contract",
     "new": "tests/contract/server/runtime_support/server_runtime_contract.rs"
   },

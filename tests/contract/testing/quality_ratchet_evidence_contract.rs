@@ -129,6 +129,10 @@ fn corrupt_video_and_codec_modes_have_guard_compatibility_and_chaos_evidence() {
                 path: "tests/chaos/server/video_sinks/hevc_mjpeg_guard_chaos_contract.rs",
             },
             EvidencePath {
+                category: "regression",
+                path: "tests/regression/server/video_sinks/server_mjpeg_normalizer_memory_regression.rs",
+            },
+            EvidencePath {
                 category: "performance",
                 path: "tests/performance/server/video_sinks/hevc_mjpeg_handoff_performance_contract.rs",
             },
