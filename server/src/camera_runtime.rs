@@ -116,6 +116,36 @@ impl CameraRuntime {
         self.generation.load(Ordering::Relaxed) == session_id
     }
 
+    /// Release the active relay when the owning stream has ended.
+    ///
+    /// Inputs: the camera session id returned by `activate`.
+    /// Outputs: true only when that session was still current and was
+    /// superseded. Why: keeping a completed UVC session's GStreamer pipeline
+    /// alive preserves native buffers and makes allocator retention look like
+    /// a server leak after the client UI disconnects.
+    pub async fn release_if_active(&self, session_id: u64) -> bool {
+        if self
+            .generation
+            .compare_exchange(
+                session_id,
+                session_id.saturating_add(1),
+                Ordering::SeqCst,
+                Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            return false;
+        }
+
+        let mut slot = self.slot.lock().await;
+        let released = slot.take().is_some();
+        info!(
+            session_id,
+            released, "🎥 camera relay released after stream lifecycle ended"
+        );
+        true
+    }
+
     /// Supersede the active camera stream and drop the userspace relay sink.
     ///
     /// Inputs: none.

@@ -8,10 +8,11 @@ const DEFAULT_HEVC_DOMINANT_BYTE_PCT: u32 = 92;
 const DEFAULT_DIRECT_MJPEG_SIZE_DROP_PCT: u32 = 18;
 const DEFAULT_DIRECT_MJPEG_MIN_REFERENCE_BYTES: u32 = 48 * 1024;
 const DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT: bool = false;
-const DEFAULT_DIRECT_MJPEG_NORMALIZE: bool = true;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE: bool = false;
 const DEFAULT_DIRECT_MJPEG_JPEG_QUALITY: u32 = 72;
 const DEFAULT_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS: u32 = 25;
 const DEFAULT_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT: u32 = 30;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB: u32 = 768;
 
 /// Summarizes one compressed MJPEG frame without fully decoding pixels.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -192,18 +193,19 @@ pub(super) fn direct_mjpeg_reject_profile_mismatch_enabled() -> bool {
 /// Decide whether direct MJPEG should be normalized before UVC spool.
 ///
 /// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE`. Output: true unless
-/// explicitly disabled. Why: Google Meet/Firefox can expose lower-half grey
-/// slabs from otherwise complete camera JPEGs; a local decode/re-encode gives
-/// the RCT a simpler, freshly bounded MJPEG bitstream.
+/// explicitly enabled. Why: this path runs native GStreamer JPEG decode/encode
+/// inside `lesavka-server`; it is useful for lab comparisons, but field
+/// evidence showed long-running RSS growth from the native allocator/buffer
+/// pools, so guarded passthrough is the production-safe default.
 pub(super) fn direct_mjpeg_normalize_enabled() -> bool {
     std::env::var("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE")
         .ok()
         .map(|value| {
             let trimmed = value.trim();
-            !(trimmed.eq_ignore_ascii_case("0")
-                || trimmed.eq_ignore_ascii_case("false")
-                || trimmed.eq_ignore_ascii_case("no")
-                || trimmed.eq_ignore_ascii_case("off"))
+            trimmed.eq_ignore_ascii_case("1")
+                || trimmed.eq_ignore_ascii_case("true")
+                || trimmed.eq_ignore_ascii_case("yes")
+                || trimmed.eq_ignore_ascii_case("on")
         })
         .unwrap_or(DEFAULT_DIRECT_MJPEG_NORMALIZE)
 }
@@ -247,6 +249,21 @@ pub(super) fn direct_mjpeg_normalize_miss_limit() -> u32 {
         DEFAULT_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT,
     )
     .clamp(1, 300)
+}
+
+/// Resolve the RSS ceiling for the optional direct-MJPEG normalizer.
+///
+/// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB`.
+/// Output: `None` when set to zero, otherwise a kilobyte ceiling. Why: if an
+/// operator enables the native JPEG normalizer for lab diagnostics, the server
+/// should still self-disable that branch before allocator retention threatens
+/// the Pi.
+pub(super) fn direct_mjpeg_normalize_rss_limit_kb() -> Option<u64> {
+    let mb = env_u32(
+        "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB",
+        DEFAULT_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB,
+    );
+    (mb > 0).then_some(u64::from(mb) * 1024)
 }
 
 /// Return whether a decoded buffer looks like one complete JPEG image.
@@ -534,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_mjpeg_normalization_defaults_on_and_clamps_tuning() {
+    fn direct_mjpeg_normalization_defaults_off_and_clamps_tuning() {
         temp_env::with_vars(
             [
                 ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", None::<&str>),
@@ -547,18 +564,26 @@ mod tests {
                     "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
                     None::<&str>,
                 ),
+                (
+                    "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB",
+                    None::<&str>,
+                ),
             ],
             || {
-                assert!(super::direct_mjpeg_normalize_enabled());
+                assert!(!super::direct_mjpeg_normalize_enabled());
                 assert_eq!(super::direct_mjpeg_jpeg_quality(), 72);
                 assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 25);
                 assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 30);
+                assert_eq!(
+                    super::direct_mjpeg_normalize_rss_limit_kb(),
+                    Some(768 * 1024)
+                );
             },
         );
 
         temp_env::with_vars(
             [
-                ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", Some("off")),
+                ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", Some("on")),
                 ("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", Some("101")),
                 (
                     "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
@@ -568,12 +593,17 @@ mod tests {
                     "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
                     Some("999"),
                 ),
+                (
+                    "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB",
+                    Some("0"),
+                ),
             ],
             || {
-                assert!(!super::direct_mjpeg_normalize_enabled());
+                assert!(super::direct_mjpeg_normalize_enabled());
                 assert_eq!(super::direct_mjpeg_jpeg_quality(), 100);
                 assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 50);
                 assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 300);
+                assert_eq!(super::direct_mjpeg_normalize_rss_limit_kb(), None);
             },
         );
 

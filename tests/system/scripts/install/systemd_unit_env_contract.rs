@@ -87,6 +87,7 @@ fn server_env_persists_runtime_profile_and_tls_settings() {
         "LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP=%s",
         "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE=%s",
         "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT=%s",
+        "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB=%s",
         "LESAVKA_SERVER_BIND_ADDR=%s",
         "LESAVKA_REQUIRE_TLS=%s",
         "LESAVKA_TLS_CLIENT_CA=%s",

@@ -22,6 +22,18 @@ fn default_runtime_starts_without_an_active_generation() {
 }
 
 #[test]
+fn release_if_active_supersedes_only_the_current_generation() {
+    let runtime = CameraRuntime::new();
+    let rt = Runtime::new().expect("runtime");
+
+    assert!(rt.block_on(runtime.release_if_active(0)));
+    assert!(!runtime.is_active(0));
+    assert!(runtime.is_active(1));
+    assert!(!rt.block_on(runtime.release_if_active(0)));
+    assert!(runtime.is_active(1));
+}
+
+#[test]
 #[serial]
 fn activate_rejects_uvc_when_disabled_and_bumps_generation() {
     let runtime = CameraRuntime::new();

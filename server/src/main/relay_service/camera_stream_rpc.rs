@@ -262,6 +262,7 @@ impl Handler {
                 relay.feed(pkt); // ← all logging inside video.rs
                 upstream_media_rt.mark_video_presented(presented_pts, plan.due_at);
             }
+            camera_rt.release_if_active(camera_session_id).await;
             tx.send(Ok(Empty {})).await.ok();
             Ok::<(), Status>(())
         });

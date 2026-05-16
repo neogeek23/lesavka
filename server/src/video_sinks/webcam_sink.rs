@@ -54,6 +54,7 @@ pub struct WebcamSink {
     last_decoded_mjpeg_bytes: AtomicU64,
     direct_mjpeg_normalize_bypassed: AtomicBool,
     normalized_mjpeg_miss_count: AtomicU64,
+    normalized_mjpeg_memory_check_count: AtomicU64,
     decoded_mjpeg_miss_count: AtomicU64,
     decode_recovery_needs_irap: AtomicBool,
     #[cfg(not(coverage))]
@@ -179,6 +180,15 @@ fn direct_mjpeg_normalize_pull_timeout() -> gst::ClockTime {
     gst::ClockTime::from_mseconds(u64::from(
         hevc_mjpeg_guard::direct_mjpeg_normalize_pull_timeout_ms(),
     ))
+}
+
+#[cfg(not(coverage))]
+fn current_process_rss_kb() -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        let rest = line.strip_prefix("VmRSS:")?;
+        rest.split_whitespace().next()?.parse::<u64>().ok()
+    })
 }
 
 /// Drain normalized direct-MJPEG output down to the freshest sample.
@@ -503,6 +513,7 @@ impl WebcamSink {
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
             direct_mjpeg_normalize_bypassed: AtomicBool::new(false),
             normalized_mjpeg_miss_count: AtomicU64::new(0),
+            normalized_mjpeg_memory_check_count: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
         })
@@ -807,6 +818,7 @@ impl WebcamSink {
             last_decoded_mjpeg_bytes: AtomicU64::new(0),
             direct_mjpeg_normalize_bypassed: AtomicBool::new(false),
             normalized_mjpeg_miss_count: AtomicU64::new(0),
+            normalized_mjpeg_memory_check_count: AtomicU64::new(0),
             decoded_mjpeg_miss_count: AtomicU64::new(0),
             decode_recovery_needs_irap: AtomicBool::new(false),
             _bus_watch: bus_watch,
@@ -1026,6 +1038,26 @@ impl WebcamSink {
             self.spool_passthrough_direct_mjpeg_frame(path, pkt);
             return;
         };
+
+        if self
+            .normalized_mjpeg_memory_check_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .is_multiple_of(150)
+            && let Some(limit_kb) = hevc_mjpeg_guard::direct_mjpeg_normalize_rss_limit_kb()
+            && let Some(rss_kb) = current_process_rss_kb()
+            && rss_kb > limit_kb
+        {
+            self.direct_mjpeg_normalize_bypassed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            warn!(
+                target:"lesavka_server::video",
+                rss_kb,
+                limit_kb,
+                "📸⚠️  direct MJPEG normalization disabled because server RSS exceeded its safety limit"
+            );
+            self.spool_passthrough_direct_mjpeg_frame(path, pkt);
+            return;
+        }
 
         let buf = gst::Buffer::from_slice(pkt.data.clone());
         if let Err(err) = src.push_buffer(buf) {

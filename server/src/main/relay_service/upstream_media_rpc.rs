@@ -377,6 +377,7 @@ impl Handler {
             }
             upstream_media_rt.close_camera(camera_lease.generation);
             upstream_media_rt.close_microphone(microphone_lease.generation);
+            camera_rt.release_if_active(camera_session_id).await;
             info!(
                 rpc_id,
                 session_id = camera_lease.session_id,
