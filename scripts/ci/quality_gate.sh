@@ -128,7 +128,11 @@ def run_git(*args: str) -> list[str]:
 def repo_files() -> list[str]:
     tracked = run_git('ls-files')
     untracked = run_git('ls-files', '--others', '--exclude-standard')
-    return sorted(set(tracked + untracked))
+    ignored_roots = {'.cargo-home', '.git', 'artifacts', 'target', 'tmp'}
+    return sorted(
+        rel for rel in set(tracked + untracked)
+        if pathlib.PurePosixPath(rel).parts[:1] and pathlib.PurePosixPath(rel).parts[0] not in ignored_roots
+    )
 
 def is_test_path(rel: str) -> bool:
     return 'tests' in pathlib.Path(rel).parts
@@ -222,7 +226,11 @@ def run_git(*args: str) -> list[str]:
 def repo_files() -> list[str]:
     tracked = run_git('ls-files')
     untracked = run_git('ls-files', '--others', '--exclude-standard')
-    return sorted(set(tracked + untracked))
+    ignored_roots = {'.cargo-home', '.git', 'artifacts', 'target', 'tmp'}
+    return sorted(
+        rel for rel in set(tracked + untracked)
+        if pathlib.PurePosixPath(rel).parts[:1] and pathlib.PurePosixPath(rel).parts[0] not in ignored_roots
+    )
 
 def is_test_path(rel: str) -> bool:
     return 'tests' in pathlib.Path(rel).parts

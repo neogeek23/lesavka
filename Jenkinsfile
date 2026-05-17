@@ -60,9 +60,9 @@ spec:
     CARGO_TERM_COLOR = 'always'
     CARGO_BUILD_JOBS = '2'
     CARGO_INCREMENTAL = '0'
-    CARGO_HOME = "${WORKSPACE}/.cargo-home"
+    CARGO_HOME = '/home/jenkins/agent/.cargo-home'
     CARGO_TARGET_DIR = "${WORKSPACE}/target"
-    PATH = "${WORKSPACE}/.cargo-home/bin:/usr/local/cargo/bin:${PATH}"
+    PATH = "/home/jenkins/agent/.cargo-home/bin:/usr/local/cargo/bin:${PATH}"
     DOCKER_BUILDKIT = '1'
     LESAVKA_CI_PROFILE = "${params.LESAVKA_CI_PROFILE}"
     QUALITY_GATE_PUSHGATEWAY_URL = "${params.QUALITY_GATE_PUSHGATEWAY_URL}"
@@ -127,7 +127,7 @@ spec:
       steps {
         container('rust-ci') {
           catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-            sh 'scripts/ci/hygiene_gate.sh'
+            sh 'QUALITY_GATE_PUSHGATEWAY_URL="${QUALITY_GATE_PUSHGATEWAY_URL}" scripts/ci/hygiene_gate.sh'
           }
         }
       }

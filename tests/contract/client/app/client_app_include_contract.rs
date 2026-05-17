@@ -46,6 +46,10 @@ mod uplink_telemetry;
 #[allow(warnings)]
 mod live_media_control;
 
+#[path = "../../../../client/src/video_support.rs"]
+#[allow(warnings)]
+mod video_support;
+
 mod app_support {
     use super::handshake::PeerCaps;
     use std::time::Duration;

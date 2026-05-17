@@ -98,6 +98,16 @@ def repo_relative(path: str) -> str | None:
     except Exception:
         return None
 
+def is_workspace_artifact_path(rel: str) -> bool:
+    parts = pathlib.PurePosixPath(rel).parts
+    return bool(parts) and parts[0] in {
+        '.cargo-home',
+        '.git',
+        'artifacts',
+        'target',
+        'tmp',
+    }
+
 def run_git(*args: str) -> list[str]:
     proc = subprocess.run(
         ['git', '-C', str(root), *args],
@@ -110,7 +120,7 @@ def run_git(*args: str) -> list[str]:
 def repo_files() -> list[str]:
     tracked = run_git('ls-files')
     untracked = run_git('ls-files', '--others', '--exclude-standard')
-    return sorted(set(tracked + untracked))
+    return sorted(path for path in set(tracked + untracked) if not is_workspace_artifact_path(path))
 
 def is_test_path(rel: str) -> bool:
     return 'tests' in pathlib.Path(rel).parts
@@ -161,6 +171,8 @@ def repo_policy_violations(files: list[str]) -> list[str]:
 def naming_policy_violations(files: list[str]) -> list[str]:
     violations: list[str] = []
     for path in files:
+        if is_workspace_artifact_path(path):
+            continue
         if path.startswith('.git/') or path.startswith('target/'):
             continue
         stem = pathlib.Path(path).stem.lower()
@@ -303,7 +315,7 @@ def doc_debt_counts(path: pathlib.Path) -> dict[str, int]:
     counts: dict[str, int] = defaultdict(int)
     for file in sorted(root.rglob('*.rs')):
         rel = repo_relative(str(file))
-        if rel is None or '/src/' not in rel or '/target/' in rel:
+        if rel is None or is_workspace_artifact_path(rel) or '/src/' not in rel:
             continue
         if is_test_path(rel):
             continue
@@ -319,7 +331,7 @@ def source_loc_counts() -> dict[str, int]:
     counts: dict[str, int] = {}
     for file in sorted(root.rglob('*.rs')):
         rel = repo_relative(str(file))
-        if rel is None or '/src/' not in rel or '/target/' in rel:
+        if rel is None or is_workspace_artifact_path(rel) or '/src/' not in rel:
             continue
         if is_test_path(rel):
             continue
@@ -330,7 +342,7 @@ def integration_layout_violations() -> list[str]:
     violations: list[str] = []
     for file in sorted(root.rglob('*.rs')):
         rel = repo_relative(str(file))
-        if rel is None or rel.startswith('target/'):
+        if rel is None or is_workspace_artifact_path(rel):
             continue
         parts = pathlib.Path(rel).parts
         if len(parts) >= 2 and parts[1] == 'tests':
