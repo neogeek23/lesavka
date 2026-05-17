@@ -188,6 +188,7 @@ struct UvcVideoStats {
     last_rejected_oversize_cap: usize,
     paced_sleeps: u64,
     paced_sleep_ms: u64,
+    last_report: Option<std::time::Instant>,
 }
 
 #[cfg(coverage)]
