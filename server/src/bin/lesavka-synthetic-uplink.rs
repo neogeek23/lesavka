@@ -130,6 +130,7 @@ struct MjpegEncoder {
 #[derive(Clone, Copy, Debug, Default)]
 struct EncodeStats {
     frames: u64,
+    sent_frames: u64,
     total_bytes: u128,
     min_bytes: usize,
     max_bytes: usize,
@@ -149,6 +150,10 @@ impl EncodeStats {
         if max_frame_bytes > 0 && bytes > max_frame_bytes {
             self.oversize_frames = self.oversize_frames.saturating_add(1);
         }
+    }
+
+    fn record_sent(&mut self) {
+        self.sent_frames = self.sent_frames.saturating_add(1);
     }
 
     fn mean_bytes(&self) -> usize {
@@ -352,7 +357,7 @@ async fn main() -> Result<()> {
             dir.join("command.txt"),
             std::env::args().collect::<Vec<_>>().join(" ") + "\n",
         )?;
-        write_summary(&args, None)?;
+        write_summary(&args, None, None)?;
     }
 
     let channel = connect_channel(&args).await?;
@@ -388,7 +393,11 @@ async fn main() -> Result<()> {
         let encoded = encoder.encode(sequence)?;
         encode_stats.record(encoded.len(), args.max_frame_bytes);
         if args.max_frame_bytes > 0 && encoded.len() > args.max_frame_bytes {
-            write_summary(&args, Some(&encode_stats))?;
+            write_summary(
+                &args,
+                Some(&encode_stats),
+                Some("encoded_frame_over_budget"),
+            )?;
             bail!(
                 "encoded synthetic frame {sequence} is {} bytes, above --max-frame-bytes {}; lower --jpeg-quality or use a more compressible synthetic pattern before trusting the RCT probe",
                 encoded.len(),
@@ -397,19 +406,28 @@ async fn main() -> Result<()> {
         }
         let bundle = synthetic_bundle(&args, sequence, pts_us, encoded);
         if tx.send(bundle).await.is_err() {
+            let closed_reason = format!(
+                "StreamWebcamMedia closed before accepting synthetic frame {sequence}; disconnect or pause any live Lesavka client upstream before running the isolated RCT probe"
+            );
             let response_result = response_task
                 .await
                 .context("joining StreamWebcamMedia task after early close")?;
             match response_result {
-                Ok(()) => bail!(
-                    "StreamWebcamMedia closed before accepting synthetic frame {sequence}; disconnect or pause any live Lesavka client upstream before running the isolated RCT probe"
-                ),
+                Ok(()) => {
+                    write_summary(&args, Some(&encode_stats), Some(&closed_reason))?;
+                    bail!("{closed_reason}");
+                }
                 Err(err) => {
+                    let error_reason = format!(
+                        "StreamWebcamMedia closed before accepting synthetic frame {sequence}: {err:#}"
+                    );
+                    write_summary(&args, Some(&encode_stats), Some(&error_reason))?;
                     return Err(err)
                         .context("StreamWebcamMedia closed before accepting synthetic frame");
                 }
             }
         }
+        encode_stats.record_sent();
         if args.print_every > 0 && sequence > 0 && sequence % args.print_every == 0 {
             eprintln!("sent synthetic frame {sequence}/{total_frames}");
         }
@@ -418,7 +436,7 @@ async fn main() -> Result<()> {
     response_task
         .await
         .context("joining StreamWebcamMedia task")??;
-    write_summary(&args, Some(&encode_stats))?;
+    write_summary(&args, Some(&encode_stats), Some("complete"))?;
     eprintln!("lesavka synthetic uplink complete: frames={total_frames}");
     Ok(())
 }
@@ -642,11 +660,15 @@ fn unix_millis() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
-fn write_summary(args: &Args, stats: Option<&EncodeStats>) -> Result<()> {
+fn write_summary(
+    args: &Args,
+    stats: Option<&EncodeStats>,
+    exit_reason: Option<&str>,
+) -> Result<()> {
     if let Some(dir) = &args.artifact_dir {
         std::fs::write(
             dir.join("summary.json"),
-            args_summary_json(args, stats) + "\n",
+            args_summary_json(args, stats, exit_reason) + "\n",
         )?;
     }
     Ok(())
@@ -658,8 +680,19 @@ fn json_usize_or_null(value: Option<usize>) -> String {
         .unwrap_or_else(|| "null".to_string())
 }
 
-fn args_summary_json(args: &Args, stats: Option<&EncodeStats>) -> String {
+fn json_string_or_null(value: Option<&str>) -> String {
+    value
+        .map(|value| format!("{value:?}"))
+        .unwrap_or_else(|| "null".to_string())
+}
+
+fn args_summary_json(
+    args: &Args,
+    stats: Option<&EncodeStats>,
+    exit_reason: Option<&str>,
+) -> String {
     let frames = stats.map(|stats| stats.frames).unwrap_or(0);
+    let sent_frames = stats.map(|stats| stats.sent_frames).unwrap_or(0);
     let min_bytes =
         json_usize_or_null(stats.and_then(|stats| (stats.frames > 0).then_some(stats.min_bytes)));
     let max_bytes =
@@ -668,8 +701,9 @@ fn args_summary_json(args: &Args, stats: Option<&EncodeStats>) -> String {
         stats.and_then(|stats| (stats.frames > 0).then_some(stats.mean_bytes())),
     );
     let oversize_frames = stats.map(|stats| stats.oversize_frames).unwrap_or(0);
+    let exit_reason = json_string_or_null(exit_reason);
     format!(
-        "{{\"schema\":\"lesavka.synthetic-uplink.v1\",\"server\":{server:?},\"width\":{width},\"height\":{height},\"fps\":{fps},\"duration_s\":{duration:.3},\"session_id\":{session},\"tls\":{tls},\"jpeg_quality\":{quality},\"max_frame_bytes\":{max_frame_bytes},\"encoded_frames\":{frames},\"encoded_min_bytes\":{min_bytes},\"encoded_max_bytes\":{max_bytes},\"encoded_mean_bytes\":{mean_bytes},\"encoded_oversize_frames\":{oversize_frames}}}",
+        "{{\"schema\":\"lesavka.synthetic-uplink.v1\",\"server\":{server:?},\"width\":{width},\"height\":{height},\"fps\":{fps},\"duration_s\":{duration:.3},\"session_id\":{session},\"tls\":{tls},\"jpeg_quality\":{quality},\"max_frame_bytes\":{max_frame_bytes},\"encoded_frames\":{frames},\"sent_frames\":{sent_frames},\"encoded_min_bytes\":{min_bytes},\"encoded_max_bytes\":{max_bytes},\"encoded_mean_bytes\":{mean_bytes},\"encoded_oversize_frames\":{oversize_frames},\"exit_reason\":{exit_reason}}}",
         server = args.server,
         width = args.width,
         height = args.height,
@@ -680,10 +714,12 @@ fn args_summary_json(args: &Args, stats: Option<&EncodeStats>) -> String {
         quality = args.jpeg_quality,
         max_frame_bytes = args.max_frame_bytes,
         frames = frames,
+        sent_frames = sent_frames,
         min_bytes = min_bytes,
         max_bytes = max_bytes,
         mean_bytes = mean_bytes,
         oversize_frames = oversize_frames,
+        exit_reason = exit_reason,
     )
 }
 

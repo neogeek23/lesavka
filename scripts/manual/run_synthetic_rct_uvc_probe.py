@@ -34,6 +34,7 @@ def parse_args() -> argparse.Namespace:
         )
     )
     parser.add_argument("--inject-host", default="", help="Theia SSH host, e.g. titan-jh")
+    parser.add_argument("--local-inject", action="store_true", help="run the synthetic injector directly on this host")
     parser.add_argument("--rct-host", default="", help="RCT SSH host, e.g. tethys")
     parser.add_argument("--server", default="https://127.0.0.1:50051")
     parser.add_argument("--inject-binary", default="/usr/local/bin/lesavka-synthetic-uplink")
@@ -124,8 +125,10 @@ def default_artifact_dir(mode: str) -> pathlib.Path:
 
 
 def run_remote_orchestrated(args: argparse.Namespace) -> int:
-    if not args.inject_host or not args.rct_host:
-        raise SystemExit("--inject-host and --rct-host are required unless --capture-only or --self-test is used")
+    if (not args.inject_host and not args.local_inject) or not args.rct_host:
+        raise SystemExit(
+            "--rct-host and either --inject-host or --local-inject are required unless --capture-only or --self-test is used"
+        )
     if not shutil.which("ssh") or not shutil.which("scp"):
         raise SystemExit("ssh and scp are required for the remote synthetic probe")
     width, height, fps = mode_dimensions(args)
@@ -227,6 +230,7 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
                 "jpeg_quality": args.jpeg_quality,
                 "inject_max_frame_bytes": inject_max_frame_bytes,
                 "inject_host": args.inject_host,
+                "local_inject": args.local_inject,
                 "rct_host": args.rct_host,
             },
             indent=2,
@@ -239,6 +243,9 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
         return subprocess.Popen(["ssh", args.rct_host, " ".join(shlex.quote(part) for part in capture_cmd)])
 
     def start_inject() -> subprocess.Popen[Any]:
+        if args.local_inject:
+            print(f"starting local synthetic uplink: {remote_inject_dir}", file=sys.stderr)
+            return subprocess.Popen(inject_cmd)
         print(f"starting synthetic uplink on {args.inject_host}: {remote_inject_dir}", file=sys.stderr)
         return subprocess.Popen(["ssh", args.inject_host, " ".join(shlex.quote(part) for part in inject_cmd)])
 
@@ -304,7 +311,13 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
     local_inject = artifact_dir / "inject"
     if capture is not None:
         subprocess.run(["scp", "-r", f"{args.rct_host}:{remote_rct_dir}", str(local_capture)], check=False)
-    subprocess.run(["scp", "-r", f"{args.inject_host}:{remote_inject_dir}", str(local_inject)], check=False)
+    if args.local_inject:
+        if pathlib.Path(remote_inject_dir).exists():
+            if local_inject.exists():
+                shutil.rmtree(local_inject)
+            shutil.copytree(remote_inject_dir, local_inject)
+    else:
+        subprocess.run(["scp", "-r", f"{args.inject_host}:{remote_inject_dir}", str(local_inject)], check=False)
     capture_summary = local_capture / "summary.json"
     if capture_summary.exists():
         try:
@@ -334,11 +347,22 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
         try:
             inject_data = json.loads(inject_summary.read_text())
             oversize_frames = int(inject_data.get("encoded_oversize_frames") or 0)
+            sent_frames = int(inject_data.get("sent_frames") or 0)
+            encoded_frames = int(inject_data.get("encoded_frames") or 0)
+            exit_reason = str(inject_data.get("exit_reason") or "")
             max_bytes = inject_data.get("encoded_max_bytes")
             max_frame_bytes = inject_data.get("max_frame_bytes")
             if oversize_frames:
                 diagnosis.append(
                     f"synthetic injector produced {oversize_frames} over-budget MJPEG frame(s), max={max_bytes} cap={max_frame_bytes}; the server will freeze instead of spooling those frames"
+                )
+            if inject_rc != 0 and "StreamWebcamMedia closed before accepting synthetic frame" in exit_reason:
+                diagnosis.append(
+                    f"synthetic injector was preempted after sending {sent_frames} frame(s); disconnect/pause the live Lesavka client upstream before running this isolated probe"
+                )
+            elif inject_rc != 0 and encoded_frames > 0 and not oversize_frames:
+                diagnosis.append(
+                    f"synthetic injector encoded {encoded_frames} in-budget frame(s) before failing; inspect inject/summary.json exit_reason for the stream-close cause"
                 )
         except Exception:
             pass
