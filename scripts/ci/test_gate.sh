@@ -78,6 +78,18 @@ counts = {'passed': 0, 'failed': 0, 'ignored': 0, 'measured': 0, 'filtered': 0}
 test_cases = []
 current_target = ''
 
+test_category_names = {
+    'api', 'chaos', 'compatibility', 'component', 'contract', 'e2e',
+    'integration', 'manual', 'performance', 'regression', 'reliability',
+    'security', 'smoke', 'system', 'ui', 'unit',
+}
+support_category_names = {'fixtures', 'golden', 'helpers'}
+
+def normalize_category(category: str) -> str:
+    if category in test_category_names or category in support_category_names:
+        return category
+    return 'uncategorized'
+
 manifest_path = pathlib.Path('tests/test-taxonomy-manifest.json')
 category_by_path = {}
 category_by_test_name = {}
@@ -85,11 +97,11 @@ test_categories = set()
 if manifest_path.exists():
     for item in json.loads(manifest_path.read_text(encoding='utf-8')):
         path = item.get('new', '')
-        category = item.get('category', '')
+        category = normalize_category(item.get('category', ''))
         if path and category:
             category_by_path[path] = category
             category_by_test_name[pathlib.PurePosixPath(path).stem] = category
-            if category not in {'fixtures', 'golden', 'helpers'}:
+            if category in test_category_names:
                 test_categories.add(category)
 
 def category_for_path(path: str) -> str:
@@ -97,7 +109,7 @@ def category_for_path(path: str) -> str:
         return category_by_path[path]
     parts = pathlib.PurePosixPath(path).parts
     if len(parts) >= 2 and parts[0] == 'tests':
-        return parts[1]
+        return normalize_category(parts[1])
     if path.startswith('src/'):
         return 'unit'
     return 'uncategorized'

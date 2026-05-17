@@ -356,10 +356,10 @@ def testing_contract_violations() -> list[str]:
     taxonomy_dir = root / 'tests'
     required_categories = {
         'unit', 'component', 'integration', 'api', 'contract', 'e2e', 'system',
-        'performance', 'reliability', 'chaos', 'security', 'ui', 'installer',
-        'compatibility', 'regression', 'smoke', 'fixtures', 'helpers', 'golden',
-        'manual',
+        'performance', 'reliability', 'chaos', 'security', 'ui',
+        'compatibility', 'regression', 'smoke', 'manual',
     }
+    support_categories = {'fixtures', 'helpers', 'golden'}
     if not taxonomy_dir.exists():
         return ['tests: missing repository-level test taxonomy directory']
 
@@ -370,6 +370,10 @@ def testing_contract_violations() -> list[str]:
     }
     for category in sorted(required_categories - present_categories):
         violations.append(f'tests/{category}: missing standard test category directory')
+    for category in sorted(present_categories - required_categories - support_categories):
+        violations.append(
+            f'tests/{category}: top-level test folders must be a real test category or support data'
+        )
 
     test_files = [
         file

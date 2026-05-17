@@ -166,8 +166,8 @@ fn audio_epoch_ui_security_install_and_diagnostics_are_backstopped() {
                 path: "tests/security/server/upstream_media/upstream_media_payload_security_contract.rs",
             },
             EvidencePath {
-                category: "installer",
-                path: "tests/installer/scripts/install/install_version_path_contract.rs",
+                category: "contract",
+                path: "tests/contract/scripts/install/install_version_path_contract.rs",
             },
             EvidencePath {
                 category: "contract",

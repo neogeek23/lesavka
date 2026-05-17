@@ -414,15 +414,15 @@ path = "tests/e2e/server/rct/server_rct_output_probe_e2e_contract.rs"
 
 [[test]]
 name = "client_install_script_contract"
-path = "tests/installer/scripts/install/client_install_script_contract.rs"
+path = "tests/contract/scripts/install/client_install_script_contract.rs"
 
 [[test]]
 name = "server_install_script_contract"
-path = "tests/installer/scripts/install/server_install_script_contract.rs"
+path = "tests/contract/scripts/install/server_install_script_contract.rs"
 
 [[test]]
 name = "install_version_path_contract"
-path = "tests/installer/scripts/install/install_version_path_contract.rs"
+path = "tests/contract/scripts/install/install_version_path_contract.rs"
 
 [[test]]
 name = "relay_proto_integration_contract"

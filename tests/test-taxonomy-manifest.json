@@ -40,8 +40,8 @@
     "new": "tests/regression/client/input/inputs/client_inputs_toggle_contract.rs"
   },
   {
-    "category": "installer",
-    "new": "tests/installer/scripts/install/client_install_script_contract.rs"
+    "category": "contract",
+    "new": "tests/contract/scripts/install/client_install_script_contract.rs"
   },
   {
     "category": "regression",
@@ -228,8 +228,8 @@
     "new": "tests/regression/server/gadget/server_gadget_recovery_contract.rs"
   },
   {
-    "category": "installer",
-    "new": "tests/installer/scripts/install/server_install_script_contract.rs"
+    "category": "contract",
+    "new": "tests/contract/scripts/install/server_install_script_contract.rs"
   },
   {
     "category": "contract",
