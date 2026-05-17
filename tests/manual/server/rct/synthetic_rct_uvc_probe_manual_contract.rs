@@ -44,6 +44,10 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "--jpeg-quality",
         "--inject-max-frame-bytes",
         "--stream-analyze",
+        "--sequence-window",
+        "--mix-mae-threshold",
+        "--mix-improvement",
+        "--mix-min-bands",
         "--source",
         "--mode",
         "1280x720@20,1280x720@30,1920x1080@20,1920x1080@30",
@@ -52,9 +56,16 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "frame_gap",
         "frame_backwards",
         "lower_half_tear",
+        "mixed_sequence_bands",
+        "lower_half_frame_mix",
+        "upper_half_frame_mix",
+        "sequence_boundary",
+        "sequence_marker_mismatch",
+        "marker_sequence_implausible",
         "black_or_gray_slab",
         "horizontal_shift",
         "expected_",
+        "expected_best_",
         "suspicious_",
         "decoded_pct",
         "capture_mode",
@@ -63,6 +74,17 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "visual_suspicious",
         "visual_reason_counts",
         "cadence_reason_counts",
+        "best_frame_sequence",
+        "comparison_sequence",
+        "comparison_sequence_counts",
+        "best_frame_mae",
+        "mixed_band_count",
+        "mixed_band_run_pct",
+        "band_sequence_counts",
+        "upper_dominant_sequence",
+        "lower_dominant_sequence",
+        "max_mixed_band_count",
+        "max_sequence_boundary_count",
         "diagnosis",
         "encoded_oversize_frames",
         "sent_frames",
@@ -146,8 +168,8 @@ fn synthetic_probe_self_test_detects_slab_and_shift_categories() {
         "lesavka.synthetic-rct-probe.self-test.v1"
     );
     assert!(
-        summary["suspicious_frames"].as_u64().unwrap_or_default() >= 2,
-        "self-test should detect at least the slab and shifted synthetic frames: {summary}"
+        summary["suspicious_frames"].as_u64().unwrap_or_default() >= 3,
+        "self-test should detect at least the slab, shifted, and mixed synthetic frames: {summary}"
     );
     let records = summary["records"].as_array().expect("records array");
     assert!(
@@ -161,5 +183,13 @@ fn synthetic_probe_self_test_detects_slab_and_shift_categories() {
             .as_array()
             .is_some_and(|reasons| reasons.iter().any(|reason| reason == "horizontal_shift"))),
         "self-test should include a horizontal shift category: {summary}"
+    );
+    assert!(
+        records.iter().any(
+            |record| record["reasons"].as_array().is_some_and(|reasons| reasons
+                .iter()
+                .any(|reason| reason == "mixed_sequence_bands"))
+        ),
+        "self-test should include a mixed-frame category: {summary}"
     );
 }
