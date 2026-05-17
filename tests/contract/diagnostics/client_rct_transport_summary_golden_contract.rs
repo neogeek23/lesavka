@@ -20,17 +20,17 @@ const CASES: &[SummaryCase] = &[
     SummaryCase {
         name: "pass",
         json: include_str!("../../fixtures/client_rct/transport_summary_pass.json"),
-        golden: include_str!("../client_rct/transport_summary_pass.txt"),
+        golden: include_str!("../../golden/client_rct/transport_summary_pass.txt"),
     },
     SummaryCase {
         name: "weak evidence",
         json: include_str!("../../fixtures/client_rct/transport_summary_weak_evidence.json"),
-        golden: include_str!("../client_rct/transport_summary_weak_evidence.txt"),
+        golden: include_str!("../../golden/client_rct/transport_summary_weak_evidence.txt"),
     },
     SummaryCase {
         name: "freshness fail",
         json: include_str!("../../fixtures/client_rct/transport_summary_freshness_fail.json"),
-        golden: include_str!("../client_rct/transport_summary_freshness_fail.txt"),
+        golden: include_str!("../../golden/client_rct/transport_summary_freshness_fail.txt"),
     },
 ];
 

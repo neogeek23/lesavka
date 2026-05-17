@@ -402,7 +402,7 @@ path = "tests/e2e/scripts/manual/upstream_media_e2e_contract.rs"
 
 [[test]]
 name = "client_rct_transport_summary_golden_contract"
-path = "tests/golden/diagnostics/client_rct_transport_summary_golden_contract.rs"
+path = "tests/contract/diagnostics/client_rct_transport_summary_golden_contract.rs"
 
 [[test]]
 name = "client_server_rct_blind_route_e2e_contract"

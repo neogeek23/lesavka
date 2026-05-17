@@ -174,8 +174,8 @@ fn audio_epoch_ui_security_install_and_diagnostics_are_backstopped() {
                 path: "tests/contract/diagnostics/report_schema_contract.rs",
             },
             EvidencePath {
-                category: "golden",
-                path: "tests/golden/diagnostics/client_rct_transport_summary_golden_contract.rs",
+                category: "contract",
+                path: "tests/contract/diagnostics/client_rct_transport_summary_golden_contract.rs",
             },
             EvidencePath {
                 category: "reliability",

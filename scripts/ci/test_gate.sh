@@ -83,10 +83,9 @@ test_category_names = {
     'integration', 'manual', 'performance', 'regression', 'reliability',
     'security', 'smoke', 'system', 'ui', 'unit',
 }
-support_category_names = {'fixtures', 'golden', 'helpers'}
 
 def normalize_category(category: str) -> str:
-    if category in test_category_names or category in support_category_names:
+    if category in test_category_names:
         return category
     return 'uncategorized'
 
@@ -277,6 +276,7 @@ publish_metrics() {
   fi
 
   curl --fail --silent --show-error \
+    --request PUT \
     --data-binary @"${METRICS_FILE}" \
     "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/tests"
 }
