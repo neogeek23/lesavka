@@ -58,7 +58,8 @@ spec:
     REGISTRY = 'registry.bstein.dev'
     IMAGE_PREFIX = "${REGISTRY}/lesavka"
     CARGO_TERM_COLOR = 'always'
-    CARGO_BUILD_JOBS = '1'
+    CARGO_BUILD_JOBS = '2'
+    CARGO_INCREMENTAL = '0'
     CARGO_HOME = "${WORKSPACE}/.cargo-home"
     CARGO_TARGET_DIR = "${WORKSPACE}/target"
     PATH = "${WORKSPACE}/.cargo-home/bin:/usr/local/cargo/bin:${PATH}"
