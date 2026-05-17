@@ -16,21 +16,35 @@ spec:
       image: rust:1.92-slim-bookworm
       command: ["cat"]
       tty: true
+      env:
+        - name: CARGO_HOME
+          value: /home/jenkins/agent/.cargo-home
+        - name: RUSTUP_HOME
+          value: /home/jenkins/agent/.rustup-home
+        - name: CARGO_TARGET_DIR
+          value: /home/jenkins/agent/workspace/lesavka/target
       resources:
         requests:
           cpu: "250m"
           memory: "1024Mi"
-          ephemeral-storage: "6Gi"
+          ephemeral-storage: "4Gi"
         limits:
           memory: "6Gi"
-          ephemeral-storage: "12Gi"
+          ephemeral-storage: "8Gi"
       volumeMounts:
         - name: workspace-volume
           mountPath: /home/jenkins/agent
   volumes:
     - name: workspace-volume
-      emptyDir:
-        sizeLimit: 12Gi
+      ephemeral:
+        volumeClaimTemplate:
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            storageClassName: longhorn
+            resources:
+              requests:
+                storage: 40Gi
 """
     }
   }
@@ -54,6 +68,10 @@ spec:
     IMAGE_PREFIX = "${REGISTRY}/lesavka"
     CARGO_TERM_COLOR = 'always'
     CARGO_BUILD_JOBS = '1'
+    CARGO_HOME = "${WORKSPACE}/.cargo-home"
+    RUSTUP_HOME = "${WORKSPACE}/.rustup-home"
+    CARGO_TARGET_DIR = "${WORKSPACE}/target"
+    PATH = "${WORKSPACE}/.cargo-home/bin:/usr/local/cargo/bin:${PATH}"
     DOCKER_BUILDKIT = '1'
     LESAVKA_CI_PROFILE = "${params.LESAVKA_CI_PROFILE}"
     QUALITY_GATE_PUSHGATEWAY_URL = "${params.QUALITY_GATE_PUSHGATEWAY_URL}"
