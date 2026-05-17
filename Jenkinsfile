@@ -1,7 +1,7 @@
 pipeline {
   agent {
     kubernetes {
-      label 'lesavka-tests'
+      label 'lesavka-tests-disk'
       defaultContainer 'rust-ci'
       yaml """
 apiVersion: v1
