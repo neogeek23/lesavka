@@ -1,6 +1,7 @@
 // Contract tests for the hardware media smoke harness.
 //
 // Scope: inspect `scripts/manual/run_hardware_media_smoke.sh`.
+// Targets: accelerated media artifacts and non-mutating Theia smoke probes.
 // Why: hardware acceleration regressions are expensive to debug in the lab, so
 // the manual proof script must stay artifact-backed, hardware-first, and safe
 // to run without mutating Theia's USB gadget state.
