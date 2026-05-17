@@ -8,6 +8,9 @@ pipeline {
 apiVersion: v1
 kind: Pod
 spec:
+  securityContext:
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
   nodeSelector:
     hardware: rpi5
     kubernetes.io/arch: arm64
