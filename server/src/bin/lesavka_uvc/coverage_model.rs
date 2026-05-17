@@ -193,6 +193,11 @@ struct UvcVideoStats {
 
 #[cfg(coverage)]
 impl UvcVideoStream {
+    /// Builds an inert coverage-mode stream seeded with the idle JPEG frame.
+    ///
+    /// Inputs: the already-open UVC file descriptor, currently unused in this
+    /// harness. Output: stream state that mirrors production defaults. Why:
+    /// coverage tests need the stream bookkeeping without touching hardware.
     fn new(_fd: i32) -> Self {
         Self {
             buffers: Vec::new(),
@@ -207,6 +212,11 @@ impl UvcVideoStream {
         }
     }
 
+    /// Reloads the latest spooled MJPEG frame when it is fresh and safe to use.
+    ///
+    /// Inputs: the configured frame path and current buffer limits. Output:
+    /// updated cached frame plus rejection counters. Why: stale or oversized
+    /// frames should degrade to known-safe idle content instead of freezing RCT.
     fn refresh_latest_frame(&mut self) {
         let stale = frame_spool_is_stale(&self.frame_path, frame_spool_max_age());
         if stale && looks_like_mjpeg_frame(&self.latest_frame) {
@@ -246,6 +256,10 @@ impl UvcVideoStream {
             .min(self.frame_max_bytes)
     }
 
+    /// Chooses the safest frame payload for the active UVC buffer.
+    ///
+    /// Inputs: one buffer length. Output: current, idle, or minimal JPEG bytes.
+    /// Why: the gadget must always queue valid MJPEG, even with tiny buffers.
     fn frame_for_buffer(&self, buffer_len: usize) -> &[u8] {
         if self.latest_frame.len() <= buffer_len && looks_like_mjpeg_frame(&self.latest_frame) {
             &self.latest_frame

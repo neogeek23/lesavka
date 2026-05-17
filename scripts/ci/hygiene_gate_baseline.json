@@ -903,12 +903,12 @@
     "server/src/bin/lesavka_uvc/coverage_model.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 141
+      "loc": 286
     },
     "server/src/bin/lesavka_uvc/coverage_startup.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 5,
-      "loc": 229
+      "doc_debt": 0,
+      "loc": 447
     },
     "server/src/bin/lesavka_uvc/payload_limits.rs": {
       "clippy_warnings": 0,
@@ -1078,7 +1078,7 @@
     "server/src/main/relay_service_coverage/relay_trait_impl.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 372
+      "loc": 373
     },
     "server/src/main/relay_service_tests.rs": {
       "clippy_warnings": 0,
