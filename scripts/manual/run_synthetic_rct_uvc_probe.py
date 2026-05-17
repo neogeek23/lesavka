@@ -31,7 +31,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--inject-host", default="", help="Theia SSH host, e.g. titan-jh")
     parser.add_argument("--rct-host", default="", help="RCT SSH host, e.g. tethys")
-    parser.add_argument("--server", default="http://127.0.0.1:50051")
+    parser.add_argument("--server", default="https://127.0.0.1:50051")
     parser.add_argument("--inject-binary", default="/usr/local/bin/lesavka-synthetic-uplink")
     parser.add_argument("--mode", default="1280x720@30", help=f"one mode; baseline set is {DEFAULT_MODES}")
     parser.add_argument("--width", type=int, default=0, help="override capture width")

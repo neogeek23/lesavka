@@ -12,6 +12,7 @@ use lesavka_common::lesavka::{
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Request;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 
 const DEFAULT_SERVER: &str = "http://127.0.0.1:50051";
 const DEFAULT_SAMPLE_RATE: u32 = 48_000;
@@ -31,6 +32,10 @@ struct Args {
     session_id: u64,
     artifact_dir: Option<PathBuf>,
     print_every: u64,
+    tls_ca: Option<PathBuf>,
+    tls_client_cert: Option<PathBuf>,
+    tls_client_key: Option<PathBuf>,
+    tls_domain: Option<String>,
 }
 
 impl Args {
@@ -45,6 +50,14 @@ impl Args {
             session_id: unix_millis(),
             artifact_dir: None,
             print_every: 150,
+            tls_ca: env_path("LESAVKA_TLS_CA").or_else(|| default_pki_path("ca.crt")),
+            tls_client_cert: env_path("LESAVKA_TLS_CLIENT_CERT")
+                .or_else(|| default_pki_path("client.crt")),
+            tls_client_key: env_path("LESAVKA_TLS_CLIENT_KEY")
+                .or_else(|| default_pki_path("client.key")),
+            tls_domain: std::env::var("LESAVKA_TLS_DOMAIN")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
         };
         let mut it = std::env::args().skip(1);
         while let Some(flag) = it.next() {
@@ -63,6 +76,14 @@ impl Args {
                     args.artifact_dir = Some(PathBuf::from(next_value(&mut it, &flag)?))
                 }
                 "--print-every" => args.print_every = parse_next(&mut it, &flag)?,
+                "--tls-ca" => args.tls_ca = Some(PathBuf::from(next_value(&mut it, &flag)?)),
+                "--tls-client-cert" => {
+                    args.tls_client_cert = Some(PathBuf::from(next_value(&mut it, &flag)?))
+                }
+                "--tls-client-key" => {
+                    args.tls_client_key = Some(PathBuf::from(next_value(&mut it, &flag)?))
+                }
+                "--tls-domain" => args.tls_domain = Some(next_value(&mut it, &flag)?),
                 "--mode" => {
                     let value = next_value(&mut it, &flag)?;
                     let (width, height, fps) = parse_mode(&value)?;
@@ -207,6 +228,85 @@ impl Drop for MjpegEncoder {
     }
 }
 
+async fn connect_channel(args: &Args) -> Result<Channel> {
+    let mut endpoint =
+        tonic::transport::Channel::from_shared(args.server.clone())?.tcp_nodelay(true);
+    if is_https(&args.server) {
+        endpoint = endpoint
+            .tls_config(client_tls_config(args)?)
+            .context("configuring synthetic uplink TLS")?;
+    }
+    endpoint
+        .connect()
+        .await
+        .with_context(|| format!("connecting to {}", args.server))
+}
+
+fn client_tls_config(args: &Args) -> Result<ClientTlsConfig> {
+    let mut tls = ClientTlsConfig::new().domain_name(
+        args.tls_domain
+            .clone()
+            .or_else(|| host_from_uri(&args.server))
+            .unwrap_or_else(|| "lesavka-server".to_string()),
+    );
+    let ca_path = args
+        .tls_ca
+        .as_ref()
+        .context("https synthetic uplink requires --tls-ca or LESAVKA_TLS_CA")?;
+    let cert_path = args
+        .tls_client_cert
+        .as_ref()
+        .context("https synthetic uplink requires --tls-client-cert or LESAVKA_TLS_CLIENT_CERT")?;
+    let key_path = args
+        .tls_client_key
+        .as_ref()
+        .context("https synthetic uplink requires --tls-client-key or LESAVKA_TLS_CLIENT_KEY")?;
+    let ca = std::fs::read(ca_path)
+        .with_context(|| format!("reading TLS CA certificate {}", ca_path.display()))?;
+    tls = tls.ca_certificate(Certificate::from_pem(ca));
+    let cert = std::fs::read(cert_path)
+        .with_context(|| format!("reading TLS client certificate {}", cert_path.display()))?;
+    let key = std::fs::read(key_path)
+        .with_context(|| format!("reading TLS client key {}", key_path.display()))?;
+    Ok(tls.identity(Identity::from_pem(cert, key)))
+}
+
+fn is_https(server: &str) -> bool {
+    server.trim_start().starts_with("https://")
+}
+
+fn host_from_uri(server: &str) -> Option<String> {
+    let rest = server.split_once("://")?.1;
+    let host_port = rest.split('/').next().unwrap_or(rest);
+    let host = host_port
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(host_port);
+    if host.starts_with('[') {
+        return host
+            .split_once(']')
+            .map(|(value, _)| value.trim_start_matches('[').to_string());
+    }
+    Some(host.split(':').next().unwrap_or(host).to_string()).filter(|host| !host.is_empty())
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn default_pki_path(file_name: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        PathBuf::from(home)
+            .join(".config")
+            .join("lesavka")
+            .join("pki")
+            .join(file_name),
+    )
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = Args::parse()?;
@@ -219,11 +319,7 @@ async fn main() -> Result<()> {
         std::fs::write(dir.join("summary.json"), args_summary_json(&args) + "\n")?;
     }
 
-    let channel = tonic::transport::Channel::from_shared(args.server.clone())?
-        .tcp_nodelay(true)
-        .connect()
-        .await
-        .with_context(|| format!("connecting to {}", args.server))?;
+    let channel = connect_channel(&args).await?;
     let mut client = RelayClient::new(channel);
     let (tx, rx) = mpsc::channel::<UpstreamMediaBundle>(8);
     let response_task = tokio::spawn(async move {
@@ -484,13 +580,14 @@ fn unix_millis() -> u64 {
 
 fn args_summary_json(args: &Args) -> String {
     format!(
-        "{{\"schema\":\"lesavka.synthetic-uplink.v1\",\"server\":{server:?},\"width\":{width},\"height\":{height},\"fps\":{fps},\"duration_s\":{duration:.3},\"session_id\":{session}}}",
+        "{{\"schema\":\"lesavka.synthetic-uplink.v1\",\"server\":{server:?},\"width\":{width},\"height\":{height},\"fps\":{fps},\"duration_s\":{duration:.3},\"session_id\":{session},\"tls\":{tls}}}",
         server = args.server,
         width = args.width,
         height = args.height,
         fps = args.fps,
         duration = args.duration.as_secs_f64(),
         session = args.session_id,
+        tls = is_https(&args.server),
     )
 }
 

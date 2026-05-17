@@ -56,6 +56,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "LESAVKA_TLS_CERT=%s",
         "LESAVKA_TLS_KEY=%s",
         "LESAVKA_TLS_CLIENT_CA=%s",
+        "LESAVKA_SYNTHETIC_PKI_DIR",
         "LESAVKA_PASTE_KEY_FILE=%s",
     ] {
         assert!(
@@ -708,6 +709,8 @@ fn server_install_generates_mtls_identity_and_client_bundle() {
         "Client TLS bundle:",
         "Client install can use:",
         "sudo chown \"$ORIG_USER\":\"$ORIG_USER\" \"$LESAVKA_CLIENT_BUNDLE\"",
+        "local synthetic probe TLS identity",
+        "$USER_HOME/.config/lesavka/pki",
         "LESAVKA_REQUIRE_TLS=%s",
         "LESAVKA_TLS_CLIENT_CA=%s",
     ] {

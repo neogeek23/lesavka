@@ -33,6 +33,7 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "lesavka.synthetic-rct-probe.orchestrator.v1",
         "StreamWebcamMedia",
         "lesavka-synthetic-uplink",
+        "https://127.0.0.1:50051",
         "--inject-host",
         "--rct-host",
         "--capture-only",
@@ -80,6 +81,10 @@ fn synthetic_injector_enters_the_public_bundled_media_rpc() {
         "jpegenc",
         "client_capture_pts_us: pts_us",
         "client_send_pts_us: pts_us",
+        "ClientTlsConfig",
+        "--tls-ca",
+        "--tls-client-cert",
+        "--tls-client-key",
         "StreamWebcamMedia closed before accepting synthetic frame",
     ] {
         assert!(

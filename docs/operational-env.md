@@ -254,6 +254,7 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_TLS_DOMAIN` | client transport SNI/domain override when dialing by IP |
 | `LESAVKA_TLS_KEY` | server TLS private-key path override |
 | `LESAVKA_TLS_SAN` | server installer extra certificate SAN list for additional relay hostnames/IPs |
+| `LESAVKA_SYNTHETIC_PKI_DIR` | server installer destination for the SSH user's local synthetic-probe mTLS identity; defaults to `~/.config/lesavka/pki` |
 | `LESAVKA_UAC_BUFFER_TIME_US` | server audio sink latency override |
 | `LESAVKA_UAC_COMPENSATION_US` | server audio sink latency override |
 | `LESAVKA_UAC_DEV` | server hardware/device override |
