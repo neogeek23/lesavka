@@ -122,6 +122,8 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_EYE_TESTSRC_KBIT` | eye preview/video transport override |
 | `LESAVKA_FAKE_SYSTEMCTL_MODE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_FOCUS_LAUNCHER_ON_LOCAL` | launcher UI/runtime override |
+| `LESAVKA_GATE_GLUE_PUSHGATEWAY_JOB` | CI metrics destination override for the gate-glue check |
+| `LESAVKA_HYGIENE_GATE_PUSHGATEWAY_JOB` | CI metrics destination override for the hygiene/style check |
 | `LESAVKA_FORCE_CORE_REBUILD_WITHOUT_UDC` | document near use before promoting to operator config |
 | `LESAVKA_FORCE_GADGET_REBUILD` | explicit maintenance-window override for hard UDC detach/rebind during server install; pair with `LESAVKA_ALLOW_GADGET_RESET=1` only when a live gadget rebuild is intentional |
 | `LESAVKA_GADGET_CONFIGFS_ROOT` | server hardware/device override |
@@ -240,7 +242,9 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_SERVER_VIDEO_SINKS_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_SERVER_VIDEO_SRC` | test/build contract variable; not runtime operator config |
 | `LESAVKA_SONAR_ENFORCE` | CI gate enforcement override |
+| `LESAVKA_SONAR_GATE_PUSHGATEWAY_JOB` | CI metrics destination override for the SonarQube check |
 | `LESAVKA_SUPPLY_CHAIN_ENFORCE_TOOLS` | CI gate enforcement override |
+| `LESAVKA_SUPPLY_CHAIN_PUSHGATEWAY_JOB` | CI metrics destination override for the supply-chain check |
 | `LESAVKA_TAP_AUDIO` | client media capture/playback override |
 | `LESAVKA_TLS_CA` | client transport CA path override for relay TLS verification |
 | `LESAVKA_TLS_CA_DAYS` | server installer certificate-authority lifetime override |
