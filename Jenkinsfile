@@ -20,7 +20,7 @@ spec:
         requests:
           cpu: "250m"
           memory: "1024Mi"
-          ephemeral-storage: "1536Mi"
+          ephemeral-storage: "6Gi"
         limits:
           memory: "6Gi"
           ephemeral-storage: "12Gi"
