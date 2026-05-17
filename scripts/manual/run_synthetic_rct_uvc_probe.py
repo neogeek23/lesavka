@@ -17,6 +17,10 @@ from typing import Any
 
 DEFAULT_DEVICE_LABEL = "Lesavka Composite"
 DEFAULT_MODES = "1280x720@20,1280x720@30,1920x1080@20,1920x1080@30"
+DEFAULT_JPEG_QUALITY = 82
+HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC = 8000
+DEFAULT_ISOCHRONOUS_LIMIT_PCT = 85
+DEFAULT_UVC_MAX_PACKET = 1024
 MARKER_BITS = 32
 MARKER_COLUMNS = 16
 
@@ -52,6 +56,14 @@ def parse_args() -> argparse.Namespace:
         help="start RCT capture before synthetic uplink; default starts uplink first so superseded injectors fail fast",
     )
     parser.add_argument("--inject-warmup-s", type=float, default=1.25)
+    parser.add_argument("--capture-finish-grace-s", type=float, default=5.0)
+    parser.add_argument("--jpeg-quality", type=int, default=DEFAULT_JPEG_QUALITY)
+    parser.add_argument(
+        "--inject-max-frame-bytes",
+        type=int,
+        default=0,
+        help="max encoded synthetic MJPEG bytes; default uses the safe high-speed isochronous budget for the selected fps",
+    )
     parser.add_argument("--x-step", type=int, default=8)
     parser.add_argument("--y-step", type=int, default=4)
     parser.add_argument("--bands", type=int, default=24)
@@ -96,6 +108,16 @@ def mode_dimensions(args: argparse.Namespace) -> tuple[int, int, int]:
     return width, height, fps
 
 
+def default_inject_max_frame_bytes(fps: int) -> int:
+    bytes_per_second = (
+        DEFAULT_UVC_MAX_PACKET
+        * HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC
+        * DEFAULT_ISOCHRONOUS_LIMIT_PCT
+        // 100
+    )
+    return max(64 * 1024, bytes_per_second // max(1, fps))
+
+
 def default_artifact_dir(mode: str) -> pathlib.Path:
     safe_mode = mode.replace("@", "-").replace("x", "x")
     return pathlib.Path("artifacts/synthetic-rct") / f"{safe_mode}-{timestamp()}"
@@ -107,6 +129,7 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
     if not shutil.which("ssh") or not shutil.which("scp"):
         raise SystemExit("ssh and scp are required for the remote synthetic probe")
     width, height, fps = mode_dimensions(args)
+    inject_max_frame_bytes = args.inject_max_frame_bytes or default_inject_max_frame_bytes(fps)
     artifact_dir = pathlib.Path(args.artifact_dir) if args.artifact_dir else default_artifact_dir(args.mode)
     artifact_dir.mkdir(parents=True, exist_ok=True)
     remote_rct_dir = args.remote_rct_dir or f"/tmp/lesavka-synthetic-rct-capture-{timestamp()}"
@@ -183,6 +206,10 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
         str(args.duration + 2.0),
         "--artifact-dir",
         remote_inject_dir,
+        "--jpeg-quality",
+        str(args.jpeg_quality),
+        "--max-frame-bytes",
+        str(inject_max_frame_bytes),
         "--print-every",
         str(args.progress_every),
     ]
@@ -197,6 +224,8 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
                 "fps": fps,
                 "source": args.source,
                 "duration_s": args.duration,
+                "jpeg_quality": args.jpeg_quality,
+                "inject_max_frame_bytes": inject_max_frame_bytes,
                 "inject_host": args.inject_host,
                 "rct_host": args.rct_host,
             },
@@ -230,9 +259,20 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
                 return capture_status, inject_process.wait()
             inject_status = inject_process.poll()
             if inject_status is not None:
-                diagnosis.append(
-                    "synthetic uplink exited while RCT capture was still active; stopping capture because the run is not isolated"
-                )
+                if inject_status == 0:
+                    deadline = time.monotonic() + max(0.0, args.capture_finish_grace_s)
+                    while time.monotonic() < deadline:
+                        capture_status = capture_process.poll()
+                        if capture_status is not None:
+                            return capture_status, inject_status
+                        time.sleep(0.25)
+                    diagnosis.append(
+                        "synthetic uplink completed but RCT capture did not finish; capture likely lagged, froze, or was blocked by another consumer"
+                    )
+                else:
+                    diagnosis.append(
+                        "synthetic uplink exited while RCT capture was still active; stopping capture because the run is not isolated or the injector failed"
+                    )
                 print(
                     f"synthetic uplink exited during capture rc={inject_status}; stopping RCT capture",
                     file=sys.stderr,
@@ -273,6 +313,32 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
             if inject_rc != 0 and decoded_pct < 80.0:
                 diagnosis.append(
                     "captured frames did not consistently contain synthetic markers and the injector failed; the RCT capture likely measured a mixed, previous, or live webcam stream"
+                )
+            fps_observed = float(capture_data.get("fps_observed") or 0.0)
+            fps_requested = float(capture_data.get("fps_requested") or fps)
+            if fps_observed and fps_observed < fps_requested * 0.5:
+                diagnosis.append(
+                    f"RCT capture decoded only {fps_observed:.3f} fps from a {fps_requested:.0f} fps mode; check for a frozen UVC device or another browser/process holding the camera"
+                )
+            frames = int(capture_data.get("frames") or 0)
+            reason_counts = capture_data.get("reason_counts") or {}
+            repeats = int(reason_counts.get("frame_repeat") or 0)
+            if frames > 0 and repeats >= max(3, int(frames * 0.9)):
+                diagnosis.append(
+                    "RCT capture repeated nearly every decoded synthetic marker; the received UVC stream was stale/frozen instead of advancing"
+                )
+        except Exception:
+            pass
+    inject_summary = local_inject / "summary.json"
+    if inject_summary.exists():
+        try:
+            inject_data = json.loads(inject_summary.read_text())
+            oversize_frames = int(inject_data.get("encoded_oversize_frames") or 0)
+            max_bytes = inject_data.get("encoded_max_bytes")
+            max_frame_bytes = inject_data.get("max_frame_bytes")
+            if oversize_frames:
+                diagnosis.append(
+                    f"synthetic injector produced {oversize_frames} over-budget MJPEG frame(s), max={max_bytes} cap={max_frame_bytes}; the server will freeze instead of spooling those frames"
                 )
         except Exception:
             pass
@@ -397,21 +463,27 @@ def fill_rect(frame: bytearray, width: int, height: int, x0: int, y0: int, w: in
 
 def synthetic_gray(width: int, height: int, sequence: int) -> bytes:
     data = bytearray(width * height)
-    moving_period = max(width // 3, 64)
-    moving_width = max(width // 18, 12)
-    moving_offset = (sequence * 17) % moving_period
+    safe_width = max(width, 1)
+    safe_height = max(height, 1)
+    moving_width = min(max(width // 10, 32), safe_width)
+    moving_offset = (sequence * 13) % safe_width
     center_x = width // 2
     center_y = height // 2
+    block_w = max(width // 24, 24)
+    block_h = max(height // 18, 18)
     for y in range(height):
         row = y * width
         for x in range(width):
-            value = (x * 3 + y * 5 + sequence * 11) & 0xFF
-            if (x + moving_offset) % moving_period < moving_width:
-                value = min(255, value + 70)
+            base = 44 + (x * 72 // safe_width) + (y * 52 // safe_height) + ((sequence * 3) % 28)
+            checker = 30 if (((x // block_w) + (y // block_h) + (sequence // 5)) & 1) == 0 else 0
+            value = min(238, base + checker)
+            moving = (x + safe_width - moving_offset) % safe_width
+            if moving < moving_width:
+                value = min(255, 220 - (y * 54 // safe_height))
+            elif moving < moving_width + 4:
+                value = 28
             if abs(x - center_x) < width // 9 and abs(y - center_y) < height // 12:
                 value = 255 - value // 2
-            if y >= height // 2 and (((x // 32) + (y // 24) + sequence) & 1) == 0:
-                value //= 3
             data[row + x] = value
     draw_marker(data, width, height, sequence)
     return bytes(data)
@@ -623,6 +695,7 @@ def run_capture(args: argparse.Namespace) -> int:
     previous_seq: int | None = None
     decoded_frames = 0
     reason_counts: collections.Counter[str] = collections.Counter()
+    sequence_counts: collections.Counter[int] = collections.Counter()
     max_total_mae = max_upper_mae = max_lower_mae = 0.0
     worst: list[dict[str, Any]] = []
     with stderr_path.open("wb") as err, metrics_path.open("w") as metrics:
@@ -638,6 +711,7 @@ def run_capture(args: argparse.Namespace) -> int:
                 decoded_seq = result["decoded_sequence"]
                 if decoded_seq is not None:
                     decoded_frames += 1
+                    sequence_counts[int(decoded_seq)] += 1
                     previous_seq = int(decoded_seq)
                 result.update({"frame": frame_index, "elapsed_s": round(time.monotonic() - started, 3)})
                 max_total_mae = max(max_total_mae, float(result["total_mae"]))
@@ -690,6 +764,7 @@ def run_capture(args: argparse.Namespace) -> int:
         "suspicious_frames": suspicious_count,
         "suspicious_pct": round(suspicious_count / frame_index * 100.0, 3) if frame_index else 0.0,
         "reason_counts": dict(reason_counts),
+        "decoded_sequence_counts": dict(sequence_counts.most_common(12)),
         "max_total_mae": round(max_total_mae, 3),
         "max_upper_mae": round(max_upper_mae, 3),
         "max_lower_mae": round(max_lower_mae, 3),
@@ -729,7 +804,7 @@ def run_self_test(args: argparse.Namespace) -> int:
     height = 180
     frames = [synthetic_gray(width, height, idx) for idx in range(6)]
     corrupt = bytearray(synthetic_gray(width, height, 6))
-    fill_rect(corrupt, width, height, 0, height // 2, width, height // 4, 128)
+    fill_rect(corrupt, width, height, 0, height // 2, width, height // 4, 0)
     frames.append(bytes(corrupt))
     shifted = bytearray(width * height)
     expected = synthetic_gray(width, height, 7)

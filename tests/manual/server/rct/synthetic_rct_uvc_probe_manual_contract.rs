@@ -39,6 +39,9 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "--capture-only",
         "--capture-before-inject",
         "--inject-warmup-s",
+        "--capture-finish-grace-s",
+        "--jpeg-quality",
+        "--inject-max-frame-bytes",
         "--source",
         "--mode",
         "1280x720@20,1280x720@30,1920x1080@20,1920x1080@30",
@@ -53,6 +56,9 @@ fn synthetic_probe_keeps_bundled_network_ingress_and_rct_comparison_markers() {
         "suspicious_",
         "decoded_pct",
         "diagnosis",
+        "encoded_oversize_frames",
+        "decoded_sequence_counts",
+        "synthetic uplink completed but RCT capture did not finish",
         "synthetic uplink exited before capture warmup completed",
         "max_lower_mae",
         "ffmpeg",
@@ -85,6 +91,8 @@ fn synthetic_injector_enters_the_public_bundled_media_rpc() {
         "--tls-ca",
         "--tls-client-cert",
         "--tls-client-key",
+        "--max-frame-bytes",
+        "encoded synthetic frame",
         "StreamWebcamMedia closed before accepting synthetic frame",
     ] {
         assert!(

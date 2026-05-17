@@ -17,7 +17,7 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 const DEFAULT_SERVER: &str = "http://127.0.0.1:50051";
 const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 const DEFAULT_CHANNELS: u32 = 2;
-const DEFAULT_JPEG_QUALITY: i32 = 90;
+const DEFAULT_JPEG_QUALITY: i32 = 82;
 const MARKER_BITS: usize = 32;
 const MARKER_COLUMNS: usize = 16;
 
@@ -32,6 +32,7 @@ struct Args {
     session_id: u64,
     artifact_dir: Option<PathBuf>,
     print_every: u64,
+    max_frame_bytes: usize,
     tls_ca: Option<PathBuf>,
     tls_client_cert: Option<PathBuf>,
     tls_client_key: Option<PathBuf>,
@@ -50,6 +51,7 @@ impl Args {
             session_id: unix_millis(),
             artifact_dir: None,
             print_every: 150,
+            max_frame_bytes: env_usize("LESAVKA_SYNTHETIC_MAX_FRAME_BYTES").unwrap_or(0),
             tls_ca: env_path("LESAVKA_TLS_CA").or_else(|| default_pki_path("ca.crt")),
             tls_client_cert: env_path("LESAVKA_TLS_CLIENT_CERT")
                 .or_else(|| default_pki_path("client.crt")),
@@ -76,6 +78,7 @@ impl Args {
                     args.artifact_dir = Some(PathBuf::from(next_value(&mut it, &flag)?))
                 }
                 "--print-every" => args.print_every = parse_next(&mut it, &flag)?,
+                "--max-frame-bytes" => args.max_frame_bytes = parse_next(&mut it, &flag)?,
                 "--tls-ca" => args.tls_ca = Some(PathBuf::from(next_value(&mut it, &flag)?)),
                 "--tls-client-cert" => {
                     args.tls_client_cert = Some(PathBuf::from(next_value(&mut it, &flag)?))
@@ -122,6 +125,39 @@ struct MjpegEncoder {
     width: usize,
     height: usize,
     frame_step_us: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct EncodeStats {
+    frames: u64,
+    total_bytes: u128,
+    min_bytes: usize,
+    max_bytes: usize,
+    oversize_frames: u64,
+}
+
+impl EncodeStats {
+    fn record(&mut self, bytes: usize, max_frame_bytes: usize) {
+        self.frames = self.frames.saturating_add(1);
+        self.total_bytes = self.total_bytes.saturating_add(bytes as u128);
+        self.min_bytes = if self.frames == 1 {
+            bytes
+        } else {
+            self.min_bytes.min(bytes)
+        };
+        self.max_bytes = self.max_bytes.max(bytes);
+        if max_frame_bytes > 0 && bytes > max_frame_bytes {
+            self.oversize_frames = self.oversize_frames.saturating_add(1);
+        }
+    }
+
+    fn mean_bytes(&self) -> usize {
+        if self.frames == 0 {
+            0
+        } else {
+            (self.total_bytes / u128::from(self.frames)).min(usize::MAX as u128) as usize
+        }
+    }
 }
 
 impl MjpegEncoder {
@@ -316,7 +352,7 @@ async fn main() -> Result<()> {
             dir.join("command.txt"),
             std::env::args().collect::<Vec<_>>().join(" ") + "\n",
         )?;
-        std::fs::write(dir.join("summary.json"), args_summary_json(&args) + "\n")?;
+        write_summary(&args, None)?;
     }
 
     let channel = connect_channel(&args).await?;
@@ -338,6 +374,7 @@ async fn main() -> Result<()> {
     });
 
     let mut encoder = MjpegEncoder::new(&args)?;
+    let mut encode_stats = EncodeStats::default();
     let frame_step = Duration::from_micros(args.frame_step_us());
     let started = tokio::time::Instant::now() + Duration::from_millis(250);
     let total_frames = args.total_frames();
@@ -349,6 +386,15 @@ async fn main() -> Result<()> {
         tokio::time::sleep_until(started + duration_mul(frame_step, sequence)).await;
         let pts_us = sequence.saturating_mul(args.frame_step_us());
         let encoded = encoder.encode(sequence)?;
+        encode_stats.record(encoded.len(), args.max_frame_bytes);
+        if args.max_frame_bytes > 0 && encoded.len() > args.max_frame_bytes {
+            write_summary(&args, Some(&encode_stats))?;
+            bail!(
+                "encoded synthetic frame {sequence} is {} bytes, above --max-frame-bytes {}; lower --jpeg-quality or use a more compressible synthetic pattern before trusting the RCT probe",
+                encoded.len(),
+                args.max_frame_bytes
+            );
+        }
         let bundle = synthetic_bundle(&args, sequence, pts_us, encoded);
         if tx.send(bundle).await.is_err() {
             let response_result = response_task
@@ -372,6 +418,7 @@ async fn main() -> Result<()> {
     response_task
         .await
         .context("joining StreamWebcamMedia task")??;
+    write_summary(&args, Some(&encode_stats))?;
     eprintln!("lesavka synthetic uplink complete: frames={total_frames}");
     Ok(())
 }
@@ -427,21 +474,17 @@ fn silence_pcm(duration_us: u64) -> Vec<u8> {
 
 fn synthetic_rgb_frame(width: usize, height: usize, sequence: u64) -> Vec<u8> {
     let mut frame = vec![0u8; width.saturating_mul(height).saturating_mul(3)];
-    let moving_period = (width / 3).max(64);
-    let moving_width = (width / 18).max(12);
-    let moving_offset = (sequence as usize).wrapping_mul(17) % moving_period;
+    let moving_width = (width / 10).max(32).min(width.max(1));
+    let moving_offset = (sequence as usize).wrapping_mul(13) % width.max(1);
     for y in 0..height {
         for x in 0..width {
-            let mut value = synthetic_luma(
+            let value = synthetic_luma(
                 (width, height),
                 x,
                 y,
                 sequence,
-                (moving_period, moving_width, moving_offset),
+                (moving_width, moving_offset),
             );
-            if y >= height / 2 && (((x / 32) + (y / 24) + sequence as usize) & 1) == 0 {
-                value /= 3;
-            }
             let offset = (y * width + x) * 3;
             frame[offset] = value;
             frame[offset + 1] = value;
@@ -457,14 +500,29 @@ fn synthetic_luma(
     x: usize,
     y: usize,
     sequence: u64,
-    moving_bar: (usize, usize, usize),
+    moving_bar: (usize, usize),
 ) -> u8 {
     let (width, height) = frame_size;
-    let (moving_period, moving_width, moving_offset) = moving_bar;
-    let mut value = ((x as u64 * 3 + y as u64 * 5 + sequence.saturating_mul(11)) & 0xff) as u8;
-    let moving = (x + moving_offset) % moving_period;
+    let (moving_width, moving_offset) = moving_bar;
+    let width = width.max(1);
+    let height = height.max(1);
+    let block_w = (width / 24).max(24);
+    let block_h = (height / 18).max(18);
+    let base = 44
+        + (x.saturating_mul(72) / width)
+        + (y.saturating_mul(52) / height)
+        + ((sequence as usize).saturating_mul(3) % 28);
+    let checker = if (((x / block_w) + (y / block_h) + (sequence as usize / 5)) & 1) == 0 {
+        30
+    } else {
+        0
+    };
+    let mut value = (base + checker).min(238) as u8;
+    let moving = (x + width - moving_offset) % width;
     if moving < moving_width {
-        value = value.saturating_add(70);
+        value = (220usize.saturating_sub(y.saturating_mul(54) / height)).min(255) as u8;
+    } else if moving < moving_width + 4 {
+        value = 28;
     }
     let center_x = width / 2;
     let center_y = height / 2;
@@ -561,6 +619,12 @@ where
     Ok(next_value(it, flag)?.parse()?)
 }
 
+fn env_usize(name: &str) -> Option<usize> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+}
+
 fn duration_mul(duration: Duration, count: u64) -> Duration {
     Duration::from_nanos(
         duration
@@ -578,9 +642,34 @@ fn unix_millis() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
-fn args_summary_json(args: &Args) -> String {
+fn write_summary(args: &Args, stats: Option<&EncodeStats>) -> Result<()> {
+    if let Some(dir) = &args.artifact_dir {
+        std::fs::write(
+            dir.join("summary.json"),
+            args_summary_json(args, stats) + "\n",
+        )?;
+    }
+    Ok(())
+}
+
+fn json_usize_or_null(value: Option<usize>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "null".to_string())
+}
+
+fn args_summary_json(args: &Args, stats: Option<&EncodeStats>) -> String {
+    let frames = stats.map(|stats| stats.frames).unwrap_or(0);
+    let min_bytes =
+        json_usize_or_null(stats.and_then(|stats| (stats.frames > 0).then_some(stats.min_bytes)));
+    let max_bytes =
+        json_usize_or_null(stats.and_then(|stats| (stats.frames > 0).then_some(stats.max_bytes)));
+    let mean_bytes = json_usize_or_null(
+        stats.and_then(|stats| (stats.frames > 0).then_some(stats.mean_bytes())),
+    );
+    let oversize_frames = stats.map(|stats| stats.oversize_frames).unwrap_or(0);
     format!(
-        "{{\"schema\":\"lesavka.synthetic-uplink.v1\",\"server\":{server:?},\"width\":{width},\"height\":{height},\"fps\":{fps},\"duration_s\":{duration:.3},\"session_id\":{session},\"tls\":{tls}}}",
+        "{{\"schema\":\"lesavka.synthetic-uplink.v1\",\"server\":{server:?},\"width\":{width},\"height\":{height},\"fps\":{fps},\"duration_s\":{duration:.3},\"session_id\":{session},\"tls\":{tls},\"jpeg_quality\":{quality},\"max_frame_bytes\":{max_frame_bytes},\"encoded_frames\":{frames},\"encoded_min_bytes\":{min_bytes},\"encoded_max_bytes\":{max_bytes},\"encoded_mean_bytes\":{mean_bytes},\"encoded_oversize_frames\":{oversize_frames}}}",
         server = args.server,
         width = args.width,
         height = args.height,
@@ -588,6 +677,13 @@ fn args_summary_json(args: &Args) -> String {
         duration = args.duration.as_secs_f64(),
         session = args.session_id,
         tls = is_https(&args.server),
+        quality = args.jpeg_quality,
+        max_frame_bytes = args.max_frame_bytes,
+        frames = frames,
+        min_bytes = min_bytes,
+        max_bytes = max_bytes,
+        mean_bytes = mean_bytes,
+        oversize_frames = oversize_frames,
     )
 }
 
@@ -601,7 +697,52 @@ fn print_help() {
            --width N --height N --fps N\n\
            --duration SECONDS       default 300\n\
            --jpeg-quality N         default {DEFAULT_JPEG_QUALITY}\n\
+           --max-frame-bytes N      fail fast if an encoded frame exceeds N bytes\n\
            --artifact-dir PATH      write command/summary metadata\n\
            --print-every N          progress interval in frames"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_args(width: usize, height: usize, fps: u32) -> Args {
+        Args {
+            server: DEFAULT_SERVER.to_string(),
+            width,
+            height,
+            fps,
+            duration: Duration::from_secs(1),
+            jpeg_quality: DEFAULT_JPEG_QUALITY,
+            session_id: 1,
+            artifact_dir: None,
+            print_every: 0,
+            max_frame_bytes: 232_106,
+            tls_ca: None,
+            tls_client_cert: None,
+            tls_client_key: None,
+            tls_domain: None,
+        }
+    }
+
+    #[test]
+    fn synthetic_frames_fit_safe_720p_and_1080p_isochronous_budget() {
+        for (width, height, fps) in [(1280, 720, 30), (1920, 1080, 30)] {
+            let args = test_args(width, height, fps);
+            let mut encoder = MjpegEncoder::new(&args).expect("synthetic encoder");
+            for sequence in [0, 1, 30, 120, 300] {
+                let encoded = encoder.encode(sequence).expect("encode frame");
+                assert!(
+                    encoded.len() <= args.max_frame_bytes,
+                    "{}x{}@{} synthetic frame {sequence} encoded to {} bytes, above {}",
+                    width,
+                    height,
+                    fps,
+                    encoded.len(),
+                    args.max_frame_bytes
+                );
+            }
+        }
+    }
 }
