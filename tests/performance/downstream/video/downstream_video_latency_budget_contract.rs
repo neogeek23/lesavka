@@ -3,11 +3,12 @@
 // Scope: verify that both server capture and client display paths are biased
 // toward bounded freshness rather than unbounded smoothness debt.
 // Targets: `server/src/video/eye_capture.rs` and
-// `client/src/output/video/monitor_window.rs`.
+// `client/src/app/downlink_media.rs` plus the client monitor renderers.
 // Why: downstream desktop usability depends on seeing input effects quickly;
 // stale-but-perfect frames are worse than bounded drops.
 
 const SERVER_EYE_CAPTURE: &str = include_str!("../../../../server/src/video/eye_capture.rs");
+const CLIENT_DOWNLINK_MEDIA: &str = include_str!("../../../../client/src/app/downlink_media.rs");
 const CLIENT_MONITOR: &str = include_str!("../../../../client/src/output/video/monitor_window.rs");
 const CLIENT_UNIFIED_MONITOR: &str =
     include_str!("../../../../client/src/output/video/unified_monitor.rs");
@@ -17,7 +18,7 @@ fn percentile_95(mut values: Vec<u64>) -> u64 {
     values[((values.len() - 1) as f64 * 0.95).ceil() as usize]
 }
 
-fn simulate_leaky_display_queue(
+fn simulate_bounded_display_queue(
     source_interval_ms: u64,
     display_interval_ms: u64,
     frames: u64,
@@ -50,7 +51,7 @@ fn simulate_leaky_display_queue(
 
 #[test]
 fn downstream_display_queue_model_keeps_p95_age_under_interactive_budget() {
-    let (p95_age_ms, dropped) = simulate_leaky_display_queue(16, 33, 600, 2);
+    let (p95_age_ms, dropped) = simulate_bounded_display_queue(16, 33, 600, 2);
 
     assert!(
         p95_age_ms < 150,
@@ -81,14 +82,25 @@ fn server_capture_path_uses_bounded_leaky_queues_and_try_send() {
 }
 
 #[test]
-fn client_display_path_is_live_nonblocking_and_leaky() {
+fn client_display_path_is_bounded_and_uses_idr_recovery_after_drops() {
+    for marker in [
+        "TrySendError::Full",
+        "wait_for_idr = true",
+        "if wait_for_idr && !is_idr",
+        "crate::video_support::contains_idr(&pkt.data)",
+    ] {
+        assert!(
+            CLIENT_DOWNLINK_MEDIA.contains(marker),
+            "client downlink should preserve latency/recovery marker {marker}"
+        );
+    }
     for source in [CLIENT_MONITOR, CLIENT_UNIFIED_MONITOR] {
         for marker in [
             "appsrc name=src",
             "is-live=true",
             "do-timestamp=true",
-            "block=false",
-            "queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream",
+            "block=true max-buffers=8 max-time=0 max-bytes=0",
+            "queue max-size-buffers=8 max-size-time=0 max-size-bytes=0",
             "sync=false",
         ] {
             assert!(
@@ -96,5 +108,9 @@ fn client_display_path_is_live_nonblocking_and_leaky() {
                 "client downstream display should preserve marker {marker}"
             );
         }
+        assert!(
+            !source.contains("leaky=downstream"),
+            "client H.264 decoder input should not leak arbitrary access units"
+        );
     }
 }

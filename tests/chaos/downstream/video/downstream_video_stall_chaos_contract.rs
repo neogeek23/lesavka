@@ -8,9 +8,11 @@
 
 const SERVER_EYE_CAPTURE: &str = include_str!("../../../../server/src/video/eye_capture.rs");
 const SERVER_STREAM_CORE: &str = include_str!("../../../../server/src/video/stream_core.rs");
+const CLIENT_DOWNLINK_MEDIA: &str = include_str!("../../../../client/src/app/downlink_media.rs");
 const CLIENT_MONITOR: &str = include_str!("../../../../client/src/output/video/monitor_window.rs");
 const CLIENT_UNIFIED_MONITOR: &str =
     include_str!("../../../../client/src/output/video/unified_monitor.rs");
+const CLIENT_VIDEO_SUPPORT: &str = include_str!("../../../../client/src/video_support.rs");
 
 #[test]
 fn source_stalls_are_reported_on_the_stream_and_in_logs() {
@@ -66,15 +68,37 @@ fn dropped_frames_increment_telemetry_and_force_decoder_recovery_on_idr() {
 }
 
 #[test]
-fn client_decoder_queues_drop_downstream_when_display_lags() {
+fn client_renderer_backpressure_recovers_on_idr_instead_of_smearing_decoder_state() {
+    for marker in [
+        "crate::video_support::contains_idr(&pkt.data)",
+        "if wait_for_idr && !is_idr",
+        "wait_for_idr = true",
+        "wait_for_idr = false",
+        "waiting for IDR before resuming decoder",
+    ] {
+        assert!(
+            CLIENT_DOWNLINK_MEDIA.contains(marker),
+            "client downlink should preserve IDR recovery marker {marker}"
+        );
+    }
+    for marker in ["pub fn contains_idr", "NAL type 5"] {
+        assert!(
+            CLIENT_VIDEO_SUPPORT.contains(marker),
+            "client H.264 helpers should preserve marker {marker}"
+        );
+    }
     for source in [CLIENT_MONITOR, CLIENT_UNIFIED_MONITOR] {
         assert!(
-            source.matches("leaky=downstream").count() >= 1,
-            "client display path should drop stale frames under display lag"
+            !source.contains("leaky=downstream"),
+            "client display path should not drop arbitrary H.264 access units before decode"
         );
         assert!(
-            source.contains("block=false"),
-            "client display appsrc should not block network receive loops"
+            source.contains("block=true max-buffers=8 max-time=0 max-bytes=0"),
+            "client display appsrc should apply bounded backpressure"
+        );
+        assert!(
+            source.contains("queue max-size-buffers=8 max-size-time=0 max-size-bytes=0"),
+            "client display queue should be bounded without pre-decoder leakage"
         );
     }
 }

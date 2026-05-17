@@ -54,6 +54,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-reference-artifacts", type=int, default=12)
     parser.add_argument("--reference-every", type=int, default=900)
     parser.add_argument("--progress-every", type=int, default=150)
+    parser.add_argument(
+        "--stream-analyze",
+        action="store_true",
+        help="debug path: analyze ffmpeg stdout directly instead of spooling raw frames first",
+    )
     parser.add_argument("--self-test", action="store_true")
     return parser.parse_args()
 
@@ -133,6 +138,8 @@ def run_remote(args: argparse.Namespace) -> int:
         "--progress-every",
         str(args.progress_every),
     ]
+    if args.stream_analyze:
+        remote_cmd.append("--stream-analyze")
     print(f"running remote RCT UVC probe on {args.host}: {remote_artifact_dir}", file=sys.stderr)
     rc = subprocess.run(["ssh", args.host, " ".join(shlex.quote(part) for part in remote_cmd)]).returncode
     local_artifact_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -461,11 +468,14 @@ def run_capture(args: argparse.Namespace) -> int:
     artifact_dir.mkdir(parents=True, exist_ok=True)
     device = detect_video_device(args.device_label) if args.device == "auto" else args.device
     command = ffmpeg_cmd(device, args)
-    (artifact_dir / "command.txt").write_text(" ".join(shlex.quote(part) for part in command) + "\n")
     frame_size = args.width * args.height
     stderr_path = artifact_dir / "ffmpeg.stderr"
     jsonl_path = artifact_dir / "frame-metrics.jsonl"
     started = time.monotonic()
+    capture_elapsed = 0.0
+    analysis_elapsed = 0.0
+    raw_capture_bytes = 0
+    ffmpeg_rc: int | None = None
     previous: bytes | None = None
     frame_index = 0
     suspicious_count = 0
@@ -478,78 +488,120 @@ def run_capture(args: argparse.Namespace) -> int:
     max_upper_delta = 0.0
     max_lower_delta = 0.0
     max_lower_jump_seen = 0.0
-    with stderr_path.open("wb") as err, jsonl_path.open("w") as metrics:
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=err)
-        assert proc.stdout is not None
-        try:
-            while time.monotonic() - started < args.duration:
-                frame = proc.stdout.read(frame_size)
-                if len(frame) != frame_size:
-                    break
-                frame_index += 1
-                result = analyze_frame(frame, previous, args)
-                previous = frame
-                result.update({"frame": frame_index, "elapsed_s": round(time.monotonic() - started, 3)})
-                max_upper_delta = max(max_upper_delta, float(result["upper_delta"]))
-                max_lower_delta = max(max_lower_delta, float(result["lower_delta"]))
-                max_lower_jump_seen = max(max_lower_jump_seen, float(result["max_lower_jump"]))
-                if frame_index > 1:
-                    if float(result["upper_delta"]) + float(result["lower_delta"]) >= args.change_threshold:
-                        changed_frames += 1
-                    else:
-                        static_frames += 1
-                if result["suspicious"]:
-                    suspicious_count += 1
-                    reason_counts.update(result["reasons"])
-                    worst.append(result)
-                    worst = sorted(
-                        worst,
-                        key=lambda item: (item["max_lower_jump"], item["lower_delta"]),
-                        reverse=True,
-                    )[:20]
-                    if artifacts_written < args.max_suspicious_artifacts:
-                        write_pgm(
-                            artifact_dir / f"suspicious_{frame_index:06d}.pgm",
-                            frame,
-                            args.width,
-                            args.height,
-                        )
-                        artifacts_written += 1
-                should_write_reference = (
-                    frame_index == 1
-                    or (args.reference_every > 0 and frame_index % args.reference_every == 0)
+    def analyze_captured_frame(frame: bytes, elapsed_s: float, metrics: Any) -> None:
+        nonlocal previous, frame_index, suspicious_count, artifacts_written, reference_artifacts_written
+        nonlocal changed_frames, static_frames, max_upper_delta, max_lower_delta, max_lower_jump_seen, worst
+        frame_index += 1
+        result = analyze_frame(frame, previous, args)
+        previous = frame
+        result.update({"frame": frame_index, "elapsed_s": round(elapsed_s, 3)})
+        max_upper_delta = max(max_upper_delta, float(result["upper_delta"]))
+        max_lower_delta = max(max_lower_delta, float(result["lower_delta"]))
+        max_lower_jump_seen = max(max_lower_jump_seen, float(result["max_lower_jump"]))
+        if frame_index > 1:
+            if float(result["upper_delta"]) + float(result["lower_delta"]) >= args.change_threshold:
+                changed_frames += 1
+            else:
+                static_frames += 1
+        if result["suspicious"]:
+            suspicious_count += 1
+            reason_counts.update(result["reasons"])
+            worst.append(result)
+            worst = sorted(
+                worst,
+                key=lambda item: (item["max_lower_jump"], item["lower_delta"]),
+                reverse=True,
+            )[:20]
+            if artifacts_written < args.max_suspicious_artifacts:
+                write_pgm(
+                    artifact_dir / f"suspicious_{frame_index:06d}.pgm",
+                    frame,
+                    args.width,
+                    args.height,
                 )
-                if should_write_reference and reference_artifacts_written < args.max_reference_artifacts:
-                    write_pgm(
-                        artifact_dir / f"reference_{frame_index:06d}.pgm",
-                        frame,
-                        args.width,
-                        args.height,
-                    )
-                    reference_artifacts_written += 1
-                if frame_index <= 5 or result["suspicious"] or frame_index % args.progress_every == 0:
-                    metrics.write(json.dumps(result, sort_keys=True) + "\n")
-                if frame_index % args.progress_every == 0:
-                    print(
-                        f"frames={frame_index} suspicious={suspicious_count} latest={result}",
-                        file=sys.stderr,
-                    )
-        finally:
-            proc.terminate()
+                artifacts_written += 1
+        should_write_reference = frame_index == 1 or (args.reference_every > 0 and frame_index % args.reference_every == 0)
+        if should_write_reference and reference_artifacts_written < args.max_reference_artifacts:
+            write_pgm(
+                artifact_dir / f"reference_{frame_index:06d}.pgm",
+                frame,
+                args.width,
+                args.height,
+            )
+            reference_artifacts_written += 1
+        if frame_index <= 5 or result["suspicious"] or frame_index % args.progress_every == 0:
+            metrics.write(json.dumps(result, sort_keys=True) + "\n")
+        if frame_index % args.progress_every == 0:
+            print(
+                f"frames={frame_index} suspicious={suspicious_count} latest={result}",
+                file=sys.stderr,
+            )
+
+    with stderr_path.open("wb") as err, jsonl_path.open("w") as metrics:
+        if args.stream_analyze:
+            (artifact_dir / "command.txt").write_text(" ".join(shlex.quote(part) for part in command) + "\n")
+            proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=err)
+            assert proc.stdout is not None
+            started = time.monotonic()
             try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-    elapsed = max(0.001, time.monotonic() - started)
+                while time.monotonic() - started < args.duration:
+                    frame = proc.stdout.read(frame_size)
+                    if len(frame) != frame_size:
+                        break
+                    analyze_captured_frame(frame, time.monotonic() - started, metrics)
+            finally:
+                proc.terminate()
+                try:
+                    ffmpeg_rc = proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    ffmpeg_rc = proc.wait()
+            capture_elapsed = time.monotonic() - started
+            analysis_elapsed = capture_elapsed
+        else:
+            raw_path = artifact_dir / "capture.raw"
+            capture_command = command[:]
+            if "-an" in capture_command:
+                capture_command[capture_command.index("-an") : capture_command.index("-an")] = ["-t", str(args.duration)]
+            else:
+                capture_command[-1:-1] = ["-t", str(args.duration)]
+            capture_command[-1] = str(raw_path)
+            (artifact_dir / "command.txt").write_text(" ".join(shlex.quote(part) for part in capture_command) + "\n")
+            print(f"capturing raw RCT frames before analysis: {raw_path}", file=sys.stderr)
+            started = time.monotonic()
+            proc = subprocess.run(capture_command, stdout=subprocess.DEVNULL, stderr=err, check=False)
+            capture_elapsed = time.monotonic() - started
+            ffmpeg_rc = proc.returncode
+            raw_capture_bytes = raw_path.stat().st_size if raw_path.exists() else 0
+            print(
+                f"analyzing captured raw RCT frames bytes={raw_capture_bytes} capture_s={capture_elapsed:.3f}",
+                file=sys.stderr,
+            )
+            analysis_started = time.monotonic()
+            try:
+                with raw_path.open("rb") as raw:
+                    while True:
+                        frame = raw.read(frame_size)
+                        if len(frame) != frame_size:
+                            break
+                        analyze_captured_frame(frame, frame_index / max(1, args.fps), metrics)
+            finally:
+                raw_path.unlink(missing_ok=True)
+            analysis_elapsed = time.monotonic() - analysis_started
+    elapsed = max(0.001, capture_elapsed)
     summary = {
         "schema": "lesavka.rct-uvc-artifact-probe.v1",
         "source": args.source,
         "device": device,
+        "capture_mode": "stream" if args.stream_analyze else "rawfile",
         "width": args.width,
         "height": args.height,
         "fps_requested": args.fps,
         "duration_requested_s": args.duration,
         "duration_observed_s": round(elapsed, 3),
+        "analysis_duration_s": round(analysis_elapsed, 3),
+        "ffmpeg_rc": ffmpeg_rc,
+        "raw_capture_bytes": raw_capture_bytes,
         "frames": frame_index,
         "fps_observed": round(frame_index / elapsed, 3),
         "suspicious_frames": suspicious_count,

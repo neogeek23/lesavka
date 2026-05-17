@@ -138,6 +138,18 @@ fn vulkan_decoder_fragment_downloads_gpu_memory_before_cpu_sinks() {
 }
 
 #[test]
+fn contains_idr_handles_short_and_multi_nal_annex_b_streams() {
+    assert!(video_support::contains_idr(&[0, 0, 0, 1, 0x65, 0x88]));
+    assert!(video_support::contains_idr(&[
+        0, 0, 0, 1, 0x41, 0x99, 0, 0, 1, 0x65, 0x88
+    ]));
+    assert!(!video_support::contains_idr(&[
+        0, 0, 0, 1, 0x41, 0x99, 0, 0, 1, 0x61, 0x88
+    ]));
+    assert!(!video_support::contains_idr(&[0, 0, 2, 0x65]));
+}
+
+#[test]
 #[serial]
 fn decoder_auto_order_can_prefer_software_for_driver_comparisons() {
     with_var("LESAVKA_ALLOW_SOFTWARE_VIDEO", Some("1"), || {

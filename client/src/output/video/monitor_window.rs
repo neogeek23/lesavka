@@ -308,8 +308,8 @@ impl MonitorWindow {
 
         let decoder_fragment = h264_decoder_launch_fragment(&decoder_name);
         let desc = format!(
-            "appsrc name=src is-live=true format=time do-timestamp=true block=false ! \
-             queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+            "appsrc name=src is-live=true format=time do-timestamp=true block=true max-buffers=8 max-time=0 max-bytes=0 ! \
+             queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
              h264parse disable-passthrough=true ! {decoder_fragment} ! videoconvert ! {sink}"
         );

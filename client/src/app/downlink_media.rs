@@ -11,6 +11,7 @@ impl LesavkaClientApp {
             let tx = tx.clone();
             tokio::spawn(async move {
                 let mut dropped_packets = 0_u64;
+                let mut wait_for_idr = false;
                 loop {
                     let mut cli = RelayClient::new(ep.clone());
                     let req = MonitorRequest {
@@ -31,20 +32,30 @@ impl LesavkaClientApp {
                                             "🎥📥 cli video{monitor_id}: got {} bytes",
                                             pkt.data.len()
                                         );
+                                        let is_idr = crate::video_support::contains_idr(&pkt.data);
+                                        if wait_for_idr && !is_idr {
+                                            dropped_packets = dropped_packets.saturating_add(1);
+                                            continue;
+                                        }
                                         match tx.try_send(pkt) {
-                                            Ok(()) => {}
+                                            Ok(()) => {
+                                                if is_idr {
+                                                    wait_for_idr = false;
+                                                }
+                                            }
                                             Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
                                                 warn!("⚠️🎥 cli video{monitor_id}: GUI thread gone");
                                                 break;
                                             }
                                             Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                                                 dropped_packets = dropped_packets.saturating_add(1);
+                                                wait_for_idr = true;
                                                 if dropped_packets <= 8
                                                     || dropped_packets.is_multiple_of(300)
                                                 {
                                                     debug!(
                                                         dropped_packets,
-                                                        "🎥🪂 cli video{monitor_id}: dropping stale packet because the renderer queue is full"
+                                                        "🎥🪂 cli video{monitor_id}: dropping stale packet; waiting for IDR before resuming decoder"
                                                     );
                                                 }
                                             }

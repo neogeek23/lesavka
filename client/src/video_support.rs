@@ -184,6 +184,34 @@ pub fn h264_decoder_launch_fragment_named(decoder_name: &str, element_name: &str
     }
 }
 
+/// Detect whether an Annex-B H.264 access unit carries an IDR frame.
+///
+/// Inputs: one H.264 access unit. Output: true when it includes NAL type 5.
+/// Why: if the downstream renderer drops a predicted frame, resuming on the
+/// next non-IDR packet can smear until a keyframe repairs decoder state.
+#[must_use]
+pub fn contains_idr(h264: &[u8]) -> bool {
+    let mut index = 0;
+    while index + 4 < h264.len() {
+        if h264[index] == 0 && h264[index + 1] == 0 {
+            let offset = if h264[index + 2] == 1 {
+                3
+            } else if h264[index + 2] == 0 && h264[index + 3] == 1 {
+                4
+            } else {
+                index += 1;
+                continue;
+            };
+            let nal_index = index + offset;
+            if nal_index < h264.len() && (h264[nal_index] & 0x1F) == 5 {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
 fn buildable_decoder(name: &str) -> bool {
     #[cfg(coverage)]
     if std::env::var("TEST_FAIL_GST_INIT").is_ok() {

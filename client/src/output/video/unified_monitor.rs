@@ -77,12 +77,12 @@ impl UnifiedMonitorWindow {
         let decoder_fragment1 = h264_decoder_launch_fragment_named(&decoder_name, "decoder1");
         let desc = format!(
             "compositor name=mix background=black ! videoconvert ! {sink} \
-             appsrc name=src0 is-live=true format=time do-timestamp=true block=false ! \
-             queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+             appsrc name=src0 is-live=true format=time do-timestamp=true block=true max-buffers=8 max-time=0 max-bytes=0 ! \
+             queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
              h264parse disable-passthrough=true ! {decoder_fragment0} ! videoconvert ! videoscale ! mix. \
-             appsrc name=src1 is-live=true format=time do-timestamp=true block=false ! \
-             queue max-size-buffers=2 max-size-time=0 max-size-bytes=0 leaky=downstream ! \
+             appsrc name=src1 is-live=true format=time do-timestamp=true block=true max-buffers=8 max-time=0 max-bytes=0 ! \
+             queue max-size-buffers=8 max-size-time=0 max-size-bytes=0 ! \
              capsfilter caps=video/x-h264,stream-format=byte-stream,alignment=au ! \
              h264parse disable-passthrough=true ! {decoder_fragment1} ! videoconvert ! videoscale ! mix."
         );
