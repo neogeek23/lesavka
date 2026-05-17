@@ -20,6 +20,7 @@ spec:
                 operator: NotIn
                 values:
                   - titan-11
+                  - titan-07
   containers:
     - name: rust-ci
       image: rust:1.92-bookworm
@@ -27,9 +28,9 @@ spec:
       tty: true
       resources:
         requests:
-          cpu: "1000m"
-          memory: "3Gi"
-          ephemeral-storage: "6Gi"
+          cpu: "500m"
+          memory: "1536Mi"
+          ephemeral-storage: "2Gi"
         limits:
           memory: "6Gi"
           ephemeral-storage: "12Gi"
