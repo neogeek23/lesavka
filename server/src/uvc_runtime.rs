@@ -138,6 +138,15 @@ pub fn spawn_uvc_control(bin: &str, uvc_dev: &str) -> anyhow::Result<tokio::proc
         .context("spawning lesavka-uvc")
 }
 
+fn uvc_control_restart_delay() -> Duration {
+    let millis = std::env::var("LESAVKA_UVC_RESTART_DELAY_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(2_000)
+        .min(10_000);
+    Duration::from_millis(millis)
+}
+
 /// Supervise the external UVC control helper forever.
 ///
 /// Inputs: the helper binary path.
@@ -193,7 +202,7 @@ pub async fn supervise_uvc_control(bin: String) {
             }
         }
 
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(uvc_control_restart_delay()).await;
     }
 }
 

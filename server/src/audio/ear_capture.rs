@@ -20,6 +20,7 @@ use lesavka_common::lesavka::AudioPacket;
 
 #[path = "ear_capture/source_watchdog.rs"]
 mod source_watchdog;
+#[cfg(not(coverage))]
 use source_watchdog::{AudioSourceHealth, spawn_audio_source_watchdog};
 
 /// “Speaker” stream coming **from** the remote host (UAC2‑gadget playback

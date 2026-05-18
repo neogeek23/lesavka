@@ -5,9 +5,9 @@ use std::sync::atomic::Ordering;
 use tracing::warn;
 
 use super::hevc_mjpeg_guard;
-use super::mjpeg_spool::{
-    MjpegSpoolTiming, freshest_mjpeg_sample, spool_mjpeg_frame_with_timing,
-};
+#[cfg(not(coverage))]
+use super::mjpeg_spool::freshest_mjpeg_sample;
+use super::mjpeg_spool::{MjpegSpoolTiming, spool_mjpeg_frame_with_timing};
 use super::*;
 use crate::video_support::{contains_hevc_irap, reserve_local_pts};
 

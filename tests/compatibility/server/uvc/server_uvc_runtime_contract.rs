@@ -11,7 +11,7 @@ use serial_test::serial;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
-use temp_env::with_var;
+use temp_env::{with_var, with_vars};
 use tempfile::tempdir;
 use tokio::runtime::Runtime;
 
@@ -76,17 +76,23 @@ fn supervise_uvc_control_restarts_helper_after_exit() {
     fs::set_permissions(&helper, perms).expect("chmod helper script");
 
     let helper_path = helper.to_string_lossy().to_string();
-    with_var("LESAVKA_UVC_DEV", Some("/dev/video-loop"), || {
-        let rt = Runtime::new().expect("runtime");
-        let result = rt.block_on(async {
-            tokio::time::timeout(
-                Duration::from_millis(2_450),
-                supervise_uvc_control(helper_path),
-            )
-            .await
-        });
-        assert!(result.is_err(), "supervisor should still be running");
-    });
+    with_vars(
+        [
+            ("LESAVKA_UVC_DEV", Some("/dev/video-loop")),
+            ("LESAVKA_UVC_RESTART_DELAY_MS", Some("25")),
+        ],
+        || {
+            let rt = Runtime::new().expect("runtime");
+            let result = rt.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_millis(450),
+                    supervise_uvc_control(helper_path),
+                )
+                .await
+            });
+            assert!(result.is_err(), "supervisor should still be running");
+        },
+    );
 
     let calls = fs::read_to_string(marker).expect("read helper marker");
     let restart_count = calls
