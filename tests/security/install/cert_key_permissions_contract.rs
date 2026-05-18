@@ -18,6 +18,10 @@ const CERT_UI: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/client/src/launcher/ui/utility_button_bindings.rs"
 ));
+const CERT_UI_PKI_SUPPORT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/client/src/launcher/ui/utility_button_bindings/pki_support.rs"
+));
 
 #[test]
 fn server_private_keys_and_client_bundle_are_installed_private() {
@@ -59,7 +63,7 @@ fn client_ui_bundle_import_tightens_key_permissions() {
         "target.join(\"client.key\")",
     ] {
         assert!(
-            CERT_UI.contains(marker),
+            CERT_UI.contains(marker) || CERT_UI_PKI_SUPPORT.contains(marker),
             "cert import UI should preserve permission marker {marker}"
         );
     }

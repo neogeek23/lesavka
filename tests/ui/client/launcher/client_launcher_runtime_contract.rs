@@ -82,7 +82,15 @@ const UI_SRC: &str = concat!(
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/client/src/launcher/ui/eye_capture_bindings/recording_worker.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/client/src/launcher/ui/utility_button_bindings.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/client/src/launcher/ui/utility_button_bindings/pki_support.rs"
     )),
 );
 const DEVICE_TEST_SRC: &str = concat!(
@@ -339,7 +347,8 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("record_button.connect_clicked"));
     assert!(UI_SRC.contains("preview.start_recording_tap(monitor_id, recording_surface)"));
     assert!(UI_SRC.contains("spawn_raw_video_encoder("));
-    assert!(UI_SRC.contains("\"-f\",\n                \"rawvideo\""));
+    assert!(UI_SRC.contains("\"-f\","));
+    assert!(UI_SRC.contains("\"rawvideo\""));
     assert!(UI_SRC.contains("button.add_css_class(\"recording-active\");"));
     assert!(UI_SRC.contains("button.remove_css_class(\"recording-active\");"));
     assert!(UI_SRC.contains("recording saved to"));
