@@ -84,6 +84,12 @@ pub fn input_toggle_control_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(DEFAULT_TOGGLE_KEY_CONTROL_PATH))
 }
 
+pub fn wake_control_path() -> PathBuf {
+    std::env::var(WAKE_CONTROL_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_WAKE_CONTROL_PATH))
+}
+
 pub fn audio_gain_control_path() -> PathBuf {
     std::env::var(AUDIO_GAIN_CONTROL_ENV)
         .map(PathBuf::from)
@@ -166,6 +172,14 @@ pub fn write_input_toggle_key_request(path: &Path, swap_key: &str) -> Result<()>
         path,
         format!("{} {}\n", swap_key.trim(), control_request_nonce()),
     )?;
+    Ok(())
+}
+
+pub fn write_wake_control_request(path: &Path, minutes: Option<u64>) -> Result<()> {
+    let value = minutes
+        .map(|minutes| minutes.to_string())
+        .unwrap_or_else(|| "off".to_string());
+    std::fs::write(path, format!("{value} {}\n", control_request_nonce()))?;
     Ok(())
 }
 

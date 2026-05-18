@@ -73,6 +73,40 @@ pub struct PreviewBinding {
 }
 
 #[cfg(not(coverage))]
+pub(crate) struct PreviewRecordingTap {
+    rx: std::sync::mpsc::Receiver<PreviewFrameSnapshot>,
+    active_bindings: Arc<AtomicUsize>,
+}
+
+#[cfg(not(coverage))]
+impl PreviewRecordingTap {
+    fn new(
+        rx: std::sync::mpsc::Receiver<PreviewFrameSnapshot>,
+        active_bindings: Arc<AtomicUsize>,
+    ) -> Self {
+        active_bindings.fetch_add(1, Ordering::AcqRel);
+        Self {
+            rx,
+            active_bindings,
+        }
+    }
+
+    pub(crate) fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<PreviewFrameSnapshot, std::sync::mpsc::RecvTimeoutError> {
+        self.rx.recv_timeout(timeout)
+    }
+}
+
+#[cfg(not(coverage))]
+impl Drop for PreviewRecordingTap {
+    fn drop(&mut self) {
+        self.active_bindings.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(not(coverage))]
 #[derive(Clone, Copy, Debug)]
 pub enum PreviewSurface {
     Inline,
@@ -286,6 +320,27 @@ impl LauncherPreview {
                 .ok()
                 .and_then(|feeds| feeds.get(monitor_id).cloned())
                 .map(|feed| feed.snapshot_metrics()),
+        }
+    }
+
+    pub fn start_recording_tap(
+        &self,
+        monitor_id: usize,
+        surface: PreviewSurface,
+    ) -> Option<PreviewRecordingTap> {
+        match surface {
+            PreviewSurface::Inline => self
+                .inline_feeds
+                .lock()
+                .ok()
+                .and_then(|feeds| feeds.get(monitor_id).cloned())
+                .and_then(|feed| feed.start_recording_tap()),
+            PreviewSurface::Window => self
+                .window_feeds
+                .lock()
+                .ok()
+                .and_then(|feeds| feeds.get(monitor_id).cloned())
+                .and_then(|feed| feed.start_recording_tap()),
         }
     }
 

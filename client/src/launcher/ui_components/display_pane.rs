@@ -157,29 +157,31 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     breakout_combo.set_size_request(0, -1);
     breakout_combo.set_hexpand(true);
 
-    let clip_button = gtk::Button::with_label("Clip");
-    stabilize_button(&clip_button, 66);
+    const EYE_CAPTURE_BUTTON_WIDTH: i32 = 54;
+    let clip_button = gtk::Button::with_label("📷");
+    stabilize_button(&clip_button, EYE_CAPTURE_BUTTON_WIDTH);
     clip_button.set_tooltip_text(Some("Capture a still image for this eye."));
-    let record_button = gtk::Button::with_label("Record");
+    let record_button = gtk::Button::with_label("⏺");
     record_button.add_css_class("media-toggle");
-    stabilize_button(&record_button, 78);
+    stabilize_button(&record_button, EYE_CAPTURE_BUTTON_WIDTH);
     record_button.set_tooltip_text(Some(
-        "Record the feed currently routed into this eye block until you stop.",
+        "Record the feed currently routed into this eye block; click again to stop.",
     ));
-    let record_audio_button = gtk::Button::with_label("Audio: Off");
+    let record_audio_button = gtk::Button::with_label("🔇");
     record_audio_button.add_css_class("media-toggle");
     record_audio_button.add_css_class("media-toggle-split");
-    stabilize_button(&record_audio_button, 92);
+    stabilize_button(&record_audio_button, EYE_CAPTURE_BUTTON_WIDTH);
     record_audio_button.set_tooltip_text(Some(
         "Choose which audio tracks to bundle with the next recording.",
     ));
-    let save_button = gtk::Button::with_label("Save");
-    stabilize_button(&save_button, 66);
+    let save_button = gtk::Button::with_label("📁");
+    stabilize_button(&save_button, EYE_CAPTURE_BUTTON_WIDTH);
     save_button.set_tooltip_text(Some("Choose where this eye saves clips and recordings."));
 
-    let action_button = gtk::Button::with_label("Break Out");
-    stabilize_button(&action_button, 82);
+    let action_button = gtk::Button::with_label("↗");
+    stabilize_button(&action_button, EYE_CAPTURE_BUTTON_WIDTH);
     action_button.set_halign(gtk::Align::End);
+    action_button.set_tooltip_text(Some("Open this eye in its own breakout window."));
 
     let footer_shell = gtk::Box::new(gtk::Orientation::Vertical, 6);
     footer_shell.set_vexpand(false);

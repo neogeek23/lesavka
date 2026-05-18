@@ -47,6 +47,7 @@ struct PreviewFeed {
 #[cfg(not(coverage))]
 struct SharedPreviewState {
     latest: Option<PreviewFrame>,
+    recorders: Vec<std::sync::mpsc::SyncSender<PreviewFrameSnapshot>>,
     status: String,
     generation: u64,
     clear_picture: bool,
@@ -60,6 +61,7 @@ impl SharedPreviewState {
     fn new() -> Self {
         Self {
             latest: None,
+            recorders: Vec::new(),
             status: PREVIEW_IDLE_STATUS.to_string(),
             generation: 1,
             clear_picture: true,
@@ -87,6 +89,15 @@ impl SharedPreviewState {
 
     fn push_frame(&mut self, frame: PreviewFrame) {
         self.telemetry.record_presented_frame();
+        if !self.recorders.is_empty() {
+            let snapshot = frame.snapshot();
+            self.recorders.retain(|sender| {
+                match sender.try_send(snapshot.clone()) {
+                    Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => true,
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+                }
+            });
+        }
         self.latest = Some(frame);
         self.clear_picture = false;
         self.last_logged_error = None;

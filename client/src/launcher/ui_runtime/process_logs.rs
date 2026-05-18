@@ -34,6 +34,8 @@ pub fn spawn_client_process(
     command.env(INPUT_CONTROL_ENV, input_control_path);
     command.env(INPUT_STATE_ENV, input_state_path);
     command.env(TOGGLE_KEY_CONTROL_ENV, input_toggle_control_path);
+    let wake_path = wake_control_path();
+    command.env(WAKE_CONTROL_ENV, wake_path);
     command.env("LESAVKA_DISABLE_VIDEO_RENDER", "1");
     command.env("LESAVKA_CLIPBOARD_PASTE", "1");
     let audio_gain_path = audio_gain_control_path();

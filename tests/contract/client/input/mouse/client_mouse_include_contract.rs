@@ -470,6 +470,6 @@ mod mouse_contract {
         let agg = MouseAggregator::new(dev, false, tx);
         drop(agg);
         let pkt = rx.try_recv().expect("drop packet");
-        assert_eq!(pkt.data, vec![0; 8]);
+        assert_eq!(pkt.data, vec![0; 4]);
     }
 }

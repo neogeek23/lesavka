@@ -117,6 +117,24 @@ fn parse_launcher_routing_request(raw: &str) -> Option<bool> {
 }
 
 #[cfg(not(coverage))]
+fn parse_wake_interval(raw: &str) -> Option<Duration> {
+    match raw
+        .split_ascii_whitespace()
+        .next()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "off" | "0" => None,
+        "5" | "5m" => Some(Duration::from_secs(5 * 60)),
+        "10" | "10m" => Some(Duration::from_secs(10 * 60)),
+        "20" | "20m" => Some(Duration::from_secs(20 * 60)),
+        "30" | "30m" => Some(Duration::from_secs(30 * 60)),
+        "60" | "60m" => Some(Duration::from_secs(60 * 60)),
+        _ => None,
+    }
+}
+
+#[cfg(not(coverage))]
 fn path_marker(path: &Path) -> u128 {
     std::fs::metadata(path)
         .ok()

@@ -154,6 +154,58 @@
         });
     }
     {
+        let child_proc = Rc::clone(&child_proc);
+        let widgets = widgets.clone();
+        widgets.wake_combo.connect_changed(move |combo| {
+            let id = combo
+                .active_id()
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "off".to_string());
+            let minutes = match id.as_str() {
+                "5" => Some(5),
+                "10" => Some(10),
+                "20" => Some(20),
+                "30" => Some(30),
+                "60" => Some(60),
+                _ => None,
+            };
+            let path = wake_control_path();
+            match write_wake_control_request(&path, minutes) {
+                Ok(()) => {
+                    let relay_live = child_proc
+                        .try_borrow()
+                        .map(|child| child.is_some())
+                        .unwrap_or(false);
+                    match minutes {
+                        Some(minutes) if relay_live => widgets.status_label.set_text(&format!(
+                            "Wake armed: after {minutes}m without relayed HID input, the live relay will send a tiny random mouse nudge."
+                        )),
+                        Some(minutes) => widgets.status_label.set_text(&format!(
+                            "Wake staged: the next relay will nudge after {minutes}m without relayed HID input."
+                        )),
+                        None if relay_live => widgets
+                            .status_label
+                            .set_text("Wake disabled for the live relay."),
+                        None => widgets
+                            .status_label
+                            .set_text("Wake disabled for the next relay launch."),
+                    }
+                }
+                Err(err) => widgets
+                    .status_label
+                    .set_text(&format!("Wake setting could not be written: {err}")),
+            }
+            combo.set_tooltip_text(Some(match minutes {
+                Some(5) => "Wake is on: nudge the RCT after 5 minutes without relayed keyboard or mouse input.",
+                Some(10) => "Wake is on: nudge the RCT after 10 minutes without relayed keyboard or mouse input.",
+                Some(20) => "Wake is on: nudge the RCT after 20 minutes without relayed keyboard or mouse input.",
+                Some(30) => "Wake is on: nudge the RCT after 30 minutes without relayed keyboard or mouse input.",
+                Some(60) => "Wake is on: nudge the RCT after 60 minutes without relayed keyboard or mouse input.",
+                _ => "Wake is off: Lesavka will not synthesize mouse movement.",
+            }));
+        });
+    }
+    {
         let widgets = widgets.clone();
         let server_entry = server_entry.clone();
         let server_addr_fallback = Rc::clone(&server_addr);

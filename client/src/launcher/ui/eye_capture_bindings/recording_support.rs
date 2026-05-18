@@ -3,13 +3,12 @@ const DEFAULT_EYE_RECORD_FPS: u32 = 30;
 #[derive(Default)]
 struct EyeRecordState {
     save_dir_override: Option<PathBuf>,
-    timer: Option<glib::SourceId>,
+    recording_active: bool,
     frame_dir: Option<PathBuf>,
-    frame_writer_tx: Option<std::sync::mpsc::Sender<RecordFrameTask>>,
+    recording_control_tx: Option<std::sync::mpsc::Sender<RecordFrameTask>>,
     finalize_rx: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     audio_mode: EyeRecordAudioMode,
     audio_recording: Option<EyeAudioRecording>,
-    next_frame_index: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -33,10 +32,10 @@ impl EyeRecordAudioMode {
 
     fn button_label(self) -> &'static str {
         match self {
-            Self::NoAudio => "Audio: Off",
-            Self::UpstreamOnly => "Audio: Up",
-            Self::DownstreamOnly => "Audio: Down",
-            Self::Both => "Audio: Both",
+            Self::NoAudio => "🔇",
+            Self::UpstreamOnly => "👂↑",
+            Self::DownstreamOnly => "👂↓",
+            Self::Both => "👂↕",
         }
     }
 
@@ -120,7 +119,6 @@ impl EyeAudioRecording {
 }
 
 enum RecordFrameTask {
-    Frame { frame_path: PathBuf },
     Finish,
 }
 
@@ -371,11 +369,6 @@ fn stop_audio_recording(recording: &mut Option<EyeAudioRecording>) {
     }
 }
 
-fn recording_interval_ms(record_fps: u32) -> u64 {
-    let fps = record_fps.max(1);
-    (1000_u64 / fps as u64).max(1)
-}
-
 fn best_effort_recording_profile(
     state: &LauncherState,
     preview: Option<&LauncherPreview>,
@@ -398,27 +391,6 @@ fn best_effort_recording_profile(
     }
     let bitrate_kbit = choice.max_bitrate_kbit.max(800);
     (fps, bitrate_kbit)
-}
-
-fn queue_record_frame(state: &mut EyeRecordState, picture: &gtk::Picture) -> Result<(), String> {
-    let frame_dir = state
-        .frame_dir
-        .as_ref()
-        .ok_or_else(|| "recording session is not initialized".to_string())?
-        .clone();
-    let frame_writer_tx = state
-        .frame_writer_tx
-        .as_ref()
-        .ok_or_else(|| "recording worker is not initialized".to_string())?
-        .clone();
-    let texture = current_eye_texture(picture)?;
-    let frame_path = frame_dir.join(format!("frame-{:06}.png", state.next_frame_index));
-    save_texture_png(&texture, &frame_path)?;
-    frame_writer_tx
-        .send(RecordFrameTask::Frame { frame_path })
-        .map_err(|_| "recording worker stopped unexpectedly".to_string())?;
-    state.next_frame_index = state.next_frame_index.saturating_add(1);
-    Ok(())
 }
 
 fn validated_audio_paths(

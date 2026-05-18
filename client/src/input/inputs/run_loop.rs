@@ -65,6 +65,7 @@ impl InputAggregator {
             self.poll_launcher_routing_request();
             self.poll_launcher_quick_toggle_request();
             self.poll_launcher_clipboard_request();
+            self.poll_launcher_wake_request();
             let quick_toggle_now = self.quick_toggle_active();
             self.observe_quick_toggle(quick_toggle_now);
             let magic_now = self.keyboards.iter().any(|k| k.magic_grab());
@@ -131,9 +132,14 @@ impl InputAggregator {
                 }
             }
 
+            let mut mouse_relayed = false;
             for mouse in &mut self.mice {
-                mouse.process_events();
+                mouse_relayed |= mouse.process_events();
             }
+            if mouse_relayed {
+                self.record_hid_relayed();
+            }
+            self.maybe_send_wake_nudge();
 
             self.magic_active = magic_now;
             tick.tick().await;

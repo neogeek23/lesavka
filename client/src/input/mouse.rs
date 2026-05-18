@@ -135,20 +135,22 @@ struct MouseRuntime<'a> {
 }
 
 impl MouseRuntime<'_> {
-    fn replay_events(&mut self, events: Vec<InputEvent>) {
+    fn replay_events(&mut self, events: Vec<InputEvent>) -> bool {
+        let mut relayed = false;
         for event in events {
             if event.event_type() == EventType::SYNCHRONIZATION {
-                self.flush();
+                relayed |= self.flush();
             } else {
                 self.event_state.apply_event(&event);
             }
         }
+        relayed
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self) -> bool {
         let buttons = *self.event_state.buttons;
         if buttons == *self.last_buttons && Instant::now() < *self.next_send {
-            return;
+            return false;
         }
         *self.next_send = Instant::now() + SEND_INTERVAL;
 
@@ -159,6 +161,7 @@ impl MouseRuntime<'_> {
             *self.event_state.wheel as u8,
         ];
 
+        let mut relayed = false;
         if !self.sending_disabled {
             #[cfg(not(coverage))]
             if let Err(tokio::sync::broadcast::error::SendError(_)) =
@@ -175,12 +178,14 @@ impl MouseRuntime<'_> {
             {
                 let _ = self.tx.send(MouseReport { data: pkt.to_vec() });
             }
+            relayed = true;
         }
 
         *self.event_state.dx = 0;
         *self.event_state.dy = 0;
         *self.event_state.wheel = 0;
         *self.last_buttons = buttons;
+        relayed
     }
 }
 
@@ -297,12 +302,12 @@ impl MouseAggregator {
         self.sending_disabled = !send;
     }
 
-    pub fn process_events(&mut self) {
+    pub fn process_events(&mut self) -> bool {
         let Some(evts) = collect_fetched_events(self.dev.fetch_events(), self.dev_mode) else {
-            return;
+            return false;
         };
         log_event_batch(self.dev_mode, self.dev.name(), &evts);
-        self.runtime().replay_events(evts);
+        self.runtime().replay_events(evts)
     }
 
     pub fn reset_state(&mut self) {
@@ -322,7 +327,7 @@ impl MouseAggregator {
 
     #[allow(dead_code)]
     fn flush(&mut self) {
-        self.runtime().flush();
+        let _ = self.runtime().flush();
     }
 
     #[inline]

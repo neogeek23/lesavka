@@ -140,15 +140,14 @@ fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width()
         source_index("controls_grid.attach(&breakout_row, 0, 1, 1, 1);")
             < source_index("controls_grid.attach(&capture_actions, 1, 1, 2, 1);")
     );
-    assert!(UI_LAYOUT_SRC.contains("let clip_button = gtk::Button::with_label(\"Clip\");"));
-    assert!(UI_LAYOUT_SRC.contains("let record_button = gtk::Button::with_label(\"Record\");"));
+    assert!(UI_LAYOUT_SRC.contains("const EYE_CAPTURE_BUTTON_WIDTH: i32 = 54;"));
+    assert!(UI_LAYOUT_SRC.contains("let clip_button = gtk::Button::with_label(\"📷\");"));
+    assert!(UI_LAYOUT_SRC.contains("let record_button = gtk::Button::with_label(\"⏺\");"));
     assert!(UI_LAYOUT_SRC.contains("record_button.add_css_class(\"media-toggle\");"));
-    assert!(
-        UI_LAYOUT_SRC
-            .contains("let record_audio_button = gtk::Button::with_label(\"Audio: Off\");")
-    );
+    assert!(UI_LAYOUT_SRC.contains("let record_audio_button = gtk::Button::with_label(\"🔇\");"));
     assert!(UI_LAYOUT_SRC.contains("record_audio_button.add_css_class(\"media-toggle\");"));
-    assert!(UI_LAYOUT_SRC.contains("let save_button = gtk::Button::with_label(\"Save\");"));
+    assert!(UI_LAYOUT_SRC.contains("let save_button = gtk::Button::with_label(\"📁\");"));
+    assert!(UI_LAYOUT_SRC.contains("let action_button = gtk::Button::with_label(\"↗\");"));
     assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&clip_button);"));
     assert!(
         source_index("capture_actions.append(&record_button);")
@@ -407,9 +406,14 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
         UI_LAYOUT_SRC
             .contains("let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
     );
-    assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("tools_buttons.set_homogeneous(false);"));
     assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
+    assert!(UI_LAYOUT_SRC.contains("let wake_combo = gtk::ComboBoxText::new();"));
+    assert!(UI_LAYOUT_SRC.contains("(\"off\", \"Wake: off\")"));
+    assert!(UI_LAYOUT_SRC.contains("(\"60\", \"Wake: 60m\")"));
+    assert!(UI_LAYOUT_SRC.contains("wake_combo.set_size_request(92, 36);"));
+    assert!(UI_LAYOUT_SRC.contains("tools_buttons.append(&wake_combo);"));
     assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button("));
     assert!(UI_LAYOUT_SRC.contains("usb_recover_button.set_hexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("\"HID\","));

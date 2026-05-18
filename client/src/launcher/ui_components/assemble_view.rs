@@ -150,6 +150,7 @@
         mic_gain_value: mic_gain_value.clone(),
         input_toggle_button: input_toggle_button.clone(),
         clipboard_button: clipboard_button.clone(),
+        wake_combo: wake_combo.clone(),
         usb_recover_button: usb_recover_button.clone(),
         uac_recover_button: uac_recover_button.clone(),
         uvc_recover_button: uvc_recover_button.clone(),

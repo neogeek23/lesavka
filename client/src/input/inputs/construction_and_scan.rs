@@ -26,6 +26,16 @@ impl InputAggregator {
         #[cfg(not(coverage))]
         let clipboard_control_path =
             launcher_routing_path_from_env("LESAVKA_LAUNCHER_CLIPBOARD_CONTROL");
+        #[cfg(not(coverage))]
+        let wake_control_path = launcher_routing_path_from_env("LESAVKA_LAUNCHER_WAKE_CONTROL");
+        #[cfg(not(coverage))]
+        let last_wake_request_raw = wake_control_path
+            .as_deref()
+            .and_then(read_launcher_control_snapshot);
+        #[cfg(not(coverage))]
+        let wake_interval = last_wake_request_raw.as_deref().and_then(parse_wake_interval);
+        #[cfg(coverage)]
+        let wake_interval = None;
         let remote_failsafe_timeout = remote_failsafe_timeout_from_env();
         Self {
             kbd_tx,
@@ -73,6 +83,13 @@ impl InputAggregator {
                 .unwrap_or_default(),
             #[cfg(not(coverage))]
             clipboard_control_path,
+            #[cfg(not(coverage))]
+            wake_control_path,
+            #[cfg(not(coverage))]
+            last_wake_request_raw,
+            wake_interval,
+            last_hid_relayed_at: Instant::now(),
+            wake_nonce: 0,
             #[cfg(not(coverage))]
             routing_state_path,
             #[cfg(not(coverage))]

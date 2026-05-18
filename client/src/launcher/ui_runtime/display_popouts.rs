@@ -256,7 +256,9 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
     match surface {
         DisplaySurface::Preview => {
             pane.stack.set_visible_child_name("preview");
-            pane.action_button.set_label("Break Out");
+            pane.action_button.set_label("↗");
+            pane.action_button
+                .set_tooltip_text(Some("Open this eye in its own breakout window."));
             pane.preview_placeholder
                 .set_visible(pane.picture.paintable().is_none());
             if pane.preview_binding.borrow().is_none() {
@@ -265,7 +267,9 @@ pub fn refresh_display_pane(pane: &DisplayPaneWidgets, surface: DisplaySurface) 
         }
         DisplaySurface::Window => {
             pane.stack.set_visible_child_name("placeholder");
-            pane.action_button.set_label("Return");
+            pane.action_button.set_label("↙");
+            pane.action_button
+                .set_tooltip_text(Some("Return this eye to the launcher preview."));
             pane.stream_status.set_text("Streaming in its own window");
             pane.preview_placeholder.set_visible(false);
         }

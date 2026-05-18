@@ -177,6 +177,23 @@ impl PreviewFeed {
             .map(|mut shared| shared.telemetry.snapshot())
             .unwrap_or_default()
     }
+
+    fn start_recording_tap(&self) -> Option<PreviewRecordingTap> {
+        if self.disabled {
+            return None;
+        }
+        let capacity = (self.profile.requested_fps.max(1) as usize).saturating_mul(2);
+        let (tx, rx) = std::sync::mpsc::sync_channel(capacity.max(4));
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.recorders.push(tx);
+            Some(PreviewRecordingTap::new(
+                rx,
+                Arc::clone(&self.active_bindings),
+            ))
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(not(coverage))]
@@ -185,6 +202,27 @@ struct PreviewFrame {
     height: i32,
     stride: usize,
     rgba: Vec<u8>,
+}
+
+#[cfg(not(coverage))]
+#[derive(Clone)]
+pub(crate) struct PreviewFrameSnapshot {
+    pub width: i32,
+    pub height: i32,
+    pub stride: usize,
+    pub rgba: Vec<u8>,
+}
+
+#[cfg(not(coverage))]
+impl PreviewFrame {
+    fn snapshot(&self) -> PreviewFrameSnapshot {
+        PreviewFrameSnapshot {
+            width: self.width,
+            height: self.height,
+            stride: self.stride,
+            rgba: self.rgba.clone(),
+        }
+    }
 }
 
 #[cfg(not(coverage))]

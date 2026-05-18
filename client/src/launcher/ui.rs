@@ -16,7 +16,7 @@ use {
         fetch_capture_power, recover_uac_soft, recover_usb_soft, recover_uvc_soft,
         set_capture_power_mode,
     },
-    super::preview::{LauncherPreview, PreviewSurface},
+    super::preview::{LauncherPreview, PreviewFrameSnapshot, PreviewRecordingTap, PreviewSurface},
     super::state::{
         BreakoutSizePreset, CalibrationStatus, CapturePowerStatus, CaptureSizePreset,
         DisplaySurface, FeedSourcePreset, InputRouting, LauncherState, MAX_AUDIO_GAIN_PERCENT,
@@ -37,8 +37,9 @@ use {
         selected_combo_value, selected_server_addr, shutdown_launcher_runtime,
         spawn_client_process, stop_child_process, toggle_key_label, update_test_action_result,
         uplink_camera_preview_path, uplink_mic_level_path, uplink_telemetry_path,
-        write_audio_gain_request, write_input_routing_request, write_input_toggle_key_request,
-        write_media_control_request, write_mic_gain_request,
+        wake_control_path, write_audio_gain_request, write_input_routing_request,
+        write_input_toggle_key_request, write_media_control_request, write_mic_gain_request,
+        write_wake_control_request,
     },
     crate::handshake::{HandshakeProbe, probe},
     crate::output::display::enumerate_monitors,
@@ -87,11 +88,13 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
     let input_control_path = Rc::new(input_control_path());
     let input_state_path = Rc::new(input_state_path());
     let input_toggle_control_path = Rc::new(input_toggle_control_path());
+    let wake_control_file = Rc::new(wake_control_path());
     let _ = std::fs::remove_file(focus_signal_path.as_path());
     let _ = std::fs::remove_file(clipboard_control_path.as_path());
     let _ = std::fs::remove_file(input_control_path.as_path());
     let _ = std::fs::remove_file(input_state_path.as_path());
     let _ = std::fs::remove_file(input_toggle_control_path.as_path());
+    let _ = std::fs::remove_file(wake_control_file.as_path());
 
     {
         let child_proc = Rc::clone(&child_proc);
@@ -100,6 +103,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
         let input_control_path = Rc::clone(&input_control_path);
         let input_state_path = Rc::clone(&input_state_path);
         let input_toggle_control_path = Rc::clone(&input_toggle_control_path);
+        let wake_control_file = Rc::clone(&wake_control_file);
         let tests = Rc::clone(&tests);
         app.connect_shutdown(move |_| {
             stop_child_process(&child_proc);
@@ -109,6 +113,7 @@ pub fn run_gui_launcher(server_addr: String) -> Result<()> {
             let _ = std::fs::remove_file(input_control_path.as_path());
             let _ = std::fs::remove_file(input_state_path.as_path());
             let _ = std::fs::remove_file(input_toggle_control_path.as_path());
+            let _ = std::fs::remove_file(wake_control_file.as_path());
         });
     }
 

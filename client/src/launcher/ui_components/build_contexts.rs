@@ -65,6 +65,7 @@ struct OperationsRailContext {
     start_button: gtk::Button,
     certs_button: gtk::Button,
     clipboard_button: gtk::Button,
+    wake_combo: gtk::ComboBoxText,
     usb_recover_button: gtk::Button,
     uac_recover_button: gtk::Button,
     uvc_recover_button: gtk::Button,

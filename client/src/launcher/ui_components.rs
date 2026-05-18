@@ -98,6 +98,7 @@ pub fn build_launcher_view(
         start_button,
         certs_button,
         clipboard_button,
+        wake_combo,
         usb_recover_button,
         uac_recover_button,
         uvc_recover_button,

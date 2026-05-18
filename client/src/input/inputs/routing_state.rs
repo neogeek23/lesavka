@@ -156,6 +156,7 @@ impl InputAggregator {
                 }
                 emit_live_keyboard_report(&self.kbd_tx, update.code, update.value, report);
                 self.last_keyboard_report = report;
+                self.record_hid_relayed();
             }
         }
     }
@@ -269,6 +270,91 @@ impl InputAggregator {
         };
         info!("📋 launcher requested clipboard paste on the live relay session");
         keyboard.trigger_clipboard_paste();
+        self.record_hid_relayed();
+    }
+
+    #[cfg(not(coverage))]
+    fn poll_launcher_wake_request(&mut self) {
+        let Some(path) = self.wake_control_path.as_deref() else {
+            return;
+        };
+        let Some(raw) = read_launcher_control_snapshot(path) else {
+            return;
+        };
+        if self.last_wake_request_raw.as_deref() == Some(raw.as_str()) {
+            return;
+        }
+        self.last_wake_request_raw = Some(raw.clone());
+        self.wake_interval = parse_wake_interval(&raw);
+        self.last_hid_relayed_at = Instant::now();
+        match self.wake_interval {
+            Some(interval) => info!(
+                "🛎️ launcher armed Wake after {} minutes without relayed HID input",
+                interval.as_secs() / 60
+            ),
+            None => info!("🛎️ launcher disabled Wake"),
+        }
+    }
+
+    #[cfg(not(coverage))]
+    fn record_hid_relayed(&mut self) {
+        self.last_hid_relayed_at = Instant::now();
+    }
+
+    #[cfg(coverage)]
+    fn record_hid_relayed(&mut self) {
+        self.last_hid_relayed_at = Instant::now();
+    }
+
+    #[cfg(not(coverage))]
+    fn maybe_send_wake_nudge(&mut self) {
+        let Some(interval) = self.wake_interval else {
+            return;
+        };
+        if !self.remote_capture_active() || self.last_hid_relayed_at.elapsed() < interval {
+            return;
+        }
+        let (dx, dy) = self.next_wake_delta();
+        let nudge = [0, dx as u8, dy as u8, 0];
+        let _ = self.mou_tx.send(MouseReport {
+            data: nudge.to_vec(),
+        });
+        let _ = self.mou_tx.send(MouseReport { data: [0; 4].into() });
+        self.record_hid_relayed();
+        info!(
+            "🛎️ Wake sent synthetic mouse nudge dx={} dy={} after {} minutes of quiet HID relay",
+            dx,
+            dy,
+            interval.as_secs() / 60
+        );
+    }
+
+    #[cfg(not(coverage))]
+    fn next_wake_delta(&mut self) -> (i8, i8) {
+        self.wake_nonce = self
+            .wake_nonce
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407)
+            ^ std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos() as u64)
+                .unwrap_or_default();
+        let dx = match self.wake_nonce % 5 {
+            0 => -2,
+            1 => -1,
+            2 => 1,
+            3 => 2,
+            _ => 3,
+        };
+        self.wake_nonce = self.wake_nonce.rotate_left(17);
+        let dy = match self.wake_nonce % 5 {
+            0 => -2,
+            1 => -1,
+            2 => 1,
+            3 => 2,
+            _ => 3,
+        };
+        (dx, dy)
     }
 
     #[cfg(not(coverage))]

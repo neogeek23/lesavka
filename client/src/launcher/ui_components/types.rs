@@ -159,6 +159,7 @@ pub struct LauncherWidgets {
     pub mic_gain_value: gtk::Label,
     pub input_toggle_button: gtk::Button,
     pub clipboard_button: gtk::Button,
+    pub wake_combo: gtk::ComboBoxText,
     pub usb_recover_button: gtk::Button,
     pub uac_recover_button: gtk::Button,
     pub uvc_recover_button: gtk::Button,

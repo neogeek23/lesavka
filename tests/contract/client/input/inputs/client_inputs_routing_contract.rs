@@ -212,6 +212,26 @@ mod inputs_contract {
     }
 
     #[test]
+    fn wake_interval_parser_accepts_launcher_dropdown_values_only() {
+        assert_eq!(parse_wake_interval("off 123"), None);
+        assert_eq!(parse_wake_interval("0 123"), None);
+        assert_eq!(
+            parse_wake_interval("5 123"),
+            Some(std::time::Duration::from_secs(5 * 60))
+        );
+        assert_eq!(
+            parse_wake_interval("10m 123"),
+            Some(std::time::Duration::from_secs(10 * 60))
+        );
+        assert_eq!(
+            parse_wake_interval("60 123"),
+            Some(std::time::Duration::from_secs(60 * 60))
+        );
+        assert_eq!(parse_wake_interval("2 123"), None);
+        assert_eq!(parse_wake_interval("banana"), None);
+    }
+
+    #[test]
     #[serial]
     fn quick_toggle_key_env_defaults_and_respects_explicit_disable() {
         with_var("LESAVKA_INPUT_TOGGLE_KEY", None::<&str>, || {

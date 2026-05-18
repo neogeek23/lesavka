@@ -172,9 +172,29 @@
     tools_row.append(&tools_heading);
     let tools_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     tools_buttons.set_hexpand(true);
-    tools_buttons.set_homogeneous(true);
+    tools_buttons.set_homogeneous(false);
     let clipboard_button = rail_button("Clipboard", "Type clipboard remotely.");
+    clipboard_button.set_hexpand(true);
+    let wake_combo = gtk::ComboBoxText::new();
+    wake_combo.add_css_class("compact-combo");
+    for (id, label) in [
+        ("off", "Wake: off"),
+        ("5", "Wake: 5m"),
+        ("10", "Wake: 10m"),
+        ("20", "Wake: 20m"),
+        ("30", "Wake: 30m"),
+        ("60", "Wake: 60m"),
+    ] {
+        wake_combo.append(Some(id), label);
+    }
+    wake_combo.set_active_id(Some("off"));
+    wake_combo.set_hexpand(false);
+    wake_combo.set_size_request(92, 36);
+    wake_combo.set_tooltip_text(Some(
+        "When remote input is routed and no HID input has been relayed for the selected time, send a tiny random mouse nudge to keep the RCT awake.",
+    ));
     tools_buttons.append(&clipboard_button);
+    tools_buttons.append(&wake_combo);
     tools_row.append(&tools_buttons);
     connection_body.append(&tools_row);
     operations.append(&connection_panel);
@@ -299,6 +319,7 @@
         start_button,
         certs_button,
         clipboard_button,
+        wake_combo,
         usb_recover_button,
         uac_recover_button,
         uvc_recover_button,

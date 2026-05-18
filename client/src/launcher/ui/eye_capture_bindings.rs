@@ -1,28 +1,112 @@
 {
-    fn encode_recording(
-        frame_dir: &Path,
+    fn spawn_raw_video_encoder(
+        width: i32,
+        height: i32,
         output_path: &Path,
         encode_fps: u32,
         encode_bitrate_kbit: u32,
+    ) -> Result<std::process::Child, String> {
+        let bitrate_arg = format!("{}k", encode_bitrate_kbit.max(800));
+        let fps_arg = encode_fps.max(1).to_string();
+        let video_size = format!("{}x{}", width.max(1), height.max(1));
+        let output_arg = output_path.to_string_lossy().into_owned();
+        Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-video_size",
+                &video_size,
+                "-framerate",
+                &fps_arg,
+                "-i",
+                "-",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-r",
+                &fps_arg,
+                "-b:v",
+                &bitrate_arg,
+            ])
+            .arg(&output_arg)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|err| format!("ffmpeg video encoder is unavailable: {err}"))
+    }
+
+    fn normalize_recording_frame(frame: PreviewFrameSnapshot) -> Result<(i32, i32, Vec<u8>), String> {
+        let width = frame.width.max(0) as usize;
+        let height = frame.height.max(0) as usize;
+        if width == 0 || height == 0 {
+            return Err("decoded preview frame had zero size".to_string());
+        }
+        let row_bytes = width.saturating_mul(4);
+        let needed = row_bytes.saturating_mul(height);
+        if frame.rgba.len() < needed && frame.stride == row_bytes {
+            return Err("decoded preview frame was shorter than its declared size".to_string());
+        }
+        if frame.stride == row_bytes && frame.rgba.len() >= needed {
+            return Ok((frame.width, frame.height, frame.rgba[..needed].to_vec()));
+        }
+        if frame.stride < row_bytes || frame.rgba.len() < frame.stride.saturating_mul(height) {
+            return Err("decoded preview frame stride was inconsistent".to_string());
+        }
+        let mut rgba = Vec::with_capacity(needed);
+        for row in 0..height {
+            let start = row.saturating_mul(frame.stride);
+            rgba.extend_from_slice(&frame.rgba[start..start + row_bytes]);
+        }
+        Ok((frame.width, frame.height, rgba))
+    }
+
+    fn finish_raw_video_encoder(
+        child: &mut std::process::Child,
+        frame_dir: &Path,
+        output_path: &Path,
+    ) -> Result<(), String> {
+        let _ = child.stdin.take();
+        let status = child
+            .wait()
+            .map_err(|err| format!("ffmpeg video encoder wait failed: {err}"))?;
+        if !status.success() {
+            return Err(format!(
+                "ffmpeg failed while encoding {}; temporary data is still in {}",
+                output_path.display(),
+                frame_dir.display()
+            ));
+        }
+        Ok(())
+    }
+
+    fn mux_recording_audio(
+        video_path: &Path,
+        output_path: &Path,
         audio_mode: EyeRecordAudioMode,
         audio_paths: &[PathBuf],
     ) -> Result<(), String> {
-        let frame_pattern = frame_dir.join("frame-%06d.png");
-        let bitrate_arg = format!("{}k", encode_bitrate_kbit.max(800));
-        let fps_arg = encode_fps.max(1).to_string();
-        let frame_pattern_arg = frame_pattern.to_string_lossy().into_owned();
-        let output_arg = output_path.to_string_lossy().into_owned();
         let usable_audio_paths = validated_audio_paths(audio_mode, audio_paths)?;
+        if usable_audio_paths.is_empty() {
+            return Ok(());
+        }
+        let video_arg = video_path.to_string_lossy().into_owned();
+        let output_arg = output_path.to_string_lossy().into_owned();
         let mut command = Command::new("ffmpeg");
         command.args([
             "-hide_banner",
             "-loglevel",
             "error",
             "-y",
-            "-framerate",
-            &fps_arg,
             "-i",
-            &frame_pattern_arg,
+            &video_arg,
         ]);
         for audio_path in &usable_audio_paths {
             command.arg("-i").arg(audio_path);
@@ -36,37 +120,26 @@
                 "-map",
                 "[a]",
             ]);
+        } else {
+            command.args(["-map", "0:v:0", "-map", "1:a:0"]);
         }
-        command.args([
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            &fps_arg,
-            "-b:v",
-            &bitrate_arg,
-        ]);
-        if !usable_audio_paths.is_empty() {
-            command.args(["-c:a", "aac", "-b:a", "160k", "-shortest"]);
-        }
-        let encode = command
+        command.args(["-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest"]);
+        let mux = command
             .arg(&output_arg)
             .status()
             .map_err(|err| format!("ffmpeg is unavailable: {err}"))?;
-
-        if !encode.success() {
+        if !mux.success() {
             return Err(format!(
-                "ffmpeg failed while encoding {}; frame data is still in {}",
-                output_path.display(),
-                frame_dir.display()
+                "ffmpeg failed while adding audio to {}",
+                output_path.display()
             ));
         }
         Ok(())
     }
 
     fn run_recording_worker(
-        frame_rx: std::sync::mpsc::Receiver<RecordFrameTask>,
+        frame_tap: PreviewRecordingTap,
+        control_rx: std::sync::mpsc::Receiver<RecordFrameTask>,
         frame_dir: PathBuf,
         output_path: PathBuf,
         encode_fps: u32,
@@ -74,35 +147,78 @@
         audio_mode: EyeRecordAudioMode,
         audio_paths: Vec<PathBuf>,
     ) -> Result<PathBuf, String> {
+        let needs_audio_mux = audio_mode != EyeRecordAudioMode::NoAudio;
+        let video_output_path = if needs_audio_mux {
+            frame_dir.join("recording-video.mp4")
+        } else {
+            output_path.clone()
+        };
+        let mut encoder: Option<std::process::Child> = None;
+        let mut frame_size: Option<(i32, i32)> = None;
         let mut captured_frames = 0_u32;
-        while let Ok(task) = frame_rx.recv() {
-            match task {
-                RecordFrameTask::Frame { frame_path } => {
-                    if !frame_path.exists() {
-                        return Err(format!(
-                            "recording worker could not find saved frame {}",
-                            frame_path.display()
-                        ));
+
+        loop {
+            match control_rx.try_recv() {
+                Ok(RecordFrameTask::Finish) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+
+            match frame_tap.recv_timeout(Duration::from_millis(50)) {
+                Ok(frame) => {
+                    let (width, height, rgba) = normalize_recording_frame(frame)?;
+                    if let Some((expected_width, expected_height)) = frame_size {
+                        if width != expected_width || height != expected_height {
+                            continue;
+                        }
+                    } else {
+                        frame_size = Some((width, height));
+                        encoder = Some(spawn_raw_video_encoder(
+                            width,
+                            height,
+                            &video_output_path,
+                            encode_fps,
+                            encode_bitrate_kbit,
+                        )?);
                     }
+                    let encoder = encoder
+                        .as_mut()
+                        .ok_or_else(|| "recording encoder did not start".to_string())?;
+                    let stdin = encoder
+                        .stdin
+                        .as_mut()
+                        .ok_or_else(|| "recording encoder stdin is closed".to_string())?;
+                    std::io::Write::write_all(stdin, &rgba)
+                        .map_err(|err| format!("recording encoder write failed: {err}"))?;
                     captured_frames = captured_frames.saturating_add(1);
                 }
-                RecordFrameTask::Finish => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
 
         if captured_frames < 2 {
+            if let Some(mut child) = encoder {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             let _ = std::fs::remove_dir_all(&frame_dir);
             return Err("need at least two captured frames to build a recording".to_string());
         }
 
-        encode_recording(
-            &frame_dir,
+        if let Some(mut child) = encoder {
+            finish_raw_video_encoder(&mut child, &frame_dir, &video_output_path)?;
+        }
+        mux_recording_audio(
+            &video_output_path,
             &output_path,
-            encode_fps,
-            encode_bitrate_kbit,
             audio_mode,
             &audio_paths,
         )?;
+        if needs_audio_mux {
+            let _ = std::fs::remove_file(&video_output_path);
+        }
         let _ = std::fs::remove_dir_all(&frame_dir);
         Ok(output_path)
     }
@@ -196,7 +312,7 @@
             let save_state = Rc::clone(&save_state);
             pane.record_audio_button.connect_clicked(move |button| {
                 let mut state = save_state.borrow_mut();
-                if state.timer.is_some() {
+                if state.recording_active {
                     sync_record_audio_button(button, state.audio_mode, true);
                     widgets.status_label.set_text(&format!(
                         "{} recording audio is locked at {} until recording stops.",
@@ -224,23 +340,20 @@
             let record_button = pane.record_button.clone();
             let record_audio_button = pane.record_audio_button.clone();
             record_button.connect_clicked(move |button| {
-                if save_state.borrow().timer.is_some() {
+                if save_state.borrow().recording_active {
                     button.remove_css_class("recording-active");
                     let (finalize_rx, audio_mode) = {
                         let mut state = save_state.borrow_mut();
-                        if let Some(timer) = state.timer.take() {
-                            timer.remove();
-                        }
                         stop_audio_recording(&mut state.audio_recording);
-                        if let Some(frame_writer_tx) = state.frame_writer_tx.take() {
-                            let _ = frame_writer_tx.send(RecordFrameTask::Finish);
+                        if let Some(control_tx) = state.recording_control_tx.take() {
+                            let _ = control_tx.send(RecordFrameTask::Finish);
                         }
-                        state.next_frame_index = 0;
+                        state.recording_active = false;
                         state.frame_dir = None;
                         (state.finalize_rx.take(), state.audio_mode)
                     };
                     let Some(finalize_rx) = finalize_rx else {
-                        button.set_label("Record");
+                        button.set_label("⏺");
                         sync_record_audio_button(&record_audio_button, audio_mode, false);
                         widgets.status_label.set_text(&format!(
                             "{} recording stop failed: recording worker state was missing.",
@@ -250,7 +363,7 @@
                     };
 
                     button.set_sensitive(false);
-                    button.set_label("Finishing...");
+                    button.set_label("▰▰");
                     sync_record_audio_button(&record_audio_button, audio_mode, true);
                     let button = button.clone();
                     let record_audio_button = record_audio_button.clone();
@@ -261,7 +374,7 @@
                             Ok(Ok(output)) => {
                                 button.set_sensitive(true);
                                 button.remove_css_class("recording-active");
-                                button.set_label("Record");
+                                button.set_label("⏺");
                                 sync_record_audio_button(&record_audio_button, audio_mode, false);
                                 widgets.status_label.set_text(&format!(
                                     "{} recording saved to {}.",
@@ -273,7 +386,7 @@
                             Ok(Err(err)) => {
                                 button.set_sensitive(true);
                                 button.remove_css_class("recording-active");
-                                button.set_label("Record");
+                                button.set_label("⏺");
                                 sync_record_audio_button(&record_audio_button, audio_mode, false);
                                 widgets.status_label.set_text(&format!(
                                     "{} recording stop failed: {err}",
@@ -287,7 +400,7 @@
                             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                                 button.set_sensitive(true);
                                 button.remove_css_class("recording-active");
-                                button.set_label("Record");
+                                button.set_label("⏺");
                                 sync_record_audio_button(&record_audio_button, audio_mode, false);
                                 widgets.status_label.set_text(&format!(
                                     "{} recording stop failed: recording worker disconnected.",
@@ -304,13 +417,19 @@
                     let state = state.borrow();
                     best_effort_recording_profile(&state, preview.as_deref(), monitor_id)
                 };
-                if let Err(err) = current_eye_texture(&pane.picture) {
+                let recording_surface = match state.borrow().display_surface(monitor_id) {
+                    DisplaySurface::Preview => PreviewSurface::Inline,
+                    DisplaySurface::Window => PreviewSurface::Window,
+                };
+                let Some(frame_tap) = preview.as_ref().and_then(|preview| {
+                    preview.start_recording_tap(monitor_id, recording_surface)
+                }) else {
                     widgets.status_label.set_text(&format!(
-                        "{} recording needs a live frame first: {err}",
+                        "{} recording needs a live preview stream first.",
                         pane.title
                     ));
                     return;
-                }
+                };
                 let root = {
                     let borrowed = save_state.borrow();
                     match ensure_eye_capture_dir(borrowed.save_dir_override.as_deref(), "recordings") {
@@ -353,13 +472,14 @@
                     .map(EyeAudioRecording::audio_paths)
                     .unwrap_or_default();
 
-                let (frame_tx, frame_rx) = std::sync::mpsc::channel::<RecordFrameTask>();
+                let (control_tx, control_rx) = std::sync::mpsc::channel::<RecordFrameTask>();
                 let (result_tx, result_rx) = std::sync::mpsc::channel::<Result<PathBuf, String>>();
                 let frame_dir_worker = frame_dir.clone();
                 let output_path_worker = output_path.clone();
                 std::thread::spawn(move || {
-                    let result = run_recording_worker(
-                        frame_rx,
+                        let result = run_recording_worker(
+                        frame_tap,
+                        control_rx,
                         frame_dir_worker,
                         output_path_worker,
                         record_fps,
@@ -373,57 +493,18 @@
                 {
                     let mut state = save_state.borrow_mut();
                     state.frame_dir = Some(frame_dir);
-                    state.frame_writer_tx = Some(frame_tx);
+                    state.recording_control_tx = Some(control_tx);
                     state.finalize_rx = Some(result_rx);
                     state.audio_recording = audio_recording;
-                    state.next_frame_index = 0;
+                    state.recording_active = true;
                 }
 
-                let pane_for_tick = pane.clone();
-                let widgets_for_tick = widgets.clone();
-                let save_state_for_tick = Rc::clone(&save_state);
-                let button_for_tick = button.clone();
-                let record_audio_button_for_tick = record_audio_button.clone();
-                let timer = glib::timeout_add_local(
-                    Duration::from_millis(recording_interval_ms(record_fps)),
-                    move || {
-                        let mut state = save_state_for_tick.borrow_mut();
-                        if state.frame_dir.is_none() {
-                            return glib::ControlFlow::Break;
-                        }
-                        if let Err(err) = queue_record_frame(&mut state, &pane_for_tick.picture) {
-                            stop_audio_recording(&mut state.audio_recording);
-                            if let Some(frame_writer_tx) = state.frame_writer_tx.take() {
-                                let _ = frame_writer_tx.send(RecordFrameTask::Finish);
-                            }
-                            state.timer = None;
-                            state.next_frame_index = 0;
-                            state.frame_dir = None;
-                            state.finalize_rx = None;
-                            button_for_tick.remove_css_class("recording-active");
-                            button_for_tick.set_sensitive(true);
-                            button_for_tick.set_label("Record");
-                            sync_record_audio_button(
-                                &record_audio_button_for_tick,
-                                state.audio_mode,
-                                false,
-                            );
-                            widgets_for_tick.status_label.set_text(&format!(
-                                "{} recording frame skipped: {err}",
-                                pane_for_tick.title
-                            ));
-                            return glib::ControlFlow::Break;
-                        }
-                        glib::ControlFlow::Continue
-                    },
-                );
-                save_state.borrow_mut().timer = Some(timer);
                 button.set_sensitive(true);
                 button.add_css_class("recording-active");
-                button.set_label("Stop");
+                button.set_label("⏺");
                 sync_record_audio_button(&record_audio_button, audio_mode, true);
                 widgets.status_label.set_text(&format!(
-                    "Recording {} at {} fps (~{} kbit, {})... press Stop to finish.",
+                    "Recording {} at {} fps (~{} kbit, {})... press the record button again to finish.",
                     pane.title,
                     record_fps,
                     record_bitrate_kbit,

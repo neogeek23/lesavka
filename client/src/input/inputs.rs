@@ -68,6 +68,13 @@ pub struct InputAggregator {
     #[cfg(not(coverage))]
     clipboard_control_marker: u128,
     #[cfg(not(coverage))]
+    wake_control_path: Option<PathBuf>,
+    #[cfg(not(coverage))]
+    last_wake_request_raw: Option<String>,
+    wake_interval: Option<Duration>,
+    last_hid_relayed_at: Instant,
+    wake_nonce: u64,
+    #[cfg(not(coverage))]
     routing_state_path: Option<PathBuf>,
     #[cfg(not(coverage))]
     published_remote_capture: Option<bool>,
