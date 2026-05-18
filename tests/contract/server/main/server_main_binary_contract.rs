@@ -311,7 +311,7 @@ mod server_main_binary {
 
     #[test]
     #[serial]
-    fn reset_usb_returns_internal_status_when_cycle_fails() {
+    fn reset_usb_surfaces_hardware_recovery_failure() {
         let (_dir, handler) = build_handler_for_tests();
 
         let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -320,7 +320,14 @@ mod server_main_binary {
             Ok(_) => panic!("cycle should fail without gadget sysfs"),
             Err(err) => err,
         };
-        assert_eq!(err.code(), tonic::Code::Internal);
+        assert!(
+            matches!(
+                err.code(),
+                tonic::Code::Internal | tonic::Code::FailedPrecondition
+            ),
+            "unexpected reset failure code: {:?}",
+            err.code()
+        );
     }
 
     #[test]

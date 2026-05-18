@@ -14,12 +14,28 @@ use lesavka_common::lesavka::{
     handshake_server::{Handshake, HandshakeServer},
 };
 use serial_test::serial;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
 use temp_env::with_var;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
-use tonic::{Request, Response, Status, transport::Server};
+use tonic::{
+    Request, Response, Status,
+    transport::{Endpoint, Server},
+};
+
+async fn wait_for_handshake_endpoint(addr: SocketAddr) {
+    let endpoint = Endpoint::from_shared(format!("http://{addr}"))
+        .expect("local endpoint")
+        .tcp_nodelay(true);
+    for _ in 0..100 {
+        if endpoint.clone().connect().await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("local handshake server did not become reachable");
+}
 
 async fn negotiate_against_service<S>(service: S) -> PeerCaps
 where
@@ -40,7 +56,7 @@ where
             .expect("serve handshake server");
     });
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait_for_handshake_endpoint(addr).await;
     let caps = negotiate(&format!("http://{addr}")).await;
     let _ = shutdown_tx.send(());
     let _ = server.await;
@@ -66,7 +82,7 @@ where
             .expect("serve handshake server");
     });
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait_for_handshake_endpoint(addr).await;
     let result = probe(&format!("http://{addr}")).await;
     let _ = shutdown_tx.send(());
     let _ = server.await;

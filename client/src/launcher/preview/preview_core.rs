@@ -374,26 +374,6 @@ impl LauncherPreview {
         Some(feed.is_disabled())
     }
 
-    #[cfg(test)]
-    pub(crate) fn activate_surface_for_test(&self, monitor_id: usize, surface: PreviewSurface) {
-        let feed = match surface {
-            PreviewSurface::Inline => self
-                .inline_feeds
-                .lock()
-                .ok()
-                .and_then(|feeds| feeds.get(monitor_id).cloned()),
-            PreviewSurface::Window => self
-                .window_feeds
-                .lock()
-                .ok()
-                .and_then(|feeds| feeds.get(monitor_id).cloned()),
-        };
-        if let Some(feed) = feed {
-            feed.session_active.store(true, Ordering::Relaxed);
-            feed.active_bindings.fetch_add(1, Ordering::AcqRel);
-        }
-    }
-
     fn rebuild_feed(
         &self,
         feeds: &Arc<Mutex<[PreviewFeed; 2]>>,
