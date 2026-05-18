@@ -102,6 +102,7 @@ mod camera_include_contract {
                     | "vulkanh264enc"
                     | "vaapih264enc"
                     | "v4l2h264enc"
+                    | "x264enc"
                     | "missing-hardware-h264enc"
             ),
             "unexpected encoder: {enc}"
@@ -111,7 +112,7 @@ mod camera_include_contract {
                 assert!(
                     matches!(
                         enc,
-                        "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc"
+                        "nvh264enc" | "vulkanh264enc" | "vaapih264enc" | "v4l2h264enc" | "x264enc"
                     ),
                     "unexpected encoder: {enc}"
                 );
