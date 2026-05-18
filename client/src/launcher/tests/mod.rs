@@ -165,7 +165,7 @@ fn runtime_env_vars_emit_selected_controls() {
             assert_eq!(envs.get("LESAVKA_CAM_CODEC"), Some(&"mjpeg".to_string()));
             assert_eq!(
                 envs.get("LESAVKA_UPLINK_AUDIO_CODEC"),
-                Some(&"opus".to_string())
+                Some(&"pcm".to_string())
             );
             assert_eq!(
                 envs.get("LESAVKA_MIC_NOISE_SUPPRESSION"),
@@ -293,7 +293,7 @@ fn runtime_env_vars_emit_selected_audio_transport_and_noise_mode() {
     let mut state = LauncherState::new();
     assert_eq!(
         runtime_env_vars(&state).get("LESAVKA_UPLINK_AUDIO_CODEC"),
-        Some(&"opus".to_string())
+        Some(&"pcm".to_string())
     );
     assert_eq!(
         runtime_env_vars(&state).get("LESAVKA_MIC_NOISE_SUPPRESSION"),
