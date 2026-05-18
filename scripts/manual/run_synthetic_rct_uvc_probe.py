@@ -61,8 +61,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--media-control-path",
-        default=os.environ.get("LESAVKA_MEDIA_CONTROL", DEFAULT_MEDIA_CONTROL_PATH),
-        help=f"local live-media control file used with --pause-local-live-upstream (default: {DEFAULT_MEDIA_CONTROL_PATH})",
+        default=os.environ.get("LESAVKA_MEDIA_CONTROL", ""),
+        help=(
+            "local live-media control file used with --pause-local-live-upstream; "
+            f"default discovers LESAVKA_MEDIA_CONTROL from running Lesavka processes, then falls back to {DEFAULT_MEDIA_CONTROL_PATH}"
+        ),
     )
     parser.add_argument(
         "--capture-before-inject",
@@ -190,8 +193,59 @@ def media_control_with_camera(raw: str | None, enabled: bool) -> str:
     return " ".join(rendered) + "\n"
 
 
+def discover_media_control_paths() -> list[pathlib.Path]:
+    candidates: set[pathlib.Path] = set()
+    proc = pathlib.Path("/proc")
+    if not proc.exists():
+        return []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            environ = (entry / "environ").read_bytes()
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ")
+        except (FileNotFoundError, PermissionError, ProcessLookupError, OSError):
+            continue
+        if b"lesavka" not in cmdline and b"LESAVKA_MEDIA_CONTROL=" not in environ:
+            continue
+        for token in environ.split(b"\0"):
+            if token.startswith(b"LESAVKA_MEDIA_CONTROL="):
+                raw_path = token.split(b"=", 1)[1].decode(errors="replace")
+                if raw_path:
+                    candidates.add(pathlib.Path(raw_path))
+    return sorted(
+        candidates,
+        key=lambda path: (
+            not path.exists(),
+            -path.stat().st_mtime if path.exists() else 0,
+            str(path),
+        ),
+    )
+
+
+def resolve_media_control_path(args: argparse.Namespace) -> pathlib.Path:
+    if args.media_control_path:
+        return pathlib.Path(args.media_control_path)
+    discovered = discover_media_control_paths()
+    if discovered:
+        if len(discovered) > 1:
+            print(
+                "multiple live Lesavka media control paths discovered; using "
+                f"{discovered[0]} candidates={[str(path) for path in discovered]}",
+                file=sys.stderr,
+            )
+        else:
+            print(f"discovered live Lesavka media control path {discovered[0]}", file=sys.stderr)
+        return discovered[0]
+    print(
+        f"no running Lesavka media control path discovered; falling back to {DEFAULT_MEDIA_CONTROL_PATH}",
+        file=sys.stderr,
+    )
+    return pathlib.Path(DEFAULT_MEDIA_CONTROL_PATH)
+
+
 def pause_local_live_upstream(args: argparse.Namespace) -> tuple[pathlib.Path, bytes | None]:
-    path = pathlib.Path(args.media_control_path)
+    path = resolve_media_control_path(args)
     original = path.read_bytes() if path.exists() else None
     raw = original.decode(errors="replace") if original is not None else None
     path.write_text(media_control_with_camera(raw, False))
