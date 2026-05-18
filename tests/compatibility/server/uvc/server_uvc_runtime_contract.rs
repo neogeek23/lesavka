@@ -19,10 +19,10 @@ use tokio::runtime::Runtime;
 async fn wait_for_marker(marker: &Path, is_ready: impl Fn(&str) -> bool) -> String {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
-        if let Ok(contents) = fs::read_to_string(marker) {
-            if is_ready(&contents) {
-                return contents;
-            }
+        if let Ok(contents) = fs::read_to_string(marker)
+            && is_ready(&contents)
+        {
+            return contents;
         }
         assert!(
             tokio::time::Instant::now() < deadline,

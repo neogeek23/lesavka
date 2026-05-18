@@ -168,12 +168,12 @@
     "client/src/input/inputs.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 87
+      "loc": 94
     },
     "client/src/input/inputs/construction_and_scan.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 275
+      "loc": 292
     },
     "client/src/input/inputs/device_classification.rs": {
       "clippy_warnings": 0,
@@ -182,18 +182,18 @@
     },
     "client/src/input/inputs/routing_state.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 11,
-      "loc": 293
+      "doc_debt": 14,
+      "loc": 379
     },
     "client/src/input/inputs/run_loop.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 143
+      "loc": 149
     },
     "client/src/input/inputs/runtime_controls.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 4,
-      "loc": 127
+      "doc_debt": 5,
+      "loc": 145
     },
     "client/src/input/inputs/toggle_keys.rs": {
       "clippy_warnings": 0,
@@ -238,7 +238,7 @@
     "client/src/input/mouse.rs": {
       "clippy_warnings": 0,
       "doc_debt": 13,
-      "loc": 411
+      "loc": 416
     },
     "client/src/input/mouse_event_contract_tests.rs": {
       "clippy_warnings": 0,
@@ -318,27 +318,37 @@
     "client/src/launcher/preview.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 10
+      "loc": 12
     },
     "client/src/launcher/preview/feed_runtime.rs": {
       "clippy_warnings": 0,
       "doc_debt": 7,
-      "loc": 500
+      "loc": 226
     },
     "client/src/launcher/preview/feed_state.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 12,
-      "loc": 304
+      "doc_debt": 13,
+      "loc": 315
+    },
+    "client/src/launcher/preview/feed_worker.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 1,
+      "loc": 312
     },
     "client/src/launcher/preview/frame_telemetry.rs": {
       "clippy_warnings": 0,
       "doc_debt": 9,
       "loc": 179
     },
+    "client/src/launcher/preview/launcher_preview_impl.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 13,
+      "loc": 334
+    },
     "client/src/launcher/preview/preview_core.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 14,
-      "loc": 500
+      "doc_debt": 1,
+      "loc": 200
     },
     "client/src/launcher/preview/status_pipeline.rs": {
       "clippy_warnings": 0,
@@ -378,7 +388,7 @@
     "client/src/launcher/ui.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 204
+      "loc": 213
     },
     "client/src/launcher/ui/activation_context.rs": {
       "clippy_warnings": 0,
@@ -407,13 +417,18 @@
     },
     "client/src/launcher/ui/eye_capture_bindings.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 2,
-      "loc": 435
+      "doc_debt": 0,
+      "loc": 294
     },
     "client/src/launcher/ui/eye_capture_bindings/recording_support.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 24,
-      "loc": 449
+      "doc_debt": 23,
+      "loc": 421
+    },
+    "client/src/launcher/ui/eye_capture_bindings/recording_worker.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 5,
+      "loc": 235
     },
     "client/src/launcher/ui/eye_display_bindings.rs": {
       "clippy_warnings": 0,
@@ -477,23 +492,28 @@
     },
     "client/src/launcher/ui/utility_button_bindings.rs": {
       "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 481
+    },
+    "client/src/launcher/ui/utility_button_bindings/pki_support.rs": {
+      "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 489
+      "loc": 59
     },
     "client/src/launcher/ui_components.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 136
+      "loc": 137
     },
     "client/src/launcher/ui_components/assemble_view.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 216
+      "loc": 217
     },
     "client/src/launcher/ui_components/build_contexts.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 96
+      "loc": 97
     },
     "client/src/launcher/ui_components/build_device_controls.rs": {
       "clippy_warnings": 0,
@@ -503,7 +523,7 @@
     "client/src/launcher/ui_components/build_operations_rail.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 332
+      "loc": 352
     },
     "client/src/launcher/ui_components/build_shell.rs": {
       "clippy_warnings": 0,
@@ -523,7 +543,7 @@
     "client/src/launcher/ui_components/display_pane.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 247
+      "loc": 249
     },
     "client/src/launcher/ui_components/panel_chips.rs": {
       "clippy_warnings": 0,
@@ -543,7 +563,7 @@
     "client/src/launcher/ui_components/types.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 237
+      "loc": 238
     },
     "client/src/launcher/ui_runtime.rs": {
       "clippy_warnings": 0,
@@ -553,12 +573,12 @@
     "client/src/launcher/ui_runtime/control_paths.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 302
+      "loc": 316
     },
     "client/src/launcher/ui_runtime/display_popouts.rs": {
       "clippy_warnings": 0,
       "doc_debt": 5,
-      "loc": 273
+      "loc": 277
     },
     "client/src/launcher/ui_runtime/log_filtering.rs": {
       "clippy_warnings": 0,
@@ -568,7 +588,7 @@
     "client/src/launcher/ui_runtime/process_logs.rs": {
       "clippy_warnings": 0,
       "doc_debt": 7,
-      "loc": 277
+      "loc": 279
     },
     "client/src/launcher/ui_runtime/report_popouts.rs": {
       "clippy_warnings": 0,
@@ -588,7 +608,7 @@
     "client/src/launcher/ui_runtime/status_refresh.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 444
+      "loc": 446
     },
     "client/src/layout.rs": {
       "clippy_warnings": 0,
@@ -918,7 +938,7 @@
     "server/src/audio/ear_capture.rs": {
       "clippy_warnings": 0,
       "doc_debt": 9,
-      "loc": 450
+      "loc": 451
     },
     "server/src/audio/ear_capture/source_watchdog.rs": {
       "clippy_warnings": 0,
@@ -1253,7 +1273,7 @@
     "server/src/uvc_runtime.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 255
+      "loc": 264
     },
     "server/src/video.rs": {
       "clippy_warnings": 0,
