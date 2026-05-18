@@ -1,0 +1,258 @@
+#[test]
+fn hevc_jpeg_quality_defaults_to_moderate_transport_pressure() {
+    temp_env::with_var_unset("LESAVKA_UVC_HEVC_JPEG_QUALITY", || {
+        assert_eq!(super::hevc_jpeg_quality(), 72);
+    });
+
+    temp_env::with_var("LESAVKA_UVC_HEVC_JPEG_QUALITY", Some("101"), || {
+        assert_eq!(super::hevc_jpeg_quality(), 100);
+    });
+
+    temp_env::with_var("LESAVKA_UVC_HEVC_JPEG_QUALITY", Some("0"), || {
+        assert_eq!(super::hevc_jpeg_quality(), 1);
+    });
+}
+
+#[test]
+fn direct_mjpeg_normalization_defaults_off_and_clamps_tuning() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", None::<&str>),
+            ("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", None::<&str>),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+                None::<&str>,
+            ),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB",
+                None::<&str>,
+            ),
+        ],
+        || {
+            assert!(!super::direct_mjpeg_normalize_enabled());
+            assert_eq!(super::direct_mjpeg_jpeg_quality(), 72);
+            assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 25);
+            assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 30);
+            assert_eq!(
+                super::direct_mjpeg_normalize_rss_limit_kb(),
+                Some(768 * 1024)
+            );
+        },
+    );
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", Some("on")),
+            ("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", Some("101")),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS",
+                Some("999"),
+            ),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+                Some("999"),
+            ),
+            (
+                "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB",
+                Some("0"),
+            ),
+        ],
+        || {
+            assert!(super::direct_mjpeg_normalize_enabled());
+            assert_eq!(super::direct_mjpeg_jpeg_quality(), 100);
+            assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 50);
+            assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 300);
+            assert_eq!(super::direct_mjpeg_normalize_rss_limit_kb(), None);
+        },
+    );
+
+    temp_env::with_var("LESAVKA_UVC_DIRECT_MJPEG_JPEG_QUALITY", Some("0"), || {
+        assert_eq!(super::direct_mjpeg_jpeg_quality(), 1);
+    });
+
+    temp_env::with_var(
+        "LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT",
+        Some("0"),
+        || {
+            assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 1);
+        },
+    );
+}
+
+#[test]
+fn freeze_guard_catches_large_decoded_frame_collapses() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP", Some("1")),
+            ("LESAVKA_UVC_HEVC_SIZE_DROP_PCT", Some("45")),
+            ("LESAVKA_UVC_HEVC_MIN_REFERENCE_BYTES", Some("65536")),
+        ],
+        || {
+            assert!(super::should_freeze_decoded_mjpeg(200_000, 80_000));
+            assert!(!super::should_freeze_decoded_mjpeg(200_000, 110_000));
+            assert!(!super::should_freeze_decoded_mjpeg(20_000, 1_000));
+        },
+    );
+}
+
+#[test]
+fn freeze_guard_can_be_disabled_for_diagnostics() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP", Some("0")),
+            ("LESAVKA_UVC_HEVC_SIZE_DROP_PCT", Some("95")),
+            ("LESAVKA_UVC_HEVC_MIN_REFERENCE_BYTES", Some("1")),
+        ],
+        || {
+            assert!(!super::should_freeze_decoded_mjpeg(200_000, 1_000));
+        },
+    );
+}
+
+#[test]
+/// Verifies flat or incomplete HEVC-decoded MJPEG frames freeze out.
+///
+/// Inputs: synthetic JPEG-like payloads. Output: assertions only. Why:
+/// the source-level guard should keep the same behavior as the root
+/// taxonomy tests even when this helper is compiled inside the server crate.
+fn freeze_guard_rejects_incomplete_or_flat_decoded_payloads() {
+    fn jpeg_with_payload(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xda];
+        bytes.extend_from_slice(payload);
+        bytes.extend_from_slice(&[0xff, 0xd9]);
+        bytes
+    }
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_HEVC_FREEZE_ON_SIZE_DROP", Some("1")),
+            ("LESAVKA_UVC_HEVC_SIZE_DROP_PCT", Some("45")),
+            ("LESAVKA_UVC_HEVC_MIN_REFERENCE_BYTES", Some("65536")),
+            (
+                "LESAVKA_UVC_HEVC_MIN_PAYLOAD_DISTINCT_BYTES",
+                Some("12"),
+            ),
+            ("LESAVKA_UVC_HEVC_DOMINANT_BYTE_PCT", Some("92")),
+        ],
+        || {
+            let healthy_payload: Vec<u8> = (0..120_000).map(|idx| (idx % 251) as u8).collect();
+            let flat_payload = vec![0x80; 120_000];
+            let mut truncated = jpeg_with_payload(&healthy_payload);
+            truncated.pop();
+
+            assert!(!super::should_freeze_decoded_mjpeg_frame(
+                200_000,
+                &jpeg_with_payload(&healthy_payload),
+            ));
+            assert!(super::should_freeze_decoded_mjpeg_frame(
+                200_000,
+                &jpeg_with_payload(&flat_payload),
+            ));
+            assert!(super::should_freeze_decoded_mjpeg_frame(
+                200_000, &truncated,
+            ));
+            assert!(super::should_freeze_decoded_mjpeg_frame(
+                0,
+                &jpeg_with_payload(&flat_payload),
+            ));
+        },
+    );
+}
+
+#[test]
+fn direct_mjpeg_guard_rejects_incomplete_and_obvious_bad_frames_after_baseline() {
+    fn jpeg_with_payload(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xda];
+        bytes.extend_from_slice(payload);
+        bytes.extend_from_slice(&[0xff, 0xd9]);
+        bytes
+    }
+
+    let flat = jpeg_with_payload(&vec![0x80; 120_000]);
+    let varied = jpeg_with_payload(&(0..120_000).map(|idx| (idx % 251) as u8).collect::<Vec<_>>());
+    let tiny = jpeg_with_payload(&vec![0x42; 4_000]);
+    let mut truncated = varied.clone();
+    truncated.pop();
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD", Some("1")),
+            ("LESAVKA_UVC_DIRECT_MJPEG_SIZE_DROP_PCT", Some("18")),
+            ("LESAVKA_UVC_DIRECT_MJPEG_MIN_REFERENCE_BYTES", Some("49152")),
+        ],
+        || {
+            assert!(!super::should_reject_direct_mjpeg_frame(0, &flat));
+            assert!(!super::should_reject_direct_mjpeg_frame(180_000, &varied));
+            assert!(super::should_reject_direct_mjpeg_frame(180_000, &flat));
+            assert!(super::should_reject_direct_mjpeg_frame(180_000, &tiny));
+            assert!(super::should_reject_direct_mjpeg_frame(180_000, &truncated));
+        },
+    );
+}
+
+#[test]
+fn direct_mjpeg_guard_reports_oversize_and_profile_mismatch_when_configured() {
+    fn jpeg_with_sof(width: u16, height: u16, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![
+            0xff, 0xd8, // SOI
+            0xff, 0xc0, 0x00, 0x11, 0x08, // SOF0 len + precision
+            (height >> 8) as u8,
+            height as u8,
+            (width >> 8) as u8,
+            width as u8,
+            0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
+            0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+        ];
+        bytes.extend_from_slice(payload);
+        bytes.extend_from_slice(&[0xff, 0xd9]);
+        bytes
+    }
+
+    let healthy_payload: Vec<u8> = (0..8_000).map(|idx| (idx % 251) as u8).collect();
+    let frame = jpeg_with_sof(1920, 1080, &healthy_payload);
+    let inspection = super::inspect_mjpeg_frame(&frame);
+    assert_eq!(inspection.width, Some(1920));
+    assert_eq!(inspection.height, Some(1080));
+    assert!(inspection.entropy_distinct_bytes > 64);
+
+    temp_env::with_var(
+        "LESAVKA_UVC_DIRECT_MJPEG_REJECT_PROFILE_MISMATCH",
+        Some("1"),
+        || {
+            assert_eq!(
+                super::direct_mjpeg_reject_reason(0, Some(frame.len() + 1), Some((1280, 720)), &frame),
+                Some(super::DirectMjpegRejectReason::ProfileMismatch {
+                    expected_width: 1280,
+                    expected_height: 720,
+                    actual_width: 1920,
+                    actual_height: 1080,
+                })
+            );
+        },
+    );
+
+    assert_eq!(
+        super::direct_mjpeg_reject_reason(0, Some(frame.len() - 1), Some((1920, 1080)), &frame),
+        Some(super::DirectMjpegRejectReason::Oversized {
+            max_bytes: frame.len() - 1,
+        })
+    );
+}
+
+#[test]
+fn direct_mjpeg_visual_guard_can_be_disabled_without_allowing_truncation() {
+    let mut complete = vec![0xff, 0xd8, 0xff, 0xda];
+    complete.extend_from_slice(&vec![0x80; 120_000]);
+    complete.extend_from_slice(&[0xff, 0xd9]);
+    let mut truncated = complete.clone();
+    truncated.pop();
+
+    temp_env::with_var("LESAVKA_UVC_DIRECT_MJPEG_VISUAL_GUARD", Some("0"), || {
+        assert!(!super::should_reject_direct_mjpeg_frame(180_000, &complete));
+        assert!(super::should_reject_direct_mjpeg_frame(180_000, &truncated));
+    });
+}

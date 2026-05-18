@@ -1,8 +1,11 @@
 // Contract coverage for the synthetic Theia-to-RCT UVC comparison probe.
 //
 // Scope: inspect the StreamWebcamMedia synthetic injector and the manual RCT
-// capture/comparison harness. Why: the remaining UVC corruption is rare and
-// stateful, so we need repeatable source-to-received frame evidence.
+// capture/comparison harness.
+// Targets: synthetic UVC frame injection, remote RCT capture, and comparison
+// artifacts used by manual media debugging.
+// Why: the remaining UVC corruption is rare and stateful, so we need
+// repeatable source-to-received frame evidence.
 
 use std::{fs, path::PathBuf, process::Command};
 
@@ -15,6 +18,10 @@ const PROBE_SRC: &str = include_str!(concat!(
 const INJECTOR_SRC: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/bin/lesavka-synthetic-uplink.rs"
+));
+const INJECTOR_SUPPORT_SRC: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/bin/lesavka_synthetic_uplink/support.rs"
 ));
 const SERVER_CARGO: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/server/Cargo.toml"));
 const SERVER_INSTALL: &str = include_str!(concat!(
@@ -144,7 +151,9 @@ fn synthetic_injector_enters_the_public_bundled_media_rpc() {
         "StreamWebcamMedia closed before accepting synthetic frame",
     ] {
         assert!(
-            SERVER_CARGO.contains(expected) || INJECTOR_SRC.contains(expected),
+            SERVER_CARGO.contains(expected)
+                || INJECTOR_SRC.contains(expected)
+                || INJECTOR_SUPPORT_SRC.contains(expected),
             "synthetic injector should preserve marker {expected}"
         );
     }

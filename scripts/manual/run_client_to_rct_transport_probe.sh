@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/manual/run_client_to_rct_transport_probe.sh
-# Manual hardware probe: inject bundled synthetic client media, then measure
-# final RCT UVC/UAC sync, freshness, and smoothness without mutating the server.
+# Manual: hardware probe; not part of CI.
+# Inject bundled synthetic client media, then measure final RCT UVC/UAC sync,
+# freshness, and smoothness.
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." >/dev/null 2>&1 && pwd)"

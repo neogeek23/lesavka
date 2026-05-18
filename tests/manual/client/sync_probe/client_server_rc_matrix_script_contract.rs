@@ -63,7 +63,7 @@ fn server_rc_mode_matrix_validates_advertised_uvc_profiles() {
         "lookup_audio_delay_us",
         "local webcam",
         "mode_source=${LESAVKA_SERVER_RC_MODE_SOURCE}",
-        "profile=${LESAVKA_SERVER_RC_PROFILE} capture_seconds=${CAPTURE_SECONDS:-auto} probe_timeout_seconds=${PROBE_TIMEOUT_SECONDS:-auto}",
+        "profile=${LESAVKA_SERVER_RC_PROFILE} audio_profile=${LESAVKA_SERVER_RC_AUDIO_PROFILE} calibration_profile=${LESAVKA_SERVER_RC_CALIBRATION_PROFILE} capture_seconds=${CAPTURE_SECONDS:-auto} probe_timeout_seconds=${PROBE_TIMEOUT_SECONDS:-auto}",
         "video_delays=${LESAVKA_SERVER_RC_MODE_DELAYS_US}",
         "audio_delays=${LESAVKA_SERVER_RC_MODE_AUDIO_DELAYS_US}",
         "pulse_tool=${REMOTE_PULSE_CAPTURE_TOOL}",

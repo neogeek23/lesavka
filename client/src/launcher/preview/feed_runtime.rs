@@ -51,7 +51,6 @@ impl PreviewFeed {
             disabled: false,
         })
     }
-
     fn spawn_disabled(profile: PreviewProfile) -> Self {
         let shared = Arc::new(Mutex::new(SharedPreviewState::new()));
         if let Ok(mut slot) = shared.lock() {
@@ -67,7 +66,6 @@ impl PreviewFeed {
             disabled: true,
         }
     }
-
     fn profile(&self) -> PreviewProfile {
         self.profile
     }

@@ -59,6 +59,7 @@ pub struct CameraCapture {
 }
 
 include!("camera/capture_pipeline.rs");
+include!("camera/ffmpeg_hevc_capture.rs");
 include!("camera/device_selection.rs");
 include!("camera/encoder_selection.rs");
 

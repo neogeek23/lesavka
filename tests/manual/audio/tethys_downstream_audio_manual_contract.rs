@@ -3,6 +3,8 @@
 // Scope: inspect `scripts/manual/run_tethys_downstream_audio_sanity.sh`.
 // Targets: downstream UAC host regressions where PipeWire routes audio into a
 // broken zero-channel or zero-volume Lesavka sink.
+// Why: the helper is manual, but its safety rails still need regression
+// coverage so it remains safe to run during hardware recovery.
 
 const SCRIPT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

@@ -78,6 +78,10 @@ const UI_SRC: &str = concat!(
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/client/src/launcher/ui/eye_capture_bindings/recording_support.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/client/src/launcher/ui/utility_button_bindings.rs"
     )),
 );
@@ -322,6 +326,16 @@ fn launcher_utility_buttons_still_bind_to_live_actions() {
     assert!(UI_SRC.contains("Choose Eye Capture Folder"));
     assert!(UI_SRC.contains("pane.clip_button.connect_clicked"));
     assert!(UI_SRC.contains("clip saved to"));
+    assert!(UI_SRC.contains("pane.record_audio_button.connect_clicked"));
+    assert!(UI_SRC.contains("enum EyeRecordAudioMode"));
+    assert!(UI_SRC.contains("Self::NoAudio => \"Audio: Off\""));
+    assert!(UI_SRC.contains("Self::UpstreamOnly => \"Audio: Up\""));
+    assert!(UI_SRC.contains("Self::DownstreamOnly => \"Audio: Down\""));
+    assert!(UI_SRC.contains("Self::Both => \"Audio: Both\""));
+    assert!(UI_SRC.contains("Audio mode is locked for the active recording."));
+    assert!(UI_SRC.contains("LESAVKA_EYE_RECORD_UPSTREAM_AUDIO_SOURCE"));
+    assert!(UI_SRC.contains("LESAVKA_EYE_RECORD_DOWNSTREAM_AUDIO_SOURCE"));
+    assert!(UI_SRC.contains("[1:a][2:a]amix=inputs=2:duration=shortest:normalize=0[a]"));
     assert!(UI_SRC.contains("record_button.connect_clicked"));
     assert!(UI_SRC.contains("button.add_css_class(\"recording-active\");"));
     assert!(UI_SRC.contains("button.remove_css_class(\"recording-active\");"));

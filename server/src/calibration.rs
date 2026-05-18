@@ -1,17 +1,13 @@
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-
+use crate::upstream_media_runtime::UpstreamMediaRuntime;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use lesavka_common::lesavka::{
     CalibrationAction, CalibrationRequest, CalibrationState as ProtoCalibrationState,
 };
-
-use crate::upstream_media_runtime::UpstreamMediaRuntime;
-
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 mod mode_env;
 mod profile_offsets;
-
 use mode_env::{current_uvc_mode, lookup_mode_offset_us};
 pub use profile_offsets::{
     FACTORY_HEVC_AUDIO_MODE_OFFSETS_US, FACTORY_HEVC_AUDIO_OFFSET_US,
@@ -39,7 +35,6 @@ use profile_offsets::{
     factory_audio_scalar_offset_us, factory_video_mode_offsets_us, factory_video_scalar_offset_us,
     normalize_calibration_profile,
 };
-
 const LEGACY_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = -45_000;
 const PREVIOUS_FACTORY_MJPEG_AUDIO_OFFSET_US: i64 = 720_000;
 const PREVIOUS_TUNED_MJPEG_AUDIO_OFFSET_US: i64 = 1_260_000;
@@ -51,13 +46,11 @@ const PREVIOUS_OVERSHOT_FACTORY_MJPEG_VIDEO_OFFSET_US: i64 = 1_090_000;
 const FACTORY_CONFIDENCE: &str = "factory";
 const PREVIOUS_OFFSET_LIMIT_US: i64 = 500_000;
 const OFFSET_LIMIT_US: i64 = 1_500_000;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalibrationMedia {
     Audio,
     Video,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CalibrationSnapshot {
     profile: String,
@@ -72,14 +65,12 @@ struct CalibrationSnapshot {
     updated_at: String,
     detail: String,
 }
-
 #[derive(Debug)]
 pub struct CalibrationStore {
     path: PathBuf,
     runtime: Arc<UpstreamMediaRuntime>,
     state: Mutex<CalibrationSnapshot>,
 }
-
 impl CalibrationStore {
     /// Keeps `load` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.
     /// Inputs are the typed parameters; output is the return value or side effect.
@@ -96,14 +87,12 @@ impl CalibrationStore {
             state: Mutex::new(state),
         }
     }
-
     pub fn current(&self) -> ProtoCalibrationState {
         self.state
             .lock()
             .expect("calibration mutex poisoned")
             .to_proto()
     }
-
     /// Keeps `apply` explicit because it sits on calibration state, where persisted and factory offsets must stay auditable.
     /// Inputs are the typed parameters; output is the return value or side effect.
     pub fn apply(&self, request: CalibrationRequest) -> Result<ProtoCalibrationState> {

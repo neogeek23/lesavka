@@ -19,7 +19,7 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(255, 255, 255, 0.025);
             border: 1px solid rgba(255, 255, 255, 0.06);
             border-radius: 14px;
-            padding: 8px;
+            padding: 4px;
         }
         label.panel-title {
             font-weight: 700;
@@ -76,7 +76,7 @@ pub fn install_css(window: &gtk::ApplicationWindow) {
             background: rgba(255, 255, 255, 0.045);
             border: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 22px;
-            padding: 16px;
+            padding: 8px;
         }
         box.display-placeholder {
             background: rgba(255, 255, 255, 0.03);

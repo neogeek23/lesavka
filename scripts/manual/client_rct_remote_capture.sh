@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/manual/client_rct_remote_capture.sh
 # Remote Tethys-side UVC/UAC capture helper for run_client_to_rct_transport_probe.sh.
+# Manual: not part of CI; run only during operator-guided RCT hardware probes.
 set -euo pipefail
 remote_capture=$1
 capture_seconds=$2

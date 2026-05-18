@@ -47,6 +47,10 @@ const WEBCAM_SINK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/video_sinks/webcam_sink.rs"
 ));
+const WEBCAM_HANDOFF: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/video_sinks/webcam_sink/frame_handoff.rs"
+));
 const RELAY_SERVICE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/main/relay_service.rs"
@@ -136,7 +140,7 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "direct MJPEG normalization starved; falling back to guarded passthrough",
     ] {
         assert!(
-            WEBCAM_SINK.contains(marker),
+            WEBCAM_SINK.contains(marker) || WEBCAM_HANDOFF.contains(marker),
             "HEVC output damage handling should preserve marker {marker}"
         );
     }

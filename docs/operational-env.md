@@ -119,6 +119,8 @@ from `LESAVKA_CLIENT_PKI_SSH_SOURCE` over SSH. Runtime clients require the insta
 | `LESAVKA_EYE_KEYFRAME_INTERVAL` | eye preview/video transport override |
 | `LESAVKA_EYE_MIN_FPS` | eye preview/video transport override |
 | `LESAVKA_EYE_QUEUE_BUFFERS` | eye preview/video transport override |
+| `LESAVKA_EYE_RECORD_DOWNSTREAM_AUDIO_SOURCE` | launcher recording override for the downstream speaker-monitor source captured into eye recordings |
+| `LESAVKA_EYE_RECORD_UPSTREAM_AUDIO_SOURCE` | launcher recording override for the upstream microphone source captured into eye recordings |
 | `LESAVKA_EYE_TESTSRC_KBIT` | eye preview/video transport override |
 | `LESAVKA_FAKE_SYSTEMCTL_MODE` | test/build contract variable; not runtime operator config |
 | `LESAVKA_FOCUS_LAUNCHER_ON_LOCAL` | launcher UI/runtime override |
@@ -630,3 +632,53 @@ These entries are intentionally concise because most are manual lab or CI harnes
 | `LESAVKA_UVC_HEVC_MIN_REFERENCE_BYTES` | server HEVC-to-MJPEG corruption guard baseline; decoded MJPEG frames smaller than this do not become freeze references |
 | `LESAVKA_UVC_HEVC_SIZE_DROP_PCT` | server HEVC-to-MJPEG corruption guard threshold; frames below this percentage of the last good reference are frozen out |
 | `LESAVKA_UVC_MODE` | server UVC gadget mode/configfs override used by runtime reconfiguration and hardware-in-the-loop probes |
+| `LESAVKA_AUDIO_CODEC` | upstream audio transport override for test and manual media probes; keeps PCM/Opus runs explicit |
+| `LESAVKA_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS` | bundled upstream media guardrail; maximum allowed capture-time spread before a mixed A/V bundle is rejected |
+| `LESAVKA_CAM_HEVC_ENCODER` | camera HEVC encoder override for lab hardware selection and CI contracts |
+| `LESAVKA_CLIENT_BIN` | manual and hardware-smoke override for the client binary path |
+| `LESAVKA_CLIENT_RCT_UPSTREAM_AUDIO_CODEC` | client-to-RCT probe override for the upstream microphone codec under test |
+| `LESAVKA_CLIENT_RCT_UPSTREAM_CAMERA_CODEC` | client-to-RCT probe override for the upstream camera codec under test |
+| `LESAVKA_CLIENT_RCT_UPSTREAM_MODE` | client-to-RCT probe override for the bundled upstream mode under test |
+| `LESAVKA_EYE_HUB_REOPEN_GRACE_MS` | eye-hub runtime grace period before reopening capture after device or pipeline churn |
+| `LESAVKA_FFMPEG_LOGLEVEL` | FFmpeg bridge logging override for synthetic and hardware media probes |
+| `LESAVKA_HARDWARE_SMOKE_BITRATE_KBPS` | hardware smoke-test bitrate target for generated camera media |
+| `LESAVKA_HARDWARE_SMOKE_DIR` | hardware smoke-test artifact directory |
+| `LESAVKA_HARDWARE_SMOKE_FPS` | hardware smoke-test camera frame-rate target |
+| `LESAVKA_HARDWARE_SMOKE_FRAMES` | hardware smoke-test frame count before the probe can pass |
+| `LESAVKA_HARDWARE_SMOKE_HEIGHT` | hardware smoke-test camera height target |
+| `LESAVKA_HARDWARE_SMOKE_WIDTH` | hardware smoke-test camera width target |
+| `LESAVKA_HEVC_ALLOW_HARDWARE` | HEVC lab toggle that permits hardware encode/decode paths during focused validation |
+| `LESAVKA_INSTALL_RESTART_UVC_HELPER` | installer maintenance toggle for restarting the UVC helper after managed config changes |
+| `LESAVKA_INSTALL_RESTART_WITH_CLIENTS` | installer safety toggle that allows service restarts even when clients may be connected |
+| `LESAVKA_MIC_NOISE_SUPPRESSION_LEVEL` | microphone DSP tuning override for WebRTC noise suppression strength |
+| `LESAVKA_RCT_UVC_DEVICE` | RCT probe override for the UVC device node observed on the receiver host |
+| `LESAVKA_RECOVERY_ALLOW_CORE_RESTART` | recovery-script safety toggle for restarting the Lesavka core service |
+| `LESAVKA_RECOVERY_ALLOW_REBOOT` | recovery-script safety toggle for rebooting the host during manual repair |
+| `LESAVKA_RECOVERY_ALLOW_UVC_RESTART` | recovery-script safety toggle for restarting only the UVC helper path |
+| `LESAVKA_RECOVERY_LAST_GOOD_DIR` | recovery-script directory for storing known-good runtime snapshots |
+| `LESAVKA_RECOVERY_LOCK` | recovery-script lock path that prevents overlapping repair attempts |
+| `LESAVKA_RECOVERY_LOG` | recovery-script log path for operator review after a repair attempt |
+| `LESAVKA_RECOVERY_TIMEOUT_SECONDS` | recovery-script timeout before a repair action is treated as failed |
+| `LESAVKA_RUN_REMOTE_MEDIA_SMOKE` | CI/manual toggle for running remote media smoke checks instead of local-only checks |
+| `LESAVKA_SERVER_RC_AUDIO_PROFILE` | server-to-RCT probe override for the remote-capture audio profile |
+| `LESAVKA_SERVER_RC_CALIBRATION_PROFILE` | server-to-RCT probe override for the calibration profile under test |
+| `LESAVKA_SERVER_RC_NORMALIZED_AUDIO_PROFILE` | server-to-RCT probe override for the normalized audio profile reported in artifacts |
+| `LESAVKA_SYNTHETIC_MAX_FRAME_BYTES` | synthetic uplink guardrail limiting generated frame payload size |
+| `LESAVKA_TETHYS_AUDIO_REPAIR` | manual Tethys audio repair toggle used by lab-only smoke workflows |
+| `LESAVKA_TETHYS_AUDIO_RESTART` | manual Tethys audio restart toggle used by lab-only smoke workflows |
+| `LESAVKA_TETHYS_AUDIO_TIMEOUT_SECONDS` | manual Tethys audio repair timeout before the workflow fails visibly |
+| `LESAVKA_TETHYS_HOST` | manual hardware-probe host override for the Tethys receiver |
+| `LESAVKA_UPSTREAM_HEVC_OPUS_VIDEO_PLAYOUT_MODE_OFFSETS_US` | server combined HEVC camera plus Opus microphone video playout delay map by `WIDTHxHEIGHT@FPS` |
+| `LESAVKA_UPSTREAM_HEVC_OPUS_VIDEO_PLAYOUT_OFFSET_US` | server combined HEVC camera plus Opus microphone scalar video playout delay in microseconds |
+| `LESAVKA_UPSTREAM_HEVC_PCM_VIDEO_PLAYOUT_MODE_OFFSETS_US` | server combined HEVC camera plus PCM microphone video playout delay map by `WIDTHxHEIGHT@FPS` |
+| `LESAVKA_UPSTREAM_HEVC_PCM_VIDEO_PLAYOUT_OFFSET_US` | server combined HEVC camera plus PCM microphone scalar video playout delay in microseconds |
+| `LESAVKA_UPSTREAM_MJPEG_OPUS_VIDEO_PLAYOUT_MODE_OFFSETS_US` | server combined MJPEG camera plus Opus microphone video playout delay map by `WIDTHxHEIGHT@FPS` |
+| `LESAVKA_UPSTREAM_MJPEG_OPUS_VIDEO_PLAYOUT_OFFSET_US` | server combined MJPEG camera plus Opus microphone scalar video playout delay in microseconds |
+| `LESAVKA_UPSTREAM_MJPEG_PCM_VIDEO_PLAYOUT_MODE_OFFSETS_US` | server combined MJPEG camera plus PCM microphone video playout delay map by `WIDTHxHEIGHT@FPS` |
+| `LESAVKA_UPSTREAM_MJPEG_PCM_VIDEO_PLAYOUT_OFFSET_US` | server combined MJPEG camera plus PCM microphone scalar video playout delay in microseconds |
+| `LESAVKA_UPSTREAM_V2_STREAM_IDLE_TIMEOUT_MS` | v2 bundled webcam idle timeout before the server closes a quiet stream |
+| `LESAVKA_UPSTREAM_V2_UAC_START_TIMEOUT_MS` | v2 bundled webcam startup timeout while waiting for UAC audio readiness |
+| `LESAVKA_UVC_DIRECT_MJPEG_REJECT_PROFILE_MISMATCH` | direct-MJPEG UVC guard that can reject frames not matching the live gadget profile |
+| `LESAVKA_UVC_HEVC_DECODE_MISS_LIMIT` | HEVC-to-MJPEG recovery threshold after repeated decoded-frame misses |
+| `LESAVKA_UVC_INTERVAL_20` | UVC descriptor interval override for 20 FPS modes |
+| `LESAVKA_UVC_INTERVAL_30` | UVC descriptor interval override for 30 FPS modes |

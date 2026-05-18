@@ -16,6 +16,10 @@ const UPSTREAM_RPC: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/main/relay_service/upstream_media_rpc.rs"
 ));
+const MEDIA_V2: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/main/relay_service/media_v2.rs"
+));
 
 #[test]
 fn empty_and_impossible_mixed_bundles_are_rejected_before_handoff() {
@@ -27,7 +31,9 @@ fn empty_and_impossible_mixed_bundles_are_rejected_before_handoff() {
         "continue;",
     ] {
         assert!(
-            RELAY_SERVICE.contains(marker) || UPSTREAM_RPC.contains(marker),
+            RELAY_SERVICE.contains(marker)
+                || UPSTREAM_RPC.contains(marker)
+                || MEDIA_V2.contains(marker),
             "upstream media ingress should preserve malformed-bundle guard {marker}"
         );
     }

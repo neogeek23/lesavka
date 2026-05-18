@@ -42,6 +42,10 @@ const WEBCAM_SINK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/video_sinks/webcam_sink.rs"
 ));
+const WEBCAM_FRAME_HANDOFF: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/video_sinks/webcam_sink/frame_handoff.rs"
+));
 const CAMERA_RUNTIME: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/camera_runtime.rs"
@@ -108,13 +112,13 @@ fn installer_keeps_the_leaking_native_normalizer_disabled_by_default() {
 
 #[test]
 fn opt_in_normalizer_has_rss_fuse_before_per_frame_gstreamer_allocation() {
-    assert!(WEBCAM_SINK.contains("current_process_rss_kb"));
-    assert!(WEBCAM_SINK.contains("direct_mjpeg_normalize_rss_limit_kb"));
-    assert!(WEBCAM_SINK.contains(
+    assert!(WEBCAM_FRAME_HANDOFF.contains("current_process_rss_kb"));
+    assert!(WEBCAM_FRAME_HANDOFF.contains("direct_mjpeg_normalize_rss_limit_kb"));
+    assert!(WEBCAM_FRAME_HANDOFF.contains(
         "direct MJPEG normalization disabled because server RSS exceeded its safety limit"
     ));
     assert_ordered(
-        WEBCAM_SINK,
+        WEBCAM_FRAME_HANDOFF,
         "direct_mjpeg_normalize_rss_limit_kb()",
         "gst::Buffer::from_slice(pkt.data.clone())",
     );

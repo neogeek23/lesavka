@@ -156,6 +156,10 @@ mod camera_include_contract {
             env!("CARGO_MANIFEST_DIR"),
             "/client/src/input/camera/capture_pipeline.rs"
         ));
+        let ffmpeg_hevc_source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/client/src/input/camera/ffmpeg_hevc_capture.rs"
+        ));
         let tap_source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/client/src/input/camera/preview_tap.rs"
@@ -174,7 +178,9 @@ mod camera_include_contract {
             "preview_tap_running",
         ] {
             assert!(
-                pipeline_source.contains(expected) || tap_source.contains(expected),
+                pipeline_source.contains(expected)
+                    || ffmpeg_hevc_source.contains(expected)
+                    || tap_source.contains(expected),
                 "FFmpeg/NVENC camera path should preserve preview marker {expected}"
             );
         }

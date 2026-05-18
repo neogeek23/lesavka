@@ -104,7 +104,7 @@ fn launcher_default_size_stays_inside_1080p() {
 
 #[test]
 fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width() {
-    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 532);
+    assert_eq!(const_i32("EYE_PREVIEW_MIN_WIDTH"), 512);
     assert_eq!(const_i32("EYE_PREVIEW_MIN_HEIGHT"), 299);
     assert!(UI_LAYOUT_SRC.contains("display_row.set_vexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("display_row.set_valign(gtk::Align::Start);"));
@@ -143,10 +143,21 @@ fn eye_panes_keep_the_docked_preview_footprint_without_forcing_maximized_width()
     assert!(UI_LAYOUT_SRC.contains("let clip_button = gtk::Button::with_label(\"Clip\");"));
     assert!(UI_LAYOUT_SRC.contains("let record_button = gtk::Button::with_label(\"Record\");"));
     assert!(UI_LAYOUT_SRC.contains("record_button.add_css_class(\"media-toggle\");"));
+    assert!(
+        UI_LAYOUT_SRC
+            .contains("let record_audio_button = gtk::Button::with_label(\"Audio: Off\");")
+    );
+    assert!(UI_LAYOUT_SRC.contains("record_audio_button.add_css_class(\"media-toggle\");"));
     assert!(UI_LAYOUT_SRC.contains("let save_button = gtk::Button::with_label(\"Save\");"));
     assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&clip_button);"));
-    assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&record_button);"));
-    assert!(UI_LAYOUT_SRC.contains("capture_actions.append(&save_button);"));
+    assert!(
+        source_index("capture_actions.append(&record_button);")
+            < source_index("capture_actions.append(&record_audio_button);")
+    );
+    assert!(
+        source_index("capture_actions.append(&record_audio_button);")
+            < source_index("capture_actions.append(&save_button);")
+    );
 }
 
 #[test]
@@ -342,9 +353,9 @@ fn status_chip_text_is_centered_inside_each_pill() {
 fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("build_panel(\"Relay\")"));
     assert_eq!(const_i32("OPERATIONS_RAIL_WIDTH"), 276);
-    assert_eq!(const_i32("RELAY_SUBGROUP_LABEL_WIDTH"), 11);
-    assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 86);
-    assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 11);
+    assert_eq!(const_i32("RELAY_SUBGROUP_LABEL_WIDTH"), 8);
+    assert_eq!(const_i32("RAIL_BUTTON_WIDTH"), 83);
+    assert_eq!(const_i32("RAIL_BUTTON_LABEL_CHARS"), 10);
     assert!(UI_LAYOUT_SRC.contains("let relay_grid = gtk::Grid::new();"));
     assert!(UI_LAYOUT_SRC.contains("server_entry.set_width_chars(11);"));
     assert!(UI_LAYOUT_SRC.contains("relay_grid.set_column_homogeneous(false);"));
@@ -369,7 +380,7 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
         UI_LAYOUT_SRC
             .contains("let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);")
     );
-    assert!(UI_LAYOUT_SRC.contains("recovery_buttons.set_homogeneous(true);"));
+    assert!(UI_LAYOUT_SRC.contains("recovery_buttons.set_homogeneous(false);"));
     assert!(
         UI_LAYOUT_SRC.contains("recovery_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);")
     );
@@ -400,10 +411,13 @@ fn relay_controls_keep_connect_inline_with_server_entry() {
     assert!(UI_LAYOUT_SRC.contains("tools_heading.set_width_chars(RELAY_SUBGROUP_LABEL_WIDTH);"));
     assert!(UI_LAYOUT_SRC.contains("let clipboard_button = rail_button(\"Clipboard\""));
     assert!(UI_LAYOUT_SRC.contains("let usb_recover_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("usb_recover_button.set_hexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("\"HID\","));
     assert!(UI_LAYOUT_SRC.contains("let uac_recover_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("uac_recover_button.set_hexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("\"Audio\","));
     assert!(UI_LAYOUT_SRC.contains("let uvc_recover_button = rail_button("));
+    assert!(UI_LAYOUT_SRC.contains("uvc_recover_button.set_hexpand(false);"));
     assert!(UI_LAYOUT_SRC.contains("\"Video\","));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&usb_recover_button);"));
     assert!(UI_LAYOUT_SRC.contains("recovery_buttons.append(&uac_recover_button);"));

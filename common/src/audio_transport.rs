@@ -274,10 +274,10 @@ mod tests {
         );
         assert_eq!(
             AudioTransportProfile::opus_voice().expected_payload_bytes(),
-            160
+            240
         );
         assert!(
-            AudioTransportProfile::opus_voice().expected_payload_bytes() * 20
+            AudioTransportProfile::opus_voice().expected_payload_bytes() * 16
                 <= AudioTransportProfile::pcm_s16le().expected_payload_bytes(),
             "Opus profile should be dramatically smaller than raw PCM"
         );

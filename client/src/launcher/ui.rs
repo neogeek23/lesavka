@@ -66,6 +66,8 @@ include!("ui/preview_profiles.rs");
 include!("ui/activation_context.rs");
 #[cfg(not(coverage))]
 include!("ui/startup_window_guard.rs");
+#[cfg(not(coverage))]
+include!("ui/eye_capture_bindings/recording_support.rs");
 #[cfg(coverage)]
 include!("ui/session_preview_coverage.rs");
 

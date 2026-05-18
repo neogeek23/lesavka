@@ -461,6 +461,10 @@ name = "client_rct_transport_probe_contract"
 path = "tests/manual/client/sync_probe/client_rct_transport_probe_contract.rs"
 
 [[test]]
+name = "client_uplink_virtual_camera_probe_contract"
+path = "tests/manual/client/uplink/client_uplink_virtual_camera_probe_contract.rs"
+
+[[test]]
 name = "client_server_rc_matrix_script_contract"
 path = "tests/manual/client/sync_probe/client_server_rc_matrix_script_contract.rs"
 

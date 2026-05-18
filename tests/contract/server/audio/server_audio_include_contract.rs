@@ -33,6 +33,10 @@ mod tests {
         )),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
+            "/server/src/audio/ear_capture/source_watchdog.rs"
+        )),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
             "/server/src/audio/voice_input.rs"
         )),
     );

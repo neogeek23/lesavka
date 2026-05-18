@@ -34,6 +34,8 @@ pub struct DisplayPaneWidgets {
     pub breakout_combo: gtk::ComboBoxText,
     pub clip_button: gtk::Button,
     pub record_button: gtk::Button,
+    #[allow(dead_code)]
+    pub record_audio_button: gtk::Button,
     pub save_button: gtk::Button,
     pub action_button: gtk::Button,
     pub preview_binding: Rc<RefCell<Option<PreviewBinding>>>,
@@ -224,12 +226,12 @@ const LESAVKA_ICON_SEARCH_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ass
 const LAUNCHER_DEFAULT_WIDTH: i32 = 1540;
 const LAUNCHER_DEFAULT_HEIGHT: i32 = 880;
 const OPERATIONS_RAIL_WIDTH: i32 = 276;
-const RELAY_SUBGROUP_LABEL_WIDTH: i32 = 11;
+const RELAY_SUBGROUP_LABEL_WIDTH: i32 = 8;
 const DEVICE_STAGING_PANEL_WIDTH: i32 = 512;
 const CAMERA_PREVIEW_VIEWPORT_HEIGHT: i32 = 270;
 const CAMERA_PREVIEW_VIEWPORT_WIDTH: i32 = 480;
 const EYE_PREVIEW_MIN_HEIGHT: i32 = 299;
-const EYE_PREVIEW_MIN_WIDTH: i32 = 532;
+const EYE_PREVIEW_MIN_WIDTH: i32 = 512;
 const SIDE_LOG_MIN_HEIGHT: i32 = 124;
 const SIDE_LOG_RECOVERY_BUDGET_SPLIT: i32 = 102;
 const SIDE_LOG_RECOVERY_MIN_HEIGHT: i32 = SIDE_LOG_MIN_HEIGHT - SIDE_LOG_RECOVERY_BUDGET_SPLIT;

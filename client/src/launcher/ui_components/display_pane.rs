@@ -163,7 +163,16 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     let record_button = gtk::Button::with_label("Record");
     record_button.add_css_class("media-toggle");
     stabilize_button(&record_button, 78);
-    record_button.set_tooltip_text(Some("Record this eye feed until you stop."));
+    record_button.set_tooltip_text(Some(
+        "Record the feed currently routed into this eye block until you stop.",
+    ));
+    let record_audio_button = gtk::Button::with_label("Audio: Off");
+    record_audio_button.add_css_class("media-toggle");
+    record_audio_button.add_css_class("media-toggle-split");
+    stabilize_button(&record_audio_button, 92);
+    record_audio_button.set_tooltip_text(Some(
+        "Choose which audio tracks to bundle with the next recording.",
+    ));
     let save_button = gtk::Button::with_label("Save");
     stabilize_button(&save_button, 66);
     save_button.set_tooltip_text(Some("Choose where this eye saves clips and recordings."));
@@ -187,6 +196,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
     capture_actions.set_homogeneous(true);
     capture_actions.append(&clip_button);
     capture_actions.append(&record_button);
+    capture_actions.append(&record_audio_button);
     capture_actions.append(&save_button);
     feed_row.set_hexpand(true);
     capture_row.set_hexpand(true);
@@ -211,6 +221,7 @@ fn build_display_pane(title: &str, capture_path: &str) -> DisplayPaneWidgets {
         breakout_combo,
         clip_button,
         record_button,
+        record_audio_button,
         save_button,
         action_button,
         preview_binding: Rc::new(RefCell::new(None)),

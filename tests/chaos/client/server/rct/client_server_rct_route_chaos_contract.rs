@@ -19,6 +19,10 @@ const BUNDLED_TRANSPORT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/client/src/sync_probe/runner/bundled_transport.rs"
 ));
+const PACKET_TIMING: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/client/src/sync_probe/runner/bundled_transport/packet_timing.rs"
+));
 
 #[derive(Clone, Copy)]
 struct BundleArrival {
@@ -98,7 +102,7 @@ fn chaos_artifacts_classify_bottlenecks_before_deeper_introspection() {
         "audio_first_capture_pts_us",
     ] {
         assert!(
-            BUNDLED_TRANSPORT.contains(marker),
+            BUNDLED_TRANSPORT.contains(marker) || PACKET_TIMING.contains(marker),
             "bundled transport should preserve send artifact marker {marker}"
         );
     }

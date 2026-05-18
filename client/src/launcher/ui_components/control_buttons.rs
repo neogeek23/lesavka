@@ -1,5 +1,5 @@
-const RAIL_BUTTON_WIDTH: i32 = 86;
-const RAIL_BUTTON_LABEL_CHARS: i32 = 11;
+const RAIL_BUTTON_WIDTH: i32 = 83;
+const RAIL_BUTTON_LABEL_CHARS: i32 = 10;
 
 /// Build a rail button that can shrink without forcing the operations column wider.
 fn rail_button(label: &str, tooltip: &str) -> gtk::Button {

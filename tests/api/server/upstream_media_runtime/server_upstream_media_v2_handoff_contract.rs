@@ -15,9 +15,21 @@ const WEBCAM_RPC: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/main/relay_service/upstream_media_rpc.rs"
 ));
+const MEDIA_V2: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/main/relay_service/media_v2.rs"
+));
 const WEBCAM_SINK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/video_sinks/webcam_sink.rs"
+));
+const WEBCAM_CONSTRUCTOR: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/video_sinks/webcam_sink/constructor.rs"
+));
+const WEBCAM_FRAME_HANDOFF: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/video_sinks/webcam_sink/frame_handoff.rs"
 ));
 const MJPEG_SPOOL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -88,7 +100,7 @@ fn handoff_workers_own_timing_and_presentation_telemetry() {
         "Why: sleeping in the receive loop created HTTP/2 backlog",
     ] {
         assert!(
-            RELAY_SERVICE.contains(expected),
+            RELAY_SERVICE.contains(expected) || MEDIA_V2.contains(expected),
             "handoff workers should preserve timing/telemetry marker {expected}"
         );
     }
@@ -141,13 +153,17 @@ fn hevc_ingress_decodes_to_existing_mjpeg_uvc_path() {
     ] {
         assert!(
             WEBCAM_SINK.contains(expected)
+                || WEBCAM_CONSTRUCTOR.contains(expected)
+                || WEBCAM_FRAME_HANDOFF.contains(expected)
                 || MJPEG_SPOOL.contains(expected)
                 || HEVC_MJPEG_GUARD.contains(expected),
             "HEVC UVC sink should preserve decode-to-MJPEG marker {expected}"
         );
     }
+    let hevc_caps = WEBCAM_CONSTRUCTOR.find("video/x-h265").unwrap();
+    let hevc_encoder = WEBCAM_CONSTRUCTOR[hevc_caps..].find("jpegenc").unwrap();
     assert!(
-        WEBCAM_SINK.find("video/x-h265").unwrap() < WEBCAM_SINK.find("jpegenc").unwrap(),
+        hevc_encoder > 0,
         "HEVC should be decoded before MJPEG encoding for the existing UVC output path"
     );
 }
@@ -171,6 +187,8 @@ fn mjpeg_ingress_remains_passthrough_and_profile_calibrated() {
     ] {
         assert!(
             WEBCAM_SINK.contains(expected)
+                || WEBCAM_CONSTRUCTOR.contains(expected)
+                || WEBCAM_FRAME_HANDOFF.contains(expected)
                 || PROFILE_OFFSETS.contains(expected)
                 || MATRIX_SCRIPT.contains(expected),
             "MJPEG/HEVC profile separation should contain marker {expected}"

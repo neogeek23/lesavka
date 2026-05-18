@@ -14,19 +14,15 @@
     relay_grid.set_hexpand(true);
     relay_grid.set_row_spacing(8);
     relay_grid.attach(&server_entry, 0, 0, 1, 1);
-
     let certs_button = rail_button("Certs", "Install or replace the client TLS enrollment bundle.");
     certs_button.set_hexpand(false);
     stabilize_button(&certs_button, 66);
     relay_grid.attach(&certs_button, 1, 0, 1, 1);
-
     let start_button = rail_button("Connect", "Start or stop relay.");
     start_button.add_css_class("suggested-action");
     start_button.set_hexpand(false);
     relay_grid.attach(&start_button, 2, 0, 1, 1);
-
     connection_body.append(&relay_grid);
-
     let recovery_heading = gtk::Label::new(Some("Recover\nUpstream"));
     recovery_heading.add_css_class("subgroup-title");
     recovery_heading.set_halign(gtk::Align::Start);
@@ -37,7 +33,8 @@
     recovery_row.append(&recovery_heading);
     let recovery_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     recovery_buttons.set_hexpand(true);
-    recovery_buttons.set_homogeneous(true);
+    recovery_buttons.set_halign(gtk::Align::End);
+    recovery_buttons.set_homogeneous(false);
     let usb_recover_button = rail_button(
         "HID",
         "Soft recovery: reopen keyboard/mouse HID handles and verify enumeration without detaching the USB gadget.",
@@ -50,13 +47,15 @@
         "Video",
         "Soft recovery: retire the virtual webcam spool pipeline so video reconnects without restarting the gadget.",
     );
+    usb_recover_button.set_hexpand(false);
+    uac_recover_button.set_hexpand(false);
+    uvc_recover_button.set_hexpand(false);
     recovery_buttons.append(&usb_recover_button);
     recovery_buttons.append(&uac_recover_button);
     recovery_buttons.append(&uvc_recover_button);
     recovery_row.append(&recovery_buttons);
     connection_body.append(&recovery_row);
     connection_body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-
     let calibration_heading = gtk::Label::new(Some("Audio/Video\nUpstream\nCalibration"));
     calibration_heading.add_css_class("subgroup-title");
     calibration_heading.set_halign(gtk::Align::Start);

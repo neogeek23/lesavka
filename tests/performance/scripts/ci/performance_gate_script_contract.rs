@@ -28,7 +28,7 @@ fn performance_gate_tracks_av_and_interaction_latency_contracts() {
         "client_app_include_contract",
         "platform_quality_gate_checks_total",
         "check=\"performance\"",
-        "lesavka-performance-gate",
+        "platform-quality-ci",
     ] {
         assert!(
             PERFORMANCE_GATE.contains(expected),

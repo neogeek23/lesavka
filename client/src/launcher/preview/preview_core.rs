@@ -31,7 +31,6 @@ use std::time::{Duration, Instant};
 use tonic::Request;
 #[cfg(not(coverage))]
 use tracing::{debug, warn};
-
 #[cfg(not(coverage))]
 const PREVIEW_WIDTH: i32 = 960;
 #[cfg(not(coverage))]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/manual/run_tethys_downstream_audio_sanity.sh - inspect the Tethys Lesavka speaker sink
-# Manual: downstream audio host sanity probe; no sudo or in-cluster changes.
+# Manual: downstream audio host sanity probe; not part of CI; no sudo or in-cluster changes.
 set -euo pipefail
 
 TETHYS_HOST=${LESAVKA_TETHYS_HOST:-tethys@titan-24}

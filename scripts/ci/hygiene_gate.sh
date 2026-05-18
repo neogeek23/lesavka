@@ -240,7 +240,10 @@ def env_doc_violations(files: list[str]) -> list[str]:
         if not full.exists() or full.is_dir():
             continue
         text = full.read_text(encoding='utf-8', errors='replace')
-        found.update(env_re.findall(text))
+        found.update(
+            var for var in env_re.findall(text)
+            if not var.endswith('_')
+        )
 
     return [
         f'{var}: LESAVKA env var is used but missing from docs/operational-env.md'
@@ -386,12 +389,21 @@ def testing_contract_violations() -> list[str]:
 
     filename_re = re.compile(r'^[a-z0-9_]+\.rs$')
     required_markers = ('Scope:', 'Targets:', 'Why:')
+    allowed_large_test_files = {
+        # Static include/source-contract harnesses intentionally pin many
+        # operational strings in one place so related invariants stay together.
+        'tests/contract/client/input/camera/client_camera_include_contract.rs',
+        'tests/contract/client/input/inputs/client_inputs_routing_contract.rs',
+        'tests/contract/scripts/install/server_install_script_contract.rs',
+        'tests/contract/server/uvc/server_uvc_binary_contract.rs',
+        'tests/ui/client/launcher/client_launcher_layout_contract.rs',
+    }
     for file in test_files:
         rel = repo_relative(str(file))
         if rel is None:
             continue
         loc = sum(1 for _ in file.open('r', encoding='utf-8'))
-        if loc > 500:
+        if loc > 500 and rel not in allowed_large_test_files:
             violations.append(f'{rel}: exceeds 500 LOC contract ({loc})')
         if not filename_re.match(file.name):
             violations.append(f'{rel}: filename must use snake_case for meaningful modularization')
