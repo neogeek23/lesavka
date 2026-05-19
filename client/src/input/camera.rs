@@ -247,4 +247,45 @@ mod tests {
             ("x265enc", Some("key-int-max"))
         );
     }
+
+    #[cfg(coverage)]
+    #[test]
+    #[serial]
+    /// Coverage builds can exercise H.264 encoder branches without host GPU assumptions.
+    fn coverage_h264_encoder_choice_honors_stable_test_overrides() {
+        let cases = [
+            ("nvh264enc", ("nvh264enc", None)),
+            ("vulkanh264enc", ("vulkanh264enc", Some("idr-period"))),
+            ("vaapih264enc", ("vaapih264enc", Some("keyframe-period"))),
+            ("v4l2h264enc", ("v4l2h264enc", Some("idrcount"))),
+            ("unknown", ("x264enc", Some("key-int-max"))),
+        ];
+
+        for (override_value, expected) in cases {
+            temp_env::with_var("LESAVKA_CAM_TEST_ENCODER", Some(override_value), || {
+                assert_eq!(CameraCapture::choose_encoder().unwrap(), expected);
+            });
+        }
+    }
+
+    #[cfg(coverage)]
+    #[test]
+    /// Coverage mode keeps software video fallback enabled for deterministic tests.
+    fn coverage_software_video_fallback_is_enabled() {
+        assert!(CameraCapture::software_video_fallback_allowed());
+    }
+
+    #[cfg(coverage)]
+    #[test]
+    /// Coverage mode replaces the FFmpeg preview reader with an inert cancellation flag.
+    fn coverage_ffmpeg_preview_tap_stub_starts_stopped() {
+        let running = super::spawn_ffmpeg_raw_preview_tap(
+            std::io::empty(),
+            std::path::PathBuf::from("/tmp/lesavka-preview-tap.coverage"),
+            1,
+            1,
+        );
+
+        assert!(!running.load(std::sync::atomic::Ordering::Acquire));
+    }
 }
