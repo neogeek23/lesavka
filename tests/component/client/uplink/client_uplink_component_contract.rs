@@ -23,6 +23,50 @@ const QUEUE_METADATA: &str = include_str!(concat!(
     "/client/src/app/uplink_media/uplink_queue_metadata.rs"
 ));
 
+#[cfg(coverage)]
+mod bundled_queue_runtime_knobs {
+    use std::time::Duration;
+
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/client/src/app/uplink_media/bundled_media_queue.rs"
+    ));
+
+    #[test]
+    fn bundled_audio_video_span_uses_default_when_unset_or_invalid() {
+        temp_env::with_var_unset("LESAVKA_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS", || {
+            assert_eq!(
+                bundled_audio_video_max_span(),
+                Duration::from_millis(DEFAULT_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS)
+            );
+        });
+
+        for value in ["", "0", "-1", "not-a-number"] {
+            temp_env::with_var(
+                "LESAVKA_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS",
+                Some(value),
+                || {
+                    assert_eq!(
+                        bundled_audio_video_max_span(),
+                        Duration::from_millis(DEFAULT_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS)
+                    );
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn bundled_audio_video_span_accepts_positive_operator_override() {
+        temp_env::with_var(
+            "LESAVKA_BUNDLED_AUDIO_VIDEO_MAX_SPAN_MS",
+            Some("125"),
+            || {
+                assert_eq!(bundled_audio_video_max_span(), Duration::from_millis(125));
+            },
+        );
+    }
+}
+
 #[test]
 fn bundled_component_keeps_audio_video_and_hevc_recovery_on_the_same_path() {
     for marker in [

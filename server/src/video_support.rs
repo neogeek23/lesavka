@@ -340,8 +340,9 @@ pub fn reserve_local_pts(counter: &AtomicU64, preferred_pts_us: u64, frame_step_
 #[cfg(test)]
 mod tests {
     use super::{
-        adjust_effective_fps, contains_hevc_irap, contains_idr, default_eye_fps, env_u32,
-        env_usize, next_local_pts, reserve_local_pts, should_send_frame,
+        SOFTWARE_VIDEO_FALLBACK_ENV, adjust_effective_fps, contains_hevc_irap, contains_idr,
+        default_eye_fps, env_u32, env_usize, is_hardware_h264_decoder, is_hardware_hevc_decoder,
+        next_local_pts, reserve_local_pts, should_send_frame, software_video_fallback_allowed,
     };
     use serial_test::serial;
     use std::sync::atomic::AtomicU64;
@@ -359,7 +360,9 @@ mod tests {
     fn contains_idr_finds_annex_b_keyframes() {
         let sample = [0, 0, 0, 1, 0x65, 0x88, 0x99];
         assert!(contains_idr(&sample));
+        assert!(contains_idr(&[0, 0, 1, 0x65, 0x88]));
         assert!(!contains_idr(&[0, 0, 0, 1, 0x41, 0x99]));
+        assert!(!contains_idr(&[0, 0, 2, 0x65, 0x88]));
     }
 
     #[test]
@@ -381,6 +384,8 @@ mod tests {
         assert!(should_send_frame(0, 10, 25));
         assert!(!should_send_frame(40_000, 50_000, 25));
         assert!(should_send_frame(40_000, 90_000, 25));
+        assert!(!should_send_frame(40_000, 40_001, 0));
+        assert!(should_send_frame(40_000, 1_040_000, 0));
     }
 
     #[test]
@@ -413,6 +418,53 @@ mod tests {
         with_var("LESAVKA_TEST_USIZE", None::<&str>, || {
             assert_eq!(env_usize("LESAVKA_TEST_USIZE", 64), 64);
         });
+    }
+
+    #[test]
+    #[serial]
+    fn software_video_fallback_requires_clear_operator_opt_in() {
+        for disabled in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("no"),
+            Some("off"),
+        ] {
+            with_var(SOFTWARE_VIDEO_FALLBACK_ENV, disabled, || {
+                assert!(!software_video_fallback_allowed());
+            });
+        }
+
+        for enabled in ["1", "true", "yes", "on", "lab"] {
+            with_var(SOFTWARE_VIDEO_FALLBACK_ENV, Some(enabled), || {
+                assert!(software_video_fallback_allowed());
+            });
+        }
+    }
+
+    #[test]
+    fn hardware_decoder_classification_keeps_software_fallbacks_out() {
+        for name in [
+            "v4l2h264dec",
+            "v4l2slh264dec",
+            "omxh264dec",
+            "vulkanh264dec",
+        ] {
+            assert!(is_hardware_h264_decoder(name));
+        }
+        assert!(!is_hardware_h264_decoder("avdec_h264"));
+
+        for name in [
+            "v4l2slh265dec",
+            "v4l2h265dec",
+            "vulkanh265dec",
+            "nvh265dec",
+            "nvh265sldec",
+        ] {
+            assert!(is_hardware_hevc_decoder(name));
+        }
+        assert!(!is_hardware_hevc_decoder("libde265dec"));
     }
 
     #[test]
