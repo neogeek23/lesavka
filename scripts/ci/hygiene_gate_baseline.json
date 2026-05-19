@@ -1328,12 +1328,17 @@
     "server/src/video_sinks/mjpeg_spool.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 376
+      "loc": 396
+    },
+    "server/src/video_sinks/mjpeg_spool/audit.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 1,
+      "loc": 192
     },
     "server/src/video_sinks/mjpeg_spool/tests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 270
+      "loc": 374
     },
     "server/src/video_sinks/webcam_sink.rs": {
       "clippy_warnings": 0,

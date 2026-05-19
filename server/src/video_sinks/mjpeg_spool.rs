@@ -7,6 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gstreamer as gst;
 use gstreamer_app as gst_app;
 
+#[path = "mjpeg_spool/audit.rs"]
+mod audit;
+
 static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static SPOOL_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -357,15 +360,32 @@ pub(super) fn spool_mjpeg_frame_with_timing(
     fs::write(&tmp, data)?;
     fs::rename(&tmp, path)?;
 
+    let audit_dir = audit::mjpeg_spool_audit_dir();
+    let needs_sequence = (mjpeg_spool_metadata_enabled() && timing.is_some()) || audit_dir.is_some();
+    let sequence =
+        needs_sequence.then(|| SPOOL_SEQUENCE.fetch_add(1, Ordering::Relaxed));
+
     if mjpeg_spool_metadata_enabled()
         && let Some(timing) = timing
+        && let Some(sequence) = sequence
     {
-        let sequence = SPOOL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let record = format_mjpeg_spool_metadata(sequence, data.len(), timing);
         write_atomic_text(&mjpeg_spool_metadata_path(path), &record)?;
         if let Some(log_path) = mjpeg_spool_metadata_log_path() {
             append_metadata_log(&log_path, &record)?;
         }
+    }
+
+    if let (Some(dir), Some(sequence)) = (audit_dir, sequence)
+        && audit::claim_spool_audit_frame(sequence)
+        && let Err(err) = audit::write_mjpeg_spool_audit_frame(&dir, sequence, data, timing)
+    {
+        tracing::warn!(
+            target: "lesavka_server::video",
+            %err,
+            audit_dir = %dir.display(),
+            "failed to write UVC MJPEG boundary audit frame"
+        );
     }
 
     Ok(())

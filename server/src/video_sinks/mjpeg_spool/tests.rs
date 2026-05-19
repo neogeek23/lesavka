@@ -138,6 +138,48 @@ fn mjpeg_spool_metadata_is_opt_in_and_path_configurable() {
     });
 }
 
+/// Verifies audit env controls default safely and clamp invalid sampling.
+///
+/// Input: unset and explicit audit env vars plus sampler examples. Output:
+/// disabled-by-default directory, every-frame default, and bounded sampling.
+/// Why: boundary audits should be easy for short repros but impossible to
+/// enable accidentally during normal calls.
+#[test]
+fn mjpeg_spool_audit_knobs_are_opt_in_and_bounded() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_AUDIT_DIR", None::<&str>),
+            ("LESAVKA_UVC_FRAME_AUDIT_EVERY", None::<&str>),
+            ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", None::<&str>),
+        ],
+        || {
+            assert_eq!(super::audit::mjpeg_spool_audit_dir(), None);
+            assert_eq!(super::audit::mjpeg_spool_audit_every(), 1);
+            assert_eq!(super::audit::mjpeg_spool_audit_max_frames(), 1800);
+        },
+    );
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_AUDIT_DIR", Some("/tmp/uvc-audit")),
+            ("LESAVKA_UVC_FRAME_AUDIT_EVERY", Some("0")),
+            ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", Some("0")),
+        ],
+        || {
+            assert_eq!(
+                super::audit::mjpeg_spool_audit_dir(),
+                Some(std::path::PathBuf::from("/tmp/uvc-audit"))
+            );
+            assert_eq!(super::audit::mjpeg_spool_audit_every(), 1);
+            assert_eq!(super::audit::mjpeg_spool_audit_max_frames(), 0);
+        },
+    );
+
+    assert!(super::audit::should_sample_spool_audit_frame(1, 3));
+    assert!(!super::audit::should_sample_spool_audit_frame(2, 3));
+    assert!(super::audit::should_sample_spool_audit_frame(4, 3));
+}
+
 /// Verifies metadata records carry enough timing evidence for RCT analysis.
 ///
 /// Input: HEVC-decoded spool timing. Output: JSON fields for source and
@@ -206,14 +248,20 @@ fn spool_mjpeg_frame_writes_frame_without_default_sidecar() {
     let frame = dir.path().join("nested").join("frame.mjpg");
     let meta = frame.with_extension("mjpg.meta.json");
 
-    temp_env::with_var_unset("LESAVKA_UVC_FRAME_META", || {
-        super::spool_mjpeg_frame_with_timing(
-            &frame,
-            b"jpeg-bytes",
-            Some(super::MjpegSpoolTiming::mjpeg_passthrough(10)),
-        )
-        .expect("spool frame");
-    });
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_META", None::<&str>),
+            ("LESAVKA_UVC_FRAME_AUDIT_DIR", None::<&str>),
+        ],
+        || {
+            super::spool_mjpeg_frame_with_timing(
+                &frame,
+                b"jpeg-bytes",
+                Some(super::MjpegSpoolTiming::mjpeg_passthrough(10)),
+            )
+            .expect("spool frame");
+        },
+    );
 
     assert_eq!(std::fs::read(&frame).expect("read frame"), b"jpeg-bytes");
     assert!(!meta.exists());
@@ -243,6 +291,7 @@ fn spool_mjpeg_frame_writes_enabled_sidecar_with_timing() {
                 "LESAVKA_UVC_FRAME_META_LOG_PATH",
                 Some(log.to_str().expect("utf8 path")),
             ),
+            ("LESAVKA_UVC_FRAME_AUDIT_DIR", None::<&str>),
         ],
         || {
             super::spool_mjpeg_frame_with_timing(
@@ -267,4 +316,59 @@ fn spool_mjpeg_frame_writes_enabled_sidecar_with_timing() {
     let log_record = std::fs::read_to_string(&log).expect("read metadata log");
     assert_eq!(log_record.lines().count(), 1);
     assert!(log_record.contains("\"profile\":\"hevc-decoded-mjpeg\""));
+}
+
+/// Verifies boundary audit saves exact UVC-bound MJPEG payloads and an index.
+///
+/// Input: enabled audit dir with every-frame capture. Output: frame copy plus
+/// JSONL timing/hash record. Why: this is the evidence needed to decide
+/// whether corruption exists before or after the server-to-UVC boundary.
+#[test]
+fn spool_mjpeg_frame_writes_enabled_boundary_audit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frame = dir.path().join("frame.mjpg");
+    let audit = dir.path().join("audit");
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_META", None::<&str>),
+            (
+                "LESAVKA_UVC_FRAME_AUDIT_DIR",
+                Some(audit.to_str().expect("utf8 path")),
+            ),
+            ("LESAVKA_UVC_FRAME_AUDIT_EVERY", Some("1")),
+            ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", Some("1")),
+        ],
+        || {
+            super::spool_mjpeg_frame_with_timing(
+                &frame,
+                b"audit-jpeg",
+                Some(super::MjpegSpoolTiming::mjpeg_passthrough(222)),
+            )
+            .expect("spool audited frame");
+            super::spool_mjpeg_frame_with_timing(
+                &frame,
+                b"second-jpeg",
+                Some(super::MjpegSpoolTiming::mjpeg_passthrough(333)),
+            )
+            .expect("spool second audited frame");
+        },
+    );
+
+    let audited_frames = std::fs::read_dir(&audit)
+        .expect("audit dir")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".mjpg"))
+        .collect::<Vec<_>>();
+    assert_eq!(audited_frames.len(), 1);
+    assert_eq!(
+        std::fs::read(audited_frames[0].path()).expect("audit frame"),
+        b"audit-jpeg"
+    );
+    let index = std::fs::read_to_string(audit.join("spool-audit.jsonl")).expect("audit index");
+    assert_eq!(index.lines().count(), 1);
+    assert!(index.contains("\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\""));
+    assert!(index.contains("\"profile\":\"mjpeg-passthrough\""));
+    assert!(index.contains("\"source_pts_us\":222"));
+    assert!(index.contains("\"file\":\"frame-"));
 }
