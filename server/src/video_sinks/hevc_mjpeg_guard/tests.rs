@@ -206,6 +206,20 @@ fn smooth_rgb_frame(width: usize, height: usize) -> Vec<u8> {
     pixels
 }
 
+fn checker_grid_rgb_frame(width: usize, height: usize) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            let block = ((x / 16) + (y / 16)) % 2;
+            let base = if block == 0 { 42 } else { 214 };
+            pixels.push((base + (x % 17)) as u8);
+            pixels.push((base + (y % 19)) as u8);
+            pixels.push((base + ((x + y) % 13)) as u8);
+        }
+    }
+    pixels
+}
+
 #[test]
 fn pixel_guard_accepts_smooth_frames() {
     temp_env::with_vars(
@@ -216,6 +230,35 @@ fn pixel_guard_accepts_smooth_frames() {
         || {
             let frame = smooth_rgb_frame(320, 180);
             assert_eq!(super::mjpeg_visual_guard::sampled_rgb_frame_for_test(320, 180, &frame), None);
+        },
+    );
+}
+
+#[test]
+fn pixel_guard_accepts_regular_synthetic_checker_grids() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD_SAMPLE_WIDTH", Some("160")),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_DELTA",
+                Some("28"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_COVERAGE_PCT",
+                Some("32"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_RUN_PCT",
+                Some("12"),
+            ),
+        ],
+        || {
+            let frame = checker_grid_rgb_frame(320, 180);
+            assert_eq!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(320, 180, &frame),
+                None
+            );
         },
     );
 }
