@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source "${ROOT_DIR}/scripts/ci/headless_run.sh"
 REPORT_DIR="${ROOT_DIR}/target/performance-gate"
 TEST_LOG="${REPORT_DIR}/cargo-test.log"
 METRICS_FILE="${REPORT_DIR}/metrics.prom"
@@ -32,7 +33,7 @@ PERFORMANCE_TESTS=(
 start_seconds=$(date +%s)
 status=0
 set +e
-cargo test -p lesavka_tests "${PERFORMANCE_TESTS[@]}" --color never 2>&1 | tee "${TEST_LOG}"
+lesavka_ci_run_headless cargo test -p lesavka_tests "${PERFORMANCE_TESTS[@]}" --color never 2>&1 | tee "${TEST_LOG}"
 status=${PIPESTATUS[0]}
 set -e
 duration_seconds=$(($(date +%s) - start_seconds))

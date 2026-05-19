@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "${ROOT}/scripts/ci/headless_run.sh"
 cd "$ROOT"
 
 VIDEO_TESTS=(
@@ -24,10 +25,10 @@ VIDEO_IGNORE_REGEX='(^|/)(common/src/(hid|paste|process_metrics)\.rs|server/src/
 cargo fmt --all -- --check
 cargo check -q -p lesavka_client --bin lesavka-client
 cargo check -q -p lesavka_server --bin lesavka-server
-cargo test -q -p lesavka_tests "${VIDEO_TESTS[@]}"
+lesavka_ci_run_headless cargo test -q -p lesavka_tests "${VIDEO_TESTS[@]}"
 
 cargo llvm-cov clean --workspace
-cargo llvm-cov --workspace "${VIDEO_TESTS[@]}" \
+lesavka_ci_run_headless cargo llvm-cov --workspace "${VIDEO_TESTS[@]}" \
   --ignore-filename-regex "$VIDEO_IGNORE_REGEX" \
   --fail-under-lines 95 \
   --summary-only

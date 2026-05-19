@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "${ROOT}/scripts/ci/headless_run.sh"
 cd "$ROOT"
 
 if [[ "${LESAVKA_ALLOW_DISRUPTIVE_INPUT_TESTS:-0}" != "1" ]]; then
@@ -38,4 +39,4 @@ INPUT_TESTS=(
 cargo fmt --all -- --check
 cargo check -q -p lesavka_client --bin lesavka-client
 cargo check -q -p lesavka_server --bin lesavka-server
-cargo test -q -p lesavka_tests --features disruptive-input-tests "${INPUT_TESTS[@]}"
+lesavka_ci_run_headless cargo test -q -p lesavka_tests --features disruptive-input-tests "${INPUT_TESTS[@]}"

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source "${ROOT_DIR}/scripts/ci/headless_run.sh"
 REPORT_DIR="${ROOT_DIR}/target/media-reliability-gate"
 TEST_LOG="${REPORT_DIR}/cargo-test.log"
 SUMMARY_JSON="${REPORT_DIR}/summary.json"
@@ -54,11 +55,11 @@ status=0
 set +e
 {
   echo '==> client camera profile/unit guards'
-  cargo test -p lesavka_client --color never input::camera::tests -- --nocapture
+  lesavka_ci_run_headless cargo test -p lesavka_client --color never input::camera::tests -- --nocapture
   camera_status=${PIPESTATUS[0]}
   echo
   echo '==> media reliability contract tests'
-  cargo test -p lesavka_tests --color never "${MEDIA_TESTS[@]}"
+  lesavka_ci_run_headless cargo test -p lesavka_tests --color never "${MEDIA_TESTS[@]}"
   contract_status=${PIPESTATUS[0]}
   if [[ "${camera_status}" -ne 0 || "${contract_status}" -ne 0 ]]; then
     exit 1

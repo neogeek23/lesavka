@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source "${ROOT_DIR}/scripts/ci/headless_run.sh"
 REPORT_DIR="${ROOT_DIR}/target/quality-gate"
 COVERAGE_LCOV="${REPORT_DIR}/coverage.lcov"
 SUMMARY_TXT="${REPORT_DIR}/summary.txt"
@@ -199,7 +200,8 @@ status=0
 # Several integration contracts intentionally mutate process environment and
 # probe singleton runtime state. Keep coverage collection serial so per-file
 # percentages stay stable enough to serve as a baseline gate.
-if RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo llvm-cov --workspace --all-targets --lcov --output-path "${COVERAGE_LCOV}"; then
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
+if lesavka_ci_run_headless cargo llvm-cov --workspace --all-targets --lcov --output-path "${COVERAGE_LCOV}"; then
   if python3 - "${COVERAGE_LCOV}" "${BASELINE_JSON}" "${METRICS_FILE}" "${SUMMARY_TXT}" "${ROOT_DIR}" "${COVERAGE_CONTRACT_JSON}" "${branch}" "${commit}" "${build_number}" "${jenkins_job}" <<'PY'
 import json
 import os

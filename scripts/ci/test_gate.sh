@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source "${ROOT_DIR}/scripts/ci/headless_run.sh"
 REPORT_DIR="${ROOT_DIR}/target/test-gate"
 TEST_LOG="${REPORT_DIR}/cargo-test.log"
 SUMMARY_JSON="${REPORT_DIR}/summary.json"
@@ -27,14 +28,8 @@ build_url=${BUILD_URL:-}
 start_seconds=$(date +%s)
 status=0
 set +e
-cargo_test_cmd=(cargo test --workspace --all-targets --no-fail-fast --color never)
-if [[ -z "${DISPLAY:-}" && "${LESAVKA_CI_HEADLESS_GTK:-1}" != "0" ]] && command -v xvfb-run >/dev/null 2>&1; then
-  cargo_test_cmd=(xvfb-run -a -s "-screen 0 1920x1080x24" "${cargo_test_cmd[@]}")
-fi
-if command -v dbus-run-session >/dev/null 2>&1; then
-  cargo_test_cmd=(dbus-run-session -- "${cargo_test_cmd[@]}")
-fi
-RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" "${cargo_test_cmd[@]}" 2>&1 | tee "${TEST_LOG}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
+lesavka_ci_run_headless cargo test --workspace --all-targets --no-fail-fast --color never 2>&1 | tee "${TEST_LOG}"
 status=${PIPESTATUS[0]}
 set -e
 end_seconds=$(date +%s)
