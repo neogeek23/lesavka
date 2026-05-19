@@ -17,7 +17,7 @@ spec:
     node-role.kubernetes.io/worker: "true"
   containers:
     - name: rust-ci
-      image: rust:1.92-slim-bookworm
+      image: registry.bstein.dev/bstein/lesavka-ci@sha256:db682677e608ca029c0291ea1475ddefd40c5d17897306403278b4266908d0e6
       command: ["cat"]
       tty: true
       env:
@@ -85,33 +85,6 @@ spec:
         container('rust-ci') {
           sh '''
             set -eu
-            apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              python3 \
-              build-essential \
-              curl \
-              file \
-              git \
-              clang \
-              llvm \
-              pkg-config \
-              libssl-dev \
-              ca-certificates \
-              libgstreamer1.0-dev \
-              libgstreamer-plugins-base1.0-dev \
-              gstreamer1.0-tools \
-              gstreamer1.0-plugins-base \
-              gstreamer1.0-plugins-good \
-              gstreamer1.0-plugins-bad \
-              gstreamer1.0-plugins-ugly \
-              gstreamer1.0-libav \
-              protobuf-compiler \
-              libpango1.0-dev \
-              libcairo2-dev \
-              libgdk-pixbuf-2.0-dev \
-              libgtk-4-dev
-            rm -rf /var/lib/apt/lists/*
-            rustup component add rustfmt llvm-tools-preview clippy
             git config --global --add safe.directory "$WORKSPACE"
           '''
         }
@@ -127,33 +100,6 @@ spec:
           sh '''
             set -eu
 
-            apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              python3 \
-              build-essential \
-              curl \
-              file \
-              git \
-              clang \
-              llvm \
-              pkg-config \
-              libssl-dev \
-              ca-certificates \
-              libgstreamer1.0-dev \
-              libgstreamer-plugins-base1.0-dev \
-              gstreamer1.0-tools \
-              gstreamer1.0-plugins-base \
-              gstreamer1.0-plugins-good \
-              gstreamer1.0-plugins-bad \
-              gstreamer1.0-plugins-ugly \
-              gstreamer1.0-libav \
-              protobuf-compiler \
-              libpango1.0-dev \
-              libcairo2-dev \
-              libgdk-pixbuf-2.0-dev \
-              libgtk-4-dev
-            rm -rf /var/lib/apt/lists/*
-            rustup component add rustfmt llvm-tools-preview clippy
             git config --global --add safe.directory "$WORKSPACE"
 
             overall_rc=0

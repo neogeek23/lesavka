@@ -139,8 +139,10 @@ fn pull_reencoded_frame_rgba(
         .end_of_stream()
         .map_err(|err| anyhow::anyhow!("eos failed: {err:?}"))?;
 
+    // ARM CI workers can take a while to complete the full 1080p double
+    // encode/decode probe; the assertion below still verifies the frame.
     let sample = appsink
-        .try_pull_sample(gst::ClockTime::from_seconds(5))
+        .try_pull_sample(gst::ClockTime::from_seconds(30))
         .ok_or_else(|| anyhow::anyhow!("timed out pulling reencoded frame"))?;
     let caps = sample
         .caps()
