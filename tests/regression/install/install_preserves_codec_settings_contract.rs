@@ -4,8 +4,8 @@
 // explicit, while still allowing operator-provided install overrides.
 // Targets: server/client install scripts and client camera capture defaults.
 // Why: Lesavka now supports both MJPEG and HEVC upstream media, and installer
-// reruns may prefer HEVC only when hardware decode is proven, and must fall
-// back to MJPEG instead of producing black frames when it is not.
+// reruns may prefer HEVC when decode is proven, falling back to either a
+// smoke-tested software HEVC decoder or MJPEG instead of producing black frames.
 
 const SERVER_INSTALL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -27,8 +27,13 @@ fn server_install_defaults_to_hevc_ingress_with_mjpeg_fallback_and_mjpeg_uvc_out
         "REQUESTED_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}",
         "INSTALL_CAM_CODEC=$(normalize_cam_codec \"${REQUESTED_CAM_CODEC}\")",
         "INSTALL_CAM_CODEC_EXPLICIT=0",
+        "INSTALL_HEVC_DECODER=${LESAVKA_INSTALL_HEVC_DECODER:-${LESAVKA_HEVC_DECODER:-}}",
+        "INSTALL_ALLOW_SOFTWARE_VIDEO=${LESAVKA_INSTALL_ALLOW_SOFTWARE_VIDEO:-${LESAVKA_ALLOW_SOFTWARE_VIDEO:-0}}",
+        "Software HEVC decoder passed the same 1280x720 smoke",
         "Default HEVC upstream cannot be proven on this host; falling back to MJPEG ingress.",
         "printf 'LESAVKA_CAM_CODEC=%s\\n' \"${INSTALL_CAM_CODEC}\"",
+        "printf 'LESAVKA_HEVC_DECODER=%s\\n' \"$INSTALL_HEVC_DECODER\"",
+        "printf 'LESAVKA_ALLOW_SOFTWARE_VIDEO=%s\\n' \"${INSTALL_ALLOW_SOFTWARE_VIDEO}\"",
         "printf 'LESAVKA_UVC_CODEC=%s\\n' \"${INSTALL_UVC_CODEC}\"",
         "\"LESAVKA_UVC_CODEC=${INSTALL_UVC_CODEC}\"",
         "uvc_env_value LESAVKA_UVC_WIDTH 1280",
@@ -83,7 +88,8 @@ fn hevc_prerequisites_are_rechecked_idempotently() {
         "modprobe rpi_hevc_dec",
         "/etc/modules-load.d/lesavka-hevc.conf",
         "gst-inspect-1.0 v4l2slh265dec",
-        "will not fall back to avdec_h265 in production",
+        "avdec_h265 libde265dec",
+        "Keeping default HEVC upstream to avoid direct-MJPEG UVC artifacts",
         "Refusing HEVC upstream install because production video decode must be hardware-accelerated and proven",
     ] {
         assert!(

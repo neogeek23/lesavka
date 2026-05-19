@@ -110,6 +110,8 @@ if [[ -n "${LESAVKA_INSTALL_CAM_CODEC+x}" || -n "${LESAVKA_CAM_CODEC+x}" ]]; the
 fi
 REQUESTED_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}
 INSTALL_CAM_CODEC=$(normalize_cam_codec "${REQUESTED_CAM_CODEC}")
+INSTALL_HEVC_DECODER=${LESAVKA_INSTALL_HEVC_DECODER:-${LESAVKA_HEVC_DECODER:-}}
+INSTALL_ALLOW_SOFTWARE_VIDEO=${LESAVKA_INSTALL_ALLOW_SOFTWARE_VIDEO:-${LESAVKA_ALLOW_SOFTWARE_VIDEO:-0}}
 INSTALL_UPLINK_AUDIO_CODEC=${LESAVKA_INSTALL_UPLINK_AUDIO_CODEC:-${LESAVKA_UPLINK_AUDIO_CODEC:-pcm}}
 INSTALL_UVC_FRAME_META=${LESAVKA_INSTALL_UVC_FRAME_META:-${LESAVKA_UVC_FRAME_META:-0}}
 INSTALL_UVC_FRAME_META_LOG_PATH=${LESAVKA_INSTALL_UVC_FRAME_META_LOG_PATH:-${LESAVKA_UVC_FRAME_META_LOG_PATH:-/tmp/lesavka-uvc-frame-meta.jsonl}}
@@ -288,6 +290,29 @@ ensure_hevc_decode_support() {
       echo "✅  hardware HEVC decoder passed a real 1280x720 decode smoke: $hevc_decoder"
     else
       if [[ "$INSTALL_CAM_CODEC" == "hevc" ]]; then
+        local software_hevc_decoder=""
+        local software_hevc_smoke_log
+        software_hevc_smoke_log=$(mktemp "${TMPDIR}/lesavka-hevc-software-decode-smoke.XXXXXX.log")
+        for candidate in avdec_h265 libde265dec; do
+          if gst-inspect-1.0 "$candidate" >/dev/null 2>&1 && timeout 20 bash -o pipefail -c \
+            "gst-launch-1.0 -q videotestsrc num-buffers=30 ! video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! x265enc speed-preset=ultrafast tune=zerolatency key-int-max=30 ! h265parse disable-passthrough=true config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! ${candidate} ! videoconvert ! fakesink sync=false" \
+            >"$software_hevc_smoke_log" 2>&1; then
+            software_hevc_decoder=$candidate
+            break
+          fi
+        done
+
+        if [[ -n "$software_hevc_decoder" && "$INSTALL_CAM_CODEC_EXPLICIT" == "0" ]]; then
+          echo "⚠️  hardware HEVC decoder is exposed but the synthetic 1280x720 decode smoke failed: $hevc_decoder" >&2
+          echo "   smoke log: $hevc_smoke_log" >&2
+          sed -n '1,120p' "$hevc_smoke_log" >&2 || true
+          echo "   Software HEVC decoder passed the same 1280x720 smoke: $software_hevc_decoder" >&2
+          echo "   Keeping default HEVC upstream to avoid direct-MJPEG UVC artifacts; monitor CPU/RSS during field runs." >&2
+          INSTALL_HEVC_DECODER=$software_hevc_decoder
+          INSTALL_ALLOW_SOFTWARE_VIDEO=1
+          return 0
+        fi
+
         if [[ "$INSTALL_CAM_CODEC_EXPLICIT" == "0" ]]; then
           echo "⚠️  hardware HEVC decoder is exposed but the synthetic 1280x720 decode smoke failed: $hevc_decoder" >&2
           echo "   smoke log: $hevc_smoke_log" >&2
@@ -299,6 +324,10 @@ ensure_hevc_decode_support() {
         echo "❌ hardware HEVC decoder is exposed but failed a real 1280x720 decode smoke: $hevc_decoder" >&2
         echo "   smoke log: $hevc_smoke_log" >&2
         sed -n '1,120p' "$hevc_smoke_log" >&2 || true
+        if [[ -n "$software_hevc_decoder" ]]; then
+          echo "   Software HEVC decoder passed: $software_hevc_decoder" >&2
+          echo "   To explicitly use it, rerun with LESAVKA_ALLOW_SOFTWARE_VIDEO=1 LESAVKA_HEVC_DECODER=$software_hevc_decoder." >&2
+        fi
         echo "   Refusing HEVC upstream install because production video decode must be hardware-accelerated and proven." >&2
         echo "   Use LESAVKA_INSTALL_CAM_CODEC=mjpeg while the HEVC decoder stack is repaired." >&2
         exit 1
@@ -1604,6 +1633,10 @@ SERVER_ENV_TMP=$(mktemp)
   printf 'LESAVKA_CAM_OUTPUT=%s\n' "${LESAVKA_INSTALL_CAM_OUTPUT:-uvc}"
   printf 'LESAVKA_CAM_CODEC=%s\n' "${INSTALL_CAM_CODEC}"
   printf 'LESAVKA_UPLINK_CAMERA_CODEC=%s\n' "${INSTALL_CAM_CODEC}"
+  if [[ -n "$INSTALL_HEVC_DECODER" ]]; then
+    printf 'LESAVKA_HEVC_DECODER=%s\n' "$INSTALL_HEVC_DECODER"
+  fi
+  printf 'LESAVKA_ALLOW_SOFTWARE_VIDEO=%s\n' "${INSTALL_ALLOW_SOFTWARE_VIDEO}"
   printf 'LESAVKA_UPLINK_AUDIO_CODEC=%s\n' "${INSTALL_UPLINK_AUDIO_CODEC}"
   printf 'LESAVKA_CAM_WIDTH=%s\n' "${LESAVKA_CAM_WIDTH:-1920}"
   printf 'LESAVKA_CAM_HEIGHT=%s\n' "${LESAVKA_CAM_HEIGHT:-1080}"

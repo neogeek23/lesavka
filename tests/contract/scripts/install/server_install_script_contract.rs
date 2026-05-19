@@ -263,8 +263,10 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         "install script should try the Raspberry Pi HEVC decoder before requiring another hardware decoder"
     );
     assert!(
-        SERVER_INSTALL.contains("will not fall back to avdec_h265 in production"),
-        "install script should fail loud instead of silently using software HEVC decode"
+        SERVER_INSTALL.contains("Software HEVC decoder passed the same 1280x720 smoke")
+            && SERVER_INSTALL.contains("LESAVKA_HEVC_DECODER")
+            && SERVER_INSTALL.contains("LESAVKA_ALLOW_SOFTWARE_VIDEO"),
+        "install script should make software HEVC fallback explicit and smoke-proven"
     );
     assert!(
         SERVER_INSTALL.contains("hardware HEVC decoder passed a real 1280x720 decode smoke")
@@ -288,7 +290,7 @@ fn server_install_pins_hdmi_camera_and_display_defaults() {
         SERVER_INSTALL.contains("Refusing HEVC upstream install because production video decode must be hardware-accelerated and proven")
             && SERVER_INSTALL.contains("Use LESAVKA_INSTALL_CAM_CODEC=mjpeg while the HEVC decoder stack is repaired")
             && SERVER_INSTALL.contains("Default HEVC upstream cannot be proven on this host; falling back to MJPEG ingress."),
-        "explicit HEVC installs should fail loud while default HEVC installs can safely fall back"
+        "explicit HEVC installs should fail loud while default HEVC installs can use proven fallback paths"
     );
     assert!(
         !SERVER_INSTALL
