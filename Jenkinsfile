@@ -24,6 +24,7 @@ spec:
                 operator: NotIn
                 values:
                   - titan-04
+                  - titan-11
       preferredDuringSchedulingIgnoredDuringExecution:
         - weight: 100
           preference:
@@ -31,7 +32,9 @@ spec:
               - key: kubernetes.io/hostname
                 operator: In
                 values:
-                  - titan-11
+                  - titan-05
+                  - titan-07
+                  - titan-08
   containers:
     - name: rust-ci
       image: registry.bstein.dev/bstein/lesavka-ci@sha256:699ff0a2b4461f8627fcc19353eae0dee49500486eb1819287b5713ad239c13f
