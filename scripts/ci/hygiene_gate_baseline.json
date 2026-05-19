@@ -1338,32 +1338,32 @@
     "server/src/video_sinks/mjpeg_spool/audit.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 192
+      "loc": 226
     },
     "server/src/video_sinks/mjpeg_spool/tests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 374
+      "loc": 439
     },
     "server/src/video_sinks/webcam_sink.rs": {
       "clippy_warnings": 0,
       "doc_debt": 7,
-      "loc": 466
+      "loc": 479
     },
     "server/src/video_sinks/webcam_sink/constructor.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 377
+      "loc": 382
     },
     "server/src/video_sinks/webcam_sink/frame_handoff.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 325
+      "loc": 347
     },
     "server/src/video_sinks/webcam_sink/tests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 7,
-      "loc": 178
+      "loc": 206
     },
     "server/src/video_support.rs": {
       "clippy_warnings": 0,

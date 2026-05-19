@@ -177,6 +177,7 @@ fn webcam_bus_watch_stops_promptly_on_drop() {
     );
 }
 
+/// Verifies the optional direct-MJPEG normalizer preserves JPEG framing before UVC handoff.
 #[cfg(not(coverage))]
 #[test]
 fn direct_mjpeg_normalizer_branch_reencodes_a_valid_frame() {
