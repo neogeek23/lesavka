@@ -281,6 +281,53 @@ fn pixel_guard_accepts_regular_synthetic_checker_grids() {
 }
 
 #[test]
+/// Verifies textured scene edges are not misclassified as partial tile tears.
+fn pixel_guard_accepts_textured_partial_scene_edges() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_DELTA",
+                Some("28"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_COVERAGE_PCT",
+                Some("32"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_RUN_PCT",
+                Some("12"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_BLOCK_STDDEV",
+                Some("14"),
+            ),
+        ],
+        || {
+            let width = 320;
+            let height = 180;
+            let mut frame = smooth_rgb_frame(width, height);
+            let start_x = width / 4;
+            let end_x = start_x + width / 3;
+            for y in height / 2..height {
+                for x in start_x..end_x {
+                    let offset = (y * width + x) * 3;
+                    let texture = ((x * 17 + y * 11) % 96) as u8;
+                    let value = 56u8.saturating_add(texture);
+                    frame[offset] = value;
+                    frame[offset + 1] = value.saturating_add((x % 23) as u8);
+                    frame[offset + 2] = value.saturating_sub((y % 19) as u8);
+                }
+            }
+            assert_eq!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(width, height, &frame),
+                None
+            );
+        },
+    );
+}
+
+#[test]
 /// Verifies low-detail gray slabs freeze out before UVC handoff.
 fn pixel_guard_rejects_flat_lower_block_frames() {
     temp_env::with_vars(
