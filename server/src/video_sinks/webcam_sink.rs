@@ -47,6 +47,7 @@ pub struct WebcamSink {
     uvc_width: u16,
     uvc_height: u16,
     direct_mjpeg_profile_mismatch_seen: AtomicBool,
+    unexpected_mjpeg_in_hevc_seen: AtomicBool,
     last_decoded_mjpeg_bytes: AtomicU64,
     direct_mjpeg_normalize_bypassed: AtomicBool,
     normalized_mjpeg_miss_count: AtomicU64,

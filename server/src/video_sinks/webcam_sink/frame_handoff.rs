@@ -26,8 +26,24 @@ impl WebcamSink {
 
     #[cfg(not(coverage))]
     pub fn push(&self, pkt: VideoPacket) {
+        let packet_is_mjpeg = looks_like_mjpeg_frame(&pkt.data);
+        if packet_is_mjpeg && self.decoded_mjpeg_sink.is_some() {
+            if !self
+                .unexpected_mjpeg_in_hevc_seen
+                .swap(true, Ordering::Relaxed)
+            {
+                warn!(
+                    target:"lesavka_server::video",
+                    bytes = pkt.data.len(),
+                    pts = pkt.pts,
+                    "dropping MJPEG packet received while HEVC UVC decoder is active; restart or update the upstream client so it emits HEVC"
+                );
+            }
+            return;
+        }
+
         if let Some(path) = &self.mjpeg_spool_path
-            && looks_like_mjpeg_frame(&pkt.data)
+            && packet_is_mjpeg
         {
             self.spool_direct_mjpeg_frame(path, &pkt);
             return;
