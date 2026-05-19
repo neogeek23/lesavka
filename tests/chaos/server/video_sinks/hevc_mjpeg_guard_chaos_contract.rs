@@ -134,7 +134,7 @@ fn server_hevc_recovery_and_freshest_spool_paths_remain_wired() {
         "mjpeg_normalized",
         "current_process_rss_kb",
         "direct_mjpeg_normalize_rss_limit_kb",
-        "should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())",
+        "decoded_mjpeg_reject_reason(previous_bytes, map.as_slice())",
         "direct_mjpeg_reject_reason(",
         "spool_direct_mjpeg_frame",
         "spool_passthrough_direct_mjpeg_frame",
