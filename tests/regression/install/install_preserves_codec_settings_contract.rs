@@ -1,11 +1,11 @@
 // Regression contract for preserving codec settings across upgrades.
 //
-// Scope: keep safe MJPEG ingress and MJPEG UVC output defaults explicit, while still
-// allowing operator-provided install overrides.
+// Scope: keep safe HEVC/MJPEG ingress selection and MJPEG UVC output defaults
+// explicit, while still allowing operator-provided install overrides.
 // Targets: server/client install scripts and client camera capture defaults.
 // Why: Lesavka now supports both MJPEG and HEVC upstream media, and installer
-// reruns must not silently select a HEVC profile that produces black frames
-// when hardware decode is not proven.
+// reruns may prefer HEVC only when hardware decode is proven, and must fall
+// back to MJPEG instead of producing black frames when it is not.
 
 const SERVER_INSTALL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -17,14 +17,17 @@ const CLIENT_CAMERA: &str = include_str!(concat!(
 ));
 
 #[test]
-fn server_install_defaults_to_mjpeg_ingress_and_mjpeg_uvc_output() {
+fn server_install_defaults_to_hevc_ingress_with_mjpeg_fallback_and_mjpeg_uvc_output() {
     for marker in [
         "PERSISTED_UVC_CODEC=$(persisted_uvc_value LESAVKA_UVC_CODEC || true)",
         "normalize_uvc_codec()",
         "normalize_cam_codec()",
         "REQUESTED_UVC_CODEC=${LESAVKA_INSTALL_UVC_CODEC:-${PERSISTED_UVC_CODEC:-mjpeg}}",
         "INSTALL_UVC_CODEC=$(normalize_uvc_codec \"$REQUESTED_UVC_CODEC\")",
-        "INSTALL_CAM_CODEC=$(normalize_cam_codec \"${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-mjpeg}}\")",
+        "REQUESTED_CAM_CODEC=${LESAVKA_INSTALL_CAM_CODEC:-${LESAVKA_CAM_CODEC:-hevc}}",
+        "INSTALL_CAM_CODEC=$(normalize_cam_codec \"${REQUESTED_CAM_CODEC}\")",
+        "INSTALL_CAM_CODEC_EXPLICIT=0",
+        "Default HEVC upstream cannot be proven on this host; falling back to MJPEG ingress.",
         "printf 'LESAVKA_CAM_CODEC=%s\\n' \"${INSTALL_CAM_CODEC}\"",
         "printf 'LESAVKA_UVC_CODEC=%s\\n' \"${INSTALL_UVC_CODEC}\"",
         "\"LESAVKA_UVC_CODEC=${INSTALL_UVC_CODEC}\"",

@@ -35,7 +35,7 @@ fn direct_mjpeg_normalization_defaults_on_and_clamps_tuning() {
         || {
             assert!(super::direct_mjpeg_normalize_enabled());
             assert_eq!(super::direct_mjpeg_jpeg_quality(), 60);
-            assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 25);
+            assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 50);
             assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 30);
             assert_eq!(
                 super::direct_mjpeg_normalize_rss_limit_kb(),

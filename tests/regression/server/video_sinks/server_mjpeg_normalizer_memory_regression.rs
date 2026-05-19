@@ -115,6 +115,7 @@ fn installer_keeps_the_native_normalizer_memory_bounded_by_default() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-1}"));
     assert!(!SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-0}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB:-384}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS:-50}"));
 }
 
 #[test]
@@ -160,6 +161,15 @@ fn opt_in_normalizer_has_rss_fuse_before_per_frame_gstreamer_allocation() {
         WEBCAM_FRAME_HANDOFF,
         "direct_mjpeg_normalize_rss_limit_kb()",
         "gst::Buffer::from_slice(pkt.data.clone())",
+    );
+    let normalizer_push = WEBCAM_FRAME_HANDOFF
+        .split("gst::Buffer::from_slice(pkt.data.clone())")
+        .nth(1)
+        .expect("direct normalizer buffer allocation block");
+    assert_ordered(
+        normalizer_push,
+        "meta.set_duration(Some(gst::ClockTime::from_useconds(self.frame_step_us)))",
+        "src.push_buffer(buf)",
     );
 }
 

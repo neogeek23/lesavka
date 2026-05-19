@@ -176,3 +176,30 @@ fn webcam_bus_watch_stops_promptly_on_drop() {
         "webcam bus watcher should not outlive dropped webcam sinks"
     );
 }
+
+#[cfg(not(coverage))]
+#[test]
+fn direct_mjpeg_normalizer_branch_reencodes_a_valid_frame() {
+    use gstreamer as gst;
+    use gstreamer::prelude::ElementExt;
+
+    const FIXTURE: &[u8] = include_bytes!("../../bin/lesavka_uvc/idle_1280x720_black.jpg");
+
+    gst::init().expect("gstreamer init");
+    let pipeline = gst::Pipeline::new();
+    let (src, sink) = super::build_direct_mjpeg_normalize_branch(&pipeline, 1280, 720, 30)
+        .expect("normalizer branch");
+    pipeline
+        .set_state(gst::State::Playing)
+        .expect("normalizer pipeline playing");
+
+    src.push_buffer(gst::Buffer::from_slice(FIXTURE))
+        .expect("push fixture");
+    let sample = super::freshest_direct_mjpeg_sample(&sink).expect("normalized sample");
+    let buffer = sample.buffer().expect("sample buffer");
+    let map = buffer.map_readable().expect("readable normalized buffer");
+
+    assert!(map.as_slice().starts_with(&[0xff, 0xd8, 0xff]));
+    assert!(map.as_slice().ends_with(&[0xff, 0xd9]));
+    pipeline.set_state(gst::State::Null).ok();
+}

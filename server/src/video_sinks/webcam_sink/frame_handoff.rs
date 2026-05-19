@@ -229,7 +229,13 @@ impl WebcamSink {
             return;
         }
 
-        let buf = gst::Buffer::from_slice(pkt.data.clone());
+        let mut buf = gst::Buffer::from_slice(pkt.data.clone());
+        if let Some(meta) = buf.get_mut() {
+            let ts = gst::ClockTime::from_useconds(pkt.pts);
+            meta.set_pts(Some(ts));
+            meta.set_dts(Some(ts));
+            meta.set_duration(Some(gst::ClockTime::from_useconds(self.frame_step_us)));
+        }
         if let Err(err) = src.push_buffer(buf) {
             tracing::warn!(
                 target:"lesavka_server::video",
