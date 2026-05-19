@@ -70,7 +70,7 @@ mod video_sinks {
     #[serial]
     fn build_hdmi_sink_respects_env_override_success_path() {
         init_gst();
-        with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+        with_var("LESAVKA_HDMI_SINK", Some("fakesink"), || {
             let sink = build_hdmi_sink(&cfg(CameraCodec::H264));
             assert!(sink.is_ok(), "known override sink should build");
         });
@@ -210,7 +210,7 @@ mod video_sinks {
     #[test]
     #[serial]
     fn camera_sink_dispatch_is_stable_for_hdmi_variant() {
-        with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+        with_var("LESAVKA_HDMI_SINK", Some("fakesink"), || {
             if let Ok(sink) = HdmiSink::new(&cfg(CameraCodec::Mjpeg)) {
                 let cam_sink = CameraSink::Hdmi(sink);
                 cam_sink.push(VideoPacket {
@@ -242,7 +242,7 @@ mod video_sinks {
     #[serial]
     fn camera_relay_feed_covers_dev_mode_dump_branch_without_panicking() {
         with_var("LESAVKA_DEV_MODE", Some("1"), || {
-            with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+            with_var("LESAVKA_HDMI_SINK", Some("fakesink"), || {
                 if let Ok(relay) = CameraRelay::new_hdmi(3, &cfg(CameraCodec::H264)) {
                     relay.feed(VideoPacket {
                         id: 3,

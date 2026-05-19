@@ -41,7 +41,7 @@ fn webcam_sink_constructor_is_stable_for_missing_uvc_device() {
 #[test]
 #[serial]
 fn hdmi_sink_constructor_and_push_are_stable_with_override() {
-    with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+    with_var("LESAVKA_HDMI_SINK", Some("fakesink"), || {
         let cfg = hdmi_config(CameraCodec::H264);
         match HdmiSink::new(&cfg) {
             Ok(sink) => sink.push(VideoPacket {
@@ -58,7 +58,7 @@ fn hdmi_sink_constructor_and_push_are_stable_with_override() {
 #[test]
 #[serial]
 fn camera_relay_hdmi_constructor_and_feed_are_stable() {
-    with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+    with_var("LESAVKA_HDMI_SINK", Some("fakesink"), || {
         let cfg = hdmi_config(CameraCodec::Mjpeg);
         match CameraRelay::new_hdmi(7, &cfg) {
             Ok(relay) => relay.feed(VideoPacket {
@@ -105,7 +105,7 @@ fn webcam_sink_h264_constructor_path_is_stable() {
 #[test]
 #[serial]
 fn hdmi_sink_mjpeg_constructor_path_is_stable() {
-    with_var("LESAVKA_HDMI_SINK", Some("autovideosink"), || {
+    with_var("LESAVKA_HDMI_SINK", Some("fakesink"), || {
         let cfg = hdmi_config(CameraCodec::Mjpeg);
         match HdmiSink::new(&cfg) {
             Ok(sink) => sink.push(VideoPacket {
