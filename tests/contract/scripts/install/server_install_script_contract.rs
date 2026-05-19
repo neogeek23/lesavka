@@ -11,6 +11,21 @@ const SERVER_INSTALL: &str = include_str!(concat!(
 ));
 
 #[test]
+fn server_install_infers_checkout_owner_when_root_wrapper_hides_sudo_user() {
+    for expected in [
+        "resolve_install_user()",
+        "if [[ -n ${SUDO_USER:-} && ${SUDO_USER} != root ]]",
+        "owner_uid=$(stat -c '%u' \"$SCRIPT_REPO_ROOT\"",
+        "ORIG_USER=$(resolve_install_user)",
+    ] {
+        assert!(
+            SERVER_INSTALL.contains(expected),
+            "install script should include root-wrapper install user inference: {expected}"
+        );
+    }
+}
+
+#[test]
 fn server_install_pins_hdmi_camera_and_display_defaults() {
     for expected in [
         "LESAVKA_CAM_OUTPUT=%s",

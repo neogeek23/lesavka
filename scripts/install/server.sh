@@ -1,11 +1,38 @@
 #!/usr/bin/env bash
 # scripts/install/server.sh - install and setup all server related apps and environments
 set -euo pipefail
-ORIG_USER=${SUDO_USER:-$(id -un)}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT_REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 DEFAULT_REPO_URL=ssh://git@scm.bstein.dev:2242/bstein/lesavka.git
 export TMPDIR=${TMPDIR:-/var/tmp}
+
+resolve_install_user() {
+  if [[ -n ${SUDO_USER:-} && ${SUDO_USER} != root ]]; then
+    printf '%s\n' "$SUDO_USER"
+    return 0
+  fi
+
+  local current_user
+  current_user=$(id -un)
+  if [[ $current_user != root ]]; then
+    printf '%s\n' "$current_user"
+    return 0
+  fi
+
+  local owner_uid owner_user
+  owner_uid=$(stat -c '%u' "$SCRIPT_REPO_ROOT" 2>/dev/null || true)
+  if [[ -n $owner_uid && $owner_uid != 0 ]]; then
+    owner_user=$(getent passwd "$owner_uid" | cut -d: -f1)
+    if [[ -n $owner_user ]]; then
+      printf '%s\n' "$owner_user"
+      return 0
+    fi
+  fi
+
+  printf 'root\n'
+}
+
+ORIG_USER=$(resolve_install_user)
 
 persisted_env_value() {
   local file=$1
