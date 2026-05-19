@@ -311,6 +311,11 @@ pub(super) fn should_freeze_decoded_mjpeg(previous_bytes: u64, next_bytes: usize
     next_bytes < threshold_bytes
 }
 
+/// Return the size-collapse reason for a decoded HEVC->MJPEG frame.
+///
+/// Inputs: last accepted decoded frame size and next frame size. Output: the
+/// collapse reason when the next frame is too small. Why: callers need the
+/// exact threshold for operator-visible diagnostics instead of a boolean.
 fn decoded_size_collapse_reason(
     previous_bytes: u64,
     next_bytes: usize,
@@ -427,5 +432,5 @@ pub(super) fn direct_mjpeg_reject_reason(
 }
 
 #[cfg(test)]
-#[path = "hevc_mjpeg_guard/tests.rs"]
+#[path = "hevc_mjpeg_guard/tests/mod.rs"]
 mod tests;

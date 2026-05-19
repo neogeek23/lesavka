@@ -1308,7 +1308,7 @@
     "server/src/video_sinks/hevc_mjpeg_guard.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 385
+      "loc": 436
     },
     "server/src/video_sinks/hevc_mjpeg_guard/mjpeg_frame_inspection.rs": {
       "clippy_warnings": 0,
@@ -1323,22 +1323,17 @@
     "server/src/video_sinks/hevc_mjpeg_guard/mjpeg_visual_seams.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 311
-    },
-    "server/src/video_sinks/hevc_mjpeg_guard/tests.rs": {
-      "clippy_warnings": 0,
-      "doc_debt": 7,
-      "loc": 471
+      "loc": 404
     },
     "server/src/video_sinks/mjpeg_spool.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 396
+      "loc": 443
     },
     "server/src/video_sinks/mjpeg_spool/audit.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 1,
-      "loc": 226
+      "doc_debt": 0,
+      "loc": 287
     },
     "server/src/video_sinks/mjpeg_spool/tests.rs": {
       "clippy_warnings": 0,
@@ -1358,7 +1353,7 @@
     "server/src/video_sinks/webcam_sink/frame_handoff.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 347
+      "loc": 357
     },
     "server/src/video_sinks/webcam_sink/tests.rs": {
       "clippy_warnings": 0,

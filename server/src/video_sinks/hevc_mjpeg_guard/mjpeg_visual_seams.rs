@@ -138,6 +138,11 @@ fn row_bounds(frame: &SampledFrame) -> std::ops::Range<usize> {
     start..end.min(frame.height)
 }
 
+/// Measure sampled luma variation inside a bounded rectangle.
+///
+/// Inputs: sampled frame and exclusive x/y bounds. Output: luma standard
+/// deviation, or `None` for empty regions. Why: partial seam detection should
+/// reject smooth fake tile blocks without punishing naturally textured edges.
 fn region_luma_stddev(
     frame: &SampledFrame,
     row_start: usize,
@@ -169,6 +174,11 @@ fn region_luma_stddev(
     Some((sum_sq / count_f - mean * mean).max(0.0).sqrt())
 }
 
+/// Measure texture around a candidate partial-width seam.
+///
+/// Inputs: sampled frame, seam row, and candidate horizontal run. Output:
+/// standard deviation for the lower suspect block. Why: real scene detail can
+/// have a sharp edge, but damaged UVC tiles tend to be broad low-texture slabs.
 fn partial_seam_block_stddev(
     frame: &SampledFrame,
     row: usize,

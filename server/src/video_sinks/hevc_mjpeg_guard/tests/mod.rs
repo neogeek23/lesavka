@@ -1,3 +1,5 @@
+//! Unit coverage for HEVC and direct-MJPEG corruption guard decisions.
+
 #[test]
 fn hevc_jpeg_quality_defaults_to_moderate_transport_pressure() {
     temp_env::with_var_unset("LESAVKA_UVC_HEVC_JPEG_QUALITY", || {

@@ -128,6 +128,10 @@ pub(super) fn mjpeg_spool_audit_log_path(dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.join("spool-audit.jsonl"))
 }
 
+/// Hash an audited frame payload into a compact stable identifier.
+///
+/// Inputs: frame bytes. Output: lowercase FNV-1a hex digest. Why: audit JSONL
+/// should correlate frame files without embedding large binary payloads.
 fn fnv1a64_hex(data: &[u8]) -> String {
     let mut hash = FNV1A64_OFFSET;
     for byte in data {
@@ -199,6 +203,11 @@ fn format_audit_record(
     )
 }
 
+/// Format one guard-rejected frame audit record.
+///
+/// Inputs: sequence, saved slot, rejected bytes, timing, filename, and reason.
+/// Output: one JSONL row. Why: rejected frames need the same timing/hash
+/// evidence as accepted frames so guard tuning can compare both paths.
 fn format_rejected_audit_record(
     sequence: u64,
     slot: u64,
