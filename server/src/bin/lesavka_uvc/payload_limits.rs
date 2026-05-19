@@ -9,9 +9,7 @@ fn compute_payload_cap(bulk: bool) -> Option<PayloadCap> {
         });
     }
 
-    let Some(mut pct) = env_u32_opt("LESAVKA_UVC_LIMIT_PCT") else {
-        return None;
-    };
+    let mut pct = env_u32_opt("LESAVKA_UVC_LIMIT_PCT")?;
     if pct == 0 {
         pct = 1;
     } else if pct > 100 {
