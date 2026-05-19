@@ -11,6 +11,7 @@ RUN apt-get update \
     file \
     git \
     clang \
+    lld \
     llvm \
     pkg-config \
     libssl-dev \
