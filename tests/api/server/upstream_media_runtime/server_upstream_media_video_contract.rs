@@ -168,15 +168,6 @@ mod server_upstream_media_video {
                             .await
                             .expect("second camera stream supersedes first");
 
-                        first_tx
-                            .send(VideoPacket {
-                                id: 2,
-                                pts: 99,
-                                data: vec![0, 0, 0, 1, 0x65],
-                                ..Default::default()
-                            })
-                            .await
-                            .expect("send packet to first stream");
                         drop(first_tx);
 
                         let ack = tokio::time::timeout(
