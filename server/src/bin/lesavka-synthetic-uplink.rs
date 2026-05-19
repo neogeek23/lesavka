@@ -444,45 +444,5 @@ async fn main() -> Result<()> {
 include!("lesavka_synthetic_uplink/support.rs");
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_args(width: usize, height: usize, fps: u32) -> Args {
-        Args {
-            server: DEFAULT_SERVER.to_string(),
-            width,
-            height,
-            fps,
-            duration: Duration::from_secs(1),
-            jpeg_quality: DEFAULT_JPEG_QUALITY,
-            session_id: 1,
-            artifact_dir: None,
-            print_every: 0,
-            max_frame_bytes: 232_106,
-            tls_ca: None,
-            tls_client_cert: None,
-            tls_client_key: None,
-            tls_domain: None,
-        }
-    }
-
-    #[test]
-    fn synthetic_frames_fit_safe_720p_and_1080p_isochronous_budget() {
-        for (width, height, fps) in [(1280, 720, 30), (1920, 1080, 30)] {
-            let args = test_args(width, height, fps);
-            let mut encoder = MjpegEncoder::new(&args).expect("synthetic encoder");
-            for sequence in [0, 1, 30, 120, 300] {
-                let encoded = encoder.encode(sequence).expect("encode frame");
-                assert!(
-                    encoded.len() <= args.max_frame_bytes,
-                    "{}x{}@{} synthetic frame {sequence} encoded to {} bytes, above {}",
-                    width,
-                    height,
-                    fps,
-                    encoded.len(),
-                    args.max_frame_bytes
-                );
-            }
-        }
-    }
-}
+#[path = "lesavka_synthetic_uplink/tests.rs"]
+mod tests;
