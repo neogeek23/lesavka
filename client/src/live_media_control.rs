@@ -442,5 +442,5 @@ fn control_request_nonce() -> u128 {
 }
 
 #[cfg(test)]
-#[path = "live_media_control/tests.rs"]
+#[path = "live_media_control/tests/mod.rs"]
 mod tests;

@@ -444,5 +444,5 @@ async fn main() -> Result<()> {
 include!("lesavka_synthetic_uplink/support.rs");
 
 #[cfg(test)]
-#[path = "lesavka_synthetic_uplink/tests.rs"]
+#[path = "lesavka_synthetic_uplink/tests/mod.rs"]
 mod tests;

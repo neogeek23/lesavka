@@ -338,5 +338,5 @@ pub fn reserve_local_pts(counter: &AtomicU64, preferred_pts_us: u64, frame_step_
 }
 
 #[cfg(test)]
-#[path = "video_support/tests.rs"]
+#[path = "video_support/tests/mod.rs"]
 mod tests;
