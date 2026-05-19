@@ -149,6 +149,45 @@ use super::*;
     }
 
     #[test]
+    /// Keeps live camera codec override behavior explicit because the launcher can switch transport without restarting the whole app.
+    fn live_camera_codec_override_updates_capture_config_aliases() {
+        use crate::input::camera::{CameraCodec, CameraConfig};
+        use crate::live_media_control::MediaCameraCodecChoice;
+
+        let cfg = CameraConfig {
+            codec: CameraCodec::Mjpeg,
+            width: 1280,
+            height: 720,
+            fps: 30,
+        };
+
+        assert_eq!(camera_codec_id(CameraCodec::Mjpeg), "mjpeg");
+        assert_eq!(camera_codec_id(CameraCodec::Hevc), "hevc");
+        assert_eq!(camera_codec_id(CameraCodec::H264), "h264");
+        assert_eq!(parse_live_camera_codec("jpeg"), Some(CameraCodec::Mjpeg));
+        assert_eq!(parse_live_camera_codec("h.265"), Some(CameraCodec::Hevc));
+        assert_eq!(parse_live_camera_codec("h264"), Some(CameraCodec::H264));
+        assert_eq!(parse_live_camera_codec("vp9"), None);
+
+        assert_eq!(
+            camera_config_with_live_codec(Some(cfg), &MediaCameraCodecChoice::Inherit)
+                .expect("inherited config")
+                .codec,
+            CameraCodec::Mjpeg
+        );
+        assert_eq!(
+            camera_config_with_live_codec(
+                Some(cfg),
+                &MediaCameraCodecChoice::selected(Some("hevc".to_string())),
+            )
+            .expect("overridden config")
+            .codec,
+            CameraCodec::Hevc
+        );
+        assert!(camera_config_with_live_codec(None, &MediaCameraCodecChoice::Inherit).is_none());
+    }
+
+    #[test]
     /// Keeps HEVC recovery explicit because freshness drops can otherwise resume from predictive frames.
     fn hevc_keyframe_detection_recognizes_irap_access_units() {
         assert!(contains_hevc_irap(&[0, 0, 0, 1, 0x26, 0x01, 0xaa]));
