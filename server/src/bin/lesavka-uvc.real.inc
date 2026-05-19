@@ -48,7 +48,9 @@ const V4L2_PIX_FMT_MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const MINIMAL_MJPEG_FRAME: &[u8] = &[0xff, 0xd8, 0xff, 0xd9];
 const IDLE_MJPEG_FRAME: &[u8] = include_bytes!("lesavka_uvc/idle_1280x720_black.jpg");
-const DEFAULT_UVC_BUFFER_COUNT: u32 = 4;
+// Keep the kernel from holding several future frames at once; if USB falls
+// behind, a short stutter is safer than mixing payload from different frames.
+const DEFAULT_UVC_BUFFER_COUNT: u32 = 1;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 const DEFAULT_UVC_QUEUE_PACING: bool = true;
