@@ -2,9 +2,10 @@ use crate::video_support::env_u32;
 
 #[path = "hevc_mjpeg_guard/mjpeg_frame_inspection.rs"]
 mod mjpeg_frame_inspection;
+#[path = "hevc_mjpeg_guard/mjpeg_visual_guard.rs"]
+mod mjpeg_visual_guard;
 
 pub(super) use mjpeg_frame_inspection::{inspect_mjpeg_frame, looks_like_complete_jpeg};
-
 const DEFAULT_HEVC_JPEG_QUALITY: u32 = 72;
 const DEFAULT_HEVC_SIZE_DROP_PCT: u32 = 45;
 const DEFAULT_HEVC_MIN_REFERENCE_BYTES: u32 = 64 * 1024;
@@ -33,6 +34,9 @@ pub(super) enum DirectMjpegRejectReason {
         actual_height: u16,
     },
     FlatPayload,
+    VisualArtifact {
+        reason: mjpeg_visual_guard::MjpegVisualArtifactReason,
+    },
     SizeCollapse {
         threshold_bytes: u64,
     },
@@ -305,6 +309,7 @@ pub(super) fn should_freeze_decoded_mjpeg_frame(previous_bytes: u64, decoded_mjp
     }
     !looks_like_complete_jpeg(decoded_mjpeg)
         || suspiciously_flat_payload(decoded_mjpeg)
+        || mjpeg_visual_guard::mjpeg_visual_artifact_reason(decoded_mjpeg).is_some()
         || should_freeze_decoded_mjpeg(previous_bytes, decoded_mjpeg.len())
 }
 
@@ -363,6 +368,9 @@ pub(super) fn direct_mjpeg_reject_reason(
         / 100;
     if suspiciously_flat_payload(mjpeg) {
         return Some(DirectMjpegRejectReason::FlatPayload);
+    }
+    if let Some(reason) = mjpeg_visual_guard::mjpeg_visual_artifact_reason(mjpeg) {
+        return Some(DirectMjpegRejectReason::VisualArtifact { reason });
     }
     if (mjpeg.len() as u64) < threshold_bytes {
         return Some(DirectMjpegRejectReason::SizeCollapse { threshold_bytes });

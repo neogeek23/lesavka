@@ -194,6 +194,170 @@ fn direct_mjpeg_guard_rejects_incomplete_and_obvious_bad_frames_after_baseline()
     );
 }
 
+fn smooth_rgb_frame(width: usize, height: usize) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            pixels.push(((x * 180 / width) + 32) as u8);
+            pixels.push(((y * 150 / height) + 48) as u8);
+            pixels.push((((x + y) * 120 / (width + height)) + 64) as u8);
+        }
+    }
+    pixels
+}
+
+#[test]
+fn pixel_guard_accepts_smooth_frames() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD_SAMPLE_WIDTH", Some("160")),
+        ],
+        || {
+            let frame = smooth_rgb_frame(320, 180);
+            assert_eq!(super::mjpeg_visual_guard::sampled_rgb_frame_for_test(320, 180, &frame), None);
+        },
+    );
+}
+
+#[test]
+fn pixel_guard_rejects_flat_lower_block_frames() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD_FLAT_STDDEV", Some("6")),
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD_FLAT_RUN_PCT", Some("16")),
+        ],
+        || {
+            let width = 320;
+            let height = 180;
+            let mut frame = smooth_rgb_frame(width, height);
+            for y in height / 2..height {
+                for x in 0..width {
+                    let offset = (y * width + x) * 3;
+                    frame[offset] = 128;
+                    frame[offset + 1] = 128;
+                    frame[offset + 2] = 128;
+                }
+            }
+            assert!(matches!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(width, height, &frame),
+                Some(super::mjpeg_visual_guard::MjpegVisualArtifactReason::FlatBlock { .. })
+            ));
+        },
+    );
+}
+
+#[test]
+fn pixel_guard_rejects_rectangular_tile_seams() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD_SEAM_DELTA", Some("28")),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_SEAM_COVERAGE_PCT",
+                Some("35"),
+            ),
+        ],
+        || {
+            let width = 320;
+            let height = 180;
+            let mut frame = smooth_rgb_frame(width, height);
+            for y in height / 2..height {
+                for x in 0..width {
+                    let offset = (y * width + x) * 3;
+                    if x < width / 2 {
+                        frame[offset] = 42;
+                        frame[offset + 1] = 96;
+                        frame[offset + 2] = 124;
+                    } else {
+                        frame[offset] = 220;
+                        frame[offset + 1] = 178;
+                        frame[offset + 2] = 132;
+                    }
+                }
+            }
+            assert!(matches!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(width, height, &frame),
+                Some(
+                    super::mjpeg_visual_guard::MjpegVisualArtifactReason::HorizontalTileSeam { .. }
+                        | super::mjpeg_visual_guard::MjpegVisualArtifactReason::PartialTileSeam { .. }
+                        | super::mjpeg_visual_guard::MjpegVisualArtifactReason::ChromaTileSeam { .. }
+                )
+            ));
+        },
+    );
+}
+
+#[test]
+fn pixel_guard_rejects_partial_width_tile_seams() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_DELTA",
+                Some("28"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_COVERAGE_PCT",
+                Some("32"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_RUN_PCT",
+                Some("12"),
+            ),
+        ],
+        || {
+            let width = 320;
+            let height = 180;
+            let mut frame = smooth_rgb_frame(width, height);
+            for y in height / 2..height {
+                for x in width / 4..(width / 4 + width / 3) {
+                    let offset = (y * width + x) * 3;
+                    frame[offset] = 28;
+                    frame[offset + 1] = 82;
+                    frame[offset + 2] = 130;
+                }
+            }
+            assert!(matches!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(width, height, &frame),
+                Some(super::mjpeg_visual_guard::MjpegVisualArtifactReason::PartialTileSeam { .. })
+            ));
+        },
+    );
+}
+
+#[test]
+fn pixel_guard_rejects_chroma_shifted_tile_seams() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD_CHROMA_DELTA", Some("18")),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_CHROMA_COVERAGE_PCT",
+                Some("30"),
+            ),
+        ],
+        || {
+            let width = 320;
+            let height = 180;
+            let mut frame = smooth_rgb_frame(width, height);
+            for y in height / 2..height {
+                for x in 0..width {
+                    let offset = (y * width + x) * 3;
+                    frame[offset] = 120u8.saturating_add((x % 90) as u8);
+                    frame[offset + 1] = 20u8.saturating_add((y % 36) as u8);
+                    frame[offset + 2] = 210u8.saturating_sub((x % 100) as u8);
+                }
+            }
+            assert!(matches!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(width, height, &frame),
+                Some(super::mjpeg_visual_guard::MjpegVisualArtifactReason::ChromaTileSeam { .. })
+            ));
+        },
+    );
+}
+
 #[test]
 fn direct_mjpeg_guard_reports_oversize_and_profile_mismatch_when_configured() {
     fn jpeg_with_sof(width: u16, height: u16, payload: &[u8]) -> Vec<u8> {
