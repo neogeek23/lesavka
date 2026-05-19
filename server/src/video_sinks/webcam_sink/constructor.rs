@@ -107,9 +107,7 @@ impl WebcamSink {
                 .field("parsed", true)
                 .field("width", width)
                 .field("height", height)
-                .field("framerate", gst::Fraction::new(fps, 1))
                 .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-                .field("colorimetry", "2:4:7:1")
                 .build();
             src.set_caps(Some(&caps_mjpeg));
 
@@ -169,7 +167,6 @@ impl WebcamSink {
                 .field("height", height)
                 .field("framerate", gst::Fraction::new(fps, 1))
                 .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-                .field("colorimetry", "2:4:7:1")
                 .build();
             src.set_caps(Some(&caps_mjpeg));
 
@@ -200,7 +197,6 @@ impl WebcamSink {
                 .field("height", height)
                 .field("framerate", gst::Fraction::new(fps, 1))
                 .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-                .field("colorimetry", "2:4:7:1")
                 .build();
             src.set_caps(Some(&caps_hevc));
 
@@ -217,6 +213,9 @@ impl WebcamSink {
             let convert = gst::ElementFactory::make("videoconvert").build()?;
             let encoder = gst::ElementFactory::make("jpegenc")
                 .property("quality", hevc_mjpeg_guard::hevc_jpeg_quality() as i32)
+                .build()?;
+            let jpegparse = gst::ElementFactory::make("jpegparse")
+                .name("hevc_mjpeg_output_parse")
                 .build()?;
             let caps = gst::ElementFactory::make("capsfilter")
                 .property("caps", &caps_mjpeg)
@@ -247,6 +246,7 @@ impl WebcamSink {
                     &decoded_queue,
                     &convert,
                     &encoder,
+                    &jpegparse,
                     &caps,
                     &encoded_queue,
                     sink.upcast_ref(),
@@ -258,6 +258,7 @@ impl WebcamSink {
                     &decoded_queue,
                     &convert,
                     &encoder,
+                    &jpegparse,
                     &caps,
                     &encoded_queue,
                     sink.upcast_ref(),
@@ -281,6 +282,7 @@ impl WebcamSink {
                     &decoder,
                     &convert,
                     &encoder,
+                    &jpegparse,
                     &caps,
                     &sink,
                 ])?;
@@ -290,6 +292,7 @@ impl WebcamSink {
                     &decoder,
                     &convert,
                     &encoder,
+                    &jpegparse,
                     &caps,
                     &sink,
                 ])?;

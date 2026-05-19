@@ -45,6 +45,10 @@ const WEBCAM_SINK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/video_sinks/webcam_sink.rs"
 ));
+const WEBCAM_CONSTRUCTOR: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/server/src/video_sinks/webcam_sink/constructor.rs"
+));
 const WEBCAM_FRAME_HANDOFF: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/server/src/video_sinks/webcam_sink/frame_handoff.rs"
@@ -111,6 +115,38 @@ fn installer_keeps_the_native_normalizer_memory_bounded_by_default() {
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-1}"));
     assert!(!SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-0}"));
     assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB:-384}"));
+}
+
+#[test]
+fn native_mjpeg_sanitizer_parses_jpeg_caps_after_reencode() {
+    for marker in [
+        "direct_mjpeg_normalize_input_parse",
+        "direct_mjpeg_normalize_output_parse",
+        "dynamic_hevc_mjpeg_output_parse",
+    ] {
+        assert!(
+            WEBCAM_SINK.contains(marker),
+            "normalizer/spool branches should preserve JPEG parser marker {marker}"
+        );
+    }
+    assert!(WEBCAM_CONSTRUCTOR.contains("hevc_mjpeg_output_parse"));
+    assert_ordered(
+        WEBCAM_SINK,
+        "direct_mjpeg_normalize_output_parse",
+        ".property(\"caps\", &caps_mjpeg)",
+    );
+    let dynamic_parse_pos = WEBCAM_SINK
+        .find("dynamic_hevc_mjpeg_output_parse")
+        .expect("dynamic HEVC spool parser marker");
+    assert!(
+        WEBCAM_SINK[dynamic_parse_pos..].contains(".property(\"caps\", &caps_mjpeg)"),
+        "dynamic HEVC spool capsfilter should sit after jpegparse, not directly after jpegenc"
+    );
+    assert!(
+        !WEBCAM_SINK.contains(".field(\"colorimetry\", \"2:4:7:1\")")
+            && !WEBCAM_CONSTRUCTOR.contains(".field(\"colorimetry\", \"2:4:7:1\")"),
+        "encoded JPEG parser output advertises bt709-style colorimetry, so hard-coded 2:4:7:1 caps can starve the branch"
+    );
 }
 
 #[test]

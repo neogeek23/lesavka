@@ -224,8 +224,10 @@ fn build_direct_mjpeg_normalize_branch(
         .field("width", width)
         .field("height", height)
         .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-        .field("colorimetry", "2:4:7:1")
         .build();
+    let input_parser = gst::ElementFactory::make("jpegparse")
+        .name("direct_mjpeg_normalize_input_parse")
+        .build()?;
     let decoder = gst::ElementFactory::make("jpegdec").build()?;
     let decoded_queue = build_hevc_freshness_queue("direct_mjpeg_normalize_decoded_queue")?;
     let convert = gst::ElementFactory::make("videoconvert").build()?;
@@ -242,6 +244,9 @@ fn build_direct_mjpeg_normalize_branch(
             "quality",
             hevc_mjpeg_guard::direct_mjpeg_jpeg_quality() as i32,
         )
+        .build()?;
+    let output_parser = gst::ElementFactory::make("jpegparse")
+        .name("direct_mjpeg_normalize_output_parse")
         .build()?;
     let encoded_caps = gst::ElementFactory::make("capsfilter")
         .property("caps", &caps_mjpeg)
@@ -260,24 +265,28 @@ fn build_direct_mjpeg_normalize_branch(
 
     pipeline.add_many([
         src.upcast_ref(),
+        &input_parser,
         &decoder,
         &decoded_queue,
         &convert,
         &scale,
         &raw_capsfilter,
         &encoder,
+        &output_parser,
         &encoded_caps,
         &encoded_queue,
         sink.upcast_ref(),
     ])?;
     gst::Element::link_many([
         src.upcast_ref(),
+        &input_parser,
         &decoder,
         &decoded_queue,
         &convert,
         &scale,
         &raw_capsfilter,
         &encoder,
+        &output_parser,
         &encoded_caps,
         &encoded_queue,
         sink.upcast_ref(),
@@ -290,7 +299,7 @@ fn add_hevc_mjpeg_spool_branch(
     pipeline: &gst::Pipeline,
     width: i32,
     height: i32,
-    fps: i32,
+    _fps: i32,
 ) -> anyhow::Result<(gst_app::AppSrc, gst_app::AppSink)> {
     let src = gst::ElementFactory::make("appsrc")
         .name("dynamic_hevc_mjpeg_src")
@@ -311,9 +320,7 @@ fn add_hevc_mjpeg_spool_branch(
         .field("parsed", true)
         .field("width", width)
         .field("height", height)
-        .field("framerate", gst::Fraction::new(fps, 1))
         .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
-        .field("colorimetry", "2:4:7:1")
         .build();
     let h265parse = gst::ElementFactory::make("h265parse")
         .property("disable-passthrough", true)
@@ -328,6 +335,9 @@ fn add_hevc_mjpeg_spool_branch(
     let convert = gst::ElementFactory::make("videoconvert").build()?;
     let encoder = gst::ElementFactory::make("jpegenc")
         .property("quality", hevc_mjpeg_guard::hevc_jpeg_quality() as i32)
+        .build()?;
+    let jpegparse = gst::ElementFactory::make("jpegparse")
+        .name("dynamic_hevc_mjpeg_output_parse")
         .build()?;
     let caps = gst::ElementFactory::make("capsfilter")
         .property("caps", &caps_mjpeg)
@@ -351,6 +361,7 @@ fn add_hevc_mjpeg_spool_branch(
         &decoded_queue,
         &convert,
         &encoder,
+        &jpegparse,
         &caps,
         &encoded_queue,
         sink.upcast_ref(),
@@ -362,6 +373,7 @@ fn add_hevc_mjpeg_spool_branch(
         &decoded_queue,
         &convert,
         &encoder,
+        &jpegparse,
         &caps,
         &encoded_queue,
         sink.upcast_ref(),
