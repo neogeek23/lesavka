@@ -278,6 +278,7 @@ status=$(cat "${STATUS_FILE}")
 
 if [[ -n "${PUSHGATEWAY_URL}" ]]; then
   curl --fail --silent --show-error \
+    --request PUT \
     --data-binary @"${METRICS_FILE}" \
     "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/media-reliability" || status=$?
 fi

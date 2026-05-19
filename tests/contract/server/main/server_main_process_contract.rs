@@ -79,14 +79,14 @@ fn build_current_binary(name: &str) -> Option<PathBuf> {
 }
 
 fn find_binary(name: &str) -> Option<PathBuf> {
-    build_current_binary(name)
-        .or_else(|| cargo_binary(name))
+    cargo_binary(name)
         .or_else(|| {
             candidate_dirs()
                 .into_iter()
                 .map(|dir| dir.join(name))
                 .find(|path| path.exists() && path.is_file())
         })
+        .or_else(|| build_current_binary(name))
 }
 
 fn server_package_version() -> Option<String> {

@@ -104,6 +104,7 @@ PY
 
 if [[ -n "${PUSHGATEWAY_URL}" ]]; then
   curl --fail --silent --show-error \
+    --request PUT \
     --data-binary @"${METRICS_FILE}" \
     "${PUSHGATEWAY_URL%/}/metrics/job/${PUSHGATEWAY_JOB}/suite/lesavka/gate/gate-glue" || status=$?
 fi

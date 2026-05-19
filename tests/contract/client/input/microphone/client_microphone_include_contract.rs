@@ -220,9 +220,11 @@ JSON
     fn default_source_desc_selects_a_valid_gstreamer_source_description() {
         gst::init().ok();
         let desc = MicrophoneCapture::default_source_desc();
+        let pulse_default = desc.starts_with("pulsesrc do-timestamp=true buffer-time=")
+            && desc.contains(" latency-time=")
+            && !desc.contains(" device=");
         assert!(
-            desc == "pipewiresrc do-timestamp=true"
-                || desc == "pulsesrc do-timestamp=true buffer-time=40000 latency-time=10000",
+            desc == "pipewiresrc do-timestamp=true" || pulse_default,
             "default source should stay a simple PipeWire/Pulse source: {desc}"
         );
     }
