@@ -361,7 +361,10 @@ mod uvc_binary_extra {
                 with_var("LESAVKA_UVC_FRAME_MAX_AGE_MS", None::<&str>, || {
                     assert_eq!(uvc_buffer_count(), 4);
                     assert_eq!(uvc_idle_pump_sleep(), std::time::Duration::from_millis(2));
-                    assert_eq!(uvc_queue_period(30), None);
+                    assert_eq!(
+                        uvc_queue_period(30),
+                        Some(std::time::Duration::from_nanos(33_333_333))
+                    );
                     assert_eq!(
                         frame_spool_max_age(),
                         Some(std::time::Duration::from_millis(1_000))

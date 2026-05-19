@@ -51,6 +51,7 @@ const IDLE_MJPEG_FRAME: &[u8] = include_bytes!("lesavka_uvc/idle_1280x720_black.
 const DEFAULT_UVC_BUFFER_COUNT: u32 = 4;
 const DEFAULT_UVC_IDLE_PUMP_MS: u64 = 2;
 const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
+const DEFAULT_UVC_QUEUE_PACING: bool = true;
 const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
 const DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT: u32 = 85;
 const HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC: u32 = 8_000;
@@ -656,7 +657,7 @@ fn uvc_idle_pump_sleep() -> Duration {
 }
 
 fn uvc_queue_period(fps: u32) -> Option<Duration> {
-    if !env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", false) {
+    if !env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", DEFAULT_UVC_QUEUE_PACING) {
         return None;
     }
     let fps = fps.max(1);

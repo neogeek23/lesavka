@@ -180,7 +180,7 @@ fn uvc_idle_pump_sleep() -> std::time::Duration {
 /// `None` when pacing is explicitly disabled. Why: the RCT-facing host must
 /// not be overfed faster than the advertised descriptor cadence.
 fn uvc_queue_period(fps: u32) -> Option<std::time::Duration> {
-    if !env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", false) {
+    if !env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", DEFAULT_UVC_QUEUE_PACING) {
         return None;
     }
     let fps = fps.max(1);
