@@ -90,6 +90,9 @@ spec:
     DOCKER_BUILDKIT = '1'
     LESAVKA_CI_PROFILE = "${params.LESAVKA_CI_PROFILE}"
     LESAVKA_COVERAGE_ENFORCE = "${params.ENFORCE_COVERAGE_GATE}"
+    LESAVKA_CI_HEADLESS_GTK = '1'
+    GDK_BACKEND = 'x11'
+    NO_AT_BRIDGE = '1'
     QUALITY_GATE_PUSHGATEWAY_URL = "${params.QUALITY_GATE_PUSHGATEWAY_URL}"
   }
 
@@ -101,14 +104,16 @@ spec:
     }
 
     stage('Bootstrap CI Toolchain') {
-      when {
-        expression { return params.LESAVKA_CI_PROFILE != 'safe' }
-      }
       steps {
         container('rust-ci') {
           sh '''
             set -eu
             git config --global --add safe.directory "$WORKSPACE"
+            if [ -z "${DISPLAY:-}" ] && ! command -v xvfb-run >/dev/null 2>&1; then
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth dbus-x11
+              rm -rf /var/lib/apt/lists/*
+            fi
           '''
         }
       }
