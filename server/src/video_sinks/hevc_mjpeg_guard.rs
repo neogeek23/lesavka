@@ -2,6 +2,8 @@ use crate::video_support::env_u32;
 
 #[path = "hevc_mjpeg_guard/mjpeg_frame_inspection.rs"]
 mod mjpeg_frame_inspection;
+#[path = "hevc_mjpeg_guard/mjpeg_visual_seams.rs"]
+mod mjpeg_visual_seams;
 #[path = "hevc_mjpeg_guard/mjpeg_visual_guard.rs"]
 mod mjpeg_visual_guard;
 

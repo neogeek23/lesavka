@@ -983,7 +983,7 @@
     "server/src/bin/lesavka_uvc/coverage_model.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 288
+      "loc": 289
     },
     "server/src/bin/lesavka_uvc/coverage_startup.rs": {
       "clippy_warnings": 0,
@@ -1308,7 +1308,7 @@
     "server/src/video_sinks/hevc_mjpeg_guard.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 383
+      "loc": 385
     },
     "server/src/video_sinks/hevc_mjpeg_guard/mjpeg_frame_inspection.rs": {
       "clippy_warnings": 0,
@@ -1317,13 +1317,18 @@
     },
     "server/src/video_sinks/hevc_mjpeg_guard/mjpeg_visual_guard.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 8,
-      "loc": 475
+      "doc_debt": 7,
+      "loc": 293
+    },
+    "server/src/video_sinks/hevc_mjpeg_guard/mjpeg_visual_seams.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 311
     },
     "server/src/video_sinks/hevc_mjpeg_guard/tests.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 11,
-      "loc": 422
+      "doc_debt": 7,
+      "loc": 471
     },
     "server/src/video_sinks/mjpeg_spool.rs": {
       "clippy_warnings": 0,

@@ -221,6 +221,7 @@ fn checker_grid_rgb_frame(width: usize, height: usize) -> Vec<u8> {
 }
 
 #[test]
+/// Verifies smooth camera-like frames are not treated as visual corruption.
 fn pixel_guard_accepts_smooth_frames() {
     temp_env::with_vars(
         [
@@ -235,6 +236,7 @@ fn pixel_guard_accepts_smooth_frames() {
 }
 
 #[test]
+/// Verifies calibration grids do not look like damaged MJPEG seams.
 fn pixel_guard_accepts_regular_synthetic_checker_grids() {
     temp_env::with_vars(
         [
@@ -264,6 +266,7 @@ fn pixel_guard_accepts_regular_synthetic_checker_grids() {
 }
 
 #[test]
+/// Verifies low-detail gray slabs freeze out before UVC handoff.
 fn pixel_guard_rejects_flat_lower_block_frames() {
     temp_env::with_vars(
         [
@@ -292,6 +295,7 @@ fn pixel_guard_rejects_flat_lower_block_frames() {
 }
 
 #[test]
+/// Verifies broad horizontal tile seams are detected.
 fn pixel_guard_rejects_rectangular_tile_seams() {
     temp_env::with_vars(
         [
@@ -333,6 +337,7 @@ fn pixel_guard_rejects_rectangular_tile_seams() {
 }
 
 #[test]
+/// Verifies partial-width tile tears are detected.
 fn pixel_guard_rejects_partial_width_tile_seams() {
     temp_env::with_vars(
         [
@@ -371,6 +376,7 @@ fn pixel_guard_rejects_partial_width_tile_seams() {
 }
 
 #[test]
+/// Verifies chroma-only tile shifts are detected.
 fn pixel_guard_rejects_chroma_shifted_tile_seams() {
     temp_env::with_vars(
         [
