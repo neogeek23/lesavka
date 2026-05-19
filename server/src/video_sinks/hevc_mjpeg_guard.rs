@@ -44,6 +44,19 @@ pub(super) enum DirectMjpegRejectReason {
     },
 }
 
+/// Explains why a decoded HEVC->MJPEG frame was frozen before UVC handoff.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DecodedMjpegRejectReason {
+    Incomplete,
+    FlatPayload,
+    VisualArtifact {
+        reason: mjpeg_visual_guard::MjpegVisualArtifactReason,
+    },
+    SizeCollapse {
+        threshold_bytes: u64,
+    },
+}
+
 /// Resolve the JPEG quality used after HEVC decode.
 ///
 /// Inputs: optional `LESAVKA_UVC_HEVC_JPEG_QUALITY`, clamped to 1..=100.
@@ -287,6 +300,7 @@ fn suspiciously_flat_payload(bytes: &[u8]) -> bool {
 /// next decoded MJPEG. Output: true when the next frame looks like a damaged
 /// collapse. Why: keeping the last good frame preserves freshness and sync
 /// better than forwarding a syntactically valid but visually corrupted JPEG.
+#[cfg(test)]
 pub(super) fn should_freeze_decoded_mjpeg(previous_bytes: u64, next_bytes: usize) -> bool {
     if !freeze_on_size_drop_enabled() || previous_bytes < u64::from(min_reference_bytes()) {
         return false;
@@ -297,6 +311,44 @@ pub(super) fn should_freeze_decoded_mjpeg(previous_bytes: u64, next_bytes: usize
     next_bytes < threshold_bytes
 }
 
+fn decoded_size_collapse_reason(
+    previous_bytes: u64,
+    next_bytes: usize,
+) -> Option<DecodedMjpegRejectReason> {
+    if !freeze_on_size_drop_enabled() || previous_bytes < u64::from(min_reference_bytes()) {
+        return None;
+    }
+
+    let threshold_bytes = previous_bytes.saturating_mul(u64::from(size_drop_pct())) / 100;
+    ((next_bytes as u64) < threshold_bytes)
+        .then_some(DecodedMjpegRejectReason::SizeCollapse { threshold_bytes })
+}
+
+/// Return the concrete decoded-MJPEG freeze reason, if any.
+///
+/// Inputs: byte length of the last accepted decoded MJPEG and the next decoded
+/// MJPEG. Output: a rejection reason or `None`. Why: the live guard needs to
+/// protect users from torn frames, but field tuning is impossible if every
+/// freeze is logged as an opaque "suspicious frame".
+pub(super) fn decoded_mjpeg_reject_reason(
+    previous_bytes: u64,
+    decoded_mjpeg: &[u8],
+) -> Option<DecodedMjpegRejectReason> {
+    if !freeze_on_size_drop_enabled() {
+        return None;
+    }
+    if !looks_like_complete_jpeg(decoded_mjpeg) {
+        return Some(DecodedMjpegRejectReason::Incomplete);
+    }
+    if suspiciously_flat_payload(decoded_mjpeg) {
+        return Some(DecodedMjpegRejectReason::FlatPayload);
+    }
+    if let Some(reason) = mjpeg_visual_guard::mjpeg_visual_artifact_reason(decoded_mjpeg) {
+        return Some(DecodedMjpegRejectReason::VisualArtifact { reason });
+    }
+    decoded_size_collapse_reason(previous_bytes, decoded_mjpeg.len())
+}
+
 /// Decide whether a decoded MJPEG payload should be frozen before UVC spool.
 ///
 /// Inputs: byte length of the last successfully spooled decoded MJPEG and the
@@ -304,14 +356,9 @@ pub(super) fn should_freeze_decoded_mjpeg(previous_bytes: u64, next_bytes: usize
 /// or suspiciously flat. Why: users prefer a short freeze over grey slabs,
 /// mostly black frames, or torn images that conferencing apps may otherwise
 /// display as if they were valid webcam frames.
+#[cfg(test)]
 pub(super) fn should_freeze_decoded_mjpeg_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
-    if !freeze_on_size_drop_enabled() {
-        return false;
-    }
-    !looks_like_complete_jpeg(decoded_mjpeg)
-        || suspiciously_flat_payload(decoded_mjpeg)
-        || mjpeg_visual_guard::mjpeg_visual_artifact_reason(decoded_mjpeg).is_some()
-        || should_freeze_decoded_mjpeg(previous_bytes, decoded_mjpeg.len())
+    decoded_mjpeg_reject_reason(previous_bytes, decoded_mjpeg).is_some()
 }
 
 /// Decide whether a direct MJPEG camera frame is unsafe to publish.

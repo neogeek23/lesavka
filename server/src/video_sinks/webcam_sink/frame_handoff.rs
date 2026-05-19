@@ -107,10 +107,20 @@ impl WebcamSink {
             let timing = MjpegSpoolTiming::hevc_decoded_mjpeg(pkt.pts, decoded_pts_us);
             let previous_bytes = self.last_decoded_mjpeg_bytes.load(Ordering::Relaxed);
             let decoded_bytes = map.as_slice().len();
-            if hevc_mjpeg_guard::should_freeze_decoded_mjpeg_frame(previous_bytes, map.as_slice())
+            if let Some(reason) =
+                hevc_mjpeg_guard::decoded_mjpeg_reject_reason(previous_bytes, map.as_slice())
             {
+                let rejected_timing =
+                    MjpegSpoolTiming::rejected_hevc_decoded_mjpeg(pkt.pts, decoded_pts_us);
+                let reason_text = format!("{reason:?}");
+                super::mjpeg_spool::audit_rejected_mjpeg_frame(
+                    map.as_slice(),
+                    rejected_timing,
+                    &reason_text,
+                );
                 warn!(
                     target:"lesavka_server::video",
+                    ?reason,
                     previous_bytes,
                     next_bytes = decoded_bytes,
                     "freezing suspicious decoded HEVC->MJPEG frame"

@@ -148,13 +148,28 @@ fn freeze_guard_rejects_incomplete_or_flat_decoded_payloads() {
                 200_000,
                 &jpeg_with_payload(&healthy_payload),
             ));
+            assert_eq!(
+                super::decoded_mjpeg_reject_reason(
+                    200_000,
+                    &jpeg_with_payload(&healthy_payload),
+                ),
+                None
+            );
             assert!(super::should_freeze_decoded_mjpeg_frame(
                 200_000,
                 &jpeg_with_payload(&flat_payload),
             ));
+            assert_eq!(
+                super::decoded_mjpeg_reject_reason(200_000, &jpeg_with_payload(&flat_payload)),
+                Some(super::DecodedMjpegRejectReason::FlatPayload)
+            );
             assert!(super::should_freeze_decoded_mjpeg_frame(
                 200_000, &truncated,
             ));
+            assert_eq!(
+                super::decoded_mjpeg_reject_reason(200_000, &truncated),
+                Some(super::DecodedMjpegRejectReason::Incomplete)
+            );
             assert!(super::should_freeze_decoded_mjpeg_frame(
                 0,
                 &jpeg_with_payload(&flat_payload),

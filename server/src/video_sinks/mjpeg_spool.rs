@@ -66,6 +66,23 @@ impl MjpegSpoolTiming {
             decoded_pts_us,
         }
     }
+
+    /// Build metadata for decoded HEVC frames frozen by the safety guard.
+    ///
+    /// Inputs: upstream packet PTS plus the decoded appsink buffer PTS.
+    /// Output: timing metadata labeled as rejected HEVC-decoded MJPEG. Why:
+    /// rejected-frame audits need to line up with accepted UVC-bound frames
+    /// without implying the rejected payload reached the gadget.
+    pub(super) fn rejected_hevc_decoded_mjpeg(
+        source_pts_us: u64,
+        decoded_pts_us: Option<u64>,
+    ) -> Self {
+        Self {
+            profile: "hevc-decoded-mjpeg-rejected",
+            source_pts_us: Some(source_pts_us),
+            decoded_pts_us,
+        }
+    }
 }
 
 /// Decide whether the UVC helper file-spool path should own MJPEG emission.
@@ -389,6 +406,36 @@ pub(super) fn spool_mjpeg_frame_with_timing(
     }
 
     Ok(())
+}
+
+/// Preserve a guard-rejected MJPEG frame in the optional boundary audit.
+///
+/// Inputs: rejected JPEG bytes, timing metadata, and a human-readable reason.
+/// Output: best-effort filesystem write. Why: when the live guard freezes a
+/// frame, we need the exact payload that did not reach UVC so detector tuning
+/// can separate false positives from real distortion.
+pub(super) fn audit_rejected_mjpeg_frame(
+    data: &[u8],
+    timing: MjpegSpoolTiming,
+    reason: &str,
+) {
+    let Some(dir) = audit::mjpeg_spool_audit_dir() else {
+        return;
+    };
+    let sequence = SPOOL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let Some(slot) = audit::claim_spool_audit_frame(sequence) else {
+        return;
+    };
+    if let Err(err) =
+        audit::write_mjpeg_spool_rejected_audit_frame(&dir, sequence, slot, data, timing, reason)
+    {
+        tracing::warn!(
+            target: "lesavka_server::video",
+            %err,
+            audit_dir = %dir.display(),
+            "failed to write rejected UVC MJPEG boundary audit frame"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -199,6 +199,31 @@ fn format_audit_record(
     )
 }
 
+fn format_rejected_audit_record(
+    sequence: u64,
+    slot: u64,
+    data: &[u8],
+    timing: MjpegSpoolTiming,
+    frame_file: &str,
+    reason: &str,
+) -> String {
+    let source_pts_us = timing.source_pts_us;
+    let decoded_pts_us = timing.decoded_pts_us;
+    format!(
+        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"slot\":{},\"profile\":\"{}\",\"rejected\":true,\"reason\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
+        sequence,
+        slot,
+        json_escape(timing.profile),
+        json_escape(reason),
+        data.len(),
+        json_number_or_null(source_pts_us),
+        json_number_or_null(decoded_pts_us),
+        unix_now_ns(),
+        fnv1a64_hex(data),
+        json_escape(frame_file)
+    )
+}
+
 /// Save one exact UVC-bound MJPEG frame and append its JSONL index row.
 ///
 /// Inputs: audit directory, sequence, JPEG bytes, and timing. Output: success
@@ -222,5 +247,32 @@ pub(super) fn write_mjpeg_spool_audit_frame(
     fs::rename(&tmp, dir.join(&frame_file))?;
 
     let record = format_audit_record(sequence, slot, data, timing, &frame_file);
+    append_record(&mjpeg_spool_audit_log_path(dir), &record)
+}
+
+/// Save one guard-rejected MJPEG frame and append its JSONL index row.
+///
+/// Inputs: audit directory, sequence, rejected JPEG bytes, timing, and reason.
+/// Output: success or filesystem error. Why: rejected-frame payloads are the
+/// missing evidence for tuning the guard against real RCT-visible distortion.
+pub(super) fn write_mjpeg_spool_rejected_audit_frame(
+    dir: &Path,
+    sequence: u64,
+    slot: u64,
+    data: &[u8],
+    timing: MjpegSpoolTiming,
+    reason: &str,
+) -> anyhow::Result<()> {
+    fs::create_dir_all(dir)?;
+    let frame_file = format!("rejected-frame-{slot:012}.mjpg");
+    let tmp = dir.join(format!(
+        ".{frame_file}.{}.{}.tmp",
+        std::process::id(),
+        AUDIT_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, dir.join(&frame_file))?;
+
+    let record = format_rejected_audit_record(sequence, slot, data, timing, &frame_file, reason);
     append_record(&mjpeg_spool_audit_log_path(dir), &record)
 }
