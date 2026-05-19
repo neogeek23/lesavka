@@ -59,7 +59,7 @@ const DEFAULT_UVC_FRAME_MAX_AGE_MS: u64 = 1_000;
 #[cfg(coverage)]
 const DEFAULT_UVC_QUEUE_PACING: bool = true;
 #[cfg(coverage)]
-const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
+const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 4_500_000;
 #[cfg(coverage)]
 const DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT: u32 = 85;
 #[cfg(coverage)]

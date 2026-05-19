@@ -101,7 +101,7 @@ fn core_script_keeps_uvc_output_on_supported_mjpeg_descriptor() {
         "apply_uvc_payload_limits",
         "UVC_MAXPACKET=${LESAVKA_UVC_MAXPACKET:-1024}",
         "uvc_mjpeg_frame_size_for_fps()",
-        "UVC_MJPEG_BUDGET_BYTES_PER_SEC=${LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC:-10000000}",
+        "UVC_MJPEG_BUDGET_BYTES_PER_SEC=${LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC:-4500000}",
         "UVC_ISOCHRONOUS_LIMIT_PCT=${LESAVKA_UVC_ISOCHRONOUS_LIMIT_PCT:-85}",
         "uvc_isochronous_budget_bytes_per_sec()",
         "isoch_budget=\"$(uvc_isochronous_budget_bytes_per_sec)\"",

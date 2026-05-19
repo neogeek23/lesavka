@@ -14,7 +14,7 @@ fn hevc_jpeg_quality_defaults_to_moderate_transport_pressure() {
 }
 
 #[test]
-fn direct_mjpeg_normalization_defaults_off_and_clamps_tuning() {
+fn direct_mjpeg_normalization_defaults_on_and_clamps_tuning() {
     temp_env::with_vars(
         [
             ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", None::<&str>),
@@ -33,13 +33,13 @@ fn direct_mjpeg_normalization_defaults_off_and_clamps_tuning() {
             ),
         ],
         || {
-            assert!(!super::direct_mjpeg_normalize_enabled());
-            assert_eq!(super::direct_mjpeg_jpeg_quality(), 72);
+            assert!(super::direct_mjpeg_normalize_enabled());
+            assert_eq!(super::direct_mjpeg_jpeg_quality(), 60);
             assert_eq!(super::direct_mjpeg_normalize_pull_timeout_ms(), 25);
             assert_eq!(super::direct_mjpeg_normalize_miss_limit(), 30);
             assert_eq!(
                 super::direct_mjpeg_normalize_rss_limit_kb(),
-                Some(768 * 1024)
+                Some(384 * 1024)
             );
         },
     );

@@ -10,8 +10,14 @@ static AUDIT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static AUDIT_SAVED_FRAMES: AtomicU64 = AtomicU64::new(0);
 const DEFAULT_UVC_FRAME_AUDIT_EVERY: u32 = 1;
 const DEFAULT_UVC_FRAME_AUDIT_MAX_FRAMES: u32 = 1800;
+const DEFAULT_UVC_FRAME_AUDIT_ROLLING: bool = true;
 const FNV1A64_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV1A64_PRIME: u64 = 0x100000001b3;
+
+#[cfg(test)]
+pub(super) fn reset_spool_audit_counter_for_test() {
+    AUDIT_SAVED_FRAMES.store(0, Ordering::Relaxed);
+}
 
 /// Parse an optional unsigned tuning value.
 ///
@@ -90,6 +96,24 @@ pub(super) fn mjpeg_spool_audit_max_frames() -> u64 {
     )
 }
 
+/// Resolve whether bounded audits keep the latest frames instead of stopping.
+///
+/// Inputs: `LESAVKA_UVC_FRAME_AUDIT_ROLLING`. Output: true unless explicitly
+/// disabled. Why: long live-debug sessions need the frames around the latest
+/// recording, not stale startup evidence from hours earlier.
+pub(super) fn mjpeg_spool_audit_rolling_enabled() -> bool {
+    std::env::var("LESAVKA_UVC_FRAME_AUDIT_ROLLING")
+        .ok()
+        .map(|value| {
+            let trimmed = value.trim();
+            !(trimmed.eq_ignore_ascii_case("0")
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+                || trimmed.eq_ignore_ascii_case("off"))
+        })
+        .unwrap_or(DEFAULT_UVC_FRAME_AUDIT_ROLLING)
+}
+
 /// Resolve the audit JSONL path.
 ///
 /// Inputs: audit directory plus `LESAVKA_UVC_FRAME_AUDIT_LOG_PATH`. Output:
@@ -126,17 +150,24 @@ pub(super) fn should_sample_spool_audit_frame(sequence: u64, every: u64) -> bool
     offset.is_multiple_of(every.max(1))
 }
 
-/// Decide whether the current spooled frame should be preserved.
+/// Decide where the current spooled frame should be preserved.
 ///
-/// Inputs: global spool sequence. Output: true if sampling and max-frame budget
-/// allow a save. Why: the max cap must count saved audit frames, not every
-/// frame the long-running server emitted before the audit started.
-pub(super) fn claim_spool_audit_frame(sequence: u64) -> bool {
+/// Inputs: global spool sequence. Output: the bounded audit file slot, if
+/// sampling and retention allow a save. Why: rolling audits must stay disk
+/// bounded while still keeping the frames nearest the user's recording.
+pub(super) fn claim_spool_audit_frame(sequence: u64) -> Option<u64> {
     if !should_sample_spool_audit_frame(sequence, mjpeg_spool_audit_every()) {
-        return false;
+        return None;
     }
     let max_frames = mjpeg_spool_audit_max_frames();
-    max_frames == 0 || AUDIT_SAVED_FRAMES.fetch_add(1, Ordering::Relaxed) < max_frames
+    let saved = AUDIT_SAVED_FRAMES.fetch_add(1, Ordering::Relaxed);
+    if max_frames == 0 {
+        return Some(sequence);
+    }
+    if mjpeg_spool_audit_rolling_enabled() {
+        return Some(saved % max_frames + 1);
+    }
+    (saved < max_frames).then_some(sequence)
 }
 
 /// Format one exact-frame audit index record.
@@ -146,6 +177,7 @@ pub(super) fn claim_spool_audit_frame(sequence: u64) -> bool {
 /// RCT frame with the server-boundary payload that preceded it.
 fn format_audit_record(
     sequence: u64,
+    slot: u64,
     data: &[u8],
     timing: Option<MjpegSpoolTiming>,
     frame_file: &str,
@@ -154,8 +186,9 @@ fn format_audit_record(
     let source_pts_us = timing.and_then(|value| value.source_pts_us);
     let decoded_pts_us = timing.and_then(|value| value.decoded_pts_us);
     format!(
-        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"profile\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
+        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"slot\":{},\"profile\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
         sequence,
+        slot,
         json_escape(profile),
         data.len(),
         json_number_or_null(source_pts_us),
@@ -174,11 +207,12 @@ fn format_audit_record(
 pub(super) fn write_mjpeg_spool_audit_frame(
     dir: &Path,
     sequence: u64,
+    slot: u64,
     data: &[u8],
     timing: Option<MjpegSpoolTiming>,
 ) -> anyhow::Result<()> {
     fs::create_dir_all(dir)?;
-    let frame_file = format!("frame-{sequence:012}.mjpg");
+    let frame_file = format!("frame-{slot:012}.mjpg");
     let tmp = dir.join(format!(
         ".{frame_file}.{}.{}.tmp",
         std::process::id(),
@@ -187,6 +221,6 @@ pub(super) fn write_mjpeg_spool_audit_frame(
     fs::write(&tmp, data)?;
     fs::rename(&tmp, dir.join(&frame_file))?;
 
-    let record = format_audit_record(sequence, data, timing, &frame_file);
+    let record = format_audit_record(sequence, slot, data, timing, &frame_file);
     append_record(&mjpeg_spool_audit_log_path(dir), &record)
 }

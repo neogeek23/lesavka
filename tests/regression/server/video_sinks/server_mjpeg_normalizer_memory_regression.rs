@@ -76,7 +76,7 @@ fn assert_ordered(haystack: &str, earlier: &str, later: &str) {
 }
 
 #[test]
-fn direct_mjpeg_normalizer_is_opt_in_after_native_rss_leak() {
+fn direct_mjpeg_normalizer_defaults_on_with_rss_fuse_after_native_rss_leak() {
     temp_env::with_vars(
         [
             ("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE", None::<&str>),
@@ -87,10 +87,10 @@ fn direct_mjpeg_normalizer_is_opt_in_after_native_rss_leak() {
         ],
         || {
             assert!(
-                !guard::normalizer_enabled(),
-                "direct MJPEG normalization must stay opt-in after the native RSS leak"
+                guard::normalizer_enabled(),
+                "direct MJPEG normalization should be active but RSS-fused while chasing UVC artifacts"
             );
-            assert_eq!(guard::normalizer_rss_limit_kb(), Some(768 * 1024));
+            assert_eq!(guard::normalizer_rss_limit_kb(), Some(384 * 1024));
         },
     );
 
@@ -107,10 +107,10 @@ fn direct_mjpeg_normalizer_is_opt_in_after_native_rss_leak() {
 }
 
 #[test]
-fn installer_keeps_the_leaking_native_normalizer_disabled_by_default() {
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-0}"));
-    assert!(!SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-1}"));
-    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB:-768}"));
+fn installer_keeps_the_native_normalizer_memory_bounded_by_default() {
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-1}"));
+    assert!(!SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE:-0}"));
+    assert!(SERVER_INSTALL.contains("${LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB:-384}"));
 }
 
 #[test]

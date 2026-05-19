@@ -44,7 +44,7 @@ fn mjpeg_spool_frame_budget_uses_live_budget_when_zero_or_unset() {
             ("LESAVKA_UVC_MJPEG_BUDGET_BYTES_PER_SEC", None::<&str>),
         ],
         || {
-            assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 333_333);
+            assert_eq!(super::mjpeg_spool_frame_max_bytes(30), 150_000);
         },
     );
 
@@ -151,11 +151,13 @@ fn mjpeg_spool_audit_knobs_are_opt_in_and_bounded() {
             ("LESAVKA_UVC_FRAME_AUDIT_DIR", None::<&str>),
             ("LESAVKA_UVC_FRAME_AUDIT_EVERY", None::<&str>),
             ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", None::<&str>),
+            ("LESAVKA_UVC_FRAME_AUDIT_ROLLING", None::<&str>),
         ],
         || {
             assert_eq!(super::audit::mjpeg_spool_audit_dir(), None);
             assert_eq!(super::audit::mjpeg_spool_audit_every(), 1);
             assert_eq!(super::audit::mjpeg_spool_audit_max_frames(), 1800);
+            assert!(super::audit::mjpeg_spool_audit_rolling_enabled());
         },
     );
 
@@ -164,6 +166,7 @@ fn mjpeg_spool_audit_knobs_are_opt_in_and_bounded() {
             ("LESAVKA_UVC_FRAME_AUDIT_DIR", Some("/tmp/uvc-audit")),
             ("LESAVKA_UVC_FRAME_AUDIT_EVERY", Some("0")),
             ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", Some("0")),
+            ("LESAVKA_UVC_FRAME_AUDIT_ROLLING", Some("off")),
         ],
         || {
             assert_eq!(
@@ -172,6 +175,7 @@ fn mjpeg_spool_audit_knobs_are_opt_in_and_bounded() {
             );
             assert_eq!(super::audit::mjpeg_spool_audit_every(), 1);
             assert_eq!(super::audit::mjpeg_spool_audit_max_frames(), 0);
+            assert!(!super::audit::mjpeg_spool_audit_rolling_enabled());
         },
     );
 
@@ -324,7 +328,9 @@ fn spool_mjpeg_frame_writes_enabled_sidecar_with_timing() {
 /// JSONL timing/hash record. Why: this is the evidence needed to decide
 /// whether corruption exists before or after the server-to-UVC boundary.
 #[test]
+#[serial_test::serial(audit)]
 fn spool_mjpeg_frame_writes_enabled_boundary_audit() {
+    super::audit::reset_spool_audit_counter_for_test();
     let dir = tempfile::tempdir().expect("tempdir");
     let frame = dir.path().join("frame.mjpg");
     let audit = dir.path().join("audit");
@@ -338,6 +344,7 @@ fn spool_mjpeg_frame_writes_enabled_boundary_audit() {
             ),
             ("LESAVKA_UVC_FRAME_AUDIT_EVERY", Some("1")),
             ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", Some("1")),
+            ("LESAVKA_UVC_FRAME_AUDIT_ROLLING", Some("0")),
         ],
         || {
             super::spool_mjpeg_frame_with_timing(
@@ -371,4 +378,62 @@ fn spool_mjpeg_frame_writes_enabled_boundary_audit() {
     assert!(index.contains("\"profile\":\"mjpeg-passthrough\""));
     assert!(index.contains("\"source_pts_us\":222"));
     assert!(index.contains("\"file\":\"frame-"));
+}
+
+/// Verifies rolling audit keeps the latest bounded frame evidence.
+///
+/// Input: a one-frame rolling audit and two spooled MJPEG payloads. Output:
+/// one overwritten frame file plus two index rows with distinct source
+/// sequences. Why: long live repro sessions must not leave only stale startup
+/// frames when the user records a later artifact.
+#[test]
+#[serial_test::serial(audit)]
+fn spool_mjpeg_frame_rolls_enabled_boundary_audit() {
+    super::audit::reset_spool_audit_counter_for_test();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let frame = dir.path().join("frame.mjpg");
+    let audit = dir.path().join("audit");
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_META", None::<&str>),
+            (
+                "LESAVKA_UVC_FRAME_AUDIT_DIR",
+                Some(audit.to_str().expect("utf8 path")),
+            ),
+            ("LESAVKA_UVC_FRAME_AUDIT_EVERY", Some("1")),
+            ("LESAVKA_UVC_FRAME_AUDIT_MAX_FRAMES", Some("1")),
+            ("LESAVKA_UVC_FRAME_AUDIT_ROLLING", Some("1")),
+        ],
+        || {
+            super::spool_mjpeg_frame_with_timing(
+                &frame,
+                b"first-jpeg",
+                Some(super::MjpegSpoolTiming::mjpeg_passthrough(111)),
+            )
+            .expect("spool first audited frame");
+            super::spool_mjpeg_frame_with_timing(
+                &frame,
+                b"latest-jpeg",
+                Some(super::MjpegSpoolTiming::mjpeg_passthrough(222)),
+            )
+            .expect("spool rolling audited frame");
+        },
+    );
+
+    let audited_frames = std::fs::read_dir(&audit)
+        .expect("audit dir")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".mjpg"))
+        .collect::<Vec<_>>();
+    assert_eq!(audited_frames.len(), 1);
+    assert_eq!(
+        std::fs::read(audited_frames[0].path()).expect("audit frame"),
+        b"latest-jpeg"
+    );
+    let index = std::fs::read_to_string(audit.join("spool-audit.jsonl")).expect("audit index");
+    assert_eq!(index.lines().count(), 2);
+    assert!(index.contains("\"slot\":1"));
+    assert!(index.contains("\"source_pts_us\":111"));
+    assert!(index.contains("\"source_pts_us\":222"));
 }

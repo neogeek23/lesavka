@@ -80,7 +80,7 @@ fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
         ],
         || {
             let cfg = sample_cfg();
-            assert_eq!(uvc_frame_max_bytes(cfg), 400_000);
+            assert_eq!(uvc_frame_max_bytes(cfg), 180_000);
         },
     );
 
@@ -96,7 +96,7 @@ fn uvc_frame_max_bytes_defaults_to_freshness_budget_and_allows_override() {
     );
 
     with_var("LESAVKA_UVC_FRAME_MAX_BYTES", Some("0"), || {
-        assert_eq!(uvc_frame_max_bytes(sample_cfg()), 400_000);
+        assert_eq!(uvc_frame_max_bytes(sample_cfg()), 180_000);
     });
 
     with_vars(

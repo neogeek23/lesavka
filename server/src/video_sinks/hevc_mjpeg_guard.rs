@@ -16,11 +16,11 @@ const DEFAULT_HEVC_DOMINANT_BYTE_PCT: u32 = 92;
 const DEFAULT_DIRECT_MJPEG_SIZE_DROP_PCT: u32 = 18;
 const DEFAULT_DIRECT_MJPEG_MIN_REFERENCE_BYTES: u32 = 48 * 1024;
 const DEFAULT_DIRECT_MJPEG_PROFILE_MISMATCH_REJECT: bool = false;
-const DEFAULT_DIRECT_MJPEG_NORMALIZE: bool = false;
-const DEFAULT_DIRECT_MJPEG_JPEG_QUALITY: u32 = 72;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE: bool = true;
+const DEFAULT_DIRECT_MJPEG_JPEG_QUALITY: u32 = 60;
 const DEFAULT_DIRECT_MJPEG_NORMALIZE_PULL_TIMEOUT_MS: u32 = 25;
 const DEFAULT_DIRECT_MJPEG_NORMALIZE_MISS_LIMIT: u32 = 30;
-const DEFAULT_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB: u32 = 768;
+const DEFAULT_DIRECT_MJPEG_NORMALIZE_RSS_LIMIT_MB: u32 = 384;
 
 /// Explains why a direct MJPEG frame was frozen before UVC handoff.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,10 +191,9 @@ pub(super) fn direct_mjpeg_reject_profile_mismatch_enabled() -> bool {
 /// Decide whether direct MJPEG should be normalized before UVC spool.
 ///
 /// Inputs: optional `LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE`. Output: true unless
-/// explicitly enabled. Why: this path runs native GStreamer JPEG decode/encode
-/// inside `lesavka-server`; it is useful for lab comparisons, but field
-/// evidence showed long-running RSS growth from the native allocator/buffer
-/// pools, so guarded passthrough is the production-safe default.
+/// explicitly disabled. Why: direct MJPEG camera frames can still stress the
+/// high-speed isochronous UVC link; normalizing them to a simpler, smaller
+/// JPEG bitstream before the gadget is safer than trusting passthrough bytes.
 pub(super) fn direct_mjpeg_normalize_enabled() -> bool {
     std::env::var("LESAVKA_UVC_DIRECT_MJPEG_NORMALIZE")
         .ok()

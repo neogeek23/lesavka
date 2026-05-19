@@ -13,7 +13,7 @@ mod audit;
 static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static SPOOL_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const MAX_MJPEG_FRAME_BYTES: usize = 8 * 1024 * 1024;
-const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 10_000_000;
+const DEFAULT_UVC_MJPEG_BUDGET_BYTES_PER_SEC: u32 = 4_500_000;
 const DEFAULT_UVC_ISOCHRONOUS_LIMIT_PCT: u32 = 85;
 const HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC: u32 = 8_000;
 const CONFIGFS_UVC_BASE: &str = "/sys/kernel/config/usb_gadget/lesavka/functions/uvc.usb0";
@@ -377,8 +377,8 @@ pub(super) fn spool_mjpeg_frame_with_timing(
     }
 
     if let (Some(dir), Some(sequence)) = (audit_dir, sequence)
-        && audit::claim_spool_audit_frame(sequence)
-        && let Err(err) = audit::write_mjpeg_spool_audit_frame(&dir, sequence, data, timing)
+        && let Some(slot) = audit::claim_spool_audit_frame(sequence)
+        && let Err(err) = audit::write_mjpeg_spool_audit_frame(&dir, sequence, slot, data, timing)
     {
         tracing::warn!(
             target: "lesavka_server::video",
