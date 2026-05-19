@@ -20,7 +20,7 @@ mod video_support {
 mod media_timing;
 
 #[allow(warnings)]
-mod video_sinks_include_contract {
+mod video_sinks {
     include!(env!("LESAVKA_SERVER_VIDEO_SINKS_SRC"));
 
     use crate::camera::{CameraOutput, HdmiConnector, HdmiMode};

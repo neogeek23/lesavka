@@ -15,33 +15,36 @@ mod video_support {
     }
 }
 
-#[allow(clippy::items_after_test_module)]
-mod guard {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/server/src/video_sinks/hevc_mjpeg_guard.rs"
-    ));
+mod video_sinks {
+    #[allow(clippy::items_after_test_module)]
+    pub mod hevc_mjpeg_guard {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/server/src/video_sinks/hevc_mjpeg_guard.rs"
+        ));
 
-    pub fn should_freeze(previous_bytes: u64, next_bytes: usize) -> bool {
-        should_freeze_decoded_mjpeg(previous_bytes, next_bytes)
-    }
+        pub fn should_freeze(previous_bytes: u64, next_bytes: usize) -> bool {
+            should_freeze_decoded_mjpeg(previous_bytes, next_bytes)
+        }
 
-    pub fn should_freeze_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
-        should_freeze_decoded_mjpeg_frame(previous_bytes, decoded_mjpeg)
-    }
+        pub fn should_freeze_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
+            should_freeze_decoded_mjpeg_frame(previous_bytes, decoded_mjpeg)
+        }
 
-    pub fn should_reject_direct_frame(previous_bytes: u64, mjpeg: &[u8]) -> bool {
-        should_reject_direct_mjpeg_frame(previous_bytes, mjpeg)
-    }
+        pub fn should_reject_direct_frame(previous_bytes: u64, mjpeg: &[u8]) -> bool {
+            should_reject_direct_mjpeg_frame(previous_bytes, mjpeg)
+        }
 
-    pub fn should_reject_direct_frame_with_budget(
-        previous_bytes: u64,
-        max_bytes: usize,
-        mjpeg: &[u8],
-    ) -> bool {
-        direct_mjpeg_reject_reason(previous_bytes, Some(max_bytes), None, mjpeg).is_some()
+        pub fn should_reject_direct_frame_with_budget(
+            previous_bytes: u64,
+            max_bytes: usize,
+            mjpeg: &[u8],
+        ) -> bool {
+            direct_mjpeg_reject_reason(previous_bytes, Some(max_bytes), None, mjpeg).is_some()
+        }
     }
 }
+use video_sinks::hevc_mjpeg_guard as guard;
 
 const WEBCAM_SINK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

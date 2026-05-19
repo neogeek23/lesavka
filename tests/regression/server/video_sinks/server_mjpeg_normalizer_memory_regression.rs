@@ -18,21 +18,24 @@ mod video_support {
     }
 }
 
-#[allow(clippy::items_after_test_module)]
-mod guard {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/server/src/video_sinks/hevc_mjpeg_guard.rs"
-    ));
+mod video_sinks {
+    #[allow(clippy::items_after_test_module)]
+    pub mod hevc_mjpeg_guard {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/server/src/video_sinks/hevc_mjpeg_guard.rs"
+        ));
 
-    pub fn normalizer_enabled() -> bool {
-        direct_mjpeg_normalize_enabled()
-    }
+        pub fn normalizer_enabled() -> bool {
+            direct_mjpeg_normalize_enabled()
+        }
 
-    pub fn normalizer_rss_limit_kb() -> Option<u64> {
-        direct_mjpeg_normalize_rss_limit_kb()
+        pub fn normalizer_rss_limit_kb() -> Option<u64> {
+            direct_mjpeg_normalize_rss_limit_kb()
+        }
     }
 }
+use video_sinks::hevc_mjpeg_guard as guard;
 
 const SERVER_INSTALL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

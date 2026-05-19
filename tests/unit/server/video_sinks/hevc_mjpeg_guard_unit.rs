@@ -16,33 +16,36 @@ mod video_support {
     }
 }
 
-#[allow(clippy::items_after_test_module)]
-mod guard {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/server/src/video_sinks/hevc_mjpeg_guard.rs"
-    ));
+mod video_sinks {
+    #[allow(clippy::items_after_test_module)]
+    pub mod hevc_mjpeg_guard {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/server/src/video_sinks/hevc_mjpeg_guard.rs"
+        ));
 
-    pub fn jpeg_quality() -> u32 {
-        hevc_jpeg_quality()
-    }
+        pub fn jpeg_quality() -> u32 {
+            hevc_jpeg_quality()
+        }
 
-    pub fn min_reference() -> u32 {
-        min_reference_bytes()
-    }
+        pub fn min_reference() -> u32 {
+            min_reference_bytes()
+        }
 
-    pub fn drop_pct() -> u32 {
-        size_drop_pct()
-    }
+        pub fn drop_pct() -> u32 {
+            size_drop_pct()
+        }
 
-    pub fn should_freeze(previous_bytes: u64, next_bytes: usize) -> bool {
-        should_freeze_decoded_mjpeg(previous_bytes, next_bytes)
-    }
+        pub fn should_freeze(previous_bytes: u64, next_bytes: usize) -> bool {
+            should_freeze_decoded_mjpeg(previous_bytes, next_bytes)
+        }
 
-    pub fn should_freeze_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
-        should_freeze_decoded_mjpeg_frame(previous_bytes, decoded_mjpeg)
+        pub fn should_freeze_frame(previous_bytes: u64, decoded_mjpeg: &[u8]) -> bool {
+            should_freeze_decoded_mjpeg_frame(previous_bytes, decoded_mjpeg)
+        }
     }
 }
+use video_sinks::hevc_mjpeg_guard as guard;
 
 #[derive(Default)]
 struct GuardedFrameEmitter {
