@@ -199,6 +199,30 @@ mod tests {
                 UpstreamAudioCodec::PcmS16le
             );
         });
+        temp_env::with_var(AUDIO_CODEC_ENV, Some("opus"), || {
+            temp_env::with_var(AUDIO_CODEC_LEGACY_ENV, Some("pcm"), || {
+                assert_eq!(
+                    requested_upstream_audio_codec_from_env(),
+                    UpstreamAudioCodec::Opus
+                );
+            });
+        });
+        temp_env::with_var(AUDIO_CODEC_ENV, None::<&str>, || {
+            temp_env::with_var(AUDIO_CODEC_LEGACY_ENV, Some("compressed"), || {
+                assert_eq!(
+                    requested_upstream_audio_codec_from_env(),
+                    UpstreamAudioCodec::Opus
+                );
+            });
+        });
+        temp_env::with_var(AUDIO_CODEC_ENV, Some("aac"), || {
+            temp_env::with_var(AUDIO_CODEC_LEGACY_ENV, Some("opus"), || {
+                assert_eq!(
+                    requested_upstream_audio_codec_from_env(),
+                    UpstreamAudioCodec::PcmS16le
+                );
+            });
+        });
     }
 
     #[test]
@@ -273,6 +297,47 @@ mod tests {
             peak > 1_000,
             "decoded Opus should contain a real waveform, not silence/garbage"
         );
+    }
+
+    #[test]
+    fn packet_metadata_keeps_capture_timing_without_pcm_payload() {
+        let packet = AudioPacket {
+            pts: 987_000,
+            encoding: AudioEncoding::PcmS16le as i32,
+            sample_rate: 48_000,
+            channels: 2,
+            frame_duration_us: 20_000,
+            data: vec![0x11; 3_840],
+            ..AudioPacket::default()
+        };
+
+        let metadata = packet_metadata(&packet);
+
+        assert_eq!(metadata.pts, 987_000);
+        assert_eq!(metadata.encoding, AudioEncoding::PcmS16le as i32);
+        assert_eq!(metadata.sample_rate, 48_000);
+        assert_eq!(metadata.channels, 2);
+        assert_eq!(metadata.frame_duration_us, 20_000);
+        assert!(metadata.data.is_empty());
+    }
+
+    #[test]
+    fn pending_packet_metadata_drops_oldest_when_encoder_lags() {
+        let mut pending = VecDeque::new();
+
+        for pts in 100..120 {
+            push_pending_packet(
+                &mut pending,
+                AudioPacket {
+                    pts,
+                    ..AudioPacket::default()
+                },
+            );
+        }
+
+        assert_eq!(pending.len(), MAX_PENDING_OPUS_METADATA);
+        assert_eq!(pending.front().expect("oldest retained").pts, 104);
+        assert_eq!(pending.back().expect("newest retained").pts, 119);
     }
 
     fn sine_pcm_packet(freq_hz: f32, len: usize) -> Vec<u8> {

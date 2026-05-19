@@ -96,12 +96,40 @@ fn marking_helpers_keep_current_pcm_path_explicit() {
 
 #[test]
 fn upstream_audio_codec_parser_keeps_opus_and_pcm_names_stable() {
+    assert_eq!(UpstreamAudioCodec::PcmS16le.as_id(), "pcm");
+    assert_eq!(UpstreamAudioCodec::PcmS16le.label(), "PCM");
+    assert_eq!(
+        UpstreamAudioCodec::PcmS16le.profile(),
+        AudioTransportProfile::pcm_s16le()
+    );
+    assert_eq!(UpstreamAudioCodec::Opus.as_id(), "opus");
+    assert_eq!(UpstreamAudioCodec::Opus.label(), "Opus");
+    assert_eq!(
+        UpstreamAudioCodec::Opus.profile(),
+        AudioTransportProfile::opus_voice()
+    );
     assert_eq!(
         parse_upstream_audio_codec("opus"),
         Some(UpstreamAudioCodec::Opus)
     );
     assert_eq!(
+        parse_upstream_audio_codec(" compressed "),
+        Some(UpstreamAudioCodec::Opus)
+    );
+    assert_eq!(
+        parse_upstream_audio_codec("voice"),
+        Some(UpstreamAudioCodec::Opus)
+    );
+    assert_eq!(
         parse_upstream_audio_codec("raw"),
+        Some(UpstreamAudioCodec::PcmS16le)
+    );
+    assert_eq!(
+        parse_upstream_audio_codec("PCM_S16LE"),
+        Some(UpstreamAudioCodec::PcmS16le)
+    );
+    assert_eq!(
+        parse_upstream_audio_codec("uncompressed"),
         Some(UpstreamAudioCodec::PcmS16le)
     );
     assert_eq!(parse_upstream_audio_codec("aac"), None);
@@ -116,4 +144,65 @@ fn upstream_audio_codec_parser_keeps_opus_and_pcm_names_stable() {
         packet_audio_profile(&packet),
         AudioTransportProfile::opus_voice()
     );
+}
+
+#[test]
+fn packet_profiles_preserve_explicit_nonzero_pcm_metadata() {
+    let packet = AudioPacket {
+        encoding: AudioEncoding::PcmS16le as i32,
+        sample_rate: 44_100,
+        channels: 1,
+        frame_duration_us: 10_000,
+        ..AudioPacket::default()
+    };
+
+    assert_eq!(
+        packet_audio_profile(&packet),
+        AudioTransportProfile {
+            encoding: AudioEncoding::PcmS16le,
+            sample_rate: 44_100,
+            channels: 1,
+            frame_duration_us: 10_000,
+            target_bitrate_bps: None,
+        }
+    );
+}
+
+#[test]
+fn bundle_profiles_fallback_from_envelope_to_first_packet() {
+    let packet = AudioPacket {
+        encoding: AudioEncoding::Opus as i32,
+        frame_duration_us: 40_000,
+        ..AudioPacket::default()
+    };
+    let bundle = UpstreamMediaBundle {
+        audio: vec![packet],
+        ..UpstreamMediaBundle::default()
+    };
+
+    assert_eq!(
+        bundle_audio_profile(&bundle),
+        AudioTransportProfile {
+            encoding: AudioEncoding::Opus,
+            sample_rate: 48_000,
+            channels: 2,
+            frame_duration_us: 40_000,
+            target_bitrate_bps: Some(96_000),
+        }
+    );
+    assert_eq!(
+        bundle_audio_profile(&UpstreamMediaBundle::default()),
+        AudioTransportProfile::pcm_s16le()
+    );
+}
+
+#[test]
+fn marking_helpers_fill_default_frame_duration_when_absent() {
+    let mut pcm_packet = AudioPacket::default();
+    mark_packet_pcm_s16le(&mut pcm_packet);
+    assert_eq!(pcm_packet.frame_duration_us, 20_000);
+
+    let mut opus_packet = AudioPacket::default();
+    mark_packet_opus(&mut opus_packet);
+    assert_eq!(opus_packet.frame_duration_us, 20_000);
 }

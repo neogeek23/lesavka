@@ -195,6 +195,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn packet_metadata_keeps_timing_and_clears_payload() {
+        let packet = AudioPacket {
+            pts: 123_000,
+            encoding: AudioEncoding::Opus as i32,
+            sample_rate: 48_000,
+            channels: 2,
+            frame_duration_us: 20_000,
+            data: vec![1, 2, 3, 4],
+            ..AudioPacket::default()
+        };
+
+        let metadata = packet_metadata(&packet);
+
+        assert_eq!(metadata.pts, 123_000);
+        assert_eq!(metadata.encoding, AudioEncoding::Opus as i32);
+        assert_eq!(metadata.sample_rate, 48_000);
+        assert_eq!(metadata.channels, 2);
+        assert_eq!(metadata.frame_duration_us, 20_000);
+        assert!(metadata.data.is_empty());
+    }
+
+    #[test]
+    fn pending_packet_metadata_is_bounded_to_recent_frames() {
+        let mut pending = VecDeque::new();
+
+        for pts in 0..20 {
+            push_pending_packet(
+                &mut pending,
+                AudioPacket {
+                    pts,
+                    ..AudioPacket::default()
+                },
+            );
+        }
+
+        assert_eq!(pending.len(), MAX_PENDING_OPUS_METADATA);
+        assert_eq!(pending.front().expect("oldest retained").pts, 4);
+        assert_eq!(pending.back().expect("newest retained").pts, 19);
+    }
+
     fn encode_silent_opus_payload() -> Option<Vec<u8>> {
         let desc = "\
             appsrc name=src is-live=true block=false format=time \
