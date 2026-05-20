@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run GUI-adjacent CI commands safely on headless Jenkins agents.
+set -euo pipefail
 
 lesavka_ci_run_headless() {
   local cmd=("$@")
