@@ -64,7 +64,7 @@ spec:
           value: /home/jenkins/agent/workspace/lesavka/target
       resources:
         requests:
-          cpu: "50m"
+          cpu: "5m"
           memory: "1024Mi"
           ephemeral-storage: "4Gi"
         limits:
