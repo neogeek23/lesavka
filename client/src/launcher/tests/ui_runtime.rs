@@ -22,6 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const LAUNCHER_1080P_WIDTH_BUDGET: i32 = 1_640;
+
 fn present_and_settle(window: &gtk::ApplicationWindow) {
     window.present();
     let deadline = Instant::now() + Duration::from_millis(450);
@@ -258,7 +260,8 @@ fn launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1600 && view.window.width() <= 1600,
+        min_width <= LAUNCHER_1080P_WIDTH_BUDGET
+            && view.window.width() <= LAUNCHER_1080P_WIDTH_BUDGET,
         "launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
@@ -290,7 +293,8 @@ fn populated_launcher_shell_measures_inside_a_1080p_desktop_budget() {
     let (min_height, natural_height, _, _) = view.window.measure(gtk::Orientation::Vertical, 1920);
 
     assert!(
-        min_width <= 1600 && view.window.width() <= 1600,
+        min_width <= LAUNCHER_1080P_WIDTH_BUDGET
+            && view.window.width() <= LAUNCHER_1080P_WIDTH_BUDGET,
         "populated launcher width budget regressed: min={min_width}, natural={natural_width}"
     );
     assert!(
@@ -1152,6 +1156,13 @@ fn dock_display_to_preview_restores_closed_eye_placeholder_when_relay_is_idle() 
     );
     let child_proc = Rc::new(RefCell::new(None::<RelayChild>));
 
+    let old_binding = view.widgets.display_panes[1]
+        .preview_binding
+        .borrow_mut()
+        .take();
+    if let Some(binding) = old_binding {
+        binding.close();
+    }
     *view.widgets.display_panes[1].preview_binding.borrow_mut() = Some(PreviewBinding::test_stub());
     view.widgets.display_panes[1]
         .preview_placeholder

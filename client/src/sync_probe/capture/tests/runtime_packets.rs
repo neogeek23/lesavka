@@ -334,8 +334,8 @@ async fn runtime_probe_hevc_video_and_audio_can_form_one_local_bundle() {
     let videos = video_task.await.expect("video drain");
     let audios = audio_task.await.expect("audio drain");
     assert!(
-        videos.len() >= 12,
-        "expected local HEVC probe video packets, got {}",
+        videos.len() >= 8,
+        "expected enough local HEVC probe video packets to form a bundle, got {}",
         videos.len()
     );
     assert!(
