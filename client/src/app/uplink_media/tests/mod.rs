@@ -149,8 +149,9 @@ use super::*;
     }
 
     #[test]
-    /// Keeps live camera codec override behavior explicit because the launcher can switch transport without restarting the whole app.
-    fn live_camera_codec_override_updates_capture_config_aliases() {
+    /// Keeps live camera codec switching bounded to the negotiated server UVC contract.
+    #[serial_test::serial]
+    fn live_camera_codec_override_obeys_server_contract_unless_forced() {
         use crate::input::camera::{CameraCodec, CameraConfig};
         use crate::live_media_control::MediaCameraCodecChoice;
 
@@ -180,10 +181,21 @@ use super::*;
                 Some(cfg),
                 &MediaCameraCodecChoice::selected(Some("hevc".to_string())),
             )
-            .expect("overridden config")
+            .expect("mismatched config should stay negotiated")
             .codec,
-            CameraCodec::Hevc
+            CameraCodec::Mjpeg
         );
+        temp_env::with_var("LESAVKA_CAM_CODEC_FORCE", Some("1"), || {
+            assert_eq!(
+                camera_config_with_live_codec(
+                    Some(cfg),
+                    &MediaCameraCodecChoice::selected(Some("hevc".to_string())),
+                )
+                .expect("forced mismatch should override")
+                .codec,
+                CameraCodec::Hevc
+            );
+        });
         assert!(camera_config_with_live_codec(None, &MediaCameraCodecChoice::Inherit).is_none());
     }
 

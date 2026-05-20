@@ -22,10 +22,15 @@ pub fn resolve_server_addr(args: &[String], env_addr: Option<&str>) -> String {
 #[must_use]
 /// Build local camera capture settings from negotiated peer capabilities.
 pub fn camera_config_from_caps(caps: &PeerCaps) -> Option<CameraConfig> {
-    let codec = std::env::var("LESAVKA_CAM_CODEC")
-        .ok()
-        .and_then(|value| parse_camera_codec(&value))
-        .or_else(|| parse_camera_codec(caps.camera_codec.as_deref()?))?;
+    let negotiated_codec = parse_camera_codec(caps.camera_codec.as_deref()?)?;
+    let codec = if env_flag_enabled("LESAVKA_CAM_CODEC_FORCE") {
+        std::env::var("LESAVKA_CAM_CODEC")
+            .ok()
+            .and_then(|value| parse_camera_codec(&value))
+            .unwrap_or(negotiated_codec)
+    } else {
+        negotiated_codec
+    };
     Some(CameraConfig {
         codec,
         width: caps.camera_width?,
@@ -61,6 +66,13 @@ pub(crate) fn parse_camera_codec(raw: &str) -> Option<CameraCodec> {
         "hevc" | "h265" | "h.265" => Some(CameraCodec::Hevc),
         _ => None,
     }
+}
+
+fn env_flag_enabled(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
 }
 
 #[cfg(test)]
@@ -136,7 +148,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn camera_config_from_caps_honors_launcher_codec_override() {
+    fn camera_config_from_caps_uses_negotiated_codec_over_launcher_default() {
         let caps = PeerCaps {
             camera: true,
             microphone: false,
@@ -153,9 +165,70 @@ mod tests {
         };
 
         temp_env::with_var("LESAVKA_CAM_CODEC", Some("mjpeg"), || {
-            let config = camera_config_from_caps(&caps).expect("override should map");
-            assert!(matches!(config.codec, CameraCodec::Mjpeg));
+            let config = camera_config_from_caps(&caps).expect("caps codec should map");
+            assert!(matches!(config.codec, CameraCodec::Hevc));
         });
+    }
+
+    #[test]
+    #[serial]
+    fn camera_config_from_caps_allows_explicit_forced_codec_override() {
+        let caps = PeerCaps {
+            camera: true,
+            microphone: false,
+            bundled_webcam_media: false,
+            server_version: None,
+            camera_output: Some(String::from("uvc")),
+            camera_codec: Some(String::from("hevc")),
+            camera_width: Some(1280),
+            camera_height: Some(720),
+            camera_fps: Some(25),
+            eye_width: None,
+            eye_height: None,
+            eye_fps: None,
+        };
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_CODEC", Some("mjpeg")),
+                ("LESAVKA_CAM_CODEC_FORCE", Some("1")),
+            ],
+            || {
+                let config = camera_config_from_caps(&caps).expect("forced override should map");
+                assert!(matches!(config.codec, CameraCodec::Mjpeg));
+            },
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn camera_config_force_flag_ignores_unknown_override() {
+        let caps = PeerCaps {
+            camera: true,
+            microphone: false,
+            bundled_webcam_media: false,
+            server_version: None,
+            camera_output: Some(String::from("uvc")),
+            camera_codec: Some(String::from("hevc")),
+            camera_width: Some(1280),
+            camera_height: Some(720),
+            camera_fps: Some(25),
+            eye_width: None,
+            eye_height: None,
+            eye_fps: None,
+        };
+
+        temp_env::with_vars(
+            [
+                ("LESAVKA_CAM_CODEC", Some("vp9")),
+                ("LESAVKA_CAM_CODEC_FORCE", Some("1")),
+            ],
+            || {
+                let config =
+                    camera_config_from_caps(&caps).expect("bad forced override should fall back");
+                assert!(matches!(config.codec, CameraCodec::Hevc));
+            },
+        );
     }
 
     #[test]

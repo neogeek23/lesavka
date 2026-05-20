@@ -315,6 +315,14 @@ impl LauncherState {
     }
 
     pub fn effective_webcam_transport(&self) -> WebcamTransport {
+        if matches!(self.server_camera_output.as_deref(), Some("uvc"))
+            && let Some(codec) = self
+                .server_camera_codec
+                .as_deref()
+                .and_then(WebcamTransport::from_server_codec)
+        {
+            return codec;
+        }
         self.webcam_transport
     }
 

@@ -381,7 +381,16 @@ fn camera_config_with_live_codec(
         .as_deref()
         .and_then(parse_live_camera_codec)
     {
-        cfg.codec = codec;
+        if codec == cfg.codec || live_codec_mismatch_allowed() {
+            cfg.codec = codec;
+        } else {
+            tracing::warn!(
+                target: "lesavka_client::camera",
+                requested = camera_codec_id(codec),
+                negotiated = fallback,
+                "ignoring live camera codec switch that would mismatch the server UVC contract"
+            );
+        }
     }
     Some(cfg)
 }
@@ -401,6 +410,13 @@ fn parse_live_camera_codec(raw: &str) -> Option<crate::input::camera::CameraCode
         "h264" => Some(crate::input::camera::CameraCodec::H264),
         _ => None,
     }
+}
+
+fn live_codec_mismatch_allowed() -> bool {
+    std::env::var("LESAVKA_CAM_CODEC_FORCE")
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
 }
 
 const DEFAULT_UPSTREAM_AUTO_HEAL_AFTER_MS: u64 = 3_000;

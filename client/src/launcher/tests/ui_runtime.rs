@@ -1001,7 +1001,7 @@ fn write_media_control_request_formats_soft_pause_state() {
     state.select_speaker(Some("bluez_output.80_C3_BA_76_26_AB.1".to_string()));
 
     write_media_control_request(&path, &state).expect("write media control");
-    let raw = std::fs::read_to_string(path).expect("read media control");
+    let raw = std::fs::read_to_string(&path).expect("read media control");
     assert!(raw.contains("camera=1"), "{raw}");
     assert!(raw.contains("microphone=0"), "{raw}");
     assert!(raw.contains("audio=1"), "{raw}");
@@ -1010,6 +1010,16 @@ fn write_media_control_request_formats_soft_pause_state() {
     assert!(raw.contains("microphone_source=b64:"), "{raw}");
     assert!(raw.contains("audio_sink=b64:"), "{raw}");
     assert!(raw.contains("camera_codec=mjpeg"), "{raw}");
+
+    state.set_server_media_caps(
+        Some(true),
+        Some(true),
+        Some("uvc".to_string()),
+        Some("hevc".to_string()),
+    );
+    write_media_control_request(&path, &state).expect("write server-matched media control");
+    let raw = std::fs::read_to_string(path).expect("read server-matched media control");
+    assert!(raw.contains("camera_codec=hevc"), "{raw}");
 }
 
 #[gtk::test]

@@ -159,7 +159,7 @@ pub fn write_media_control_request(path: &Path, state: &LauncherState) -> Result
             state.camera_quality.map(|mode| mode.id()),
             state.devices.microphone.clone(),
             state.devices.speaker.clone(),
-            Some(state.webcam_transport.as_id().to_string()),
+            Some(state.effective_webcam_transport().as_id().to_string()),
             state.upstream_audio_transport.as_common_codec(),
             state.mic_noise_suppression,
         ),

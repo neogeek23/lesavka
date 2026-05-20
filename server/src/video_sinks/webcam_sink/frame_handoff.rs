@@ -36,8 +36,11 @@ impl WebcamSink {
                     target:"lesavka_server::video",
                     bytes = pkt.data.len(),
                     pts = pkt.pts,
-                    "dropping MJPEG packet received while HEVC UVC decoder is active; restart or update the upstream client so it emits HEVC"
+                    "MJPEG packet received while HEVC UVC decoder is active; falling back to guarded direct MJPEG spool to avoid freezing output"
                 );
+            }
+            if let Some(path) = &self.mjpeg_spool_path {
+                self.spool_direct_mjpeg_frame(path, &pkt);
             }
             return;
         }
