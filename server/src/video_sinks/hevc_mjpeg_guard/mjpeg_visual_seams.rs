@@ -78,7 +78,7 @@ fn partial_seam_run_pct_threshold() -> usize {
 ///
 /// Inputs: optional pixel-guard tuning. Output: luma stddev threshold. Why:
 /// natural shelf/chair/table edges can look like a partial seam on one row,
-/// but damaged codec slabs usually have a low-texture block on one side.
+/// but damaged codec slabs usually keep both sides of the tear low-texture.
 fn partial_seam_block_stddev_threshold() -> f64 {
     f64::from(
         env_u32(
@@ -177,8 +177,9 @@ fn region_luma_stddev(
 /// Measure texture around a candidate partial-width seam.
 ///
 /// Inputs: sampled frame, seam row, and candidate horizontal run. Output:
-/// standard deviation for the lower suspect block. Why: real scene detail can
-/// have a sharp edge, but damaged UVC tiles tend to be broad low-texture slabs.
+/// standard deviation for the least slab-like side of the suspect block. Why:
+/// real wall/furniture edges often have one smooth side, but damaged UVC tiles
+/// tend to create broad low-texture slabs on both sides of the tear.
 fn partial_seam_block_stddev(
     frame: &SampledFrame,
     row: usize,
@@ -191,9 +192,8 @@ fn partial_seam_block_stddev(
     let below_end = row.saturating_add(window).min(frame.height);
     let below = region_luma_stddev(frame, row, below_end, col_start, col_end);
     match (above, below) {
-        (Some(above), Some(below)) => Some(above.min(below)),
-        (Some(value), None) | (None, Some(value)) => Some(value),
-        (None, None) => None,
+        (Some(above), Some(below)) => Some(above.max(below)),
+        (Some(_), None) | (None, Some(_)) | (None, None) => None,
     }
 }
 

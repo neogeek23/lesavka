@@ -330,6 +330,66 @@ fn pixel_guard_accepts_textured_partial_scene_edges() {
 }
 
 #[test]
+/// Verifies smooth wall plus textured furniture edges are not frozen as tears.
+fn pixel_guard_accepts_wall_over_couch_scene_edges() {
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_MJPEG_PIXEL_GUARD", Some("1")),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_DELTA",
+                Some("28"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_COVERAGE_PCT",
+                Some("32"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_RUN_PCT",
+                Some("12"),
+            ),
+            (
+                "LESAVKA_UVC_MJPEG_PIXEL_GUARD_PARTIAL_SEAM_BLOCK_STDDEV",
+                Some("14"),
+            ),
+        ],
+        || {
+            let width = 320;
+            let height = 180;
+            let mut frame = vec![0u8; width * height * 3];
+            let seam_y = height.saturating_mul(77) / 100;
+            let start_x = width.saturating_mul(61) / 100;
+            let end_x = width.saturating_mul(80) / 100;
+
+            for y in 0..height {
+                for x in 0..width {
+                    let offset = (y * width + x) * 3;
+                    if y < seam_y || !(start_x..end_x).contains(&x) {
+                        // Keep the wall naturally smooth but not slab-flat; the
+                        // regression is specifically about one smooth side plus
+                        // one textured side, not about blank-frame detection.
+                        let shade = 174u8.saturating_add(((x + y) % 28) as u8);
+                        frame[offset] = shade;
+                        frame[offset + 1] = shade.saturating_add(6);
+                        frame[offset + 2] = shade.saturating_sub(5);
+                    } else {
+                        let texture = ((x * 23 + y * 17) % 74) as u8;
+                        let base = 54u8.saturating_add(texture);
+                        frame[offset] = base;
+                        frame[offset + 1] = base.saturating_add((x % 27) as u8);
+                        frame[offset + 2] = base.saturating_sub((y % 21) as u8);
+                    }
+                }
+            }
+
+            assert_eq!(
+                super::mjpeg_visual_guard::sampled_rgb_frame_for_test(width, height, &frame),
+                None
+            );
+        },
+    );
+}
+
+#[test]
 /// Verifies low-detail gray slabs freeze out before UVC handoff.
 fn pixel_guard_rejects_flat_lower_block_frames() {
     temp_env::with_vars(
