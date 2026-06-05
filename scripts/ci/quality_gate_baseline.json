@@ -360,9 +360,25 @@
       "line_percent": 100.0,
       "loc": 162
     },
+    "server/src/bin/lesavka_uvc/coverage_config.rs": {
+      "line_percent": 100.0,
+      "loc": 145
+    },
+    "server/src/bin/lesavka_uvc/coverage_frame_budget.rs": {
+      "line_percent": 100.0,
+      "loc": 127
+    },
+    "server/src/bin/lesavka_uvc/coverage_model.rs": {
+      "line_percent": 96.97,
+      "loc": 289
+    },
     "server/src/bin/lesavka_uvc/coverage_startup.rs": {
-      "line_percent": 98.48,
-      "loc": 203
+      "line_percent": 100.0,
+      "loc": 74
+    },
+    "server/src/bin/lesavka_uvc/coverage_stats.rs": {
+      "line_percent": 95.65,
+      "loc": 106
     },
     "server/src/bin/lesavka_uvc/payload_limits.rs": {
       "line_percent": 100.0,

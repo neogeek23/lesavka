@@ -963,7 +963,7 @@
     "server/src/bin/lesavka-uvc.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 19
+      "loc": 25
     },
     "server/src/bin/lesavka_synthetic_uplink/support.rs": {
       "clippy_warnings": 0,
@@ -985,10 +985,25 @@
       "doc_debt": 0,
       "loc": 289
     },
+    "server/src/bin/lesavka_uvc/coverage_config.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 145
+    },
+    "server/src/bin/lesavka_uvc/coverage_frame_budget.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 127
+    },
     "server/src/bin/lesavka_uvc/coverage_startup.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 447
+      "loc": 74
+    },
+    "server/src/bin/lesavka_uvc/coverage_stats.rs": {
+      "clippy_warnings": 0,
+      "doc_debt": 0,
+      "loc": 106
     },
     "server/src/bin/lesavka_uvc/payload_limits.rs": {
       "clippy_warnings": 0,

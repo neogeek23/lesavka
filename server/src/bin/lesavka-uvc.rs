@@ -8,6 +8,12 @@ include!("lesavka_uvc/coverage_model.rs");
 #[cfg(coverage)]
 include!("lesavka_uvc/coverage_startup.rs");
 #[cfg(coverage)]
+include!("lesavka_uvc/coverage_config.rs");
+#[cfg(coverage)]
+include!("lesavka_uvc/coverage_frame_budget.rs");
+#[cfg(coverage)]
+include!("lesavka_uvc/coverage_stats.rs");
+#[cfg(coverage)]
 include!("lesavka_uvc/control_requests.rs");
 #[cfg(coverage)]
 include!("lesavka_uvc/control_payloads.rs");

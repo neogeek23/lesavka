@@ -151,6 +151,100 @@ fn uvc_queue_pacing_defaults_on_but_can_be_disabled() {
 
 #[test]
 #[serial]
+fn uvc_env_flags_and_bulk_configfs_edges_are_covered() {
+    with_var("LESAVKA_UVC_QUEUE_PACING", Some("maybe"), || {
+        assert!(env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", true));
+        assert!(!env_flag_enabled("LESAVKA_UVC_QUEUE_PACING", false));
+    });
+
+    let configfs = tempfile::tempdir().expect("tempdir");
+    assert!(!uvc_bulk_transfer_enabled_for_base(configfs.path()));
+    fs::create_dir(configfs.path().join("streaming_bulk")).expect("streaming_bulk dir");
+    assert!(uvc_bulk_transfer_enabled_for_base(configfs.path()));
+}
+
+#[test]
+#[serial]
+fn uvc_startup_open_can_opt_into_write_mode() {
+    let device = NamedTempFile::new().expect("device");
+    with_vars(
+        [
+            ("LESAVKA_UVC_CONTROL_READ_ONLY", Some("0")),
+            ("LESAVKA_UVC_BLOCKING", Some("1")),
+        ],
+        || {
+            let opened = open_with_retry(device.path().to_str().expect("path"));
+            assert!(opened.is_ok());
+        },
+    );
+}
+
+#[test]
+#[serial]
+fn uvc_stats_paths_and_intervals_cover_operator_overrides() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stats_path = dir.path().join("video-stats.json");
+    with_var(
+        "LESAVKA_UVC_STATS_PATH",
+        Some(stats_path.to_str().expect("stats path")),
+        || {
+            assert_eq!(uvc_stats_path(), Some(stats_path.clone()));
+        },
+    );
+
+    with_var("LESAVKA_UVC_STATS_INTERVAL_MS", Some("25"), || {
+        assert_eq!(
+            uvc_stats_interval(),
+            Some(std::time::Duration::from_millis(25))
+        );
+    });
+}
+
+#[test]
+fn uvc_video_stream_refresh_covers_fresh_invalid_and_missing_frames() {
+    let valid = NamedTempFile::new().expect("valid frame");
+    fs::write(valid.path(), [0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]).expect("write valid");
+    let mut stream = UvcVideoStream::new(-1);
+    stream.frame_path = valid.path().to_path_buf();
+    stream.refresh_latest_frame();
+    assert_eq!(stream.stats.reloaded, 1);
+    assert_eq!(stream.stats.latest_bytes, 7);
+    assert_eq!(stream.latest_frame, vec![0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
+
+    let invalid = NamedTempFile::new().expect("invalid frame");
+    fs::write(invalid.path(), b"not-jpeg").expect("write invalid");
+    let mut stream = UvcVideoStream::new(-1);
+    stream.frame_path = invalid.path().to_path_buf();
+    stream.latest_frame = b"bad-cache".to_vec();
+    stream.refresh_latest_frame();
+    assert_eq!(stream.stats.rejected_invalid, 1);
+    assert_eq!(stream.stats.fallback_idle, 1);
+    assert_eq!(stream.latest_frame, IDLE_MJPEG_FRAME);
+
+    let missing = tempfile::tempdir()
+        .expect("tempdir")
+        .path()
+        .join("missing-frame.mjpg");
+    let mut stream = UvcVideoStream::new(-1);
+    stream.frame_path = missing;
+    stream.latest_frame = b"bad-cache".to_vec();
+    stream.refresh_latest_frame();
+    assert_eq!(stream.stats.fallback_idle, 1);
+    assert_eq!(stream.latest_frame, IDLE_MJPEG_FRAME);
+
+    let tiny_buffer_stream = UvcVideoStream::new(-1);
+    assert_eq!(
+        tiny_buffer_stream.frame_for_buffer(MINIMAL_MJPEG_FRAME.len()),
+        MINIMAL_MJPEG_FRAME
+    );
+    assert_eq!(
+        tiny_buffer_stream.frame_for_buffer(IDLE_MJPEG_FRAME.len()),
+        IDLE_MJPEG_FRAME
+    );
+}
+
+#[test]
+#[serial]
 fn main_coverage_mode_returns_error_for_non_uvc_node() {
     with_var("LESAVKA_UVC_DEV", Some("/dev/null"), || {
         with_var("LESAVKA_UVC_BLOCKING", Some("1"), || {
