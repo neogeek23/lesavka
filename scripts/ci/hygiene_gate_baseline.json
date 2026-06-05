@@ -68,12 +68,12 @@
     "client/src/app/uplink_media/webcam_media_loop.rs": {
       "clippy_warnings": 0,
       "doc_debt": 3,
-      "loc": 476
+      "loc": 492
     },
     "client/src/app_support.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 3,
-      "loc": 174
+      "doc_debt": 0,
+      "loc": 76
     },
     "client/src/bin/lesavka-relayctl.rs": {
       "clippy_warnings": 0,
@@ -362,8 +362,8 @@
     },
     "client/src/launcher/state/launcher_state_impl.rs": {
       "clippy_warnings": 0,
-      "doc_debt": 17,
-      "loc": 475
+      "doc_debt": 16,
+      "loc": 469
     },
     "client/src/launcher/state/launcher_status_line.rs": {
       "clippy_warnings": 0,
@@ -1328,32 +1328,32 @@
     "server/src/video_sinks/mjpeg_spool.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 443
+      "loc": 468
     },
     "server/src/video_sinks/mjpeg_spool/audit.rs": {
       "clippy_warnings": 0,
       "doc_debt": 0,
-      "loc": 287
+      "loc": 338
     },
     "server/src/video_sinks/mjpeg_spool/tests.rs": {
       "clippy_warnings": 0,
       "doc_debt": 2,
-      "loc": 439
+      "loc": 489
     },
     "server/src/video_sinks/webcam_sink.rs": {
       "clippy_warnings": 0,
       "doc_debt": 7,
-      "loc": 479
+      "loc": 480
     },
     "server/src/video_sinks/webcam_sink/constructor.rs": {
       "clippy_warnings": 0,
       "doc_debt": 1,
-      "loc": 382
+      "loc": 384
     },
     "server/src/video_sinks/webcam_sink/frame_handoff.rs": {
       "clippy_warnings": 0,
       "doc_debt": 4,
-      "loc": 357
+      "loc": 364
     },
     "server/src/video_sinks/webcam_sink/tests.rs": {
       "clippy_warnings": 0,

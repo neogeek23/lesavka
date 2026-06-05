@@ -2,8 +2,7 @@ impl LesavkaClientApp {
     /*──────────────── bundled webcam + mic stream ─────────────────*/
     #[cfg(not(coverage))]
     #[allow(clippy::too_many_arguments)]
-    /// Keeps `webcam_media_loop` explicit because it sits on the live uplink path, where stale media must be dropped instead of queued into latency.
-    /// Inputs are the typed parameters; output is the return value or side effect.
+    /// Run the live bundled uplink loop, dropping stale media instead of queueing latency.
     async fn webcam_media_loop(
         ep: Channel,
         initial_camera_source: Option<String>,
@@ -27,7 +26,8 @@ impl LesavkaClientApp {
                 continue;
             }
 
-            let active_camera_source = state.camera_source.resolve(initial_camera_source.as_deref());
+            let active_camera_source =
+                state.camera_source.resolve(initial_camera_source.as_deref());
             let active_camera_profile =
                 state.camera_profile.resolve(initial_camera_profile.as_deref());
             let active_camera_cfg = camera_config_with_live_codec(camera_cfg, &state.camera_codec);
@@ -279,9 +279,9 @@ impl LesavkaClientApp {
                                 let desired_source = state
                                     .microphone_source
                                     .resolve(initial_microphone_source.as_deref());
-                                let desired_audio_codec = state
-                                    .audio_codec
-                                    .resolve(lesavka_common::audio_transport::UpstreamAudioCodec::Opus);
+                                let desired_audio_codec = state.audio_codec.resolve(
+                                    lesavka_common::audio_transport::UpstreamAudioCodec::Opus,
+                                );
                                 let desired_noise_suppression =
                                     state.noise_suppression.resolve(false);
                                 if state.camera != active_camera_requested

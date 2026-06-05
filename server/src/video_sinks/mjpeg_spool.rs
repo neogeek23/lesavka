@@ -23,6 +23,9 @@ pub(super) struct MjpegSpoolTiming {
     pub profile: &'static str,
     pub source_pts_us: Option<u64>,
     pub decoded_pts_us: Option<u64>,
+    pub uvc_width: Option<u16>,
+    pub uvc_height: Option<u16>,
+    pub uvc_fps: Option<u32>,
 }
 
 impl MjpegSpoolTiming {
@@ -36,6 +39,9 @@ impl MjpegSpoolTiming {
             profile: "mjpeg-passthrough",
             source_pts_us: Some(source_pts_us),
             decoded_pts_us: None,
+            uvc_width: None,
+            uvc_height: None,
+            uvc_fps: None,
         }
     }
 
@@ -50,6 +56,9 @@ impl MjpegSpoolTiming {
             profile: "mjpeg-normalized",
             source_pts_us: Some(source_pts_us),
             decoded_pts_us: None,
+            uvc_width: None,
+            uvc_height: None,
+            uvc_fps: None,
         }
     }
 
@@ -64,6 +73,9 @@ impl MjpegSpoolTiming {
             profile: "hevc-decoded-mjpeg",
             source_pts_us: Some(source_pts_us),
             decoded_pts_us,
+            uvc_width: None,
+            uvc_height: None,
+            uvc_fps: None,
         }
     }
 
@@ -81,7 +93,17 @@ impl MjpegSpoolTiming {
             profile: "hevc-decoded-mjpeg-rejected",
             source_pts_us: Some(source_pts_us),
             decoded_pts_us,
+            uvc_width: None,
+            uvc_height: None,
+            uvc_fps: None,
         }
+    }
+
+    pub(super) fn with_uvc_mode(mut self, width: u16, height: u16, fps: u32) -> Self {
+        self.uvc_width = Some(width);
+        self.uvc_height = Some(height);
+        self.uvc_fps = Some(fps);
+        self
     }
 }
 
@@ -345,12 +367,15 @@ pub(super) fn format_mjpeg_spool_metadata(
     timing: MjpegSpoolTiming,
 ) -> String {
     format!(
-        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-meta.v1\",\"sequence\":{},\"profile\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"spool_unix_ns\":{}}}\n",
+        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-meta.v1\",\"sequence\":{},\"profile\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"uvc_width\":{},\"uvc_height\":{},\"uvc_fps\":{},\"spool_unix_ns\":{}}}\n",
         sequence,
         timing.profile,
         bytes,
         json_number_or_null(timing.source_pts_us),
         json_number_or_null(timing.decoded_pts_us),
+        json_number_or_null(timing.uvc_width.map(u64::from)),
+        json_number_or_null(timing.uvc_height.map(u64::from)),
+        json_number_or_null(timing.uvc_fps.map(u64::from)),
         unix_now_ns()
     )
 }

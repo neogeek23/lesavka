@@ -107,14 +107,16 @@ impl WebcamSink {
         {
             self.decoded_mjpeg_miss_count.store(0, Ordering::Relaxed);
             let decoded_pts_us = buffer.pts().map(|pts| pts.nseconds() / 1_000);
-            let timing = MjpegSpoolTiming::hevc_decoded_mjpeg(pkt.pts, decoded_pts_us);
+            let timing = MjpegSpoolTiming::hevc_decoded_mjpeg(pkt.pts, decoded_pts_us)
+                .with_uvc_mode(self.uvc_width, self.uvc_height, self.uvc_fps);
             let previous_bytes = self.last_decoded_mjpeg_bytes.load(Ordering::Relaxed);
             let decoded_bytes = map.as_slice().len();
             if let Some(reason) =
                 hevc_mjpeg_guard::decoded_mjpeg_reject_reason(previous_bytes, map.as_slice())
             {
                 let rejected_timing =
-                    MjpegSpoolTiming::rejected_hevc_decoded_mjpeg(pkt.pts, decoded_pts_us);
+                    MjpegSpoolTiming::rejected_hevc_decoded_mjpeg(pkt.pts, decoded_pts_us)
+                        .with_uvc_mode(self.uvc_width, self.uvc_height, self.uvc_fps);
                 let reason_text = format!("{reason:?}");
                 super::mjpeg_spool::audit_rejected_mjpeg_frame(
                     map.as_slice(),
@@ -218,7 +220,8 @@ impl WebcamSink {
 
     #[cfg(not(coverage))]
     fn spool_passthrough_direct_mjpeg_frame(&self, path: &Path, pkt: &VideoPacket) {
-        let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts);
+        let timing = MjpegSpoolTiming::mjpeg_passthrough(pkt.pts)
+            .with_uvc_mode(self.uvc_width, self.uvc_height, self.uvc_fps);
         if let Err(err) = spool_mjpeg_frame_with_timing(path, &pkt.data, Some(timing)) {
             warn!(target:"lesavka_server::video", %err, "failed to spool MJPEG frame for UVC helper");
         } else {
@@ -347,7 +350,8 @@ impl WebcamSink {
             return;
         }
 
-        let timing = MjpegSpoolTiming::mjpeg_normalized(pkt.pts);
+        let timing = MjpegSpoolTiming::mjpeg_normalized(pkt.pts)
+            .with_uvc_mode(self.uvc_width, self.uvc_height, self.uvc_fps);
         if let Err(err) = spool_mjpeg_frame_with_timing(path, normalized, Some(timing)) {
             warn!(target:"lesavka_server::video", %err, "failed to spool normalized direct MJPEG frame for UVC helper");
         } else {

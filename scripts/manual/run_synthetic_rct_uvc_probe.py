@@ -22,6 +22,7 @@ HIGH_SPEED_ISOCHRONOUS_MICROFRAMES_PER_SEC = 8000
 DEFAULT_ISOCHRONOUS_LIMIT_PCT = 85
 DEFAULT_UVC_MAX_PACKET = 1024
 DEFAULT_MEDIA_CONTROL_PATH = "/tmp/lesavka-media.control"
+DEFAULT_SERVER_UVC_AUDIT_CONTROL_PATH = "/tmp/lesavka-uvc-frame-audit.control"
 MARKER_BITS = 32
 MARKER_COLUMNS = 16
 CADENCE_REASONS = {"frame_repeat", "frame_gap", "frame_backwards"}
@@ -236,6 +237,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reference-every", type=int, default=900)
     parser.add_argument("--progress-every", type=int, default=150)
     parser.add_argument(
+        "--server-uvc-audit",
+        action="store_true",
+        help="enable exact server-side UVC-bound MJPEG audit evidence for this run",
+    )
+    parser.add_argument(
+        "--server-uvc-audit-host",
+        default="",
+        help="SSH host running the Lesavka server; defaults to --inject-host when set",
+    )
+    parser.add_argument(
+        "--server-uvc-audit-control-path",
+        default=DEFAULT_SERVER_UVC_AUDIT_CONTROL_PATH,
+        help="runtime control file read by the server to enable UVC-bound frame auditing",
+    )
+    parser.add_argument(
+        "--server-uvc-audit-dir",
+        default="",
+        help="remote audit directory; default uses a unique /tmp path on the server host",
+    )
+    parser.add_argument(
+        "--server-uvc-audit-sample-frames",
+        type=int,
+        default=30,
+        help="number of audited MJPEG frames to copy/decode for boundary classification",
+    )
+    parser.add_argument(
         "--stream-analyze",
         action="store_true",
         help="debug path: analyze ffmpeg stdout directly instead of spooling raw frames first",
@@ -417,6 +444,263 @@ def restore_remote_live_upstream(host: str, state: dict[str, Any]) -> None:
     )
 
 
+def resolve_server_uvc_audit_host(args: argparse.Namespace) -> str:
+    if args.server_uvc_audit_host:
+        return args.server_uvc_audit_host
+    if args.inject_host:
+        return args.inject_host
+    return ""
+
+
+def setup_server_uvc_audit(args: argparse.Namespace, artifact_stamp: str) -> tuple[str, str] | None:
+    if not args.server_uvc_audit:
+        return None
+    host = resolve_server_uvc_audit_host(args)
+    if not host:
+        raise SystemExit("--server-uvc-audit requires --server-uvc-audit-host when --local-inject is used")
+    remote_dir = args.server_uvc_audit_dir or f"/tmp/lesavka-synthetic-rct-uvc-audit-{artifact_stamp}"
+    command = (
+        f"rm -rf {shlex.quote(remote_dir)} && "
+        f"mkdir -p {shlex.quote(remote_dir)} && "
+        f"printf '%s\\n' {shlex.quote(remote_dir)} > {shlex.quote(args.server_uvc_audit_control_path)}"
+    )
+    subprocess.run(["ssh", host, command], check=True)
+    print(
+        f"enabled server UVC-bound frame audit on {host}: {remote_dir}",
+        file=sys.stderr,
+    )
+    return host, remote_dir
+
+
+def cleanup_server_uvc_audit(args: argparse.Namespace, state: tuple[str, str] | None) -> None:
+    if state is None:
+        return
+    host, _remote_dir = state
+    command = f"rm -f {shlex.quote(args.server_uvc_audit_control_path)}"
+    subprocess.run(["ssh", host, command], check=False)
+    print(
+        f"disabled server UVC-bound frame audit on {host}",
+        file=sys.stderr,
+    )
+
+
+def read_jsonl(path: pathlib.Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    if not path.exists():
+        return records
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            records.append(value)
+    return records
+
+
+def sample_records(records: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    if limit <= 0 or len(records) <= limit:
+        return records
+    if limit == 1:
+        return [records[-1]]
+    indexes = {
+        round(idx * (len(records) - 1) / (limit - 1))
+        for idx in range(limit)
+    }
+    return [records[idx] for idx in sorted(indexes)]
+
+
+def copy_server_uvc_audit(
+    args: argparse.Namespace,
+    state: tuple[str, str] | None,
+    local_dir: pathlib.Path,
+) -> pathlib.Path | None:
+    if state is None:
+        return None
+    host, remote_dir = state
+    local_dir.mkdir(parents=True, exist_ok=True)
+    remote_log = f"{remote_dir.rstrip('/')}/spool-audit.jsonl"
+    local_log = local_dir / "spool-audit.jsonl"
+    subprocess.run(["scp", f"{host}:{remote_log}", str(local_log)], check=False)
+    records = read_jsonl(local_log)
+    for record in sample_records(records, args.server_uvc_audit_sample_frames):
+        frame_file = str(record.get("file") or "")
+        if not frame_file or "/" in frame_file:
+            continue
+        subprocess.run(
+            [
+                "scp",
+                f"{host}:{remote_dir.rstrip('/')}/{frame_file}",
+                str(local_dir / frame_file),
+            ],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    return local_dir
+
+
+def decode_mjpeg_to_gray(path: pathlib.Path, width: int, height: int) -> bytes | None:
+    if width <= 0 or height <= 0 or not path.exists():
+        return None
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(path),
+            "-an",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    expected = width * height
+    if proc.returncode != 0 or len(proc.stdout) < expected:
+        return None
+    return proc.stdout[:expected]
+
+
+def summarize_server_uvc_audit(
+    local_dir: pathlib.Path | None,
+    mode_width: int,
+    mode_height: int,
+    mode_fps: int,
+    capture_data: dict[str, Any] | None,
+    args: argparse.Namespace,
+) -> dict[str, Any] | None:
+    if local_dir is None:
+        return None
+    log_path = local_dir / "spool-audit.jsonl"
+    records = read_jsonl(log_path)
+    frame_size_counts: collections.Counter[str] = collections.Counter()
+    uvc_mode_counts: collections.Counter[str] = collections.Counter()
+    complete_count = 0
+    rejected_count = 0
+    decoded_sample_count = 0
+    marker_sample_count = 0
+    visual_sample_count = 0
+    sample_reason_counts: collections.Counter[str] = collections.Counter()
+    previous_seq: int | None = None
+
+    for record in records:
+        width = record.get("frame_width")
+        height = record.get("frame_height")
+        frame_size_counts[f"{width}x{height}"] += 1
+        uvc_width = record.get("uvc_width")
+        uvc_height = record.get("uvc_height")
+        uvc_fps = record.get("uvc_fps")
+        uvc_mode_counts[f"{uvc_width}x{uvc_height}@{uvc_fps}"] += 1
+        complete_count += int(bool(record.get("jpeg_complete")))
+        rejected_count += int(bool(record.get("rejected")))
+
+    for record in sample_records(records, args.server_uvc_audit_sample_frames):
+        frame_file = str(record.get("file") or "")
+        width = int(record.get("frame_width") or 0)
+        height = int(record.get("frame_height") or 0)
+        if not frame_file or width <= 0 or height <= 0:
+            continue
+        raw = decode_mjpeg_to_gray(local_dir / frame_file, width, height)
+        if raw is None:
+            continue
+        decoded_sample_count += 1
+        result = analyze_frame(raw, width, height, args, previous_seq)
+        comparison_seq = result.get("comparison_sequence")
+        if comparison_seq is not None:
+            previous_seq = int(comparison_seq)
+        if result.get("decoded_sequence") is not None:
+            marker_sample_count += 1
+        if result.get("visual_suspicious"):
+            visual_sample_count += 1
+        sample_reason_counts.update(result.get("visual_reasons") or [])
+
+    matching_records = [
+        record
+        for record in records
+        if int(record.get("frame_width") or 0) == mode_width
+        and int(record.get("frame_height") or 0) == mode_height
+    ]
+    matching_uvc_records = [
+        record
+        for record in records
+        if int(record.get("uvc_width") or 0) == mode_width
+        and int(record.get("uvc_height") or 0) == mode_height
+        and int(record.get("uvc_fps") or 0) == mode_fps
+    ]
+    capture_visual_frames = int((capture_data or {}).get("visual_suspicious_frames") or 0)
+    capture_frames = int((capture_data or {}).get("frames") or 0)
+    status = "inconclusive"
+    diagnosis: list[str] = []
+    if not records:
+        status = "server_boundary_missing"
+        diagnosis.append(
+            "server UVC-bound audit recorded no frames; the software output path did not prove it produced fresh webcam frames during the probe"
+        )
+    elif rejected_count and rejected_count == len(records):
+        status = "server_boundary_rejected"
+        diagnosis.append(
+            "every audited UVC-bound frame was rejected before handoff; corruption or profile trouble is before the browser-facing UVC path"
+        )
+    elif complete_count < len(records):
+        status = "server_boundary_incomplete_jpeg"
+        diagnosis.append(
+            "the server UVC-bound audit contains incomplete JPEG payloads, so corruption exists before or at the server handoff"
+        )
+    elif not matching_records:
+        status = "server_boundary_frame_mode_mismatch"
+        diagnosis.append(
+            f"server UVC-bound frames did not match requested {mode_width}x{mode_height}; observed frame sizes {dict(frame_size_counts)}"
+        )
+    elif not matching_uvc_records:
+        status = "server_boundary_uvc_mode_mismatch"
+        diagnosis.append(
+            f"server UVC-bound records did not advertise requested {mode_width}x{mode_height}@{mode_fps}; observed UVC modes {dict(uvc_mode_counts)}"
+        )
+    elif visual_sample_count:
+        status = "server_boundary_visual_corruption"
+        diagnosis.append(
+            "decoded server UVC-bound audit samples were already visually suspicious before reaching the host/browser"
+        )
+    elif capture_visual_frames:
+        status = "downstream_uvc_or_browser_corruption"
+        diagnosis.append(
+            "server UVC-bound samples were clean and mode-matched, but receiver capture showed visual corruption; the software UVC gadget/browser leg is implicated"
+        )
+    elif capture_frames:
+        status = "no_visual_corruption_observed"
+        diagnosis.append(
+            "server UVC-bound samples and receiver capture had no visual corruption in this run"
+        )
+
+    summary = {
+        "schema": "lesavka.server-uvc-boundary-summary.v1",
+        "status": status,
+        "diagnosis": diagnosis,
+        "record_count": len(records),
+        "complete_count": complete_count,
+        "rejected_count": rejected_count,
+        "frame_size_counts": dict(frame_size_counts),
+        "uvc_mode_counts": dict(uvc_mode_counts),
+        "matching_frame_records": len(matching_records),
+        "matching_uvc_mode_records": len(matching_uvc_records),
+        "decoded_sample_count": decoded_sample_count,
+        "marker_sample_count": marker_sample_count,
+        "visual_sample_count": visual_sample_count,
+        "sample_visual_reason_counts": dict(sample_reason_counts),
+        "artifact_dir": str(local_dir),
+        "log_path": str(log_path),
+    }
+    (local_dir / "boundary-summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    return summary
+
+
 def run_remote_orchestrated(args: argparse.Namespace) -> int:
     if (not args.inject_host and not args.local_inject) or not args.rct_host:
         raise SystemExit(
@@ -425,11 +709,16 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
     if not shutil.which("ssh") or not shutil.which("scp"):
         raise SystemExit("ssh and scp are required for the remote synthetic probe")
     width, height, fps = mode_dimensions(args)
+    run_stamp = timestamp()
     inject_max_frame_bytes = args.inject_max_frame_bytes or default_inject_max_frame_bytes(fps)
-    artifact_dir = pathlib.Path(args.artifact_dir) if args.artifact_dir else default_artifact_dir(args.mode)
+    artifact_dir = (
+        pathlib.Path(args.artifact_dir)
+        if args.artifact_dir
+        else pathlib.Path("artifacts/synthetic-rct") / f"{args.mode.replace('@', '-').replace('x', 'x')}-{run_stamp}"
+    )
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    remote_rct_dir = args.remote_rct_dir or f"/tmp/lesavka-synthetic-rct-capture-{timestamp()}"
-    remote_inject_dir = args.remote_inject_dir or f"/tmp/lesavka-synthetic-uplink-{timestamp()}"
+    remote_rct_dir = args.remote_rct_dir or f"/tmp/lesavka-synthetic-rct-capture-{run_stamp}"
+    remote_inject_dir = args.remote_inject_dir or f"/tmp/lesavka-synthetic-uplink-{run_stamp}"
     remote_script = f"/tmp/lesavka-synthetic-rct-probe-{os.getpid()}.py"
     script_text = pathlib.Path(__file__).read_text()
     subprocess.run(
@@ -537,6 +826,10 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
                 "rct_host": args.rct_host,
                 "pause_local_live_upstream": args.pause_local_live_upstream,
                 "media_control_path": args.media_control_path,
+                "server_uvc_audit": args.server_uvc_audit,
+                "server_uvc_audit_host": resolve_server_uvc_audit_host(args),
+                "server_uvc_audit_control_path": args.server_uvc_audit_control_path,
+                "server_uvc_audit_sample_frames": args.server_uvc_audit_sample_frames,
             },
             indent=2,
             sort_keys=True,
@@ -598,7 +891,9 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
     diagnosis: list[str] = []
     paused_control: tuple[pathlib.Path, bytes | None] | None = None
     paused_remote_control: tuple[str, dict[str, Any]] | None = None
+    server_audit_state: tuple[str, str] | None = None
     try:
+        server_audit_state = setup_server_uvc_audit(args, run_stamp)
         if args.pause_local_live_upstream:
             if args.local_inject:
                 paused_control = pause_local_live_upstream(args)
@@ -624,12 +919,14 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
                 capture = start_capture()
                 capture_rc, inject_rc = wait_capture_or_inject_exit(capture, inject)
     finally:
+        cleanup_server_uvc_audit(args, server_audit_state)
         if paused_remote_control is not None:
             restore_remote_live_upstream(*paused_remote_control)
         if paused_control is not None:
             restore_local_live_upstream(*paused_control)
     local_capture = artifact_dir / "capture"
     local_inject = artifact_dir / "inject"
+    local_server_audit = artifact_dir / "server-uvc-audit"
     if capture is not None:
         subprocess.run(["scp", "-r", f"{args.rct_host}:{remote_rct_dir}", str(local_capture)], check=False)
     if args.local_inject:
@@ -639,7 +936,9 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
             shutil.copytree(remote_inject_dir, local_inject)
     else:
         subprocess.run(["scp", "-r", f"{args.inject_host}:{remote_inject_dir}", str(local_inject)], check=False)
+    copied_server_audit = copy_server_uvc_audit(args, server_audit_state, local_server_audit)
     capture_summary = local_capture / "summary.json"
+    capture_data: dict[str, Any] | None = None
     if capture_summary.exists():
         try:
             capture_data = json.loads(capture_summary.read_text())
@@ -695,6 +994,17 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
                 )
         except Exception:
             pass
+    server_boundary_summary = summarize_server_uvc_audit(
+        copied_server_audit,
+        width,
+        height,
+        fps,
+        capture_data,
+        args,
+    )
+    if server_boundary_summary:
+        for item in server_boundary_summary.get("diagnosis") or []:
+            diagnosis.append(str(item))
     summary = {
         "schema": "lesavka.synthetic-rct-probe.orchestrator.v1",
         "mode": args.mode,
@@ -704,6 +1014,8 @@ def run_remote_orchestrated(args: argparse.Namespace) -> int:
         "artifact_dir": str(artifact_dir),
         "capture_artifacts": str(local_capture),
         "inject_artifacts": str(local_inject),
+        "server_uvc_boundary": server_boundary_summary,
+        "server_uvc_audit_artifacts": str(local_server_audit) if copied_server_audit else None,
     }
     (artifact_dir / "run-summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
     print(json.dumps(summary, indent=2, sort_keys=True))

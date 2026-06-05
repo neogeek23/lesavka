@@ -12,14 +12,7 @@ impl LauncherState {
     }
 
     pub fn set_server_version(&mut self, version: Option<String>) {
-        self.server_version = version.and_then(|value| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        });
+        self.server_version = normalize_optional_text(version);
     }
 
     pub fn set_server_media_caps(
@@ -31,22 +24,8 @@ impl LauncherState {
     ) {
         self.server_camera = camera;
         self.server_microphone = microphone;
-        self.server_camera_output = camera_output.and_then(|value| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        });
-        self.server_camera_codec = camera_codec.and_then(|value| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        });
+        self.server_camera_output = normalize_optional_text(camera_output);
+        self.server_camera_codec = normalize_optional_text(camera_codec);
     }
 
     pub fn set_view_mode(&mut self, view_mode: ViewMode) {
@@ -480,4 +459,11 @@ impl LauncherState {
     pub fn set_upstream_sync(&mut self, upstream_sync: UpstreamSyncStatus) {
         self.upstream_sync = upstream_sync;
     }
+}
+
+fn normalize_optional_text(value: Option<String>) -> Option<String> {
+    value.and_then(|value| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    })
 }

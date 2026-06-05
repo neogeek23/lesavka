@@ -10,41 +10,61 @@ use std::fs;
 
 use serial_test::serial;
 
-#[allow(dead_code, clippy::items_after_test_module)]
-mod spool {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/server/src/video_sinks/mjpeg_spool.rs"
-    ));
-
-    pub fn write_hevc(
-        path: &std::path::Path,
-        data: &[u8],
-        source_pts_us: u64,
-        decoded_pts_us: Option<u64>,
-    ) -> anyhow::Result<()> {
-        spool_mjpeg_frame_with_timing(
-            path,
-            data,
-            Some(MjpegSpoolTiming::hevc_decoded_mjpeg(
-                source_pts_us,
-                decoded_pts_us,
-            )),
-        )
-    }
-
-    pub fn write_mjpeg(
-        path: &std::path::Path,
-        data: &[u8],
-        source_pts_us: u64,
-    ) -> anyhow::Result<()> {
-        spool_mjpeg_frame_with_timing(
-            path,
-            data,
-            Some(MjpegSpoolTiming::mjpeg_passthrough(source_pts_us)),
-        )
+mod video_support {
+    pub fn env_u32(name: &str, default: u32) -> u32 {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(default)
     }
 }
+
+mod video_sinks {
+    #[allow(clippy::items_after_test_module)]
+    pub mod hevc_mjpeg_guard {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/server/src/video_sinks/hevc_mjpeg_guard.rs"
+        ));
+    }
+
+    #[allow(dead_code, clippy::items_after_test_module)]
+    pub mod spool {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/server/src/video_sinks/mjpeg_spool.rs"
+        ));
+
+        pub fn write_hevc(
+            path: &std::path::Path,
+            data: &[u8],
+            source_pts_us: u64,
+            decoded_pts_us: Option<u64>,
+        ) -> anyhow::Result<()> {
+            spool_mjpeg_frame_with_timing(
+                path,
+                data,
+                Some(MjpegSpoolTiming::hevc_decoded_mjpeg(
+                    source_pts_us,
+                    decoded_pts_us,
+                )),
+            )
+        }
+
+        pub fn write_mjpeg(
+            path: &std::path::Path,
+            data: &[u8],
+            source_pts_us: u64,
+        ) -> anyhow::Result<()> {
+            spool_mjpeg_frame_with_timing(
+                path,
+                data,
+                Some(MjpegSpoolTiming::mjpeg_passthrough(source_pts_us)),
+            )
+        }
+    }
+}
+use video_sinks::spool;
 
 #[test]
 #[serial]

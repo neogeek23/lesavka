@@ -188,6 +188,10 @@ name = "client_app_include_contract"
 path = "tests/contract/client/app/client_app_include_contract.rs"
 
 [[test]]
+name = "client_app_support_contract"
+path = "tests/contract/client/app/client_app_support_contract.rs"
+
+[[test]]
 name = "client_app_process_contract"
 path = "tests/contract/client/app/client_app_process_contract.rs"
 

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::super::hevc_mjpeg_guard;
 use super::MjpegSpoolTiming;
 
 static AUDIT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -11,6 +12,7 @@ static AUDIT_SAVED_FRAMES: AtomicU64 = AtomicU64::new(0);
 const DEFAULT_UVC_FRAME_AUDIT_EVERY: u32 = 1;
 const DEFAULT_UVC_FRAME_AUDIT_MAX_FRAMES: u32 = 1800;
 const DEFAULT_UVC_FRAME_AUDIT_ROLLING: bool = true;
+const DEFAULT_UVC_FRAME_AUDIT_CONTROL_PATH: &str = "/tmp/lesavka-uvc-frame-audit.control";
 const FNV1A64_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV1A64_PRIME: u64 = 0x100000001b3;
 
@@ -71,6 +73,30 @@ pub(super) fn mjpeg_spool_audit_dir() -> Option<PathBuf> {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+        .or_else(mjpeg_spool_runtime_audit_dir)
+}
+
+/// Resolve the runtime control-file audit directory.
+///
+/// Inputs: `LESAVKA_UVC_FRAME_AUDIT_CONTROL_PATH` or the default control path.
+/// Output: an audit directory, unless the file is absent or contains an off
+/// value. Why: lab probes need to enable exact UVC-bound captures around one
+/// run without restarting or making all installed calls write MJPEG dumps.
+fn mjpeg_spool_runtime_audit_dir() -> Option<PathBuf> {
+    let control_path = std::env::var("LESAVKA_UVC_FRAME_AUDIT_CONTROL_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT_UVC_FRAME_AUDIT_CONTROL_PATH));
+    let value = fs::read_to_string(control_path).ok()?;
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("0")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+        || trimmed.eq_ignore_ascii_case("off")
+    {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
 }
 
 /// Resolve the UVC-bound audit sampling interval.
@@ -189,14 +215,28 @@ fn format_audit_record(
     let profile = timing.map(|value| value.profile).unwrap_or("unknown");
     let source_pts_us = timing.and_then(|value| value.source_pts_us);
     let decoded_pts_us = timing.and_then(|value| value.decoded_pts_us);
+    let uvc_width = timing.and_then(|value| value.uvc_width.map(u64::from));
+    let uvc_height = timing.and_then(|value| value.uvc_height.map(u64::from));
+    let uvc_fps = timing.and_then(|value| value.uvc_fps.map(u64::from));
+    let inspection = hevc_mjpeg_guard::inspect_mjpeg_frame(data);
     format!(
-        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"slot\":{},\"profile\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
+        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"slot\":{},\"profile\":\"{}\",\"bytes\":{},\"jpeg_complete\":{},\"frame_width\":{},\"frame_height\":{},\"entropy_bytes\":{},\"entropy_distinct_bytes\":{},\"entropy_dominant_pct\":{},\"entropy_max_run\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"uvc_width\":{},\"uvc_height\":{},\"uvc_fps\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
         sequence,
         slot,
         json_escape(profile),
         data.len(),
+        inspection.complete,
+        json_number_or_null(inspection.width.map(u64::from)),
+        json_number_or_null(inspection.height.map(u64::from)),
+        inspection.entropy_bytes,
+        inspection.entropy_distinct_bytes,
+        inspection.entropy_dominant_pct,
+        inspection.entropy_max_run,
         json_number_or_null(source_pts_us),
         json_number_or_null(decoded_pts_us),
+        json_number_or_null(uvc_width),
+        json_number_or_null(uvc_height),
+        json_number_or_null(uvc_fps),
         unix_now_ns(),
         fnv1a64_hex(data),
         json_escape(frame_file)
@@ -218,15 +258,26 @@ fn format_rejected_audit_record(
 ) -> String {
     let source_pts_us = timing.source_pts_us;
     let decoded_pts_us = timing.decoded_pts_us;
+    let inspection = hevc_mjpeg_guard::inspect_mjpeg_frame(data);
     format!(
-        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"slot\":{},\"profile\":\"{}\",\"rejected\":true,\"reason\":\"{}\",\"bytes\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
+        "{{\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\",\"sequence\":{},\"slot\":{},\"profile\":\"{}\",\"rejected\":true,\"reason\":\"{}\",\"bytes\":{},\"jpeg_complete\":{},\"frame_width\":{},\"frame_height\":{},\"entropy_bytes\":{},\"entropy_distinct_bytes\":{},\"entropy_dominant_pct\":{},\"entropy_max_run\":{},\"source_pts_us\":{},\"decoded_pts_us\":{},\"uvc_width\":{},\"uvc_height\":{},\"uvc_fps\":{},\"spool_unix_ns\":{},\"fnv1a64\":\"{}\",\"file\":\"{}\"}}\n",
         sequence,
         slot,
         json_escape(timing.profile),
         json_escape(reason),
         data.len(),
+        inspection.complete,
+        json_number_or_null(inspection.width.map(u64::from)),
+        json_number_or_null(inspection.height.map(u64::from)),
+        inspection.entropy_bytes,
+        inspection.entropy_distinct_bytes,
+        inspection.entropy_dominant_pct,
+        inspection.entropy_max_run,
         json_number_or_null(source_pts_us),
         json_number_or_null(decoded_pts_us),
+        json_number_or_null(timing.uvc_width.map(u64::from)),
+        json_number_or_null(timing.uvc_height.map(u64::from)),
+        json_number_or_null(timing.uvc_fps.map(u64::from)),
         unix_now_ns(),
         fnv1a64_hex(data),
         json_escape(frame_file)

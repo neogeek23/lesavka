@@ -184,6 +184,48 @@ fn mjpeg_spool_audit_knobs_are_opt_in_and_bounded() {
     assert!(super::audit::should_sample_spool_audit_frame(4, 3));
 }
 
+/// Verifies runtime audit control can enable boundary evidence without a
+/// server restart.
+///
+/// Input: a temporary control file containing an audit directory. Output:
+/// audit dir resolution follows the control file when the env dir is unset.
+/// Why: hardware/lab probes need to turn on exact UVC-bound frame evidence
+/// around one run without making every installed call write MJPEG dumps.
+#[test]
+fn mjpeg_spool_audit_can_be_enabled_by_runtime_control_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let control = dir.path().join("uvc-audit.control");
+    let audit = dir.path().join("audit");
+    std::fs::write(&control, format!("{}\n", audit.display())).expect("write control");
+
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_AUDIT_DIR", None::<&str>),
+            (
+                "LESAVKA_UVC_FRAME_AUDIT_CONTROL_PATH",
+                Some(control.to_str().expect("utf8 path")),
+            ),
+        ],
+        || {
+            assert_eq!(super::audit::mjpeg_spool_audit_dir(), Some(audit));
+        },
+    );
+
+    std::fs::write(&control, "off\n").expect("disable control");
+    temp_env::with_vars(
+        [
+            ("LESAVKA_UVC_FRAME_AUDIT_DIR", None::<&str>),
+            (
+                "LESAVKA_UVC_FRAME_AUDIT_CONTROL_PATH",
+                Some(control.to_str().expect("utf8 path")),
+            ),
+        ],
+        || {
+            assert_eq!(super::audit::mjpeg_spool_audit_dir(), None);
+        },
+    );
+}
+
 /// Verifies metadata records carry enough timing evidence for RCT analysis.
 ///
 /// Input: HEVC-decoded spool timing. Output: JSON fields for source and
@@ -350,7 +392,10 @@ fn spool_mjpeg_frame_writes_enabled_boundary_audit() {
             super::spool_mjpeg_frame_with_timing(
                 &frame,
                 b"audit-jpeg",
-                Some(super::MjpegSpoolTiming::mjpeg_passthrough(222)),
+                Some(
+                    super::MjpegSpoolTiming::mjpeg_passthrough(222)
+                        .with_uvc_mode(1280, 720, 30),
+                ),
             )
             .expect("spool audited frame");
             super::spool_mjpeg_frame_with_timing(
@@ -377,6 +422,11 @@ fn spool_mjpeg_frame_writes_enabled_boundary_audit() {
     assert!(index.contains("\"schema\":\"lesavka.uvc-mjpeg-spool-audit.v1\""));
     assert!(index.contains("\"profile\":\"mjpeg-passthrough\""));
     assert!(index.contains("\"source_pts_us\":222"));
+    assert!(index.contains("\"jpeg_complete\":false"));
+    assert!(index.contains("\"frame_width\":null"));
+    assert!(index.contains("\"uvc_width\":1280"));
+    assert!(index.contains("\"uvc_height\":720"));
+    assert!(index.contains("\"uvc_fps\":30"));
     assert!(index.contains("\"file\":\"frame-"));
 }
 
